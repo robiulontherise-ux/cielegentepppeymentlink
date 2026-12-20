@@ -9,6 +9,9 @@ async function postJson(path, body) {
     credentials: 'same-origin',
     body: JSON.stringify(body),
   });
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('The sign-in service is not configured yet. Please try again later.');
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.message || 'The sign-in service is not available yet. Please try again later.');
