@@ -1,37 +1,38 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const money = (amount) => `৳${new Intl.NumberFormat('bn-BD').format(amount)}`;
 
 const serviceCatalog = {
   ecommerce: {
     label: 'E-Commerce',
     subtitle: 'Physical product businesses',
-    audience: 'যারা Facebook, website বা inbox থেকে physical product বিক্রি করেন, তাদের জন্য order, payment, inventory ও TeleSales এক workflow-এ আনার একটি practical setup।',
-    why: 'COD order confirm, payment status, customer conversation, stock movement ও sales follow-up আলাদা আলাদা খাতায় না রেখে এক dashboard-এ দেখা যায়। প্রয়োজন হলে local payment gateway, payment link, advance delivery charge এবং reporting flow যোগ করা যায়—যাতে manual ভুল কমে এবং অপারেশন দ্রুত হয়।',
-    sections: [
-      { title: 'Social Section', items: [['Social AI Bot (Base)', '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog', '৳৪৯৯'], ['Order Mode', 'Full COD অথবা Payment Link mode + Buyer Protection', '+ ৳০ / + ৳৩৯৯'], ['Social Server-Side CAPI', 'Paid purchase event Meta ও TikTok-এ পাঠানো', '+ ৳৫৯৯'], ['Add Platform', 'FB, IG, TikTok বা Telegram-এর অতিরিক্ত channel', '+ ৳২০০ /টি'], ['Extra AI Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', '+ ৳২০০ /প্যাক']] },
-      { title: 'Site Section', items: [['Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', '+ ৳৪৯৯'], ['Site CNAME Edge Cache', 'Custom domain caching ও faster page load', '+ ৳২৯৯'], ['Site Server-Side CAPI', 'Website purchase event Meta ও TikTok-এ পাঠানো', '+ ৳৫৯৯']] },
+    base: { title: 'Social AI Bot (Base)', description: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog', price: 499 },
+    audience: 'Facebook, website বা inbox থেকে physical product বিক্রি করেন—তাদের জন্য catalog, order, payment, inventory ও TeleSales এক workflow-এ।',
+    orderModes: [['cod', 'Full COD Mode', 'শুধু নাম-ঠিকানা নিয়ে COD order', 0], ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD এবং Buyer Protection', 399]],
+    options: [
+      ['socialCapi', 'Social Server-Side CAPI', 'Paid purchase event Meta ও TikTok-এ পাঠাবে', 599],
+      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', 499],
+      ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 299],
+      ['siteCapi', 'Site Server-Side CAPI', 'Website purchase event Meta ও TikTok-এ পাঠাবে', 599],
+      ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 200],
     ],
-    plans: [
-      { name: 'Social Base', tag: 'শুরু করার জন্য', price: '৳৪৯৯', items: ['Social AI Bot', '১টি free channel', '৩,০০০ AI reply credits', 'Product catalog'] },
-      { name: 'Recommended Combo', tag: 'বেশিরভাগ business-এর জন্য', price: '৳২,৫৯৫', featured: true, items: ['Social Base', 'Payment Link', 'Social CAPI', 'Site Payment', 'Site CAPI'] },
-      { name: 'Full Max Total', tag: 'সব feature একসাথে', price: '৳২,৮৯৪', items: ['Recommended Combo', 'CNAME Edge Cache', '১ channel + ৩,০০০ credits base'] },
-    ],
+    sections: [['Social Section', 'Social AI Bot, Order Mode, Social CAPI, Add Platform ও Extra Credits'], ['Site Section', 'Site Payment, CNAME Edge Cache ও Site CAPI']],
   },
   digital: {
     label: 'Digital & Course',
     subtitle: 'Digital product and course businesses',
-    audience: 'যারা course, membership, file বা digital product বিক্রি করেন, তাদের জন্য payment-এর পর controlled delivery ও customer access flow তৈরি করা যায়।',
-    why: 'Payment confirm হওয়ার পর buyer access, Telegram one-time group link, anti-piracy control, payment report ও campaign attribution একসাথে রাখা যায়। Course seller-এর জন্য manual screenshot যাচাই ও access দেওয়ার ঝামেলা কমে।',
-    sections: [
-      { title: 'Social Section', items: [['Digital Social AI Agent (Base)', '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link', '৳৭৯৯'], ['Social Server-Side CAPI', 'Course বা digital product purchase event Meta ও TikTok-এ পাঠানো', '+ ৳৫৯৯'], ['Add Platform', 'FB, IG, TikTok বা Telegram-এর অতিরিক্ত channel', '+ ৳২০০ /টি'], ['Extra AI Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', '+ ৳২০০ /প্যাক']] },
-      { title: 'Site Section', items: [['Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', '+ ৳৪৯৯'], ['Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', '+ ৳২৯৯'], ['Site Server-Side CAPI', 'Website ও course purchase event Meta ও TikTok-এ পাঠানো', '+ ৳৫৯৯']] },
+    base: { title: 'Digital Social AI Agent (Base)', description: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link', price: 799 },
+    audience: 'Course, membership, file বা digital product বিক্রি করেন—তাদের জন্য payment-এর পর controlled delivery ও customer access flow।',
+    orderModes: null,
+    options: [
+      ['socialCapi', 'Social Server-Side CAPI', 'Course বা digital product purchase event Meta ও TikTok-এ পাঠাবে', 599],
+      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', 499],
+      ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 299],
+      ['siteCapi', 'Site Server-Side CAPI', 'Website ও course purchase event Meta ও TikTok-এ পাঠাবে', 599],
+      ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 200],
     ],
-    plans: [
-      { name: 'Digital Base', tag: 'course শুরু করার জন্য', price: '৳৭৯৯', items: ['Digital Social Agent', '১টি free channel', '৩,০০০ AI credits', 'One-time delivery link'] },
-      { name: 'Recommended Combo', tag: 'digital seller-এর জন্য', price: '৳২,৪৯৬', featured: true, items: ['Digital Base', 'Social CAPI', 'Site Payment', 'Telegram anti-piracy', 'Site CAPI'] },
-      { name: 'Full Max Total', tag: 'সব feature একসাথে', price: '৳২,৭৯৫', items: ['Recommended Combo', 'CNAME Edge Cache', '১ channel + ৩,০০০ credits base'] },
-    ],
+    sections: [['Social Section', 'Digital Social Agent, Social CAPI, Add Platform ও Extra Credits'], ['Site Section', 'Site Payment, Telegram Anti-Piracy, CNAME Edge Cache ও Site CAPI']],
   },
 };
 
@@ -53,10 +54,16 @@ export default function EmailLogin() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [orderMode, setOrderMode] = useState('cod');
+  const [extraChannels, setExtraChannels] = useState(0);
+  const [enabled, setEnabled] = useState({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
   const activeCatalog = serviceCatalog[category];
 
+  const total = useMemo(() => activeCatalog.base.price + (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) + extraChannels * 200 + activeCatalog.options.reduce((sum, [, , , price], index) => sum + (enabled[activeCatalog.options[index][0]] ? price : 0), 0), [activeCatalog, enabled, extraChannels, orderMode]);
+
   function changeMode(nextMode) { setMode(nextMode); setStep('email'); setCode(''); setPassword(''); setNotice(''); setError(''); }
-  function changeCategory(nextCategory) { setCategory(nextCategory); setShowWhy(false); }
+  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
+  function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
   async function requestCode(event) {
     event.preventDefault(); setError(''); setNotice('');
@@ -71,10 +78,8 @@ export default function EmailLogin() {
     event.preventDefault(); setError(''); setNotice('');
     if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit verification code.');
     setBusy(true);
-    try {
-      const data = await postJson('/api/auth/verify-code', { email: email.trim().toLowerCase(), code, intent: mode });
-      if (mode === 'signup' && data.needsPassword) { setStep('password'); setNotice('Email verified. Create your password to finish signing up.'); } else setNotice('You are signed in successfully.');
-    } catch (err) { setError(err.message); } finally { setBusy(false); }
+    try { const data = await postJson('/api/auth/verify-code', { email: email.trim().toLowerCase(), code, intent: mode }); if (mode === 'signup' && data.needsPassword) { setStep('password'); setNotice('Email verified. Create your password to finish signing up.'); } else setNotice('You are signed in successfully.'); }
+    catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
   async function savePassword(event) {
@@ -87,34 +92,39 @@ export default function EmailLogin() {
 
   return (
     <main className="auth-shell">
-      <header className="auth-header">
-        <button className="wordmark" type="button" onClick={() => changeMode('signin')}>Social Agent</button>
-        <nav className="auth-actions" aria-label="Authentication"><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => changeMode('signin')}>Sign In</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => changeMode('signup')}>Sign Up</button></nav>
-      </header>
+      <header className="auth-header"><button className="wordmark" type="button" onClick={() => changeMode('signin')}>Social Agent</button><nav className="auth-actions" aria-label="Authentication"><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => changeMode('signin')}>Sign In</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => changeMode('signup')}>Sign Up</button></nav></header>
 
       <section className="landing-stage" aria-labelledby="page-title">
         <div className="landing-copy">
-          <p className="eyebrow">এক dashboard-এ আপনার business operation</p>
-          <h1 id="page-title">Business scale করার জন্য<br /><span>সম্পূর্ণ প্রস্তুত।</span></h1>
-          <p className="hero-intro">Payment, customer conversation, order, report, inventory ও TeleSales—আপনার business-এর প্রয়োজনীয় workflow এক জায়গা থেকে পরিচালনা করার জন্য তৈরি করা হয়েছে।</p>
-          <div className="hero-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার plan বেছে নিয়ে শুরু করুন</span></div>
-          {showWhy && <div className="why-panel"><strong>কাজের জায়গা এক, সিদ্ধান্ত দ্রুত।</strong><p>{activeCatalog.why}</p><div className="why-points"><span>Payment & reports</span><span>Inventory & TeleSales</span><span>Local gateway-ready</span></div></div>}
+          <p className="eyebrow">এক dashboard-এ business operation</p>
+          <h1 id="page-title">Social Agent</h1>
+          <p className="hero-intro">Catalog পাঠানো থেকে payment, invoice, report, inventory ও TeleSales—আপনার business-এর প্রয়োজনীয় workflow এক জায়গা থেকে পরিচালনা করুন।</p>
+          <div className="hero-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার প্রয়োজন অনুযায়ী feature অন করুন</span></div>
+          {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}
 
           <div className="category-tabs" role="tablist" aria-label="Service categories">{Object.entries(serviceCatalog).map(([key, item]) => <button key={key} type="button" role="tab" aria-selected={category === key} className={category === key ? 'active' : ''} onClick={() => changeCategory(key)}><strong>{item.label}</strong><span>{item.subtitle}</span></button>)}</div>
           <p className="category-fit">{activeCatalog.audience}</p>
 
-          <div className="plan-grid">{activeCatalog.plans.map((plan) => <article className={`plan-card ${plan.featured ? 'featured' : ''}`} key={plan.name}><div className="plan-top"><div><span className="plan-tag">{plan.tag}</span><h2>{plan.name}</h2></div>{plan.featured && <span className="recommended-badge">Recommended</span>}</div><strong className="plan-price">{plan.price}<small>/ মাস</small></strong><ul>{plan.items.map((item) => <li key={item}>{item}</li>)}</ul><button type="button" className="plan-select" onClick={() => changeMode('signup')}>এই plan দিয়ে শুরু করুন</button></article>)}</div>
-
-          <div className="service-sections">{activeCatalog.sections.map((section) => <div className="service-section" key={section.title}><h2>{section.title}</h2>{section.items.map(([title, description, price]) => <div className="service-row" key={title}><div><strong>{title}</strong><span>{description}</span></div><b>{price}</b></div>)}</div>)}</div>
+          <div className="builder-shell">
+            <div className="builder-header"><div><span>Tick / Untick Builder</span><h2>{activeCatalog.label}</h2></div><div className="builder-total"><small>Current monthly total</small><strong>{money(total)}</strong></div></div>
+            <div className="builder-section"><h3>Social Section</h3><div className="builder-row base-row"><span className="tick checked">✓</span><div><strong>{activeCatalog.base.title}</strong><small>{activeCatalog.base.description}</small></div><b>{money(activeCatalog.base.price)}</b></div>
+              {activeCatalog.orderModes && <div className="choice-block"><div className="choice-title">Order Mode <small>যেকোনো ১টি select করুন</small></div><div className="choice-grid">{activeCatalog.orderModes.map(([key, title, description, price]) => <label className={`choice-card ${orderMode === key ? 'selected' : ''}`} key={key}><input type="radio" name="order-mode" checked={orderMode === key} onChange={() => setOrderMode(key)} /><span><strong>{title}</strong><small>{description}</small></span><b>{price ? `+ ${money(price)}` : '+ ৳০'}</b></label>)}</div></div>}
+              {activeCatalog.options.slice(0, 1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
+              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description="FB, IG, TikTok বা Telegram-এর অতিরিক্ত channel" price={200} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
+              {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
+            </div>
+            <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}</div>
+            <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
+            <button type="button" className="continue-button" onClick={() => changeMode('signup')}>এই setup দিয়ে শুরু করুন · {money(total)} / মাস</button>
+          </div>
         </div>
 
-        <div className="auth-box"><p className="form-kicker">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p><h2>{step === 'password' ? 'Set your password' : mode === 'signup' ? 'Join the platform' : 'Sign in to continue'}</h2><p className="form-intro">{step === 'password' ? 'Choose a password for your private account space.' : 'Use your email to receive a secure verification code.'}</p>
-          {step === 'email' && <form onSubmit={requestCode} noValidate><label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'signup' ? 'Get code' : 'Send sign-in code'}</button></form>}
-          {step === 'code' && <form onSubmit={verifyCode} noValidate><label htmlFor="code">Verification code</label><input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button><button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button></form>}
-          {step === 'password' && <form onSubmit={savePassword} noValidate><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Finish sign up'}</button></form>}
-          <div className="message-area" aria-live="polite">{error && <p className="message error">{error}</p>}{notice && <p className="message success">{notice}</p>}</div>
-        </div>
+        <div className="auth-box"><p className="form-kicker">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p><h2>{step === 'password' ? 'Set your password' : mode === 'signup' ? 'Join the platform' : 'Sign in to continue'}</h2><p className="form-intro">{step === 'password' ? 'Choose a password for your private account space.' : 'Use your email to receive a secure verification code.'}</p>{step === 'email' && <form onSubmit={requestCode} noValidate><label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'signup' ? 'Get code' : 'Send sign-in code'}</button></form>}{step === 'code' && <form onSubmit={verifyCode} noValidate><label htmlFor="code">Verification code</label><input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button><button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button></form>}{step === 'password' && <form onSubmit={savePassword} noValidate><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Finish sign up'}</button></form>}<div className="message-area" aria-live="polite">{error && <p className="message error">{error}</p>}{notice && <p className="message success">{notice}</p>}</div></div>
       </section>
     </main>
   );
+}
+
+function BuilderToggle({ active, onClick, title, description, price, suffix }) {
+  return <button type="button" className={`builder-row toggle-row ${active ? 'selected' : ''}`} onClick={onClick}><span className={`tick ${active ? 'checked' : ''}`}>{active ? '✓' : ''}</span><span className="builder-label"><strong>{title}</strong><small>{description}</small></span>{suffix || <b>+ {money(price)}</b>}</button>;
 }
