@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const money = (amount) => `৳${new Intl.NumberFormat('bn-BD').format(amount)}`;
@@ -47,6 +47,7 @@ export default function EmailLogin() {
   const [category, setCategory] = useState('ecommerce');
   const [showWhy, setShowWhy] = useState(false);
   const [mode, setMode] = useState(null);
+  const authHideTimer = useRef(null);
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -59,9 +60,23 @@ export default function EmailLogin() {
   const [enabled, setEnabled] = useState({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
   const activeCatalog = serviceCatalog[category];
 
+  useEffect(() => () => clearTimeout(authHideTimer.current), []);
+
   const total = useMemo(() => activeCatalog.base.price + (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) + extraChannels * 200 + activeCatalog.options.reduce((sum, [, , , price], index) => sum + (enabled[activeCatalog.options[index][0]] ? price : 0), 0), [activeCatalog, enabled, extraChannels, orderMode]);
 
   function changeMode(nextMode) { setMode(nextMode); setStep('email'); setCode(''); setPassword(''); setNotice(''); setError(''); }
+  function keepAuthOpen() { clearTimeout(authHideTimer.current); }
+  function scheduleAuthHide() {
+    clearTimeout(authHideTimer.current);
+    if (!mode) return;
+    authHideTimer.current = setTimeout(() => setMode(null), 2000);
+  }
+  function openAuth(nextMode) {
+    changeMode(nextMode);
+    keepAuthOpen();
+    clearTimeout(authHideTimer.current);
+    authHideTimer.current = setTimeout(() => setMode(null), 2000);
+  }
   function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
@@ -92,7 +107,7 @@ export default function EmailLogin() {
 
   return (
     <main className="auth-shell">
-      <header className="auth-header"><button className="wordmark" type="button" onClick={() => changeMode('signin')}>Social Agent</button><nav className="auth-actions" aria-label="Authentication"><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => changeMode('signin')}>Sign In</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => changeMode('signup')}>Sign Up</button></nav>{mode && <div className="auth-box"><p className="form-kicker">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p><h2>{step === 'password' ? 'Set your password' : mode === 'signup' ? 'Join the platform' : 'Sign in to continue'}</h2><p className="form-intro">{step === 'password' ? 'Choose a password for your private account space.' : 'Use your email to receive a secure verification code.'}</p>{step === 'email' && <form onSubmit={requestCode} noValidate><label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'signup' ? 'Get code' : 'Send sign-in code'}</button></form>}{step === 'code' && <form onSubmit={verifyCode} noValidate><label htmlFor="code">Verification code</label><input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button><button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button></form>}{step === 'password' && <form onSubmit={savePassword} noValidate><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Finish sign up'}</button></form>}<div className="message-area" aria-live="polite">{error && <p className="message error">{error}</p>}{notice && <p className="message success">{notice}</p>}</div></div>}</header>
+      <header className="auth-header"><button className="wordmark" type="button" onClick={() => openAuth('signin')}>Social Agent</button><nav className="auth-actions" aria-label="Authentication" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen}><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => openAuth('signin')}>Sign In</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => openAuth('signup')}>Sign Up</button></nav>{mode && <div className="auth-box" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen} onInput={keepAuthOpen}><p className="form-kicker">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p><h2>{step === 'password' ? 'Set your password' : mode === 'signup' ? 'Join the platform' : 'Sign in to continue'}</h2><p className="form-intro">{step === 'password' ? 'Choose a password for your private account space.' : 'Use your email to receive a secure verification code.'}</p>{step === 'email' && <form onSubmit={requestCode} noValidate><label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'signup' ? 'Get code' : 'Send sign-in code'}</button></form>}{step === 'code' && <form onSubmit={verifyCode} noValidate><label htmlFor="code">Verification code</label><input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button><button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button></form>}{step === 'password' && <form onSubmit={savePassword} noValidate><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Finish sign up'}</button></form>}<div className="message-area" aria-live="polite">{error && <p className="message error">{error}</p>}{notice && <p className="message success">{notice}</p>}</div></div>}</header>
 
       <section className="landing-stage" aria-labelledby="page-title">
         <div className="landing-copy">
@@ -115,7 +130,7 @@ export default function EmailLogin() {
             </div>
             <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}</div>
             <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
-            <button type="button" className="continue-button" onClick={() => changeMode('signup')}>এই setup দিয়ে শুরু করুন · {money(total)} / মাস</button>
+            <button type="button" className="continue-button" onClick={() => openAuth('signup')}>এই setup দিয়ে শুরু করুন · {money(total)} / মাস</button>
           </div>
         </div>
 
