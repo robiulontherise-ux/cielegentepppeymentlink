@@ -1,0 +1,23 @@
+name = "social-agent-auth"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+
+[vars]
+EMAIL_FROM = "no-reply@YOUR_DOMAIN.example"
+
+[[durable_objects.bindings]]
+name = "USER_RECORDS"
+class_name = "UserRecord"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserRecord"]
+
+# Configure this binding to the approved sender address in Cloudflare Email Routing.
+# The destination address is intentionally left as a placeholder and must be set
+# to the domain mailbox allowed by the account's email sending configuration.
+[[send_email]]
+name = "EMAIL"
+destination_address = "YOUR_VERIFIED_DESTINATION@example.com"
+
+# Add the deployed Worker route or service binding in the Cloudflare dashboard.
