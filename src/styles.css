@@ -59,7 +59,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .message.error { color: #ffadad; }
 .message.success { color: #a6e5c7; }
 @media (max-width: 980px) { .landing-stage { grid-template-columns: 1fr; max-width: 760px; } .auth-box { align-self: start; padding-top: 26px; } }
-@media (max-width: 600px) { .auth-header { padding: 21px 20px; } .landing-stage { width: min(100% - 36px, 500px); padding-top: 25px; } .landing-copy h1 { font-size: 34px; } .hero-intro { font-size: 12px; } .hero-actions { align-items: flex-start; flex-direction: column; gap: 6px; } .service-sections { grid-template-columns: 1fr; } .auth-box { width: 100%; } }
+@media (max-width: 600px) { .auth-header { padding: 21px 20px; } .landing-stage { width: min(100% - 36px, 500px); padding-top: 25px; } .landing-copy h1 { font-size: 34px; } .hero-intro { font-size: 12px; } .hero-actions { align-items: flex-start; flex-direction: column; gap: 6px; } .category-tabs button { min-height: 62px; padding: 11px 13px; } .category-tabs button strong { font-size: 14px; } .category-tabs button span { font-size: 11px; line-height: 1.35; } .service-sections { grid-template-columns: 1fr; } .auth-box { width: 100%; } }
 
 /* PDF-style feature builder */
 .landing-copy h1 { font-size: clamp(30px, 4vw, 46px); }
