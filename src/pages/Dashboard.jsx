@@ -46,7 +46,7 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [photoPreview, setPhotoPreview] = useState('');
   const [activeSection, setActiveSection] = useState('my');
-  const [activeSubSection, setActiveSubSection] = useState('');
+  const [activeSubSection, setActiveSubSection] = useState('Profile');
 
   useEffect(() => {
     let active = true;
