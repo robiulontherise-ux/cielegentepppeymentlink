@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import './dashboard.css';
 import MySectionWorkspace from '../components/my-section/MySectionWorkspace';
 import PaymentHubWorkspace from '../components/payment-hub/PaymentHubWorkspace';
+import MySiteWorkspace from '../components/my-site/MySiteWorkspace';
 
 const MY_SECTION_TABS = new Set([
   'Dashboard',
@@ -26,6 +27,16 @@ const PAYMENT_SECTION_TABS = new Set([
   'Transactions',
   'Transaction Analysis',
   'Analytics',
+]);
+
+// Email Service and Marketplace are intentionally kept as untouched placeholders.
+const MY_SITE_SECTION_TABS = new Set([
+  'Website Builder',
+  'Custom Domain Buy',
+  'Integrate Custom Domain',
+  'Server Side Tracking',
+  'Web Custom Agent',
+  'Social Custom Agent',
 ]);
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
@@ -397,6 +408,8 @@ export default function Dashboard() {
           <MySectionWorkspace activeSubSection={activeSubSection} user={user} />
         ) : activeSection === 'payment' && PAYMENT_SECTION_TABS.has(activeSubSection) ? (
           <PaymentHubWorkspace activeSubSection={activeSubSection} user={user} />
+        ) : activeSection === 'site' && MY_SITE_SECTION_TABS.has(activeSubSection) ? (
+          <MySiteWorkspace activeSubSection={activeSubSection} user={user} />
         ) : activeSubSection ? (
           <section className="profile-content" aria-labelledby="module-page-title">
             <div className="profile-page-heading">
