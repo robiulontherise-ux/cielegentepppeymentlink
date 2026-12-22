@@ -562,13 +562,24 @@ async function setPassword(request, env) {
 
   const setup = await record.getSetupToken();
   const setupHash = await hashText(setupToken);
+  const setupTokenValid = Boolean(
+    setup
+    && setup.purpose === intent
+    && setup.expiresAt >= Date.now()
+    && timingSafeEqualText(setup.tokenHash, setupHash)
+  );
   if (
-    !setup ||
-    setup.purpose !== intent ||
-    setup.expiresAt < Date.now() ||
-    !timingSafeEqualText(setup.tokenHash, setupHash)
+    !setupTokenValid
   ) {
-    return json({ message: 'Your email verification session expired. Please verify again.' }, 403);
+    console.error('set-password rejected setup token', {
+      email,
+      intent,
+      hasSetupToken: Boolean(setup),
+      purposeMatches: Boolean(setup?.purpose === intent),
+      expired: Boolean(setup?.expiresAt && setup.expiresAt < Date.now()),
+      emailVerified: Boolean(user?.emailVerifiedAt),
+    });
+    return json({ message: 'Your email verification session is invalid or expired. Request a new verification code and try again.', code: 'SETUP_TOKEN_INVALID' }, 403);
   }
 
   await importJwtKey(env.JWT_Secret);
