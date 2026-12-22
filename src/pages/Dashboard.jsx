@@ -46,7 +46,7 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   const [photoPreview, setPhotoPreview] = useState('');
   const [activeSection, setActiveSection] = useState('my');
-  const [activeSubSection, setActiveSubSection] = useState('Profile');
+  const [activeSubSection, setActiveSubSection] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -192,7 +192,7 @@ export default function Dashboard() {
               aria-current={activeSection === section.id ? 'page' : undefined}
               onClick={() => {
                 setActiveSection(section.id);
-                setActiveSubSection(section.items[0]);
+                setActiveSubSection('');
               }}
             >
               <span className="profile-section-short-label">{section.label}</span>
@@ -342,13 +342,19 @@ export default function Dashboard() {
           <section className="profile-content" aria-labelledby="section-page-title">
             <div className="profile-page-heading">
               <div>
-                <h1 id="section-page-title">{activeSubSection}</h1>
-                <p>{activeSectionData.fullLabel} tools will be added here next.</p>
+                <h1 id="section-page-title">{activeSubSection || activeSectionData.fullLabel}</h1>
+                <p>{activeSubSection ? `${activeSubSection} will open here.` : 'Choose an item from the section menu to continue.'}</p>
               </div>
             </div>
-            <div className="profile-card profile-coming-soon">
-              <strong>{activeSubSection}</strong>
-              <span>This section is ready for the next payment-link module.</span>
+            <div className="profile-card profile-section-empty">
+              {activeSubSection ? (
+                <>
+                  <strong>{activeSubSection}</strong>
+                  <span>This section is ready for the next payment-link module.</span>
+                </>
+              ) : (
+                <span>Use the sidebar button to open this section.</span>
+              )}
             </div>
           </section>
         )}
