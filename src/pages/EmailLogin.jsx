@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
@@ -65,7 +65,6 @@ export default function EmailLogin() {
   const [category, setCategory] = useState('ecommerce');
   const [showWhy, setShowWhy] = useState(false);
   const [mode, setMode] = useState(null);
-  const authHideTimer = useRef(null);
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -82,8 +81,6 @@ export default function EmailLogin() {
   const [extraChannels, setExtraChannels] = useState(0);
   const [enabled, setEnabled] = useState({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
   const activeCatalog = serviceCatalog[category];
-
-  useEffect(() => () => clearTimeout(authHideTimer.current), []);
 
   useEffect(() => {
     let active = true;
@@ -112,17 +109,13 @@ export default function EmailLogin() {
     setNotice('');
     setError('');
   }
-  function keepAuthOpen() { clearTimeout(authHideTimer.current); }
-  function scheduleAuthHide() {
-    clearTimeout(authHideTimer.current);
-    if (!mode) return;
-    authHideTimer.current = setTimeout(() => setMode(null), 2000);
-  }
   function openAuth(nextMode) {
     changeMode(nextMode);
-    keepAuthOpen();
-    clearTimeout(authHideTimer.current);
-    authHideTimer.current = setTimeout(() => setMode(null), 2000);
+  }
+  function closeAuth() {
+    setMode(null);
+    setError('');
+    setNotice('');
   }
   function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
@@ -277,7 +270,7 @@ export default function EmailLogin() {
           </span>
           <span>Social Agent</span>
         </button>
-        <nav className="auth-actions" aria-label="Authentication" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen}>
+        <nav className="auth-actions" aria-label="Authentication">
           {currentUser ? (
             <>
               <span className="auth-user">{currentUser.email}</span>
@@ -291,8 +284,14 @@ export default function EmailLogin() {
           )}
         </nav>
         {mode && !currentUser && (
-          <div className="auth-box" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen} onInput={keepAuthOpen}>
-            <p className="form-kicker">{formKicker}</p>
+          <div className="auth-box">
+            <div className="auth-box-topbar">
+              <p className="form-kicker">{formKicker}</p>
+              <button type="button" className="auth-close-btn" onClick={closeAuth} aria-label="ফর্মটি বন্ধ করুন">
+                <span>বন্ধ করুন</span>
+                <span aria-hidden="true">×</span>
+              </button>
+            </div>
             <h2>{formHeading}</h2>
             <p className="form-intro">{formIntro}</p>
             {mode === 'signin' && step === 'credentials' && (
