@@ -60,7 +60,10 @@ jobs:
 
       - name: Install Worker dependencies
         shell: bash
-        run: npm ci
+        run: |
+          if [ -f "package.json" ]; then
+            npm ci
+          fi
 
       - name: Syntax check Worker entry
         shell: bash
