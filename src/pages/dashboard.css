@@ -107,6 +107,9 @@
 .profile-feedback { margin: 18px 0 0; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; }
 .profile-feedback.error { border: 1px solid rgba(248, 113, 113, .27); color: #fca5a5; background: rgba(127, 29, 29, .18); }
 .profile-feedback.success { border: 1px solid rgba(52, 211, 153, .24); color: #a7f3d0; background: rgba(6, 78, 59, .22); }
+.profile-ip-note { margin-top: 9px; color: #a8b5c5; font-size: 11px; font-weight: 500; line-height: 1.55; }
+.profile-server-note { display: grid; gap: 4px; margin-top: 12px; padding: 12px 13px; border: 1px solid rgba(52, 211, 153, .2); border-radius: 9px; color: #aebdca; background: rgba(6, 78, 59, .13); font-size: 11px; font-weight: 500; line-height: 1.55; }
+.profile-server-note strong { color: #a7f3d0; font-size: 11px; }
 @media (max-width: 720px) {
   .profile-topbar { flex-wrap: wrap; gap: 12px; padding: 12px 15px; }
   .profile-main-nav { order: 3; width: 100%; }

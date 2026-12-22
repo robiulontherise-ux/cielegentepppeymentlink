@@ -604,8 +604,8 @@ async function getAuthenticatedSession(request, env) {
 function profileResponse(profile = {}) {
   return {
     name: profile.name || '',
-    telegramCountryIso: profile.telegramCountryIso || 'BD',
-    telegramDialCode: profile.telegramDialCode || '+880',
+    telegramCountryIso: profile.telegramCountryIso || '',
+    telegramDialCode: profile.telegramDialCode || '',
     telegramNumber: profile.telegramNumber || '',
     avatarUrl: profile.avatarKey ? `/api/auth/profile/avatar?v=${encodeURIComponent(profile.avatarUpdatedAt || '1')}` : '',
     avatarUpdatedAt: profile.avatarUpdatedAt || null,
@@ -616,6 +616,13 @@ async function getProfile(request, env) {
   const auth = await getAuthenticatedSession(request, env);
   if (!auth) return json({ message: 'Not authenticated.' }, 401);
   return json({ ok: true, profile: profileResponse(await auth.record.getProfile()) });
+}
+
+async function getProfileLocation(request) {
+  const countryIso = typeof request.cf?.country === 'string' && /^[A-Z]{2}$/.test(request.cf.country)
+    ? request.cf.country
+    : '';
+  return json({ ok: true, countryIso });
 }
 
 async function saveProfile(request, env) {
@@ -791,6 +798,9 @@ export default {
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/profile') {
       try { return await getProfile(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to read the profile.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/profile/location') {
+      try { return await getProfileLocation(request); } catch (error) { console.error(error); return json({ message: 'Unable to detect the country.' }, 503); }
     }
     if (request.method === 'PUT' && url.pathname === '/api/auth/profile') {
       try { return await saveProfile(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the profile.' }, 503); }

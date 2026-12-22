@@ -14,7 +14,7 @@ const COUNTRIES = [
   { iso: 'ID', flag: '🇮🇩', name: 'Indonesia', dialCode: '+62' },
 ];
 
-const EMPTY_PROFILE = { name: '', telegramCountryIso: 'BD', telegramDialCode: '+880', telegramNumber: '', avatarUrl: '' };
+const EMPTY_PROFILE = { name: '', telegramCountryIso: '', telegramDialCode: '', telegramNumber: '', avatarUrl: '' };
 
 async function requestJson(path, options = {}) {
   const response = await fetch(path, {
@@ -38,6 +38,7 @@ export default function Dashboard() {
   const photoInput = useRef(null);
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [ipCountryIso, setIpCountryIso] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -51,10 +52,22 @@ export default function Dashboard() {
       try {
         const session = await requestJson('/api/auth/me');
         if (!session?.user?.email) throw Object.assign(new Error('Please sign in to continue.'), { status: 401 });
-        const result = await requestJson('/api/auth/profile');
+        const [result, location] = await Promise.all([
+          requestJson('/api/auth/profile'),
+          requestJson('/api/auth/profile/location').catch(() => ({ countryIso: '' })),
+        ]);
         if (!active) return;
+        const savedProfile = result.profile || {};
+        const detectedIso = typeof location.countryIso === 'string' ? location.countryIso.toUpperCase() : '';
+        const detectedCountry = COUNTRIES.find((country) => country.iso === detectedIso);
         setUser(session.user);
-        setProfile({ ...EMPTY_PROFILE, ...(result.profile || {}) });
+        setIpCountryIso(detectedIso);
+        setProfile({
+          ...EMPTY_PROFILE,
+          ...savedProfile,
+          telegramCountryIso: savedProfile.telegramCountryIso || detectedCountry?.iso || '',
+          telegramDialCode: savedProfile.telegramDialCode || detectedCountry?.dialCode || '',
+        });
       } catch (requestError) {
         if (requestError.status === 401) {
           navigate('/login', { replace: true });
@@ -72,7 +85,12 @@ export default function Dashboard() {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
   }, [photoPreview]);
 
-  const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || COUNTRIES[0];
+  const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || null;
+  const detectedCountryName = (() => {
+    if (!ipCountryIso) return '';
+    try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
+    catch { return ipCountryIso; }
+  })();
 
   async function saveProfile(event) {
     event.preventDefault();
@@ -81,6 +99,7 @@ export default function Dashboard() {
     const name = profile.name.trim();
     const number = profile.telegramNumber.replace(/\D/g, '');
     if (!name) return setError('আপনার নাম লিখুন।');
+    if (!selectedCountry) return setError('দেশের country code নির্বাচন করুন।');
     if (number.length < 4) return setError('সঠিক Telegram নম্বর লিখুন।');
     const fullDigits = `${selectedCountry.dialCode.replace(/\D/g, '')}${number}`;
     if (fullDigits.length > 15) return setError('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।');
@@ -228,18 +247,20 @@ export default function Dashboard() {
                   <div className="telegram-number-control">
                     <select
                       aria-label="Telegram country code"
-                      value={profile.telegramCountryIso || 'BD'}
+                      value={profile.telegramCountryIso || ''}
                       onChange={(event) => {
-                        const country = COUNTRIES.find((item) => item.iso === event.target.value) || COUNTRIES[0];
+                        const country = COUNTRIES.find((item) => item.iso === event.target.value);
+                        if (!country) return;
                         setProfile((current) => ({ ...current, telegramCountryIso: country.iso, telegramDialCode: country.dialCode }));
                       }}
                       disabled={loading}
                     >
+                      <option value="" disabled>Select country</option>
                       {COUNTRIES.map((country) => (
                         <option key={country.iso} value={country.iso}>{country.flag} {country.name} ({country.dialCode})</option>
                       ))}
                     </select>
-                    <span className="telegram-dial-code">{selectedCountry.dialCode}</span>
+                    <span className="telegram-dial-code">{selectedCountry?.dialCode || '+--'}</span>
                     <input
                       type="tel"
                       inputMode="numeric"
@@ -251,6 +272,16 @@ export default function Dashboard() {
                       disabled={loading}
                       required
                     />
+                  </div>
+                  <div className="profile-ip-note" role="status">
+                    {detectedCountryName
+                      ? `With your IP address, the country is ${detectedCountryName}. If this is incorrect, select your country above.`
+                      : 'We could not detect your country from this IP address. Please select your country above.'}
+                  </div>
+                  <div className="profile-server-note">
+                    <strong>Service regions and server locations</strong>
+                    <span>Our service products run in South Asia and South East Asia.</span>
+                    <span>South Asia: Mumbai, India and Dhaka, Bangladesh. South East Asia: Singapore and Malaysia.</span>
                   </div>
                 </label>
 
