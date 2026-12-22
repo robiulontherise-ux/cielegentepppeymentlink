@@ -50,11 +50,17 @@
 .profile-logout:hover { border-color: #64748b; color: white; }
 .profile-dashboard-body { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: calc(100vh - 76px); }
 .profile-sidebar { padding: 28px 16px; border-right: 1px solid #1b2430; background: rgba(10, 14, 21, .74); }
-.profile-sidebar-heading { margin: 0 12px 15px; color: #8190a3; font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.profile-account-summary { display: flex; align-items: center; gap: 12px; padding: 4px 8px 22px; margin-bottom: 12px; border-bottom: 1px solid #202a37; }
+.profile-account-avatar { display: grid; place-items: center; width: 48px; height: 48px; flex: 0 0 48px; overflow: hidden; border: 2px solid rgba(52, 211, 153, .3); border-radius: 50%; color: #a7f3d0; background: #12251f; font-size: 17px; font-weight: 800; }
+.profile-account-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.profile-account-copy { min-width: 0; display: grid; gap: 4px; }
+.profile-account-copy strong, .profile-account-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-account-copy strong { color: #f8fafc; font-size: 13px; }
+.profile-account-copy span { color: #8190a3; font-size: 11px; }
 .profile-menu-button {
   display: flex;
   align-items: center;
-  gap: 11px;
+  justify-content: space-between;
   width: 100%;
   padding: 12px 13px;
   border: 0;
@@ -118,7 +124,7 @@
   .profile-email { max-width: 40vw; font-size: 10px; }
   .profile-dashboard-body { grid-template-columns: 1fr; }
   .profile-sidebar { display: flex; align-items: center; gap: 10px; padding: 12px 15px; border-right: 0; border-bottom: 1px solid #1b2430; }
-  .profile-sidebar-heading { margin: 0 4px 0 0; white-space: nowrap; }
+  .profile-account-summary { flex: 1; margin: 0; padding: 0 8px 0 0; border-bottom: 0; }
   .profile-menu-button { width: auto; padding: 9px 12px; }
   .profile-content { padding: 25px 16px 42px; }
 }

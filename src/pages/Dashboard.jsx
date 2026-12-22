@@ -185,18 +185,26 @@ export default function Dashboard() {
 
       <div className="profile-dashboard-body">
         <aside className="profile-sidebar" aria-label="My section menu">
-          <div className="profile-sidebar-heading">My section</div>
+          <div className="profile-account-summary">
+            <div className="profile-account-avatar">
+              {avatarSrc ? <img src={avatarSrc} alt="" /> : <span>{initials}</span>}
+            </div>
+            <div className="profile-account-copy">
+              <strong>{profile.name || 'My account'}</strong>
+              <span>{user?.email || ''}</span>
+            </div>
+          </div>
           <button type="button" className="profile-menu-button active" aria-current="page">
-            <span className="profile-menu-dot" aria-hidden="true" /> Profile
+            <span>Profile</span>
+            <span className="profile-menu-dot" aria-hidden="true" />
           </button>
         </aside>
 
         <section className="profile-content" aria-labelledby="profile-page-title">
           <div className="profile-page-heading">
             <div>
-              <p className="profile-eyebrow">MY SECTION</p>
-              <h1 id="profile-page-title">Profile</h1>
-              <p>আপনার নাম, Telegram নম্বর ও প্রোফাইল ছবি এখানে সংরক্ষণ করুন।</p>
+              <h1 id="profile-page-title">Account information</h1>
+              <p>আপনার payment-link account-এর নাম, Telegram নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
             </div>
           </div>
 
@@ -209,7 +217,7 @@ export default function Dashboard() {
                   {avatarSrc ? <img src={avatarSrc} alt="Profile" /> : <span>{initials}</span>}
                 </div>
                 <div className="profile-avatar-copy">
-                  <strong>Profile photo</strong>
+                  <strong>Photo</strong>
                   <span>JPG, PNG অথবা WebP · সর্বোচ্চ ৩ MB</span>
                   <input
                     ref={photoInput}
