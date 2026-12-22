@@ -7,7 +7,8 @@ const SETUP_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const MAX_LOGIN_ATTEMPTS = 8;
 const LOGIN_LOCK_MS = 10 * 60 * 1000;
-const PBKDF2_ITERATIONS = 120000;
+// Cloudflare Workers Web Crypto rejects PBKDF2 iteration counts above 10,000.
+const PBKDF2_ITERATIONS = 10000;
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 const JWT_ISSUER = 'social-agent';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -807,13 +808,7 @@ export default {
       try { return await loginWithPassword(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign in.' }, 503); }
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/set-password') {
-      try {
-        return await setPassword(request, env);
-      } catch (error) {
-        const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-        console.error('set-password failed', detail);
-        return json({ message: `Unable to save the password. [${detail}]`, code: 'SET_PASSWORD_RUNTIME_ERROR' }, 503);
-      }
+      try { return await setPassword(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the password.' }, 503); }
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/profile') {
       try { return await getProfile(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to read the profile.' }, 503); }
