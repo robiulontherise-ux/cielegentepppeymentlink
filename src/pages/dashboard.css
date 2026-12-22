@@ -15,16 +15,29 @@
 .profile-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   color: #f8fafc;
   text-decoration: none;
   font-family: Manrope, sans-serif;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 800;
   white-space: nowrap;
 }
-.profile-brand:first-letter { color: #6ee7b7; }
-.profile-brand span { color: #cbd5e1; }
+.profile-brand-logo-wrap {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  overflow: hidden;
+  background: radial-gradient(circle, rgba(15, 23, 42, .98) 55%, rgba(14, 165, 233, .22) 100%);
+  border: 1.5px solid rgba(56, 189, 248, .58);
+  box-shadow: 0 0 14px rgba(34, 211, 238, .28), inset 0 0 8px rgba(14, 165, 233, .16);
+}
+.profile-brand-logo-wrap img { width: 100%; height: 100%; object-fit: contain; transform: scale(1.24); display: block; }
+.profile-brand span { color: #f1f5f9; }
 .profile-main-nav { display: flex; align-items: center; }
 .profile-main-tab {
   padding: 10px 17px;
@@ -118,6 +131,8 @@
   font-size: 13px;
 }
 .profile-field input:focus, .telegram-number-control input:focus, .telegram-number-control select:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .12); }
+.profile-field input.profile-readonly-input { color: #cbd5e1; background: #0f1722; border-color: #253041; cursor: default; }
+.profile-field input.profile-readonly-input:focus { border-color: #253041; box-shadow: none; }
 .profile-field input::placeholder, .telegram-number-control input::placeholder { color: #657386; }
 .telegram-number-control { display: grid; grid-template-columns: minmax(150px, 1fr) 66px minmax(90px, 1.35fr); gap: 8px; }
 .telegram-number-control select { width: 100%; padding: 0 8px; font-size: 11px; }
@@ -128,9 +143,10 @@
 .profile-feedback { margin: 18px 0 0; padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; }
 .profile-feedback.error { border: 1px solid rgba(248, 113, 113, .27); color: #fca5a5; background: rgba(127, 29, 29, .18); }
 .profile-feedback.success { border: 1px solid rgba(52, 211, 153, .24); color: #a7f3d0; background: rgba(6, 78, 59, .22); }
-.profile-ip-note { margin-top: 9px; color: #a8b5c5; font-size: 11px; font-weight: 500; line-height: 1.55; }
-.profile-server-note { display: grid; gap: 4px; margin-top: 12px; padding: 12px 13px; border: 1px solid rgba(52, 211, 153, .2); border-radius: 9px; color: #aebdca; background: rgba(6, 78, 59, .13); font-size: 11px; font-weight: 500; line-height: 1.55; }
-.profile-server-note strong { color: #a7f3d0; font-size: 11px; }
+.profile-ip-note { margin-top: 9px; color: #a8b5c5; font-size: 11.5px; font-weight: 500; line-height: 1.55; }
+.profile-region-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.profile-server-note { display: grid; align-content: start; gap: 4px; padding: 12px 13px; border: 1px solid rgba(52, 211, 153, .22); border-radius: 9px; color: #aebdca; background: rgba(6, 78, 59, .13); font-size: 11.5px; font-weight: 500; line-height: 1.55; }
+.profile-server-note strong { color: #a7f3d0; font-size: 12px; }
 @media (max-width: 720px) {
   .profile-topbar { flex-wrap: wrap; gap: 12px; padding: 12px 15px; }
   .profile-main-nav { order: 3; width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -138,16 +154,16 @@
   .profile-section-full-label { display: none; }
   .profile-section-short-label { display: inline; }
   .profile-top-actions { gap: 8px; }
-  .profile-email { max-width: 40vw; font-size: 10px; }
   .profile-dashboard-body { grid-template-columns: 1fr; }
   .profile-sidebar { display: grid; align-content: start; gap: 4px; padding: 18px 15px; border-right: 0; border-bottom: 1px solid #1b2430; }
   .profile-sidebar.profile-sidebar-collapsed { display: none; }
   .profile-account-summary { flex: 1; margin: 0; padding: 0 8px 0 0; border-bottom: 0; }
   .profile-menu-button { width: 100%; padding: 11px 13px; }
   .profile-content { padding: 25px 16px 42px; }
+  .profile-region-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 440px) {
-  .profile-brand span { display: none; }
+  .profile-brand > span:last-child { display: none; }
   .profile-logout { padding: 7px 9px; font-size: 10px; }
   .profile-avatar { width: 76px; height: 76px; flex-basis: 76px; }
   .profile-avatar-area { gap: 14px; }

@@ -280,10 +280,7 @@ export default function EmailLogin() {
         </button>
         <nav className="auth-actions" aria-label="Authentication">
           {currentUser ? (
-            <>
-              <span className="auth-user">{currentUser.email}</span>
-              <button type="button" disabled={busy} onClick={signOut}>Sign Out</button>
-            </>
+            <button type="button" disabled={busy} onClick={signOut}>Sign Out</button>
           ) : (
             <>
               <button type="button" className={mode === 'signin' || mode === 'forgot' ? 'active' : ''} onClick={() => openAuth('signin')}>Sign In</button>

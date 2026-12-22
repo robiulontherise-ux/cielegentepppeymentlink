@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './dashboard.css';
 
+const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
+
 const COUNTRIES = [
   { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' },
   { iso: 'PK', flag: '🇵🇰', name: 'Pakistan', dialCode: '+92' },
@@ -91,7 +93,7 @@ export default function Dashboard() {
   const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || null;
   const detectedCountryName = (() => {
     if (!ipCountryIso) return '';
-    try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
+    try { return new Intl.DisplayNames(['bn'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
     catch { return ipCountryIso; }
   })();
 
@@ -197,7 +199,12 @@ export default function Dashboard() {
   return (
     <main className="profile-dashboard">
       <header className="profile-topbar">
-        <a className="profile-brand" href="/" aria-label="Social Agent home">SA <span>Social Agent</span></a>
+        <a className="profile-brand" href="/" aria-label="Social Agent home">
+          <span className="profile-brand-logo-wrap" aria-hidden="true">
+            <img src={LOGO_SRC} alt="" />
+          </span>
+          <span>Social Agent</span>
+        </a>
         <nav className="profile-main-nav" aria-label="Dashboard sections">
           {sections.map((section) => (
             <button
@@ -218,7 +225,6 @@ export default function Dashboard() {
           ))}
         </nav>
         <div className="profile-top-actions">
-          <span className="profile-email">{user?.email || ''}</span>
           <button className="profile-logout" type="button" onClick={signOut}>Sign out</button>
         </div>
       </header>
@@ -246,7 +252,7 @@ export default function Dashboard() {
           <div className="profile-page-heading">
             <div>
               <h1 id="profile-page-title">Account information</h1>
-              <p>আপনার payment-link account-এর নাম, Telegram নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
+              <p>আপনার নাম, Telegram নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
             </div>
           </div>
 
@@ -278,6 +284,16 @@ export default function Dashboard() {
               {message && <p className="profile-feedback success" role="status">{message}</p>}
 
               <form className="profile-form" onSubmit={saveProfile}>
+                <label className="profile-field">
+                  <span>Email</span>
+                  <input
+                    className="profile-readonly-input"
+                    type="email"
+                    value={user?.email || ''}
+                    readOnly
+                  />
+                </label>
+
                 <label className="profile-field">
                   <span>Name</span>
                   <input
@@ -325,13 +341,20 @@ export default function Dashboard() {
                   </div>
                   <div className="profile-ip-note" role="status">
                     {detectedCountryName
-                      ? `With your IP address, the country is ${detectedCountryName}. If this is incorrect, select your country above.`
-                      : 'We could not detect your country from this IP address. Please select your country above.'}
+                      ? `আমরা আপনার IP address detect করেছি যে এটি ${detectedCountryName}। আপনি যদি এটি incorrect মনে করেন, তাহলে উপরের তালিকা থেকে আপনার দেশ select করুন।`
+                      : 'আমরা আপনার IP address থেকে দেশ detect করতে পারিনি। অনুগ্রহ করে উপরের তালিকা থেকে আপনার দেশ select করুন।'}
                   </div>
-                  <div className="profile-server-note">
-                    <strong>Service regions and server locations</strong>
-                    <span>Our service products run in South Asia and South East Asia.</span>
-                    <span>South Asia: Mumbai, India and Dhaka, Bangladesh. South East Asia: Singapore and Malaysia.</span>
+                  <div className="profile-region-grid">
+                    <div className="profile-server-note">
+                      <strong>Service regions</strong>
+                      <span>South Asia</span>
+                      <span>South East Asia</span>
+                    </div>
+                    <div className="profile-server-note">
+                      <strong>Server locations</strong>
+                      <span>South Asia: Mumbai (India), Dhaka (Bangladesh)</span>
+                      <span>South East Asia: Singapore &amp; Malaysia</span>
+                    </div>
                   </div>
                 </label>
 
