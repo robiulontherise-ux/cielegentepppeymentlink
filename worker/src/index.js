@@ -1,4 +1,5 @@
 const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const SETUP_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const MAX_LOGIN_ATTEMPTS = 8;
@@ -32,17 +33,43 @@ function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-function isSameOriginOrCustomHeader(request) {
-  if (request.headers.get('x-requested-with')) return true;
-  const origin = request.headers.get('origin');
-  if (!origin) return false;
+function getAllowedOrigins(request, env) {
+  const allowed = new Set();
   try {
-    const originHost = new URL(origin).host;
-    const requestHost = new URL(request.url).host;
-    return originHost === requestHost;
+    allowed.add(new URL(request.url).origin);
+  } catch {
+    // ignore invalid request URL
+  }
+  if (typeof env.ALLOWED_ORIGINS === 'string') {
+    for (const raw of env.ALLOWED_ORIGINS.split(',')) {
+      const candidate = raw.trim();
+      if (!candidate) continue;
+      try {
+        allowed.add(new URL(candidate).origin);
+      } catch {
+        // ignore malformed origin entry
+      }
+    }
+  }
+  return allowed;
+}
+
+function isOriginAllowed(request, env, { requireOrigin = false } = {}) {
+  const origin = request.headers.get('origin');
+  if (!origin) return !requireOrigin;
+  try {
+    const normalized = new URL(origin).origin;
+    return getAllowedOrigins(request, env).has(normalized);
   } catch {
     return false;
   }
+}
+
+function isSameOriginOrCustomHeader(request, env) {
+  if (request.headers.get('x-requested-with') && isOriginAllowed(request, env)) return true;
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  return isOriginAllowed(request, env, { requireOrigin: true });
 }
 
 function base64UrlEncodeBytes(bytes) {
@@ -322,12 +349,24 @@ async function requestCode(request, env) {
     return json({ message: 'No Social Agent account was found for this email.' }, 404);
   }
 
+  const existingOtp = await record.getOtp();
+  const now = Date.now();
+  if (existingOtp?.lastSentAt && now - existingOtp.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+    const waitSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - existingOtp.lastSentAt)) / 1000);
+    return json(
+      { message: `Please wait ${waitSeconds} seconds before requesting another code.` },
+      429,
+      { 'retry-after': String(waitSeconds) },
+    );
+  }
+
   const code = randomCode();
   await record.saveOtp({
     codeHash: await hashText(code),
     intent,
     attempts: 0,
-    expiresAt: Date.now() + OTP_TTL_MS,
+    lastSentAt: now,
+    expiresAt: now + OTP_TTL_MS,
   });
   try {
     await sendCode(env, email, code, intent);
@@ -514,7 +553,7 @@ async function getCurrentUser(request, env) {
 
 async function logout(request, env) {
   const { token, fromCookie } = extractToken(request);
-  if (fromCookie && !isSameOriginOrCustomHeader(request)) {
+  if (fromCookie && !isSameOriginOrCustomHeader(request, env)) {
     return json({ message: 'Forbidden.' }, 403);
   }
   if (token) {
@@ -570,6 +609,16 @@ export class AuthVerifyObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/auth/')) {
+      return new Response('Not found', { status: 404 });
+    }
+
+    // Reject cross-domain browser requests outside the configured allowed origins.
+    const isMutation = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE';
+    if (!isOriginAllowed(request, env, { requireOrigin: isMutation })) {
+      return json({ message: 'Requests from this origin are not allowed.' }, 403);
+    }
+
     if (request.method === 'POST' && url.pathname === '/api/auth/request-code') {
       try { return await requestCode(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to send the verification email.' }, 503); }
     }
