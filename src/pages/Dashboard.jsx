@@ -172,9 +172,24 @@ export default function Dashboard() {
   const avatarSrc = photoPreview || (profile.avatarUrl ? `${profile.avatarUrl}${profile.avatarUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(profile.avatarUpdatedAt || 'current')}` : '');
   const initials = (profile.name || user?.email || 'U').trim().charAt(0).toUpperCase();
   const sections = [
-    { id: 'my', label: 'My', fullLabel: 'My section', items: ['Profile'] },
-    { id: 'payment', label: 'Pay', fullLabel: 'Payment section', items: [] },
-    { id: 'site', label: 'Site', fullLabel: 'My site section', items: [] },
+    {
+      id: 'my',
+      label: 'My',
+      fullLabel: 'My section',
+      items: ['Profile', 'Dashboard', 'Brand', 'Service & Billing', 'Webhook Settings', 'Apps', 'WordPress Plugin', 'Documentation Docs'],
+    },
+    {
+      id: 'payment',
+      label: 'Pay',
+      fullLabel: 'Payment section',
+      items: ['Gateway Settings', 'Payment Links', 'Invoices', 'Tele Sales Access', 'Digital Service', 'Full COD Service', 'Courier Service', 'SMS + WhatsApp Service', 'Transactions', 'Transaction Analysis', 'Analytics'],
+    },
+    {
+      id: 'site',
+      label: 'Site',
+      fullLabel: 'My site section',
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Email Service', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Marketplace'],
+    },
   ];
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];
 
@@ -207,14 +222,16 @@ export default function Dashboard() {
       </header>
 
       <div className="profile-dashboard-body">
-        <aside className="profile-sidebar" aria-label="My section menu">
-          {activeSection === 'my' && activeSectionData.items.map((item) => (
+        <aside className="profile-sidebar" aria-label={activeSectionData.fullLabel}>
+          {activeSectionData.items.map((item) => (
             <button
               key={item}
               type="button"
-              className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
-              aria-current={activeSubSection === item ? 'page' : undefined}
-              onClick={() => setActiveSubSection(item)}
+              className={`profile-menu-button ${activeSection === 'my' && activeSubSection === item ? 'active' : ''}`}
+              aria-current={activeSection === 'my' && activeSubSection === item ? 'page' : undefined}
+              onClick={() => {
+                if (activeSection === 'my' && item === 'Profile') setActiveSubSection('Profile');
+              }}
             >
               <span>{item}</span>
             </button>
