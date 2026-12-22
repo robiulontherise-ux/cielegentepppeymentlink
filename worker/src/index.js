@@ -572,7 +572,6 @@ async function setPassword(request, env) {
   }
 
   await importJwtKey(env.JWT_Secret);
-  const clientId = await getOrCreateClientId(record, email, env);
   const { salt, saltEncoding, iterations, hash } = await hashPassword(password);
   await record.savePassword({
     passwordHash: hash,
@@ -586,6 +585,9 @@ async function setPassword(request, env) {
     // Invalidate all previously issued sessions after a password reset.
     await record.clearAllSessions();
   }
+  // Persist the password before resolving the external Neon profile. A temporary
+  // Hyperdrive/Neon failure must not turn a successful signup into a lost account.
+  const clientId = await getOrCreateClientId(record, email, env);
   const { token, cookie } = await issueJwtSession(record, email, clientId, env);
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
