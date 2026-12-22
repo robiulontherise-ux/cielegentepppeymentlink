@@ -47,7 +47,7 @@ export default function Dashboard() {
   const [photoPreview, setPhotoPreview] = useState('');
   const [activeSection, setActiveSection] = useState('my');
   const [activeSubSection, setActiveSubSection] = useState('Profile');
-  const [sectionMenuOpen, setSectionMenuOpen] = useState(true);
+  const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
