@@ -1,0 +1,269 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import './dashboard.css';
+
+const COUNTRIES = [
+  { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' },
+  { iso: 'PK', flag: '🇵🇰', name: 'Pakistan', dialCode: '+92' },
+  { iso: 'IN', flag: '🇮🇳', name: 'India', dialCode: '+91' },
+  { iso: 'NP', flag: '🇳🇵', name: 'Nepal', dialCode: '+977' },
+  { iso: 'LK', flag: '🇱🇰', name: 'Sri Lanka', dialCode: '+94' },
+  { iso: 'MY', flag: '🇲🇾', name: 'Malaysia', dialCode: '+60' },
+  { iso: 'VN', flag: '🇻🇳', name: 'Vietnam', dialCode: '+84' },
+  { iso: 'PH', flag: '🇵🇭', name: 'Philippines', dialCode: '+63' },
+  { iso: 'ID', flag: '🇮🇩', name: 'Indonesia', dialCode: '+62' },
+];
+
+const EMPTY_PROFILE = { name: '', telegramCountryIso: 'BD', telegramDialCode: '+880', telegramNumber: '', avatarUrl: '' };
+
+async function requestJson(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    ...options,
+  });
+  const payload = response.headers.get('content-type')?.includes('application/json')
+    ? await response.json().catch(() => ({}))
+    : {};
+  if (!response.ok) {
+    const error = new Error(payload.message || 'Unable to complete the request. Please try again.');
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+}
+
+export default function Dashboard() {
+  const navigate = useNavigate();
+  const photoInput = useRef(null);
+  const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [photoPreview, setPhotoPreview] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const session = await requestJson('/api/auth/me');
+        if (!session?.user?.email) throw Object.assign(new Error('Please sign in to continue.'), { status: 401 });
+        const result = await requestJson('/api/auth/profile');
+        if (!active) return;
+        setUser(session.user);
+        setProfile({ ...EMPTY_PROFILE, ...(result.profile || {}) });
+      } catch (requestError) {
+        if (requestError.status === 401) {
+          navigate('/login', { replace: true });
+          return;
+        }
+        if (active) setError(requestError.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [navigate]);
+
+  useEffect(() => () => {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+  }, [photoPreview]);
+
+  const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || COUNTRIES[0];
+
+  async function saveProfile(event) {
+    event.preventDefault();
+    setMessage('');
+    setError('');
+    const name = profile.name.trim();
+    const number = profile.telegramNumber.replace(/\D/g, '');
+    if (!name) return setError('আপনার নাম লিখুন।');
+    if (number.length < 4) return setError('সঠিক Telegram নম্বর লিখুন।');
+    const fullDigits = `${selectedCountry.dialCode.replace(/\D/g, '')}${number}`;
+    if (fullDigits.length > 15) return setError('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।');
+
+    setSaving(true);
+    try {
+      const result = await requestJson('/api/auth/profile', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
+        body: JSON.stringify({ name, telegramCountryIso: selectedCountry.iso, telegramNumber: number }),
+      });
+      setProfile((current) => ({ ...current, ...(result.profile || {}), name }));
+      setMessage('প্রোফাইল সফলভাবে সংরক্ষণ হয়েছে।');
+    } catch (requestError) {
+      if (requestError.status === 401) navigate('/login', { replace: true });
+      else setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function uploadPhoto(file) {
+    if (!file) return;
+    setMessage('');
+    setError('');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('JPG, PNG অথবা WebP ছবি নির্বাচন করুন।');
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setError('ছবির আকার ৩ MB-এর মধ্যে রাখুন।');
+      return;
+    }
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+    setPhotoPreview(URL.createObjectURL(file));
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const result = await requestJson('/api/auth/profile/avatar', {
+        method: 'PUT',
+        headers: { 'x-requested-with': 'fetch' },
+        body: form,
+      });
+      setProfile((current) => ({ ...current, avatarUrl: result.avatarUrl || '/api/auth/profile/avatar' }));
+      setPhotoPreview('');
+      setMessage('প্রোফাইল ছবি R2-তে সংরক্ষণ হয়েছে।');
+    } catch (requestError) {
+      if (requestError.status === 401) navigate('/login', { replace: true });
+      else setError(requestError.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function signOut() {
+    try {
+      await requestJson('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
+        body: '{}',
+      });
+    } finally {
+      navigate('/login', { replace: true });
+    }
+  }
+
+  const avatarSrc = photoPreview || (profile.avatarUrl ? `${profile.avatarUrl}${profile.avatarUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(profile.avatarUpdatedAt || 'current')}` : '');
+  const initials = (profile.name || user?.email || 'U').trim().charAt(0).toUpperCase();
+
+  return (
+    <main className="profile-dashboard">
+      <header className="profile-topbar">
+        <a className="profile-brand" href="/" aria-label="Social Agent home">SA <span>Social Agent</span></a>
+        <nav className="profile-main-nav" aria-label="Dashboard sections">
+          <button type="button" className="profile-main-tab active" aria-current="page">My section</button>
+        </nav>
+        <div className="profile-top-actions">
+          <span className="profile-email">{user?.email || ''}</span>
+          <button className="profile-logout" type="button" onClick={signOut}>Sign out</button>
+        </div>
+      </header>
+
+      <div className="profile-dashboard-body">
+        <aside className="profile-sidebar" aria-label="My section menu">
+          <div className="profile-sidebar-heading">My section</div>
+          <button type="button" className="profile-menu-button active" aria-current="page">
+            <span className="profile-menu-dot" aria-hidden="true" /> Profile
+          </button>
+        </aside>
+
+        <section className="profile-content" aria-labelledby="profile-page-title">
+          <div className="profile-page-heading">
+            <div>
+              <p className="profile-eyebrow">MY SECTION</p>
+              <h1 id="profile-page-title">Profile</h1>
+              <p>আপনার নাম, Telegram নম্বর ও প্রোফাইল ছবি এখানে সংরক্ষণ করুন।</p>
+            </div>
+          </div>
+
+          {loading ? (
+            <div className="profile-card profile-loading" role="status">প্রোফাইল লোড হচ্ছে…</div>
+          ) : (
+            <div className="profile-card">
+              <div className="profile-avatar-area">
+                <div className="profile-avatar" aria-label="Profile photo">
+                  {avatarSrc ? <img src={avatarSrc} alt="Profile" /> : <span>{initials}</span>}
+                </div>
+                <div className="profile-avatar-copy">
+                  <strong>Profile photo</strong>
+                  <span>JPG, PNG অথবা WebP · সর্বোচ্চ ৩ MB</span>
+                  <input
+                    ref={photoInput}
+                    className="profile-file-input"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(event) => { void uploadPhoto(event.target.files?.[0]); event.target.value = ''; }}
+                  />
+                  <button type="button" className="profile-upload-button" onClick={() => photoInput.current?.click()} disabled={uploading || loading}>
+                    {uploading ? 'Uploading…' : profile.avatarUrl ? 'Change photo' : 'Upload photo'}
+                  </button>
+                </div>
+              </div>
+
+              {error && <p className="profile-feedback error" role="alert">{error}</p>}
+              {message && <p className="profile-feedback success" role="status">{message}</p>}
+
+              <form className="profile-form" onSubmit={saveProfile}>
+                <label className="profile-field">
+                  <span>Name</span>
+                  <input
+                    type="text"
+                    autoComplete="name"
+                    maxLength={80}
+                    placeholder="আপনার নাম"
+                    value={profile.name || ''}
+                    onChange={(event) => setProfile((current) => ({ ...current, name: event.target.value }))}
+                    disabled={loading}
+                    required
+                  />
+                </label>
+
+                <label className="profile-field">
+                  <span>Telegram number</span>
+                  <div className="telegram-number-control">
+                    <select
+                      aria-label="Telegram country code"
+                      value={profile.telegramCountryIso || 'BD'}
+                      onChange={(event) => {
+                        const country = COUNTRIES.find((item) => item.iso === event.target.value) || COUNTRIES[0];
+                        setProfile((current) => ({ ...current, telegramCountryIso: country.iso, telegramDialCode: country.dialCode }));
+                      }}
+                      disabled={loading}
+                    >
+                      {COUNTRIES.map((country) => (
+                        <option key={country.iso} value={country.iso}>{country.flag} {country.name} ({country.dialCode})</option>
+                      ))}
+                    </select>
+                    <span className="telegram-dial-code">{selectedCountry.dialCode}</span>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      maxLength={15}
+                      placeholder="নম্বরের বাকি ডিজিট"
+                      value={profile.telegramNumber || ''}
+                      onChange={(event) => setProfile((current) => ({ ...current, telegramNumber: event.target.value.replace(/\D/g, '').slice(0, 15) }))}
+                      disabled={loading}
+                      required
+                    />
+                  </div>
+                </label>
+
+                <div className="profile-save-row">
+                  <button className="profile-save-button" type="submit" disabled={saving || loading}>
+                    {saving ? 'Saving…' : 'Save profile'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  );
+}

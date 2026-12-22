@@ -2,11 +2,13 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import EmailLogin from './pages/EmailLogin.jsx';
+import Dashboard from './pages/Dashboard.jsx';
 import './styles.css';
 
 const router = createBrowserRouter([
   { path: '/', element: <Navigate to="/login" replace /> },
   { path: '/login', element: <EmailLogin /> },
+  { path: '/dashboard', element: <Dashboard /> },
   { path: '*', element: <Navigate to="/login" replace /> },
 ]);
 

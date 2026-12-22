@@ -27,3 +27,7 @@ name = "EMAIL"
 [[hyperdrive]]
 binding = "worker to neon"
 id = "a847871161eb407b9a6ac46004ccdff9"
+
+[[r2_buckets]]
+binding = "profileinfobint"
+bucket_name = "profileinfo"

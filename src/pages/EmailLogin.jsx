@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
@@ -62,6 +63,7 @@ async function postJson(path, body, token) {
 }
 
 export default function EmailLogin() {
+  const navigate = useNavigate();
   const [category, setCategory] = useState('ecommerce');
   const [showWhy, setShowWhy] = useState(false);
   const [mode, setMode] = useState(null);
@@ -90,11 +92,14 @@ export default function EmailLogin() {
         return res.ok && type.includes('application/json') ? res.json() : null;
       })
       .then((data) => {
-        if (active && data?.user?.email) setCurrentUser(data.user);
+        if (active && data?.user?.email) {
+          setCurrentUser(data.user);
+          navigate('/dashboard', { replace: true });
+        }
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [navigate]);
 
   const total = useMemo(() => activeCatalog.base.price + (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) + extraChannels * 200 + activeCatalog.options.reduce((sum, [, , , price], index) => sum + (enabled[activeCatalog.options[index][0]] ? price : 0), 0), [activeCatalog, enabled, extraChannels, orderMode]);
 
@@ -133,6 +138,7 @@ export default function EmailLogin() {
       setPassword('');
       setMode(null);
       setNotice('You are signed in successfully.');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -185,6 +191,7 @@ export default function EmailLogin() {
         setCurrentUser(data.user || { email: normalizedEmail });
         setMode(null);
         setNotice('You are signed in successfully.');
+        navigate('/dashboard', { replace: true });
       }
     } catch (err) {
       setError(err.message);
@@ -216,6 +223,7 @@ export default function EmailLogin() {
       setMode(null);
       setStep('done');
       setNotice(intent === 'reset' ? 'Password updated and you are signed in.' : 'Your account is ready and you are signed in.');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {

@@ -11,6 +11,18 @@ const PBKDF2_ITERATIONS = 120000;
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 const JWT_ISSUER = 'social-agent';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PROFILE_PHOTO_MAX_BYTES = 3 * 1024 * 1024;
+const TELEGRAM_COUNTRIES = {
+  BD: { name: 'Bangladesh', dialCode: '+880' },
+  PK: { name: 'Pakistan', dialCode: '+92' },
+  IN: { name: 'India', dialCode: '+91' },
+  NP: { name: 'Nepal', dialCode: '+977' },
+  LK: { name: 'Sri Lanka', dialCode: '+94' },
+  MY: { name: 'Malaysia', dialCode: '+60' },
+  VN: { name: 'Vietnam', dialCode: '+84' },
+  PH: { name: 'Philippines', dialCode: '+63' },
+  ID: { name: 'Indonesia', dialCode: '+62' },
+};
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -578,17 +590,117 @@ async function setPassword(request, env) {
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
-async function getCurrentUser(request, env) {
+async function getAuthenticatedSession(request, env) {
   const { token } = extractToken(request);
-  if (!token) return json({ message: 'Not authenticated.' }, 401);
+  if (!token) return null;
   const payload = await verifyJwt(token, env.JWT_Secret);
-  if (!payload) return json({ message: 'Invalid or expired session.' }, 401);
+  if (!payload) return null;
   const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(payload.sub));
   const session = await record.getSession(await hashText(payload.jti));
-  if (!session || session.expiresAt < Date.now()) {
-    return json({ message: 'Session has been revoked or expired.' }, 401);
+  if (!session || session.expiresAt < Date.now()) return null;
+  return { payload, record };
+}
+
+function profileResponse(profile = {}) {
+  return {
+    name: profile.name || '',
+    telegramCountryIso: profile.telegramCountryIso || 'BD',
+    telegramDialCode: profile.telegramDialCode || '+880',
+    telegramNumber: profile.telegramNumber || '',
+    avatarUrl: profile.avatarKey ? `/api/auth/profile/avatar?v=${encodeURIComponent(profile.avatarUpdatedAt || '1')}` : '',
+    avatarUpdatedAt: profile.avatarUpdatedAt || null,
+  };
+}
+
+async function getProfile(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  return json({ ok: true, profile: profileResponse(await auth.record.getProfile()) });
+}
+
+async function saveProfile(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  const body = await readJson(request);
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const countryIso = typeof body.telegramCountryIso === 'string' ? body.telegramCountryIso.toUpperCase() : '';
+  const country = TELEGRAM_COUNTRIES[countryIso];
+  const telegramNumber = typeof body.telegramNumber === 'string' ? body.telegramNumber.replace(/\D/g, '') : '';
+  const fullNumber = `${country?.dialCode.replace(/\D/g, '') || ''}${telegramNumber}`;
+  if (!name || name.length > 80) return json({ message: 'Enter a name up to 80 characters.' }, 400);
+  if (!country || telegramNumber.length < 4 || fullNumber.length > 15) {
+    return json({ message: 'Choose a listed country and enter a valid Telegram number.' }, 400);
   }
-  return json({ ok: true, user: { email: payload.sub } });
+  const profile = await auth.record.getProfile();
+  const nextProfile = {
+    ...profile,
+    name,
+    telegramCountryIso: countryIso,
+    telegramDialCode: country.dialCode,
+    telegramNumber,
+    updatedAt: Date.now(),
+  };
+  await auth.record.saveProfile(nextProfile);
+  return json({ ok: true, profile: profileResponse(nextProfile) });
+}
+
+async function uploadProfileAvatar(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  if (!env.profileinfobint) return json({ message: 'Profile image storage is unavailable.' }, 503);
+
+  let form;
+  try { form = await request.formData(); } catch { return json({ message: 'Choose a valid image file.' }, 400); }
+  const file = form.get('file');
+  if (!file || typeof file.arrayBuffer !== 'function') return json({ message: 'Choose an image file.' }, 400);
+  if (file.size <= 0 || file.size > PROFILE_PHOTO_MAX_BYTES) {
+    return json({ message: 'Profile photos must be 3 MB or smaller.' }, 413);
+  }
+  const extensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  const extension = extensions[String(file.type || '').toLowerCase()];
+  if (!extension) return json({ message: 'Use a JPG, PNG, or WebP image.' }, 415);
+
+  const previous = await auth.record.getProfile();
+  const ownerKey = await hashText(auth.payload.sub);
+  const objectKey = `profiles/${ownerKey}/avatar-${crypto.randomUUID()}.${extension}`;
+  const avatarUpdatedAt = Date.now();
+  await env.profileinfobint.put(objectKey, await file.arrayBuffer(), {
+    httpMetadata: { contentType: file.type, cacheControl: 'private, no-store, max-age=0' },
+  });
+  try {
+    await auth.record.saveProfile({ ...previous, avatarKey: objectKey, avatarUpdatedAt, updatedAt: avatarUpdatedAt });
+  } catch (error) {
+    await env.profileinfobint.delete(objectKey).catch(() => {});
+    throw error;
+  }
+  if (previous.avatarKey && previous.avatarKey !== objectKey) {
+    await env.profileinfobint.delete(previous.avatarKey).catch(() => {});
+  }
+  return json({ ok: true, avatarUrl: `/api/auth/profile/avatar?v=${avatarUpdatedAt}`, avatarUpdatedAt });
+}
+
+async function getProfileAvatar(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  if (!env.profileinfobint) return json({ message: 'Profile image storage is unavailable.' }, 503);
+  const profile = await auth.record.getProfile();
+  if (!profile.avatarKey) return json({ message: 'No profile photo has been uploaded.' }, 404);
+  const object = await env.profileinfobint.get(profile.avatarKey);
+  if (!object) return json({ message: 'Profile photo not found.' }, 404);
+  const headers = new Headers({
+    'cache-control': 'private, no-store, max-age=0',
+    'x-content-type-options': 'nosniff',
+  });
+  object.writeHttpMetadata(headers);
+  headers.set('content-type', object.httpMetadata?.contentType || 'application/octet-stream');
+  headers.set('cache-control', 'private, no-store, max-age=0');
+  return new Response(object.body, { headers });
+}
+
+async function getCurrentUser(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  return json({ ok: true, user: { email: auth.payload.sub } });
 }
 
 async function logout(request, env) {
@@ -611,6 +723,8 @@ export class AuthVerifyObject extends DurableObject {
     super(ctx, env);
   }
   async getUser() { return (await this.ctx.storage.get('user')) || null; }
+  async getProfile() { return (await this.ctx.storage.get('profile')) || {}; }
+  async saveProfile(profile) { await this.ctx.storage.put('profile', profile); }
   async saveProfileId(profileId) {
     const user = (await this.getUser()) || {};
     await this.ctx.storage.put('user', { ...user, profileId });
@@ -674,6 +788,18 @@ export default {
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/set-password') {
       try { return await setPassword(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the password.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/profile') {
+      try { return await getProfile(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to read the profile.' }, 503); }
+    }
+    if (request.method === 'PUT' && url.pathname === '/api/auth/profile') {
+      try { return await saveProfile(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the profile.' }, 503); }
+    }
+    if (request.method === 'PUT' && url.pathname === '/api/auth/profile/avatar') {
+      try { return await uploadProfileAvatar(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the profile photo.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/profile/avatar') {
+      try { return await getProfileAvatar(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to read the profile photo.' }, 503); }
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/me') {
       try { return await getCurrentUser(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to verify session.' }, 503); }
