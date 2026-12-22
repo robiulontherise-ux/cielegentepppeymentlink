@@ -45,6 +45,8 @@ export default function Dashboard() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [photoPreview, setPhotoPreview] = useState('');
+  const [activeSection, setActiveSection] = useState('my');
+  const [activeSubSection, setActiveSubSection] = useState('Profile');
 
   useEffect(() => {
     let active = true;
@@ -169,13 +171,34 @@ export default function Dashboard() {
 
   const avatarSrc = photoPreview || (profile.avatarUrl ? `${profile.avatarUrl}${profile.avatarUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(profile.avatarUpdatedAt || 'current')}` : '');
   const initials = (profile.name || user?.email || 'U').trim().charAt(0).toUpperCase();
+  const sections = [
+    { id: 'my', label: 'My', fullLabel: 'My section', items: ['Profile'] },
+    { id: 'payment', label: 'Pay', fullLabel: 'Payment section', items: ['Payment links'] },
+    { id: 'site', label: 'Site', fullLabel: 'My site section', items: ['Site settings'] },
+  ];
+  const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];
 
   return (
     <main className="profile-dashboard">
       <header className="profile-topbar">
         <a className="profile-brand" href="/" aria-label="Social Agent home">SA <span>Social Agent</span></a>
         <nav className="profile-main-nav" aria-label="Dashboard sections">
-          <button type="button" className="profile-main-tab active" aria-current="page">My section</button>
+          {sections.map((section) => (
+            <button
+              key={section.id}
+              type="button"
+              className={`profile-main-tab ${activeSection === section.id ? 'active' : ''}`}
+              aria-label={section.fullLabel}
+              aria-current={activeSection === section.id ? 'page' : undefined}
+              onClick={() => {
+                setActiveSection(section.id);
+                setActiveSubSection(section.items[0]);
+              }}
+            >
+              <span className="profile-section-short-label">{section.label}</span>
+              <span className="profile-section-full-label">{section.fullLabel}</span>
+            </button>
+          ))}
         </nav>
         <div className="profile-top-actions">
           <span className="profile-email">{user?.email || ''}</span>
@@ -184,23 +207,36 @@ export default function Dashboard() {
       </header>
 
       <div className="profile-dashboard-body">
-        <aside className="profile-sidebar" aria-label="My section menu">
-          <div className="profile-account-summary">
-            <div className="profile-account-avatar">
-              {avatarSrc ? <img src={avatarSrc} alt="" /> : <span>{initials}</span>}
+        <aside className="profile-sidebar" aria-label={activeSectionData.fullLabel}>
+          {activeSection === 'my' ? (
+            <div className="profile-account-summary">
+              <div className="profile-account-avatar">
+                {avatarSrc ? <img src={avatarSrc} alt="" /> : <span>{initials}</span>}
+              </div>
+              <div className="profile-account-copy">
+                <strong>{profile.name || 'My account'}</strong>
+                <span>{user?.email || ''}</span>
+              </div>
             </div>
-            <div className="profile-account-copy">
-              <strong>{profile.name || 'My account'}</strong>
-              <span>{user?.email || ''}</span>
-            </div>
-          </div>
-          <button type="button" className="profile-menu-button active" aria-current="page">
-            <span>Profile</span>
-            <span className="profile-menu-dot" aria-hidden="true" />
-          </button>
+          ) : (
+            <div className="profile-sidebar-section-title">{activeSectionData.fullLabel}</div>
+          )}
+          {activeSectionData.items.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
+              aria-current={activeSubSection === item ? 'page' : undefined}
+              onClick={() => setActiveSubSection(item)}
+            >
+              <span>{item}</span>
+              <span className="profile-menu-dot" aria-hidden="true" />
+            </button>
+          ))}
         </aside>
 
-        <section className="profile-content" aria-labelledby="profile-page-title">
+        {activeSection === 'my' && activeSubSection === 'Profile' ? (
+          <section className="profile-content" aria-labelledby="profile-page-title">
           <div className="profile-page-heading">
             <div>
               <h1 id="profile-page-title">Account information</h1>
@@ -301,7 +337,21 @@ export default function Dashboard() {
               </form>
             </div>
           )}
-        </section>
+          </section>
+        ) : (
+          <section className="profile-content" aria-labelledby="section-page-title">
+            <div className="profile-page-heading">
+              <div>
+                <h1 id="section-page-title">{activeSubSection}</h1>
+                <p>{activeSectionData.fullLabel} tools will be added here next.</p>
+              </div>
+            </div>
+            <div className="profile-card profile-coming-soon">
+              <strong>{activeSubSection}</strong>
+              <span>This section is ready for the next payment-link module.</span>
+            </div>
+          </section>
+        )}
       </div>
     </main>
   );
