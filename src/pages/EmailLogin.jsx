@@ -36,10 +36,25 @@ const serviceCatalog = {
   },
 };
 
-async function postJson(path, body) {
-  const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) });
+async function postJson(path, body, token) {
+  const headers = {
+    'content-type': 'application/json',
+    'x-requested-with': 'fetch',
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(path, {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+    body: JSON.stringify(body),
+  });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || 'The authentication service is not available yet.');
+  if (!response.ok) {
+    const err = new Error(data.message || 'The authentication service is not available yet.');
+    err.status = response.status;
+    err.code = data.code;
+    throw err;
+  }
   return data;
 }
 
@@ -52,6 +67,11 @@ export default function EmailLogin() {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [setupToken, setSetupToken] = useState('');
+  const [authToken, setAuthToken] = useState('');
+  const [currentUser, setCurrentUser] = useState(null);
+  const [showSignInHint, setShowSignInHint] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -62,9 +82,33 @@ export default function EmailLogin() {
 
   useEffect(() => () => clearTimeout(authHideTimer.current), []);
 
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', { credentials: 'same-origin' })
+      .then((res) => {
+        const type = res.headers.get('content-type') || '';
+        return res.ok && type.includes('application/json') ? res.json() : null;
+      })
+      .then((data) => {
+        if (active && data?.user?.email) setCurrentUser(data.user);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const total = useMemo(() => activeCatalog.base.price + (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) + extraChannels * 200 + activeCatalog.options.reduce((sum, [, , , price], index) => sum + (enabled[activeCatalog.options[index][0]] ? price : 0), 0), [activeCatalog, enabled, extraChannels, orderMode]);
 
-  function changeMode(nextMode) { setMode(nextMode); setStep('email'); setCode(''); setPassword(''); setNotice(''); setError(''); }
+  function changeMode(nextMode) {
+    setMode(nextMode);
+    setStep(nextMode === 'signin' ? 'credentials' : 'email');
+    setCode('');
+    setPassword('');
+    setConfirmPassword('');
+    setSetupToken('');
+    setShowSignInHint(false);
+    setNotice('');
+    setError('');
+  }
   function keepAuthOpen() { clearTimeout(authHideTimer.current); }
   function scheduleAuthHide() {
     clearTimeout(authHideTimer.current);
@@ -80,34 +124,216 @@ export default function EmailLogin() {
   function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
-  async function requestCode(event) {
-    event.preventDefault(); setError(''); setNotice('');
+  async function signInWithPassword(event) {
+    event.preventDefault(); setError(''); setNotice(''); setShowSignInHint(false);
     const normalizedEmail = email.trim().toLowerCase();
     if (!EMAIL_RE.test(normalizedEmail)) return setError('Enter a valid email address.');
+    if (!password) return setError('Enter your password.');
     setBusy(true);
-    try { await postJson('/api/auth/request-code', { email: normalizedEmail, intent: mode }); setStep('code'); setNotice('A verification code has been sent to your email.'); }
-    catch (err) { setError(err.message); } finally { setBusy(false); }
+    try {
+      const data = await postJson('/api/auth/login', { email: normalizedEmail, password });
+      if (data.token) setAuthToken(data.token);
+      setCurrentUser(data.user || { email: normalizedEmail });
+      setPassword('');
+      setMode(null);
+      setNotice('You are signed in successfully.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestCode(event) {
+    event.preventDefault(); setError(''); setNotice(''); setShowSignInHint(false);
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(normalizedEmail)) return setError('Enter a valid email address.');
+    const intent = mode === 'forgot' ? 'reset' : 'signup';
+    setBusy(true);
+    try {
+      await postJson('/api/auth/request-code', { email: normalizedEmail, intent });
+      setStep('code');
+      setNotice(
+        intent === 'reset'
+          ? 'If an account exists for this email, a reset code has been sent.'
+          : 'A verification code has been sent to your email.',
+      );
+    } catch (err) {
+      setError(err.message);
+      if (err.code === 'ACCOUNT_EXISTS' || err.status === 409) {
+        setShowSignInHint(true);
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function verifyCode(event) {
     event.preventDefault(); setError(''); setNotice('');
     if (!/^\d{6}$/.test(code)) return setError('Enter the 6-digit verification code.');
+    const intent = mode === 'forgot' ? 'reset' : 'signup';
     setBusy(true);
-    try { const data = await postJson('/api/auth/verify-code', { email: email.trim().toLowerCase(), code, intent: mode }); if (mode === 'signup' && data.needsPassword) { setStep('password'); setNotice('Email verified. Create your password to finish signing up.'); } else setNotice('You are signed in successfully.'); }
-    catch (err) { setError(err.message); } finally { setBusy(false); }
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      const data = await postJson('/api/auth/verify-code', { email: normalizedEmail, code, intent });
+      if (data.needsPassword) {
+        setSetupToken(data.setupToken || '');
+        setStep('password');
+        setNotice(
+          intent === 'reset'
+            ? 'Code verified. Enter your new password twice.'
+            : 'Email verified. Enter your password twice to finish signing up.',
+        );
+      } else {
+        if (data.token) setAuthToken(data.token);
+        setCurrentUser(data.user || { email: normalizedEmail });
+        setMode(null);
+        setNotice('You are signed in successfully.');
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function savePassword(event) {
     event.preventDefault(); setError(''); setNotice('');
     if (password.length < 8) return setError('Password must be at least 8 characters.');
+    if (password !== confirmPassword) return setError('Passwords do not match.');
+    const intent = mode === 'forgot' ? 'reset' : 'signup';
     setBusy(true);
-    try { await postJson('/api/auth/set-password', { email: email.trim().toLowerCase(), password }); setNotice('Your account is ready.'); setStep('email'); setMode('signin'); setPassword(''); }
-    catch (err) { setError(err.message); } finally { setBusy(false); }
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      const data = await postJson('/api/auth/set-password', {
+        email: normalizedEmail,
+        password,
+        confirmPassword,
+        setupToken,
+        intent,
+      });
+      if (data.token) setAuthToken(data.token);
+      setCurrentUser(data.user || { email: normalizedEmail });
+      setPassword('');
+      setConfirmPassword('');
+      setSetupToken('');
+      setMode(null);
+      setStep('done');
+      setNotice(intent === 'reset' ? 'Password updated and you are signed in.' : 'Your account is ready and you are signed in.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function signOut() {
+    setBusy(true);
+    try {
+      await postJson('/api/auth/logout', {}, authToken);
+    } catch {
+      // Clear local session state even if network request fails.
+    } finally {
+      setAuthToken('');
+      setCurrentUser(null);
+      setMode(null);
+      setStep('credentials');
+      setCode('');
+      setPassword('');
+      setConfirmPassword('');
+      setSetupToken('');
+      setShowSignInHint(false);
+      setNotice('');
+      setError('');
+      setBusy(false);
+    }
+  }
+
+  const formKicker = mode === 'signup' ? 'Create your account' : mode === 'forgot' ? 'Reset password' : 'Welcome back';
+  const formHeading = step === 'password'
+    ? (mode === 'forgot' ? 'Set a new password' : 'Set your password')
+    : mode === 'signup'
+      ? 'Join the platform'
+      : mode === 'forgot'
+        ? 'Forgot your password?'
+        : 'Sign in to continue';
+  const formIntro = step === 'password'
+    ? (mode === 'forgot' ? 'Enter and confirm your new password.' : 'Enter and confirm your password to save your account.')
+    : mode === 'signin'
+      ? 'Sign in with your email and password.'
+      : mode === 'forgot'
+        ? 'Enter your email to receive a password reset code.'
+        : 'Use your email to receive a secure verification code.';
 
   return (
     <main className="auth-shell">
-      <header className="auth-header"><button className="wordmark" type="button" onClick={() => openAuth('signin')}>Social Agent</button><nav className="auth-actions" aria-label="Authentication" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen}><button type="button" className={mode === 'signin' ? 'active' : ''} onClick={() => openAuth('signin')}>Sign In</button><button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => openAuth('signup')}>Sign Up</button></nav>{mode && <div className="auth-box" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen} onInput={keepAuthOpen}><p className="form-kicker">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</p><h2>{step === 'password' ? 'Set your password' : mode === 'signup' ? 'Join the platform' : 'Sign in to continue'}</h2><p className="form-intro">{step === 'password' ? 'Choose a password for your private account space.' : 'Use your email to receive a secure verification code.'}</p>{step === 'email' && <form onSubmit={requestCode} noValidate><label htmlFor="email">Email address</label><input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'signup' ? 'Get code' : 'Send sign-in code'}</button></form>}{step === 'code' && <form onSubmit={verifyCode} noValidate><label htmlFor="code">Verification code</label><input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button><button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button></form>}{step === 'password' && <form onSubmit={savePassword} noValidate><label htmlFor="password">Password</label><input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Finish sign up'}</button></form>}<div className="message-area" aria-live="polite">{error && <p className="message error">{error}</p>}{notice && <p className="message success">{notice}</p>}</div></div>}</header>
+      <header className="auth-header">
+        <button className="wordmark" type="button" onClick={() => openAuth('signin')}>Social Agent</button>
+        <nav className="auth-actions" aria-label="Authentication" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen}>
+          {currentUser ? (
+            <>
+              <span className="auth-user">{currentUser.email}</span>
+              <button type="button" disabled={busy} onClick={signOut}>Sign Out</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className={mode === 'signin' || mode === 'forgot' ? 'active' : ''} onClick={() => openAuth('signin')}>Sign In</button>
+              <button type="button" className={mode === 'signup' ? 'active' : ''} onClick={() => openAuth('signup')}>Sign Up</button>
+            </>
+          )}
+        </nav>
+        {mode && !currentUser && (
+          <div className="auth-box" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen} onInput={keepAuthOpen}>
+            <p className="form-kicker">{formKicker}</p>
+            <h2>{formHeading}</h2>
+            <p className="form-intro">{formIntro}</p>
+            {mode === 'signin' && step === 'credentials' && (
+              <form onSubmit={signInWithPassword} noValidate>
+                <label htmlFor="email">Email address</label>
+                <input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+                <label htmlFor="login-password">Password</label>
+                <input id="login-password" type="password" autoComplete="current-password" placeholder="Enter your password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+                <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign In'}</button>
+                <button className="text-button" type="button" onClick={() => changeMode('forgot')}>Forgot password?</button>
+              </form>
+            )}
+            {(mode === 'signup' || mode === 'forgot') && step === 'email' && (
+              <form onSubmit={requestCode} noValidate>
+                <label htmlFor="email">Email address</label>
+                <input id="email" type="email" autoComplete="email" inputMode="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+                <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Sending code…' : mode === 'forgot' ? 'Send reset code' : 'Get code'}</button>
+                {mode === 'forgot' && (
+                  <button className="text-button" type="button" onClick={() => changeMode('signin')}>Back to Sign In</button>
+                )}
+              </form>
+            )}
+            {(mode === 'signup' || mode === 'forgot') && step === 'code' && (
+              <form onSubmit={verifyCode} noValidate>
+                <label htmlFor="code">Verification code</label>
+                <input id="code" type="text" autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="000000" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} required />
+                <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button>
+                <button className="text-button" type="button" onClick={() => { setStep('email'); setCode(''); setError(''); setNotice(''); }}>Use a different email</button>
+              </form>
+            )}
+            {(mode === 'signup' || mode === 'forgot') && step === 'password' && (
+              <form onSubmit={savePassword} noValidate>
+                <label htmlFor="password">{mode === 'forgot' ? 'New password' : 'Password'}</label>
+                <input id="password" type="password" autoComplete="new-password" placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required />
+                <label htmlFor="confirm-password">{mode === 'forgot' ? 'Confirm new password' : 'Confirm password'}</label>
+                <input id="confirm-password" type="password" autoComplete="new-password" placeholder="Re-enter your password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
+                <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : mode === 'forgot' ? 'Update password & sign in' : 'Save password & sign in'}</button>
+              </form>
+            )}
+            <div className="message-area" aria-live="polite">
+              {error && <p className="message error">{error}</p>}
+              {showSignInHint && (
+                <button className="text-button" type="button" onClick={() => changeMode('signin')}>Go to Sign In</button>
+              )}
+              {notice && <p className="message success">{notice}</p>}
+            </div>
+          </div>
+        )}
+      </header>
 
       <section className="landing-stage" aria-labelledby="page-title">
         <div className="landing-copy">

@@ -1,23 +1,25 @@
-name = "social-agent-auth"
+name = "authworker"
 main = "src/index.js"
 compatibility_date = "2026-12-22"
 
 [vars]
-EMAIL_FROM = "no-reply@YOUR_DOMAIN.example"
+EMAIL_FROM = "auth@socialagent.site"
+
+# Set JWT_Secret securely with Wrangler or in Cloudflare Dashboard -> Settings -> Variables and Secrets (Type: Secret):
+#   npx wrangler secret put JWT_Secret
+# Use a cryptographically random string of at least 32 characters.
 
 [[durable_objects.bindings]]
-name = "USER_RECORDS"
-class_name = "UserRecord"
+name = "AUTH_VERIFY_OBJECT"
+class_name = "AuthVerifyObject"
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["UserRecord"]
+new_sqlite_classes = ["AuthVerifyObject"]
 
-# Configure this binding to the approved sender address in Cloudflare Email Routing.
-# The destination address is intentionally left as a placeholder and must be set
-# to the domain mailbox allowed by the account's email sending configuration.
+# Cloudflare Email Service binding (unrestricted sender/recipient binding).
+# Note: on the Cloudflare Free plan, emails can only be delivered to verified destination addresses.
 [[send_email]]
 name = "EMAIL"
-destination_address = "YOUR_VERIFIED_DESTINATION@example.com"
 
 # Add the deployed Worker route or service binding in the Cloudflare dashboard.

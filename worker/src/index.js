@@ -1,83 +1,340 @@
-import { EmailMessage } from 'cloudflare:email';
-
 const OTP_TTL_MS = 10 * 60 * 1000;
+const SETUP_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const MAX_LOGIN_ATTEMPTS = 8;
+const LOGIN_LOCK_MS = 10 * 60 * 1000;
+const PBKDF2_ITERATIONS = 120000;
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
+const JWT_ISSUER = 'social-agent';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8', ...headers },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...headers,
+    },
   });
 }
 
 async function readJson(request) {
-  try { return await request.json(); } catch { return {}; }
+  try {
+    const body = await request.json();
+    return body && typeof body === 'object' ? body : {};
+  } catch {
+    return {};
+  }
 }
 
 function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-function randomCode() {
-  return String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+function isSameOriginOrCustomHeader(request) {
+  if (request.headers.get('x-requested-with')) return true;
+  const origin = request.headers.get('origin');
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host;
+    const requestHost = new URL(request.url).host;
+    return originHost === requestHost;
+  } catch {
+    return false;
+  }
 }
 
-function rawEmail({ from, to, subject, text }) {
-  return [
-    `From: Social Agent <${from}>`,
-    `To: ${to}`,
-    `Subject: ${subject}`,
-    'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    '',
-    text,
-  ].join('\r\n');
+function base64UrlEncodeBytes(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlEncodeText(text) {
+  return base64UrlEncodeBytes(new TextEncoder().encode(text));
+}
+
+function base64UrlDecodeToBytes(input) {
+  if (typeof input !== 'string' || !/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  try {
+    const padded = input.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(input.length / 4) * 4, '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function bytesToHex(bytes) {
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) {
+    return null;
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function timingSafeEqualBytes(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+function timingSafeEqualText(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const encoder = new TextEncoder();
+  return timingSafeEqualBytes(encoder.encode(a), encoder.encode(b));
+}
+
+function randomCode() {
+  const buf = new Uint32Array(1);
+  const limit = 4_294_000_000;
+  while (true) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < limit) {
+      return String(buf[0] % 1_000_000).padStart(6, '0');
+    }
+  }
+}
+
+function randomToken(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncodeBytes(bytes);
 }
 
 async function hashText(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return bytesToHex(new Uint8Array(digest));
 }
 
-async function hashPassword(password, salt = crypto.randomUUID()) {
+async function derivePasswordHash(password, saltBytes, iterations = PBKDF2_ITERATIONS) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 120000, hash: 'SHA-256' }, key, 256);
-  return { salt, hash: [...new Uint8Array(bits)].map((byte) => byte.toString(16).padStart(2, '0')).join('') };
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
 }
 
-async function issueSession(record, env) {
-  const token = crypto.randomUUID();
-  await record.storeSession(await hashText(token), Date.now() + SESSION_TTL_SECONDS * 1000);
-  return `session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`;
+async function hashPassword(password) {
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const hash = await derivePasswordHash(password, saltBytes, PBKDF2_ITERATIONS);
+  return {
+    salt: bytesToHex(saltBytes),
+    saltEncoding: 'hex',
+    iterations: PBKDF2_ITERATIONS,
+    hash,
+  };
 }
 
-async function sendCode(env, email, code) {
-  const from = env.EMAIL_FROM;
-  if (!env.EMAIL || !from) throw new Error('Email binding is not configured.');
-  const message = rawEmail({
-    from,
+async function verifyPassword(password, user) {
+  if (!user?.passwordHash || !user?.passwordSalt) return false;
+  const iterations = Number(user.passwordIterations) || PBKDF2_ITERATIONS;
+  const saltBytes = user.passwordSaltEncoding === 'hex'
+    ? hexToBytes(user.passwordSalt)
+    : new TextEncoder().encode(String(user.passwordSalt));
+  if (!saltBytes) return false;
+  const computed = await derivePasswordHash(password, saltBytes, iterations);
+  return timingSafeEqualText(user.passwordHash, computed);
+}
+
+async function importJwtKey(secret) {
+  if (typeof secret !== 'string' || secret.length < 32) {
+    throw new Error('JWT_Secret must be configured with at least 32 characters.');
+  }
+  return crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
+}
+
+async function signJwt(payload, secret) {
+  const key = await importJwtKey(secret);
+  const headerSegment = base64UrlEncodeText(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadSegment = base64UrlEncodeText(JSON.stringify(payload));
+  const signingInput = `${headerSegment}.${payloadSegment}`;
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
+  return `${signingInput}.${base64UrlEncodeBytes(new Uint8Array(signature))}`;
+}
+
+async function verifyJwt(token, secret) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerSegment, payloadSegment, sigSegment] = parts;
+  const headerBytes = base64UrlDecodeToBytes(headerSegment);
+  const payloadBytes = base64UrlDecodeToBytes(payloadSegment);
+  const sigBytes = base64UrlDecodeToBytes(sigSegment);
+  if (!headerBytes || !payloadBytes || !sigBytes) return null;
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(headerBytes));
+    payload = JSON.parse(new TextDecoder().decode(payloadBytes));
+  } catch {
+    return null;
+  }
+
+  if (header?.alg !== 'HS256' || header?.typ !== 'JWT') return null;
+  const key = await importJwtKey(secret);
+  const signingInput = `${headerSegment}.${payloadSegment}`;
+  const expectedSig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
+  if (!timingSafeEqualBytes(sigBytes, new Uint8Array(expectedSig))) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload?.iss !== JWT_ISSUER ||
+    typeof payload?.sub !== 'string' ||
+    !EMAIL_RE.test(payload.sub) ||
+    typeof payload?.jti !== 'string' ||
+    typeof payload?.exp !== 'number' ||
+    payload.exp <= nowSec
+  ) {
+    return null;
+  }
+  return payload;
+}
+
+function buildSessionCookie(token, maxAge = SESSION_TTL_SECONDS) {
+  return `session=${token}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}`;
+}
+
+function extractToken(request) {
+  const authHeader = request.headers.get('authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return { token: bearer, fromCookie: false };
+  }
+  const cookieHeader = request.headers.get('cookie') || '';
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith('session=')) {
+      const value = trimmed.slice('session='.length).trim();
+      if (value) return { token: value, fromCookie: true };
+    }
+  }
+  return { token: null, fromCookie: false };
+}
+
+async function issueJwtSession(record, email, env) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const jti = crypto.randomUUID();
+  const exp = nowSec + SESSION_TTL_SECONDS;
+  const token = await signJwt(
+    {
+      sub: email,
+      email,
+      iss: JWT_ISSUER,
+      iat: nowSec,
+      exp,
+      jti,
+    },
+    env.JWT_Secret,
+  );
+  await record.storeSession(await hashText(jti), exp * 1000);
+  return { token, cookie: buildSessionCookie(token) };
+}
+
+async function sendCode(env, email, code, intent) {
+  const from = typeof env.EMAIL_FROM === 'string' ? env.EMAIL_FROM.trim() : '';
+  if (!env.EMAIL || !EMAIL_RE.test(from)) {
+    throw new Error('Email Service binding or EMAIL_FROM is not configured.');
+  }
+  const isReset = intent === 'reset';
+  const subject = isReset
+    ? 'Verify Code: Reset your Social Agent password'
+    : 'Verify Code: Your Social Agent verification code';
+  const actionLine = isReset
+    ? `Use this code to reset your Social Agent password: ${code}.`
+    : `Your Social Agent verification code is ${code}.`;
+  const text = [
+    `Verify Code: ${code}`,
+    '',
+    `${actionLine} It expires in 10 minutes.`,
+    'If you did not request this code, you can ignore this email.',
+  ].join('\n');
+  const html = [
+    `<p><strong>Verify Code: ${code}</strong></p>`,
+    `<p>${actionLine} It expires in 10 minutes.</p>`,
+    '<p>If you did not request this code, you can ignore this email.</p>',
+  ].join('');
+
+  await env.EMAIL.send({
+    from: { email: from, name: 'Social Agent' },
     to: email,
-    subject: 'Your Social Agent verification code',
-    text: `Your Social Agent verification code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+    subject,
+    text,
+    html,
   });
-  await env.EMAIL.send(new EmailMessage(from, email, message));
+}
+
+function normalizeIntent(value) {
+  if (value === 'signup') return 'signup';
+  if (value === 'reset') return 'reset';
+  return 'signin';
 }
 
 async function requestCode(request, env) {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
-  const intent = body.intent === 'signup' ? 'signup' : 'signin';
+  const intent = normalizeIntent(body.intent);
   if (!EMAIL_RE.test(email)) return json({ message: 'Enter a valid email address.' }, 400);
-  const id = env.USER_RECORDS.idFromName(email);
-  const record = env.USER_RECORDS.get(id);
+
+  const id = env.AUTH_VERIFY_OBJECT.idFromName(email);
+  const record = env.AUTH_VERIFY_OBJECT.get(id);
   const user = await record.getUser();
-  if (intent === 'signin' && !user) return json({ message: 'No Social Agent account was found for this email.' }, 404);
-  if (intent === 'signup' && user?.passwordHash) return json({ message: 'An account already exists for this email. Please sign in.' }, 409);
+
+  if (intent === 'signup' && user?.passwordHash) {
+    return json(
+      { message: 'An account already exists for this email. Please sign in.', code: 'ACCOUNT_EXISTS' },
+      409,
+    );
+  }
+  if (intent === 'reset' && !user?.passwordHash) {
+    // Return a generic success response to avoid exposing account existence on password reset.
+    return json({ ok: true });
+  }
+  if (intent === 'signin' && !user?.passwordHash) {
+    return json({ message: 'No Social Agent account was found for this email.' }, 404);
+  }
+
   const code = randomCode();
-  await record.saveOtp({ codeHash: await hashText(code), intent, expiresAt: Date.now() + OTP_TTL_MS });
-  await sendCode(env, email, code);
+  await record.saveOtp({
+    codeHash: await hashText(code),
+    intent,
+    attempts: 0,
+    expiresAt: Date.now() + OTP_TTL_MS,
+  });
+  try {
+    await sendCode(env, email, code, intent);
+  } catch (error) {
+    await record.clearOtp();
+    throw error;
+  }
   return json({ ok: true });
 }
 
@@ -85,42 +342,205 @@ async function verifyCode(request, env) {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const code = typeof body.code === 'string' ? body.code.trim() : '';
-  const intent = body.intent === 'signup' ? 'signup' : 'signin';
-  if (!EMAIL_RE.test(email) || !/^\d{6}$/.test(code)) return json({ message: 'The email or verification code is invalid.' }, 400);
-  const record = env.USER_RECORDS.get(env.USER_RECORDS.idFromName(email));
-  const otp = await record.getOtp();
-  if (!otp || otp.expiresAt < Date.now() || otp.codeHash !== await hashText(code)) return json({ message: 'The verification code is invalid or expired.' }, 400);
-  await record.clearOtp();
-  if (intent === 'signup') {
-    await record.markEmailVerified(email);
-    return json({ ok: true, needsPassword: true });
+  const intent = normalizeIntent(body.intent);
+  if (!EMAIL_RE.test(email) || !/^\d{6}$/.test(code)) {
+    return json({ message: 'The email or verification code is invalid.' }, 400);
   }
+
+  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
+  const otp = await record.getOtp();
+  if (!otp || otp.expiresAt < Date.now() || otp.intent !== intent) {
+    await record.clearOtp();
+    return json({ message: 'The verification code is invalid or expired.' }, 400);
+  }
+
+  const submittedHash = await hashText(code);
+  if (!timingSafeEqualText(otp.codeHash, submittedHash)) {
+    const attempts = (otp.attempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await record.clearOtp();
+      return json({ message: 'Too many invalid attempts. Please request a new code.' }, 429);
+    }
+    await record.saveOtp({ ...otp, attempts });
+    return json({ message: 'The verification code is invalid or expired.' }, 400);
+  }
+
+  await record.clearOtp();
+
+  if (intent === 'signup') {
+    const existing = await record.getUser();
+    if (existing?.passwordHash) {
+      return json(
+        { message: 'An account already exists for this email. Please sign in.', code: 'ACCOUNT_EXISTS' },
+        409,
+      );
+    }
+    await record.markEmailVerified(email);
+    const setupToken = randomToken(32);
+    await record.saveSetupToken({
+      tokenHash: await hashText(setupToken),
+      purpose: 'signup',
+      expiresAt: Date.now() + SETUP_TOKEN_TTL_MS,
+    });
+    return json({ ok: true, needsPassword: true, setupToken });
+  }
+
+  if (intent === 'reset') {
+    const existing = await record.getUser();
+    if (!existing?.passwordHash) {
+      return json({ message: 'The verification code is invalid or expired.' }, 400);
+    }
+    const setupToken = randomToken(32);
+    await record.saveSetupToken({
+      tokenHash: await hashText(setupToken),
+      purpose: 'reset',
+      expiresAt: Date.now() + SETUP_TOKEN_TTL_MS,
+    });
+    return json({ ok: true, needsPassword: true, setupToken });
+  }
+
   const user = await record.getUser();
   if (!user?.passwordHash) return json({ message: 'Complete sign up before signing in.' }, 409);
-  const cookie = await issueSession(record, env);
-  return json({ ok: true }, 200, { 'set-cookie': cookie });
+  await importJwtKey(env.JWT_Secret);
+  const { token, cookie } = await issueJwtSession(record, email, env);
+  return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
+}
+
+async function loginWithPassword(request, env) {
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === 'string' ? body.password : '';
+  if (!EMAIL_RE.test(email) || !password) {
+    return json({ message: 'Enter your email address and password.' }, 400);
+  }
+
+  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
+  const loginState = await record.getLoginState();
+  if (loginState?.lockedUntil && loginState.lockedUntil > Date.now()) {
+    return json({ message: 'Too many failed attempts. Please try again later or reset your password.' }, 429);
+  }
+
+  const user = await record.getUser();
+  const valid = await verifyPassword(password, user);
+  if (!valid) {
+    const attempts = (loginState?.attempts || 0) + 1;
+    const lockedUntil = attempts >= MAX_LOGIN_ATTEMPTS ? Date.now() + LOGIN_LOCK_MS : 0;
+    await record.saveLoginState({ attempts: lockedUntil ? 0 : attempts, lockedUntil });
+    return json({ message: 'Invalid email or password.' }, 401);
+  }
+
+  await importJwtKey(env.JWT_Secret);
+  await record.clearLoginState();
+  const { token, cookie } = await issueJwtSession(record, email, env);
+  return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
 async function setPassword(request, env) {
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
-  if (!EMAIL_RE.test(email) || password.length < 8) return json({ message: 'Use a valid email and a password with at least 8 characters.' }, 400);
-  const record = env.USER_RECORDS.get(env.USER_RECORDS.idFromName(email));
+  const confirmPassword = typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+  const setupToken = typeof body.setupToken === 'string' ? body.setupToken.trim() : '';
+  const intent = body.intent === 'reset' ? 'reset' : 'signup';
+
+  if (!EMAIL_RE.test(email) || password.length < 8) {
+    return json({ message: 'Use a valid email and a password with at least 8 characters.' }, 400);
+  }
+  if (password !== confirmPassword) {
+    return json({ message: 'Passwords do not match. Please enter the same password twice.' }, 400);
+  }
+  if (!setupToken) {
+    return json({ message: 'Verify your email before setting a password.' }, 403);
+  }
+
+  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
   const user = await record.getUser();
-  if (!user?.emailVerifiedAt) return json({ message: 'Verify your email before setting a password.' }, 403);
-  const { salt, hash } = await hashPassword(password);
-  await record.savePassword({ passwordHash: hash, passwordSalt: salt });
-  const cookie = await issueSession(record, env);
-  return json({ ok: true }, 200, { 'set-cookie': cookie });
+
+  if (intent === 'signup') {
+    if (!user?.emailVerifiedAt) {
+      return json({ message: 'Verify your email before setting a password.' }, 403);
+    }
+    if (user.passwordHash) {
+      return json(
+        { message: 'An account already exists for this email. Please sign in.', code: 'ACCOUNT_EXISTS' },
+        409,
+      );
+    }
+  } else if (!user?.passwordHash) {
+    return json({ message: 'No Social Agent account was found for this email.' }, 404);
+  }
+
+  const setup = await record.getSetupToken();
+  const setupHash = await hashText(setupToken);
+  if (
+    !setup ||
+    setup.purpose !== intent ||
+    setup.expiresAt < Date.now() ||
+    !timingSafeEqualText(setup.tokenHash, setupHash)
+  ) {
+    return json({ message: 'Your email verification session expired. Please verify again.' }, 403);
+  }
+
+  await importJwtKey(env.JWT_Secret);
+  const { salt, saltEncoding, iterations, hash } = await hashPassword(password);
+  await record.savePassword({
+    passwordHash: hash,
+    passwordSalt: salt,
+    passwordSaltEncoding: saltEncoding,
+    passwordIterations: iterations,
+  });
+  await record.clearSetupToken();
+  await record.clearLoginState();
+  if (intent === 'reset') {
+    // Invalidate all previously issued sessions after a password reset.
+    await record.clearAllSessions();
+  }
+  const { token, cookie } = await issueJwtSession(record, email, env);
+  return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
-export class UserRecord {
-  constructor(state) { this.state = state; }
+async function getCurrentUser(request, env) {
+  const { token } = extractToken(request);
+  if (!token) return json({ message: 'Not authenticated.' }, 401);
+  const payload = await verifyJwt(token, env.JWT_Secret);
+  if (!payload) return json({ message: 'Invalid or expired session.' }, 401);
+  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(payload.sub));
+  const session = await record.getSession(await hashText(payload.jti));
+  if (!session || session.expiresAt < Date.now()) {
+    return json({ message: 'Session has been revoked or expired.' }, 401);
+  }
+  return json({ ok: true, user: { email: payload.sub } });
+}
+
+async function logout(request, env) {
+  const { token, fromCookie } = extractToken(request);
+  if (fromCookie && !isSameOriginOrCustomHeader(request)) {
+    return json({ message: 'Forbidden.' }, 403);
+  }
+  if (token) {
+    const payload = await verifyJwt(token, env.JWT_Secret).catch(() => null);
+    if (payload) {
+      const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(payload.sub));
+      await record.deleteSession(await hashText(payload.jti));
+    }
+  }
+  return json({ ok: true }, 200, { 'set-cookie': buildSessionCookie('', 0) });
+}
+
+export class AuthVerifyObject {
+  constructor(state) {
+    this.state = state;
+  }
   async getUser() { return (await this.state.storage.get('user')) || null; }
   async getOtp() { return (await this.state.storage.get('otp')) || null; }
   async saveOtp(otp) { await this.state.storage.put('otp', otp); }
   async clearOtp() { await this.state.storage.delete('otp'); }
+  async getSetupToken() { return (await this.state.storage.get('setup')) || null; }
+  async saveSetupToken(setup) { await this.state.storage.put('setup', setup); }
+  async clearSetupToken() { await this.state.storage.delete('setup'); }
+  async getLoginState() { return (await this.state.storage.get('loginState')) || null; }
+  async saveLoginState(loginState) { await this.state.storage.put('loginState', loginState); }
+  async clearLoginState() { await this.state.storage.delete('loginState'); }
   async markEmailVerified(email) {
     const user = (await this.getUser()) || { email };
     user.email = email;
@@ -131,7 +551,20 @@ export class UserRecord {
     const user = (await this.getUser()) || {};
     await this.state.storage.put('user', { ...user, ...password, updatedAt: Date.now() });
   }
-  async storeSession(sessionHash, expiresAt) { await this.state.storage.put(`session:${sessionHash}`, { expiresAt }); }
+  async storeSession(jtiHash, expiresAt) {
+    await this.state.storage.put(`session:${jtiHash}`, { expiresAt });
+  }
+  async getSession(jtiHash) {
+    return (await this.state.storage.get(`session:${jtiHash}`)) || null;
+  }
+  async deleteSession(jtiHash) {
+    await this.state.storage.delete(`session:${jtiHash}`);
+  }
+  async clearAllSessions() {
+    const entries = await this.state.storage.list({ prefix: 'session:' });
+    const keys = [...entries.keys()];
+    if (keys.length > 0) await this.state.storage.delete(keys);
+  }
 }
 
 export default {
@@ -143,8 +576,17 @@ export default {
     if (request.method === 'POST' && url.pathname === '/api/auth/verify-code') {
       try { return await verifyCode(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to verify the code.' }, 503); }
     }
+    if (request.method === 'POST' && url.pathname === '/api/auth/login') {
+      try { return await loginWithPassword(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign in.' }, 503); }
+    }
     if (request.method === 'POST' && url.pathname === '/api/auth/set-password') {
       try { return await setPassword(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to save the password.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/me') {
+      try { return await getCurrentUser(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to verify session.' }, 503); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+      try { return await logout(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign out.' }, 503); }
     }
     return new Response('Not found', { status: 404 });
   },
