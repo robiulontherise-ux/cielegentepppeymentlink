@@ -1,3 +1,5 @@
+import { DurableObject } from 'cloudflare:workers';
+
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const SETUP_TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -566,43 +568,43 @@ async function logout(request, env) {
   return json({ ok: true }, 200, { 'set-cookie': buildSessionCookie('', 0) });
 }
 
-export class AuthVerifyObject {
-  constructor(state) {
-    this.state = state;
+export class AuthVerifyObject extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
   }
-  async getUser() { return (await this.state.storage.get('user')) || null; }
-  async getOtp() { return (await this.state.storage.get('otp')) || null; }
-  async saveOtp(otp) { await this.state.storage.put('otp', otp); }
-  async clearOtp() { await this.state.storage.delete('otp'); }
-  async getSetupToken() { return (await this.state.storage.get('setup')) || null; }
-  async saveSetupToken(setup) { await this.state.storage.put('setup', setup); }
-  async clearSetupToken() { await this.state.storage.delete('setup'); }
-  async getLoginState() { return (await this.state.storage.get('loginState')) || null; }
-  async saveLoginState(loginState) { await this.state.storage.put('loginState', loginState); }
-  async clearLoginState() { await this.state.storage.delete('loginState'); }
+  async getUser() { return (await this.ctx.storage.get('user')) || null; }
+  async getOtp() { return (await this.ctx.storage.get('otp')) || null; }
+  async saveOtp(otp) { await this.ctx.storage.put('otp', otp); }
+  async clearOtp() { await this.ctx.storage.delete('otp'); }
+  async getSetupToken() { return (await this.ctx.storage.get('setup')) || null; }
+  async saveSetupToken(setup) { await this.ctx.storage.put('setup', setup); }
+  async clearSetupToken() { await this.ctx.storage.delete('setup'); }
+  async getLoginState() { return (await this.ctx.storage.get('loginState')) || null; }
+  async saveLoginState(loginState) { await this.ctx.storage.put('loginState', loginState); }
+  async clearLoginState() { await this.ctx.storage.delete('loginState'); }
   async markEmailVerified(email) {
     const user = (await this.getUser()) || { email };
     user.email = email;
     user.emailVerifiedAt = Date.now();
-    await this.state.storage.put('user', user);
+    await this.ctx.storage.put('user', user);
   }
   async savePassword(password) {
     const user = (await this.getUser()) || {};
-    await this.state.storage.put('user', { ...user, ...password, updatedAt: Date.now() });
+    await this.ctx.storage.put('user', { ...user, ...password, updatedAt: Date.now() });
   }
   async storeSession(jtiHash, expiresAt) {
-    await this.state.storage.put(`session:${jtiHash}`, { expiresAt });
+    await this.ctx.storage.put(`session:${jtiHash}`, { expiresAt });
   }
   async getSession(jtiHash) {
-    return (await this.state.storage.get(`session:${jtiHash}`)) || null;
+    return (await this.ctx.storage.get(`session:${jtiHash}`)) || null;
   }
   async deleteSession(jtiHash) {
-    await this.state.storage.delete(`session:${jtiHash}`);
+    await this.ctx.storage.delete(`session:${jtiHash}`);
   }
   async clearAllSessions() {
-    const entries = await this.state.storage.list({ prefix: 'session:' });
+    const entries = await this.ctx.storage.list({ prefix: 'session:' });
     const keys = [...entries.keys()];
-    if (keys.length > 0) await this.state.storage.delete(keys);
+    if (keys.length > 0) await this.ctx.storage.delete(keys);
   }
 }
 

@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
+
+const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const money = (amount) => `৳${new Intl.NumberFormat('bn-BD').format(amount)}`;
@@ -268,7 +271,12 @@ export default function EmailLogin() {
   return (
     <main className="auth-shell">
       <header className="auth-header">
-        <button className="wordmark" type="button" onClick={() => openAuth('signin')}>Social Agent</button>
+        <button className="wordmark" type="button" onClick={() => openAuth('signin')}>
+          <span className="wordmark-logo-wrap" aria-hidden="true">
+            <img src={LOGO_SRC} alt="" />
+          </span>
+          <span>Social Agent</span>
+        </button>
         <nav className="auth-actions" aria-label="Authentication" onPointerEnter={keepAuthOpen} onPointerLeave={scheduleAuthHide} onPointerDown={keepAuthOpen} onFocus={keepAuthOpen}>
           {currentUser ? (
             <>
@@ -337,8 +345,9 @@ export default function EmailLogin() {
 
       <section className="landing-stage" aria-labelledby="page-title">
         <div className="landing-copy">
-          <p className="eyebrow">এক dashboard-এ business operation</p>
-          <h1 id="page-title">Social Agent</h1>
+          <DynamicHeroShowcase />
+
+          <p className="eyebrow showcase-below-eyebrow">এক dashboard-এ business operation</p>
           <p className="hero-intro">Catalog পাঠানো থেকে payment, invoice, report, inventory ও TeleSales—আপনার business-এর প্রয়োজনীয় workflow এক জায়গা থেকে পরিচালনা করুন।</p>
           <div className="hero-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার প্রয়োজন অনুযায়ী feature অন করুন</span></div>
           {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}
@@ -359,7 +368,6 @@ export default function EmailLogin() {
             <button type="button" className="continue-button" onClick={() => openAuth('signup')}>এই setup দিয়ে শুরু করুন · {money(total)} / মাস</button>
           </div>
         </div>
-
       </section>
     </main>
   );
