@@ -1,0 +1,660 @@
+import { useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Copy,
+  Edit,
+  Info,
+  MoreVertical,
+  Plus,
+  Save,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { copyToClipboard, EMPTY_BRAND_FORM, generateSecureToken } from './shared';
+
+export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, showToast }) {
+  const logoInputRef = useRef(null);
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [activeDropdown, setActiveDropdown] = useState(null);
+  const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+
+  const hasBrandOperation = brands.some((brand) => brand.status === 'processing');
+
+  function openCreate() {
+    setEditingId(null);
+    setBrandForm({ ...EMPTY_BRAND_FORM });
+    setShowModal(true);
+  }
+
+  function openEdit(brand) {
+    setEditingId(brand.id);
+    setActiveDropdown(null);
+    const links = brand.redirect_links || {};
+    setBrandForm({
+      ...EMPTY_BRAND_FORM,
+      name: brand.name || '',
+      website_url: brand.website_url || '',
+      logo_url: brand.logo_url || '',
+      support_email: brand.support_email || '',
+      support_phone: brand.support_phone || '',
+      whatsapp_number: brand.whatsapp_number || '',
+      whatsapp_username: brand.whatsapp_username || '',
+      support_page_url: brand.support_page_url || '',
+      facebook_page_url: brand.facebook_page_url || '',
+      telegram_number: brand.telegram_number || '',
+      telegram_username: brand.telegram_username || '',
+      allow_telegram: Boolean(links.allow_telegram),
+      allow_tally: Boolean(links.allow_tally),
+      allow_facebook: Boolean(links.allow_facebook),
+      allow_drive: Boolean(links.allow_drive),
+      allow_whatsapp: Boolean(links.allow_whatsapp),
+      allow_youtube: Boolean(links.allow_youtube),
+      personal_api: Boolean(brand.personal_api),
+      merchant_api: Boolean(brand.merchant_api),
+      international_api: Boolean(brand.international_api),
+      verify_trx_id: Boolean(links.verify_trx_id),
+      verify_phone: Boolean(links.verify_phone),
+    });
+    setShowModal(true);
+  }
+
+  function handleSave() {
+    const trimmedName = brandForm.name.trim();
+    if (!trimmedName) {
+      showToast('Please enter a Brand Name.', 'error');
+      return;
+    }
+    const duplicate = brands.some(
+      (b) => b.name.trim().toLowerCase() === trimmedName.toLowerCase() && String(b.id) !== String(editingId || ''),
+    );
+    if (duplicate) {
+      showToast('A brand with this name already exists.', 'error');
+      return;
+    }
+    if (brandForm.personal_api && !brandForm.verify_trx_id && !brandForm.verify_phone) {
+      showToast('Please select at least one verification method for Personal MFS.', 'error');
+      return;
+    }
+
+    const payload = {
+      name: trimmedName,
+      website_url: brandForm.website_url.trim(),
+      logo_url: brandForm.logo_url,
+      support_email: brandForm.support_email.trim(),
+      support_phone: brandForm.support_phone.trim(),
+      whatsapp_number: brandForm.whatsapp_number.trim(),
+      whatsapp_username: brandForm.whatsapp_username.trim(),
+      support_page_url: brandForm.support_page_url.trim(),
+      facebook_page_url: brandForm.facebook_page_url.trim(),
+      telegram_number: brandForm.telegram_number.trim(),
+      telegram_username: brandForm.telegram_username.trim(),
+      personal_api: Boolean(brandForm.personal_api),
+      merchant_api: Boolean(brandForm.merchant_api),
+      international_api: Boolean(brandForm.international_api),
+      redirect_links: {
+        allow_telegram: brandForm.allow_telegram,
+        allow_tally: brandForm.allow_tally,
+        allow_facebook: brandForm.allow_facebook,
+        allow_drive: brandForm.allow_drive,
+        verify_trx_id: brandForm.personal_api ? brandForm.verify_trx_id : false,
+        verify_phone: brandForm.personal_api ? brandForm.verify_phone : false,
+        merchant_api: brandForm.merchant_api,
+        personal_api: brandForm.personal_api,
+        international_api: brandForm.international_api,
+      },
+      status: 'completed',
+    };
+
+    if (editingId) {
+      setBrands((prev) =>
+        prev.map((item) => (String(item.id) === String(editingId) ? { ...item, ...payload } : item)),
+      );
+      showToast('Brand updated successfully!', 'success');
+    } else {
+      const newBrand = {
+        ...payload,
+        id: generateSecureToken('br_', 8),
+        api_key: generateSecureToken('pk_live_', 16),
+        webhook_secret: generateSecureToken('whsec_', 16),
+        created_at: new Date().toISOString(),
+      };
+      setBrands((prev) => [...prev, newBrand]);
+      showToast('Brand created successfully!', 'success');
+    }
+    setShowModal(false);
+    setEditingId(null);
+  }
+
+  function confirmDelete() {
+    if (!deleteTarget) return;
+    setBrands((prev) => prev.filter((item) => String(item.id) !== String(deleteTarget.id)));
+    onDeleteBrandCleanup?.(deleteTarget.id);
+    setDeleteTarget(null);
+    setActiveDropdown(null);
+    showToast('Brand deleted successfully.', 'success');
+  }
+
+  async function handleCopyApiKey(apiKey) {
+    if (!apiKey) {
+      showToast('Not found!', 'error');
+      return;
+    }
+    const ok = await copyToClipboard(apiKey);
+    showToast(ok ? 'Copied!' : 'Failed to copy!', ok ? 'success' : 'error');
+  }
+
+  return (
+    <div className="ms-container ms-full">
+      <div className="ms-header-row">
+        <h2 className="ms-heading-xl">My Brands</h2>
+        <button type="button" className="ms-btn ms-btn-blue" onClick={openCreate} disabled={hasBrandOperation}>
+          <Plus size={18} />
+          Add New Brand
+        </button>
+      </div>
+
+      <div className="ms-note-amber" role="note">
+        <h3>
+          {brands.length === 0 ? 'সার্ভিস ব্যবহার শুরুর আগে একটি Brand তৈরি করুন' : 'Brand ও সার্ভিসের নিয়ম'}
+        </h3>
+        <p>
+          {brands.length === 0
+            ? 'প্রথমে একটি Brand তৈরি করুন। আপনার কেনা সার্ভিস, ডিভাইস ও সেটিংস এই Brand-এর অধীনে পরিচালিত হবে।'
+            : 'প্রতিটি Brand আলাদাভাবে পরিচালিত হবে। সেই Brand-এর জন্য Service & Billing থেকে পছন্দের সার্ভিস কিনুন।'}
+        </p>
+        <p>
+          Brand তৈরি করার পর Service &amp; Billing থেকে সার্ভিস কিনুন; কেনা সার্ভিসটি এই Brand-এর জন্য চালু হবে। চাইলে একাধিক Brand তৈরি করতে পারবেন।
+        </p>
+        <details className="ms-terms-details">
+          <summary className="ms-terms-summary">শর্তাবলি (Terms &amp; Conditions)</summary>
+          <div className="ms-terms-body">
+            <ul>
+              <li>প্রথম ২টি Brand-এ Service &amp; Billing-এ দেখানো স্বাভাবিক subscription plan প্রযোজ্য।</li>
+              <li>৩য় ও পরবর্তী প্রতিটি Brand তৈরি করার সময় একবার US$100 অতিরিক্ত fee দিতে হবে; এটি monthly fee নয়।</li>
+              <li>
+                প্রতি Brand-এর monthly billing period-এ payment volume US$1,000-এর নিচে থাকলে স্বাভাবিক base plan প্রযোজ্য। US$1,000 হলে 2 গুণ, US$2,000 হলে 3 গুণ, US$3,000 হলে 4 গুণ হবে; এরপর প্রতি অতিরিক্ত US$1,000-এ multiplier আরও 1 গুণ করে বাড়বে।
+              </li>
+            </ul>
+          </div>
+        </details>
+      </div>
+
+      <div className="ms-card-table">
+        <div className="ms-table-scroll ms-min-table">
+          <table className="ms-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Brand Name</th>
+                <th>Brand Key/API Key (For Website)</th>
+                <th>Status</th>
+                <th className="ms-align-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {brands.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="ms-table-empty">
+                    No brands created yet. Click &ldquo;Add New Brand&rdquo; to get started.
+                  </td>
+                </tr>
+              ) : (
+                brands.map((brand, index) => (
+                  <tr key={brand.id || `brand-${index}`} className={brand.status === 'processing' ? 'ms-opacity-dim' : ''}>
+                    <td className="ms-muted-text">{index + 1}</td>
+                    <td>
+                      <div className="ms-brand-cell">
+                        {brand.logo_url ? (
+                          <img src={brand.logo_url} alt={brand.name} className="ms-brand-logo" />
+                        ) : (
+                          <div className="ms-brand-logo-fallback">
+                            {brand.name ? brand.name.charAt(0).toUpperCase() : 'B'}
+                          </div>
+                        )}
+                        <strong>{brand.name}</strong>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="ms-api-cell">
+                        <span className="ms-mono-mask">***************</span>
+                        <button
+                          type="button"
+                          className="ms-icon-btn"
+                          title="Copy API Key"
+                          onClick={() => handleCopyApiKey(brand.api_key)}
+                        >
+                          <Copy size={16} />
+                        </button>
+                      </div>
+                    </td>
+                    <td>
+                      <span
+                        className={`ms-status-pill ${
+                          brand.status === 'processing'
+                            ? 'processing'
+                            : brand.status === 'failed'
+                              ? 'failed'
+                              : 'completed'
+                        }`}
+                      >
+                        {brand.status === 'processing' && <Clock size={14} className="ms-spin" />}
+                        {brand.status === 'processing'
+                          ? 'Processing'
+                          : brand.status === 'failed'
+                            ? 'Failed'
+                            : 'Completed'}
+                      </span>
+                    </td>
+                    <td className="ms-align-right ms-action-cell">
+                      <button
+                        type="button"
+                        disabled={brand.status === 'processing'}
+                        className="ms-icon-btn"
+                        aria-label={`Actions for ${brand.name}`}
+                        onClick={() => setActiveDropdown(activeDropdown === brand.id ? null : brand.id)}
+                      >
+                        <MoreVertical size={18} />
+                      </button>
+                      {activeDropdown === brand.id && (
+                        <div className="ms-dropdown-menu">
+                          <button type="button" onClick={() => openEdit(brand)}>
+                            <Edit size={15} /> Edit Brand Settings
+                          </button>
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => {
+                              setDeleteTarget(brand);
+                              setActiveDropdown(null);
+                            }}
+                          >
+                            <Trash2 size={15} /> Delete Brand
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {showModal && (
+        <div className="ms-modal-backdrop" role="dialog" aria-modal="true">
+          <div className="ms-modal-panel ms-modal-lg">
+            <div className="ms-modal-head">
+              <h2>
+                <Save size={19} className="ms-text-blue" />
+                {editingId ? 'Update Brand' : 'Add a New Brand'}
+              </h2>
+              <button type="button" className="ms-icon-btn" onClick={() => setShowModal(false)} aria-label="Close">
+                <X size={22} />
+              </button>
+            </div>
+
+            <div className="ms-modal-body">
+              <div className="ms-brand-form-grid">
+                <div className="ms-form-col">
+                  <h3 className="ms-section-subhead">Basic Information</h3>
+                  <label className="ms-field">
+                    <span>
+                      Brand Name <em className="ms-req">*</em>
+                    </span>
+                    <input
+                      type="text"
+                      value={brandForm.name}
+                      onChange={(e) => setBrandForm({ ...brandForm, name: e.target.value })}
+                      placeholder="e.g., My Store"
+                    />
+                  </label>
+                  <label className="ms-field">
+                    <span>Primary Website URL</span>
+                    <input
+                      type="text"
+                      value={brandForm.website_url}
+                      onChange={(e) => setBrandForm({ ...brandForm, website_url: e.target.value })}
+                      placeholder="e.g. https://yourwebsite.com"
+                    />
+                  </label>
+                  <div className="ms-field">
+                    <span>Platform Links (Allow Delivery Options)</span>
+                    <div className="ms-checkbox-list">
+                      <label className="ms-check-row">
+                        <input
+                          type="checkbox"
+                          checked={brandForm.allow_telegram}
+                          onChange={(e) => setBrandForm({ ...brandForm, allow_telegram: e.target.checked })}
+                        />
+                        <span>Telegram</span>
+                        <code>t.me</code>
+                      </label>
+                      <label className="ms-check-row">
+                        <input
+                          type="checkbox"
+                          checked={brandForm.allow_tally}
+                          onChange={(e) => setBrandForm({ ...brandForm, allow_tally: e.target.checked })}
+                        />
+                        <span>Tally Forms</span>
+                        <code>tally.so</code>
+                      </label>
+                      <label className="ms-check-row">
+                        <input
+                          type="checkbox"
+                          checked={brandForm.allow_facebook}
+                          onChange={(e) => setBrandForm({ ...brandForm, allow_facebook: e.target.checked })}
+                        />
+                        <span>Facebook</span>
+                        <code>facebook.com</code>
+                      </label>
+                      <label className="ms-check-row">
+                        <input
+                          type="checkbox"
+                          checked={brandForm.allow_drive}
+                          onChange={(e) => setBrandForm({ ...brandForm, allow_drive: e.target.checked })}
+                        />
+                        <span>Google Drive</span>
+                        <code>drive.google.com</code>
+                      </label>
+                      <small className="ms-hint-text">
+                        Select the platforms you want to allow for payment links under this brand.
+                      </small>
+                    </div>
+                  </div>
+                  <div className="ms-field">
+                    <span>Brand Logo URL or Upload</span>
+                    <div className="ms-inline-input">
+                      <input
+                        type="text"
+                        value={brandForm.logo_url}
+                        onChange={(e) => setBrandForm({ ...brandForm, logo_url: e.target.value })}
+                        placeholder="Paste image URL or click upload"
+                      />
+                      <input
+                        type="file"
+                        ref={logoInputRef}
+                        accept="image/*"
+                        hidden
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onloadend = () => {
+                            setBrandForm((prev) => ({ ...prev, logo_url: String(reader.result || '') }));
+                          };
+                          reader.readAsDataURL(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="ms-btn ms-btn-teal"
+                        onClick={() => logoInputRef.current?.click()}
+                      >
+                        <Upload size={15} /> Upload File
+                      </button>
+                    </div>
+                    {brandForm.logo_url && (
+                      <div className="ms-logo-preview">
+                        <img src={brandForm.logo_url} alt="Logo preview" />
+                        <span>Logo selected</span>
+                        <button
+                          type="button"
+                          className="ms-link-danger"
+                          onClick={() => setBrandForm({ ...brandForm, logo_url: '' })}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="ms-form-col ms-col-span-2">
+                  <h3 className="ms-section-subhead">Contact Details</h3>
+                  <div className="ms-two-col-grid">
+                    <label className="ms-field">
+                      <span>Support Email</span>
+                      <input
+                        type="email"
+                        value={brandForm.support_email}
+                        onChange={(e) => setBrandForm({ ...brandForm, support_email: e.target.value })}
+                        placeholder="support@example.com"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>Support Phone</span>
+                      <input
+                        type="tel"
+                        className="ms-mono"
+                        value={brandForm.support_phone}
+                        onChange={(e) => setBrandForm({ ...brandForm, support_phone: e.target.value })}
+                        placeholder="+8801XXXXXXXXX"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>WhatsApp Number</span>
+                      <input
+                        type="tel"
+                        className="ms-mono"
+                        value={brandForm.whatsapp_number}
+                        onChange={(e) => setBrandForm({ ...brandForm, whatsapp_number: e.target.value })}
+                        placeholder="+8801XXXXXXXXX (optional)"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>WhatsApp Username</span>
+                      <input
+                        type="text"
+                        value={brandForm.whatsapp_username}
+                        onChange={(e) => setBrandForm({ ...brandForm, whatsapp_username: e.target.value })}
+                        placeholder="Username (optional)"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>Support Page Link</span>
+                      <input
+                        type="url"
+                        value={brandForm.support_page_url}
+                        onChange={(e) => setBrandForm({ ...brandForm, support_page_url: e.target.value })}
+                        placeholder="https://example.com/support"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>Facebook Page Link</span>
+                      <input
+                        type="url"
+                        value={brandForm.facebook_page_url}
+                        onChange={(e) => setBrandForm({ ...brandForm, facebook_page_url: e.target.value })}
+                        placeholder="https://facebook.com/yourpage"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>Telegram Number</span>
+                      <input
+                        type="tel"
+                        className="ms-mono"
+                        value={brandForm.telegram_number}
+                        onChange={(e) => setBrandForm({ ...brandForm, telegram_number: e.target.value })}
+                        placeholder="+8801XXXXXXXXX (optional)"
+                      />
+                    </label>
+                    <label className="ms-field">
+                      <span>Telegram Username</span>
+                      <input
+                        type="text"
+                        value={brandForm.telegram_username}
+                        onChange={(e) => setBrandForm({ ...brandForm, telegram_username: e.target.value })}
+                        placeholder="@support_username (optional)"
+                      />
+                    </label>
+                  </div>
+                  <small className="ms-hint-text">
+                    WhatsApp/Telegram-এর ক্ষেত্রে number, username—যেকোনো একটি বা দুটোই দিতে পারবেন।
+                  </small>
+                </div>
+              </div>
+
+              <div className="ms-divider-block">
+                <div className="ms-subhead-flex">
+                  <h3 className="ms-section-subhead ms-no-border">Payment &amp; Theme Settings</h3>
+                  <ChevronDown size={19} className="ms-text-blue" />
+                </div>
+
+                <div className="ms-subhead-meta">
+                  <h4>API Gateway Selection</h4>
+                  <span>Optional (Select as needed)</span>
+                </div>
+                <p className="ms-hint-text ms-mb-sm">
+                  Brand তৈরি করতে Gateway নির্বাচন বাধ্যতামূলক নয়। তবে Payment Gateway ব্যবহার করতে চাইলে যে Gateway ব্যবহার করবেন, সেটি এখান থেকে select করে প্রয়োজনীয় configuration সম্পন্ন করতে হবে।
+                </p>
+
+                <div className="ms-three-col-grid">
+                  <button
+                    type="button"
+                    className={`ms-gateway-toggle purple ${brandForm.personal_api ? 'active' : ''}`}
+                    onClick={() =>
+                      setBrandForm((prev) => {
+                        const next = !prev.personal_api;
+                        return {
+                          ...prev,
+                          personal_api: next,
+                          ...(next && !prev.verify_trx_id && !prev.verify_phone
+                            ? { verify_trx_id: false, verify_phone: true }
+                            : {}),
+                        };
+                      })
+                    }
+                  >
+                    <div className="ms-gt-top">
+                      <span className="ms-gt-title">
+                        <CheckCircle2 size={16} /> Personal MFS
+                      </span>
+                      <span className="ms-gt-state">{brandForm.personal_api ? 'ON' : 'OFF'}</span>
+                    </div>
+                    <small>Android MFS Forwarder</small>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`ms-gateway-toggle emerald ${brandForm.merchant_api ? 'active' : ''}`}
+                    onClick={() => setBrandForm({ ...brandForm, merchant_api: !brandForm.merchant_api })}
+                  >
+                    <div className="ms-gt-top">
+                      <span className="ms-gt-title">
+                        <CheckCircle2 size={16} /> Local Gateway
+                      </span>
+                      <span className="ms-gt-state">{brandForm.merchant_api ? 'ON' : 'OFF'}</span>
+                    </div>
+                    <small>bKash/Nagad PGW</small>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`ms-gateway-toggle blue ${brandForm.international_api ? 'active' : ''}`}
+                    onClick={() => setBrandForm({ ...brandForm, international_api: !brandForm.international_api })}
+                  >
+                    <div className="ms-gt-top">
+                      <span className="ms-gt-title">
+                        <CheckCircle2 size={16} /> International Gateway
+                      </span>
+                      <span className="ms-gt-state">{brandForm.international_api ? 'ON' : 'OFF'}</span>
+                    </div>
+                    <small>Stripe/PayPal/Global Cards</small>
+                  </button>
+                </div>
+
+                {brandForm.personal_api && (
+                  <div className="ms-verify-box">
+                    <div className="ms-subhead-meta">
+                      <div>
+                        <h4>Verification Methods</h4>
+                        <small className="ms-hint-text">
+                          যেকোনো একটি বা দুটোই নির্বাচন করতে পারবেন; তবে Personal MFS চালু থাকলে অন্তত একটি verification method tick থাকতে হবে।
+                        </small>
+                      </div>
+                      <span className="ms-info-chip">
+                        <Info size={13} /> Info
+                      </span>
+                    </div>
+                    <div className="ms-two-col-grid">
+                      <button
+                        type="button"
+                        className={`ms-verify-card ${brandForm.verify_trx_id ? 'active' : ''}`}
+                        onClick={() => setBrandForm((prev) => ({ ...prev, verify_trx_id: !prev.verify_trx_id }))}
+                      >
+                        <div className="ms-gt-top">
+                          <strong>Transaction ID (24 Hours Window)</strong>
+                          <span className="ms-gt-state">{brandForm.verify_trx_id ? 'Selected' : 'Off'}</span>
+                        </div>
+                        <small>Customer inputs TrxID. System matches SMS received within 24 hours.</small>
+                      </button>
+                      <button
+                        type="button"
+                        className={`ms-verify-card ${brandForm.verify_phone ? 'active' : ''}`}
+                        onClick={() => setBrandForm((prev) => ({ ...prev, verify_phone: !prev.verify_phone }))}
+                      >
+                        <div className="ms-gt-top">
+                          <strong>Phone Number (10 Min Live Session)</strong>
+                          <span className="ms-gt-state">{brandForm.verify_phone ? 'Selected' : 'Off'}</span>
+                        </div>
+                        <small>10-minute real-time live session. Auto-verifies SMS sent from sender phone.</small>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="ms-theme-block">
+                  <span className="ms-field-label">Theme</span>
+                  <span className="ms-demo-link">
+                    <Info size={13} /> View Demo Themes
+                  </span>
+                  <select value="professional" disabled className="ms-select-half">
+                    <option value="professional">Professional</option>
+                  </select>
+                  <small className="ms-hint-text">Professional theme is used for this Brand.</small>
+                </div>
+              </div>
+            </div>
+
+            <div className="ms-modal-foot">
+              <button type="button" className="ms-btn ms-btn-slate" onClick={() => setShowModal(false)}>
+                Cancel
+              </button>
+              <button type="button" className="ms-btn ms-btn-blue" onClick={handleSave}>
+                <Save size={16} /> {editingId ? 'Update Brand' : 'Save Brand'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="ms-modal-backdrop" role="dialog" aria-modal="true">
+          <div className="ms-modal-panel ms-modal-sm">
+            <div className="ms-modal-body">
+              <h3 className="ms-danger-title">⚠️ Danger Zone</h3>
+              <p className="ms-muted-md">
+                Are you sure you want to delete brand <strong>{deleteTarget.name}</strong>? Associated webhooks will also be removed.
+              </p>
+            </div>
+            <div className="ms-modal-foot">
+              <button type="button" className="ms-btn ms-btn-slate" onClick={() => setDeleteTarget(null)}>
+                Cancel
+              </button>
+              <button type="button" className="ms-btn ms-btn-danger" onClick={confirmDelete}>
+                Delete Brand
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
