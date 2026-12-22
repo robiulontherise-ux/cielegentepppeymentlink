@@ -227,11 +227,9 @@ export default function Dashboard() {
             <button
               key={item}
               type="button"
-              className={`profile-menu-button ${activeSection === 'my' && activeSubSection === item ? 'active' : ''}`}
-              aria-current={activeSection === 'my' && activeSubSection === item ? 'page' : undefined}
-              onClick={() => {
-                if (activeSection === 'my' && item === 'Profile') setActiveSubSection('Profile');
-              }}
+              className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
+              aria-current={activeSubSection === item ? 'page' : undefined}
+              onClick={() => setActiveSubSection(item)}
             >
               <span>{item}</span>
             </button>
@@ -340,6 +338,17 @@ export default function Dashboard() {
               </form>
             </div>
           )}
+          </section>
+        ) : activeSubSection ? (
+          <section className="profile-content" aria-labelledby="module-page-title">
+            <div className="profile-page-heading">
+              <div>
+                <h1 id="module-page-title">{activeSubSection}</h1>
+              </div>
+            </div>
+            <div className="profile-card profile-module-panel">
+              <strong>{activeSubSection}</strong>
+            </div>
           </section>
         ) : null}
       </div>

@@ -91,6 +91,7 @@
 .profile-page-heading p:last-child { margin: 8px 0 0; color: #94a3b8; font-size: 13px; line-height: 1.6; }
 .profile-card { padding: clamp(20px, 4vw, 34px); border: 1px solid #202a37; border-radius: 16px; background: linear-gradient(145deg, rgba(17, 24, 39, .92), rgba(9, 14, 22, .95)); box-shadow: 0 20px 50px rgba(0, 0, 0, .22); }
 .profile-loading { color: #9ca3af; }
+.profile-module-panel { color: #a7f3d0; font-size: 15px; }
 .profile-section-empty { display: grid; gap: 8px; color: #aebdca; }
 .profile-section-empty strong { color: #a7f3d0; font-size: 15px; }
 .profile-section-empty span { font-size: 12px; }
