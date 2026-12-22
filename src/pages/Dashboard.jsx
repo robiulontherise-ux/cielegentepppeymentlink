@@ -47,6 +47,7 @@ export default function Dashboard() {
   const [photoPreview, setPhotoPreview] = useState('');
   const [activeSection, setActiveSection] = useState('my');
   const [activeSubSection, setActiveSubSection] = useState('Profile');
+  const [sectionMenuOpen, setSectionMenuOpen] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -208,6 +209,7 @@ export default function Dashboard() {
               onClick={() => {
                 setActiveSection(section.id);
                 setActiveSubSection('');
+                setSectionMenuOpen(true);
               }}
             >
               <span className="profile-section-short-label">{section.label}</span>
@@ -222,14 +224,17 @@ export default function Dashboard() {
       </header>
 
       <div className="profile-dashboard-body">
-        <aside className="profile-sidebar" aria-label={activeSectionData.fullLabel}>
+        <aside className={`profile-sidebar ${sectionMenuOpen ? '' : 'profile-sidebar-collapsed'}`} aria-label={activeSectionData.fullLabel}>
           {activeSectionData.items.map((item) => (
             <button
               key={item}
               type="button"
               className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
               aria-current={activeSubSection === item ? 'page' : undefined}
-              onClick={() => setActiveSubSection(item)}
+              onClick={() => {
+                setActiveSubSection(item);
+                setSectionMenuOpen(false);
+              }}
             >
               <span>{item}</span>
             </button>

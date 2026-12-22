@@ -141,6 +141,7 @@
   .profile-email { max-width: 40vw; font-size: 10px; }
   .profile-dashboard-body { grid-template-columns: 1fr; }
   .profile-sidebar { display: grid; align-content: start; gap: 4px; padding: 18px 15px; border-right: 0; border-bottom: 1px solid #1b2430; }
+  .profile-sidebar.profile-sidebar-collapsed { display: none; }
   .profile-account-summary { flex: 1; margin: 0; padding: 0 8px 0 0; border-bottom: 0; }
   .profile-menu-button { width: 100%; padding: 11px 13px; }
   .profile-content { padding: 25px 16px 42px; }
