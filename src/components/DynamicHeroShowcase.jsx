@@ -211,71 +211,8 @@ export default function DynamicHeroShowcase() {
       </div>
 
       {/* Interactive Radial Hub: Center Social Agent + Surrounding Real Social Platforms */}
-      <div className="radial-hub-stage">
-        <svg
-          className="hub-connector-svg"
-          viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}
-          preserveAspectRatio="xMidYMid meet"
-          aria-hidden="true"
-        >
-          <defs>
-            <filter id="sa-beam-glow" x="-40%" y="-40%" width="180%" height="180%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          {/* Subtle radial rings around center Agent */}
-          <circle cx={AGENT.x} cy={AGENT.y} r="72" className="hub-orbit-ring" />
-          <circle cx={AGENT.x} cy={AGENT.y} r="134" className="hub-orbit-ring outer" />
-
-          {/* Static connector lines from every social platform to center Agent */}
-          {PLATFORMS.map((p) => {
-            const highlighted = isAllSynced || p.id === activePlatform.id;
-            return (
-              <line
-                key={p.id}
-                x1={p.x}
-                y1={p.y}
-                x2={AGENT.x}
-                y2={AGENT.y}
-                className={`hub-line ${highlighted ? 'highlighted' : ''}`}
-                style={{
-                  stroke: isAllSynced ? '#10b981' : p.id === activePlatform.id ? beamColor : undefined,
-                }}
-              />
-            );
-          })}
-
-          {/* Animated message transfer packet along active path */}
-          {!isAllSynced && (
-            <g key={`transfer-${step}-${activePlatform.id}`} filter="url(#sa-beam-glow)">
-              <circle r="6" fill={beamColor}>
-                <animateMotion dur="1.15s" repeatCount="indefinite" path={activePath} />
-              </circle>
-              <circle r="11" fill={beamColor} opacity="0.28">
-                <animateMotion dur="1.15s" repeatCount="indefinite" path={activePath} />
-              </circle>
-            </g>
-          )}
-
-          {/* Step 4: all 5 platforms synced toward center Agent */}
-          {isAllSynced && PLATFORMS.map((p, idx) => (
-            <circle key={`sync-${p.id}`} r="4.5" fill="#34d399" filter="url(#sa-beam-glow)">
-              <animateMotion
-                dur="1.4s"
-                begin={`${idx * 0.2}s`}
-                repeatCount="indefinite"
-                path={`M ${p.x} ${p.y} L ${AGENT.x} ${AGENT.y}`}
-              />
-            </circle>
-          ))}
-        </svg>
-
-        {/* Floating Live Exchange Bubble directly inside the Hub Stage */}
+      <div className="hub-stage-wrap">
+        {/* Floating Live Exchange Bubble (floats inside top of hub on desktop, clean row above hub on mobile) */}
         <div
           key={`bubble-${step}-${activePlatform.id}`}
           className={`hub-live-bubble step-${step} from-${activePlatform.side}`}
@@ -318,45 +255,110 @@ export default function DynamicHeroShowcase() {
           )}
         </div>
 
-        {/* Center Social Agent Core */}
-        <div className={`hub-agent-core ${isOutbound ? 'replying' : ''} ${isAllSynced ? 'synced' : ''}`}>
-          <div className="hub-agent-visual">
-            <span className="hub-agent-ring" aria-hidden="true" />
-            <div className="hub-agent-logo-wrap">
-              <img className="hub-agent-logo" src={LOGO_SRC} alt="Social Agent Logo" />
-            </div>
-            <span className="hub-live-dot" aria-hidden="true">
-              <span className="hub-live-ping" />
-              <span className="hub-live-core" />
-            </span>
-          </div>
-          <h1 id="page-title" className="hub-agent-title">Social Agent</h1>
-        </div>
+        <div className="radial-hub-stage">
+          <svg
+            className="hub-connector-svg"
+            viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}
+            preserveAspectRatio="xMidYMid meet"
+            aria-hidden="true"
+          >
+            <defs>
+              <filter id="sa-beam-glow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
 
-        {/* Surrounding Real Social Platform Logo Nodes */}
-        {PLATFORMS.map((p, idx) => {
-          const isActive = isAllSynced || idx === platformIdx;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              className={`hub-platform-node ${isActive ? 'active' : ''} ${isAllSynced ? 'synced' : ''}`}
-              style={{
-                left: `${(p.x / STAGE_W) * 100}%`,
-                top: `${(p.y / STAGE_H) * 100}%`,
-                '--node-glow': isAllSynced ? 'rgba(16, 185, 129, 0.55)' : p.glow,
-              }}
-              onClick={() => handleSelectPlatform(idx)}
-              aria-label={`${p.name} live message demo`}
-              title={p.name}
-            >
-              <span className="hub-platform-icon">
-                <SocialIcon id={p.id} size={36} />
+            {/* Subtle radial rings around center Agent */}
+            <circle cx={AGENT.x} cy={AGENT.y} r="72" className="hub-orbit-ring" />
+            <circle cx={AGENT.x} cy={AGENT.y} r="134" className="hub-orbit-ring outer" />
+
+            {/* Static connector lines from every social platform to center Agent */}
+            {PLATFORMS.map((p) => {
+              const highlighted = isAllSynced || p.id === activePlatform.id;
+              return (
+                <line
+                  key={p.id}
+                  x1={p.x}
+                  y1={p.y}
+                  x2={AGENT.x}
+                  y2={AGENT.y}
+                  className={`hub-line ${highlighted ? 'highlighted' : ''}`}
+                  style={{
+                    stroke: isAllSynced ? '#10b981' : p.id === activePlatform.id ? beamColor : undefined,
+                  }}
+                />
+              );
+            })}
+
+            {/* Animated message transfer packet along active path */}
+            {!isAllSynced && (
+              <g key={`transfer-${step}-${activePlatform.id}`} filter="url(#sa-beam-glow)">
+                <circle r="6" fill={beamColor}>
+                  <animateMotion dur="1.15s" repeatCount="indefinite" path={activePath} />
+                </circle>
+                <circle r="11" fill={beamColor} opacity="0.28">
+                  <animateMotion dur="1.15s" repeatCount="indefinite" path={activePath} />
+                </circle>
+              </g>
+            )}
+
+            {/* Step 4: all 5 platforms synced toward center Agent */}
+            {isAllSynced && PLATFORMS.map((p, idx) => (
+              <circle key={`sync-${p.id}`} r="4.5" fill="#34d399" filter="url(#sa-beam-glow)">
+                <animateMotion
+                  dur="1.4s"
+                  begin={`${idx * 0.2}s`}
+                  repeatCount="indefinite"
+                  path={`M ${p.x} ${p.y} L ${AGENT.x} ${AGENT.y}`}
+                />
+              </circle>
+            ))}
+          </svg>
+
+          {/* Center Social Agent Core */}
+          <div className={`hub-agent-core ${isOutbound ? 'replying' : ''} ${isAllSynced ? 'synced' : ''}`}>
+            <div className="hub-agent-visual">
+              <span className="hub-agent-ring" aria-hidden="true" />
+              <div className="hub-agent-logo-wrap">
+                <img className="hub-agent-logo" src={LOGO_SRC} alt="Social Agent Logo" />
+              </div>
+              <span className="hub-live-dot" aria-hidden="true">
+                <span className="hub-live-ping" />
+                <span className="hub-live-core" />
               </span>
-              <span className="hub-platform-label">{p.name}</span>
-            </button>
-          );
-        })}
+            </div>
+            <h1 id="page-title" className="hub-agent-title">Social Agent</h1>
+          </div>
+
+          {/* Surrounding Real Social Platform Logo Nodes */}
+          {PLATFORMS.map((p, idx) => {
+            const isActive = isAllSynced || idx === platformIdx;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`hub-platform-node ${isActive ? 'active' : ''} ${isAllSynced ? 'synced' : ''}`}
+                style={{
+                  left: `${(p.x / STAGE_W) * 100}%`,
+                  top: `${(p.y / STAGE_H) * 100}%`,
+                  '--node-glow': isAllSynced ? 'rgba(16, 185, 129, 0.55)' : p.glow,
+                }}
+                onClick={() => handleSelectPlatform(idx)}
+                aria-label={`${p.name} live message demo`}
+                title={p.name}
+              >
+                <span className="hub-platform-icon">
+                  <SocialIcon id={p.id} size={36} />
+                </span>
+                <span className="hub-platform-label">{p.name}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Compact 4-Step Controls */}
