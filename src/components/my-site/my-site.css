@@ -1,374 +1,48 @@
 /* =====================================================================
-   Social Agent — My Site Section Scoped Stylesheet
-   Extends Payment Hub utility classes (.ph-scope) for the 6 ported
-   My Site modules + embedded Website Builder (src/mysite/*).
+   Social Agent — My Site Section Helpers (Tailwind v4 handles utilities)
    ===================================================================== */
-.profile-content.ms-scope {
+.ms-scope {
   width: 100%;
-  max-width: 1220px;
+  color: #e2e8f0;
+  min-width: 0;
 }
-
-.ms-scope .accent-emerald-500 { accent-color: rgb(16, 185, 129); }
-.ms-scope .antialiased { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-.ms-scope .aspect-video { aspect-ratio: 16 / 9; }
-.ms-scope .backdrop-blur-md { backdrop-filter: blur(12px); }
-
-/* Colors & Backgrounds */
-.ms-scope .bg-black\/80 { background-color: rgba(0, 0, 0, 0.8); }
-.ms-scope .bg-emerald-950 { background-color: rgb(2, 44, 34); }
-.ms-scope .bg-fuchsia-500\/10 { background-color: rgba(217, 70, 239, 0.1); }
-.ms-scope .bg-fuchsia-600 { background-color: rgb(192, 38, 211); }
-.ms-scope .bg-fuchsia-950\/30 { background-color: rgba(74, 4, 78, 0.3); }
-.ms-scope .bg-gray-50 { background-color: rgb(249, 250, 251); }
-.ms-scope .bg-gray-100 { background-color: rgb(243, 244, 246); }
-.ms-scope .bg-indigo-500\/15 { background-color: rgba(99, 102, 241, 0.15); }
-.ms-scope .bg-indigo-500\/20 { background-color: rgba(99, 102, 241, 0.2); }
-.ms-scope .bg-indigo-600\/20 { background-color: rgba(79, 70, 229, 0.2); }
-.ms-scope .bg-purple-600\/20 { background-color: rgba(147, 51, 234, 0.2); }
-.ms-scope .bg-rose-950\/80 { background-color: rgba(76, 5, 25, 0.8); }
-.ms-scope .bg-sky-500\/10 { background-color: rgba(14, 165, 233, 0.1); }
-.ms-scope .bg-slate-50 { background-color: rgb(248, 250, 252); }
-.ms-scope .bg-slate-100 { background-color: rgb(241, 245, 249); }
-.ms-scope .bg-slate-200 { background-color: rgb(226, 232, 240); }
-.ms-scope .bg-slate-800\/80 { background-color: rgba(30, 41, 59, 0.8); }
-.ms-scope .bg-slate-900\/30 { background-color: rgba(15, 23, 42, 0.3); }
-.ms-scope .bg-slate-900\/90 { background-color: rgba(15, 23, 42, 0.9); }
-.ms-scope .bg-slate-900\/95 { background-color: rgba(15, 23, 42, 0.95); }
-.ms-scope .bg-slate-950\/15 { background-color: rgba(2, 6, 23, 0.15); }
-
-/* Gradients */
-.ms-scope .bg-gradient-to-r { background-image: linear-gradient(to right, var(--tw-gradient-from, transparent), var(--tw-gradient-via, var(--tw-gradient-from, transparent)), var(--tw-gradient-to, transparent)); }
-.ms-scope .bg-gradient-to-tr { background-image: linear-gradient(to top right, var(--tw-gradient-from, transparent), var(--tw-gradient-to, transparent)); }
-.ms-scope .bg-gradient-to-r:not([class*="via-"]) { background-image: linear-gradient(to right, var(--tw-gradient-from, #1e293b), var(--tw-gradient-to, #0f172a)); }
-.ms-scope .from-emerald-600 { --tw-gradient-from: rgb(5, 150, 105); }
-.ms-scope .from-fuchsia-600 { --tw-gradient-from: rgb(192, 38, 211); }
-.ms-scope .from-indigo-500 { --tw-gradient-from: rgb(99, 102, 241); }
-.ms-scope .from-indigo-600 { --tw-gradient-from: rgb(79, 70, 229); }
-.ms-scope .from-slate-800 { --tw-gradient-from: rgb(30, 41, 59); }
-.ms-scope .via-indigo-500 { --tw-gradient-via: rgb(99, 102, 241); }
-.ms-scope .via-purple-500 { --tw-gradient-via: rgb(168, 85, 247); }
-.ms-scope .to-indigo-600 { --tw-gradient-to: rgb(79, 70, 229); }
-.ms-scope .to-indigo-700 { --tw-gradient-to: rgb(67, 56, 202); }
-.ms-scope .to-pink-500 { --tw-gradient-to: rgb(236, 72, 153); }
-.ms-scope .to-purple-500 { --tw-gradient-to: rgb(168, 85, 247); }
-.ms-scope .to-purple-600 { --tw-gradient-to: rgb(147, 51, 234); }
-.ms-scope .to-slate-900 { --tw-gradient-to: rgb(15, 23, 42); }
-.ms-scope .to-teal-600 { --tw-gradient-to: rgb(13, 148, 136); }
-.ms-scope .hover\:from-emerald-500:hover { --tw-gradient-from: rgb(16, 185, 129); }
-.ms-scope .hover\:from-fuchsia-500:hover { --tw-gradient-from: rgb(217, 70, 239); }
-.ms-scope .hover\:from-indigo-500:hover { --tw-gradient-from: rgb(99, 102, 241); }
-.ms-scope .hover\:to-indigo-500:hover { --tw-gradient-to: rgb(99, 102, 241); }
-.ms-scope .hover\:to-indigo-600:hover { --tw-gradient-to: rgb(79, 70, 229); }
-.ms-scope .hover\:to-teal-500:hover { --tw-gradient-to: rgb(20, 184, 166); }
-
-/* Borders */
-.ms-scope .border-0 { border-width: 0; }
-.ms-scope .border-b-0 { border-bottom-width: 0; }
-.ms-scope .border-b-2 { border-bottom-width: 2px; border-bottom-style: solid; }
-.ms-scope .border-l-0 { border-left-width: 0; }
-.ms-scope .border-r-0 { border-right-width: 0; }
-.ms-scope .border-none { border-style: none; border-width: 0; }
-.ms-scope .border-fuchsia-900\/50 { border-color: rgba(112, 26, 117, 0.5); }
-.ms-scope .border-gray-100 { border-color: rgb(243, 244, 246); }
-.ms-scope .border-gray-200 { border-color: rgb(229, 231, 235); }
-.ms-scope .border-indigo-500\/30 { border-color: rgba(99, 102, 241, 0.3); }
-.ms-scope .border-red-500\/30 { border-color: rgba(239, 68, 68, 0.3); }
-.ms-scope .border-sky-500\/40 { border-color: rgba(14, 165, 233, 0.4); }
-.ms-scope .border-slate-100 { border-color: rgb(241, 245, 249); }
-.ms-scope .border-slate-200 { border-color: rgb(226, 232, 240); }
-.ms-scope .border-slate-300 { border-color: rgb(203, 213, 225); }
-.ms-scope .border-slate-700\/60 { border-color: rgba(51, 65, 85, 0.6); }
-.ms-scope .border-slate-700\/80 { border-color: rgba(51, 65, 85, 0.8); }
-.ms-scope .border-slate-800\/30 { border-color: rgba(30, 41, 59, 0.3); }
-.ms-scope .border-slate-800\/50 { border-color: rgba(30, 41, 59, 0.5); }
-.ms-scope .border-slate-800\/90 { border-color: rgba(30, 41, 59, 0.9); }
-
-/* Radii */
-.ms-scope .rounded-t-xl { border-top-left-radius: 0.75rem; border-top-right-radius: 0.75rem; }
-.ms-scope .rounded-b-xl { border-bottom-left-radius: 0.75rem; border-bottom-right-radius: 0.75rem; }
-.ms-scope .rounded-l-lg { border-top-left-radius: 0.5rem; border-bottom-left-radius: 0.5rem; }
-.ms-scope .rounded-r-lg { border-top-right-radius: 0.5rem; border-bottom-right-radius: 0.5rem; }
-
-/* Spacing */
-.ms-scope .gap-12 { gap: 3rem; }
-.ms-scope .p-0 { padding: 0; }
-.ms-scope .p-0\.5 { padding: 0.125rem; }
-.ms-scope .p-1\.5 { padding: 0.375rem; }
-.ms-scope .p-8 { padding: 2rem; }
-.ms-scope .pb-1 { padding-bottom: 0.25rem; }
-.ms-scope .pb-2 { padding-bottom: 0.5rem; }
-.ms-scope .pb-20 { padding-bottom: 5rem; }
-.ms-scope .pl-4 { padding-left: 1rem; }
-.ms-scope .pr-9 { padding-right: 2.25rem; }
-.ms-scope .pt-1 { padding-top: 0.25rem; }
-.ms-scope .pt-8 { padding-top: 2rem; }
-.ms-scope .px-1 { padding-left: 0.25rem; padding-right: 0.25rem; }
-.ms-scope .py-0\.2 { padding-top: 0.05rem; padding-bottom: 0.05rem; }
-.ms-scope .py-6 { padding-top: 1.5rem; padding-bottom: 1.5rem; }
-.ms-scope .py-12 { padding-top: 3rem; padding-bottom: 3rem; }
-.ms-scope .py-20 { padding-top: 5rem; padding-bottom: 5rem; }
-.ms-scope .mb-2\.5 { margin-bottom: 0.625rem; }
-.ms-scope .mb-5 { margin-bottom: 1.25rem; }
-.ms-scope .mb-10 { margin-bottom: 2.5rem; }
-.ms-scope .ml-2 { margin-left: 0.5rem; }
-.ms-scope .ml-4 { margin-left: 1rem; }
-.ms-scope .ml-auto { margin-left: auto; }
-.ms-scope .mt-1\.5 { margin-top: 0.375rem; }
-.ms-scope .mt-auto { margin-top: auto; }
-.ms-scope .mx-1 { margin-left: 0.25rem; margin-right: 0.25rem; }
-.ms-scope .space-y-1\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.375rem; }
-.ms-scope .space-y-3\.5 > :not([hidden]) ~ :not([hidden]) { margin-top: 0.875rem; }
-
-/* Sizing */
-.ms-scope .w-1\.5 { width: 0.375rem; }
-.ms-scope .w-1\/3 { width: 33.333333%; }
-.ms-scope .w-7 { width: 1.75rem; }
-.ms-scope .w-14 { width: 3.5rem; }
-.ms-scope .w-16 { width: 4rem; }
-.ms-scope .w-32 { width: 8rem; }
-.ms-scope .w-48 { width: 12rem; }
-.ms-scope .w-64 { width: 16rem; }
-.ms-scope .w-auto { width: auto; }
-.ms-scope .h-1\.5 { height: 0.375rem; }
-.ms-scope .h-7 { height: 1.75rem; }
-.ms-scope .h-14 { height: 3.5rem; }
-.ms-scope .h-16 { height: 4rem; }
-.ms-scope .h-32 { height: 8rem; }
-.ms-scope .h-72 { height: 18rem; }
-.ms-scope .h-\[44px\] { height: 44px; }
-.ms-scope .h-\[520px\] { height: 520px; }
-.ms-scope .h-fit { height: fit-content; }
-.ms-scope .max-h-\[86px\] { max-height: 86px; }
-.ms-scope .max-w-7xl { max-width: 80rem; }
-.ms-scope .max-w-\[160px\] { max-width: 160px; }
-.ms-scope .max-w-\[250px\] { max-width: 250px; }
-.ms-scope .max-w-\[85\%\] { max-width: 85%; }
-.ms-scope .min-h-20 { min-height: 5rem; }
-.ms-scope .min-h-\[44px\] { min-height: 44px; }
-.ms-scope .min-h-\[300px\] { min-height: 300px; }
-.ms-scope .min-h-\[420px\] { min-height: 420px; }
-
-/* Layout & Positioning */
-.ms-scope .grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.ms-scope .items-stretch { align-items: stretch; }
-.ms-scope .bottom-2 { bottom: 0.5rem; }
-.ms-scope .right-2 { right: 0.5rem; }
-.ms-scope .right-3 { right: 0.75rem; }
-.ms-scope .right-6 { right: 1.5rem; }
-.ms-scope .top-2\.5 { top: 0.625rem; }
-.ms-scope .top-3 { top: 0.75rem; }
-.ms-scope .top-16 { top: 4rem; }
-.ms-scope .z-20 { z-index: 20; }
-.ms-scope .z-30 { z-index: 30; }
-.ms-scope .z-40 { z-index: 40; }
-.ms-scope .z-\[9999\] { z-index: 9999; }
-.ms-scope .z-\[99999\] { z-index: 99999; }
-.ms-scope .z-\[100000\] { z-index: 100000; }
-.ms-scope .z-\[999999\] { z-index: 999999; }
-
-/* Typography */
-.ms-scope .font-black { font-weight: 900; }
-.ms-scope .font-sans { font-family: inherit; }
-.ms-scope .leading-snug { line-height: 1.375; }
-.ms-scope .leading-tight { line-height: 1.25; }
-.ms-scope .text-\[9px\] { font-size: 9px; }
-.ms-scope .text-\[12px\] { font-size: 12px; }
-.ms-scope .text-\[\#1a0dab\] { color: #1a0dab; }
-.ms-scope .text-\[\#4d5156\] { color: #4d5156; }
-.ms-scope .text-cyan-500 { color: rgb(6, 182, 212); }
-.ms-scope .text-emerald-700 { color: rgb(4, 120, 87); }
-.ms-scope .text-fuchsia-200\/70 { color: rgba(245, 208, 254, 0.7); }
-.ms-scope .text-fuchsia-300 { color: rgb(240, 171, 252); }
-.ms-scope .text-fuchsia-400 { color: rgb(232, 121, 249); }
-.ms-scope .text-fuchsia-500 { color: rgb(217, 70, 239); }
-.ms-scope .text-gray-400 { color: rgb(156, 163, 175); }
-.ms-scope .text-gray-500 { color: rgb(107, 114, 128); }
-.ms-scope .text-gray-900 { color: rgb(17, 24, 39); }
-.ms-scope .text-indigo-200 { color: rgb(199, 210, 254); }
-.ms-scope .text-indigo-500 { color: rgb(99, 102, 241); }
-.ms-scope .text-indigo-600 { color: rgb(79, 70, 229); }
-.ms-scope .text-red-300 { color: rgb(252, 165, 165); }
-.ms-scope .text-sky-200 { color: rgb(186, 230, 253); }
-.ms-scope .text-sky-300 { color: rgb(125, 211, 252); }
-.ms-scope .text-sky-400 { color: rgb(56, 189, 248); }
-.ms-scope .text-slate-700 { color: rgb(51, 65, 85); }
-.ms-scope .text-slate-900\/80 { color: rgba(15, 23, 42, 0.8); }
-.ms-scope .text-white\/70 { color: rgba(255, 255, 255, 0.7); }
-.ms-scope .tracking-\[0\.22em\] { letter-spacing: 0.22em; }
-.ms-scope .tracking-wide { letter-spacing: 0.025em; }
-.ms-scope .underline { text-decoration: underline; }
-.ms-scope .whitespace-pre-line { white-space: pre-line; }
-.ms-scope .line-clamp-1 { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-.ms-scope .line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ms-scope .line-clamp-3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.ms-scope .line-clamp-4 { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-
-/* States & Opacity */
-.ms-scope .opacity-0 { opacity: 0; }
-.ms-scope .opacity-10 { opacity: 0.1; }
-.ms-scope .opacity-50 { opacity: 0.5; }
-.ms-scope .duration-500 { transition-duration: 500ms; }
-.ms-scope .placeholder\:text-slate-600::placeholder { color: rgb(71, 85, 105); }
-.ms-scope .selection\:bg-indigo-500::selection { background-color: rgb(99, 102, 241); }
-.ms-scope .selection\:text-white::selection { color: #fff; }
-.ms-scope .disabled\:opacity-40:disabled { opacity: 0.4; }
-.ms-scope .disabled\:opacity-50:disabled { opacity: 0.5; }
-.ms-scope .disabled\:cursor-not-allowed:disabled { cursor: not-allowed; }
-.ms-scope .disabled\:hover\:bg-blue-600:disabled:hover { background-color: rgb(37, 99, 235); }
-
-/* Hover & Focus */
-.ms-scope .hover\:bg-blue-500:hover { background-color: rgb(59, 130, 246); }
-.ms-scope .hover\:bg-cyan-500:hover { background-color: rgb(6, 182, 212); }
-.ms-scope .hover\:bg-cyan-500\/20:hover { background-color: rgba(6, 182, 212, 0.2); }
-.ms-scope .hover\:bg-emerald-400:hover { background-color: rgb(52, 211, 153); }
-.ms-scope .hover\:bg-emerald-500:hover { background-color: rgb(16, 185, 129); }
-.ms-scope .hover\:bg-emerald-500\/20:hover { background-color: rgba(16, 185, 129, 0.2); }
-.ms-scope .hover\:bg-emerald-600:hover { background-color: rgb(5, 150, 105); }
-.ms-scope .hover\:bg-emerald-600\/40:hover { background-color: rgba(5, 150, 105, 0.4); }
-.ms-scope .hover\:bg-fuchsia-500:hover { background-color: rgb(217, 70, 239); }
-.ms-scope .hover\:bg-fuchsia-500\/20:hover { background-color: rgba(217, 70, 239, 0.2); }
-.ms-scope .hover\:bg-indigo-500:hover { background-color: rgb(99, 102, 241); }
-.ms-scope .hover\:bg-indigo-500\/20:hover { background-color: rgba(99, 102, 241, 0.2); }
-.ms-scope .hover\:bg-indigo-600\/30:hover { background-color: rgba(79, 70, 229, 0.3); }
-.ms-scope .hover\:bg-red-500\/10:hover { background-color: rgba(239, 68, 68, 0.1); }
-.ms-scope .hover\:bg-red-500\/20:hover { background-color: rgba(239, 68, 68, 0.2); }
-.ms-scope .hover\:bg-slate-600:hover { background-color: rgb(71, 85, 105); }
-.ms-scope .hover\:bg-slate-700:hover { background-color: rgb(51, 65, 85); }
-.ms-scope .hover\:bg-slate-750:hover { background-color: rgb(42, 54, 72); }
-.ms-scope .hover\:bg-slate-800:hover { background-color: rgb(30, 41, 59); }
-.ms-scope .hover\:bg-slate-800\/80:hover { background-color: rgba(30, 41, 59, 0.8); }
-.ms-scope .hover\:bg-slate-850:hover { background-color: rgb(20, 29, 47); }
-.ms-scope .hover\:bg-white\/10:hover { background-color: rgba(255, 255, 255, 0.1); }
-.ms-scope .hover\:border-blue-500\/50:hover { border-color: rgba(59, 130, 246, 0.5); }
-.ms-scope .hover\:border-cyan-500\/50:hover { border-color: rgba(6, 182, 212, 0.5); }
-.ms-scope .hover\:border-fuchsia-500\/50:hover { border-color: rgba(217, 70, 239, 0.5); }
-.ms-scope .hover\:border-indigo-500\/50:hover { border-color: rgba(99, 102, 241, 0.5); }
-.ms-scope .hover\:border-slate-600:hover { border-color: rgb(71, 85, 105); }
-.ms-scope .hover\:border-slate-700:hover { border-color: rgb(51, 65, 85); }
-.ms-scope .hover\:text-emerald-200:hover { color: rgb(167, 243, 208); }
-.ms-scope .hover\:text-emerald-300:hover { color: rgb(110, 231, 183); }
-.ms-scope .hover\:text-emerald-400:hover { color: rgb(52, 211, 153); }
-.ms-scope .hover\:text-indigo-300:hover { color: rgb(165, 180, 252); }
-.ms-scope .hover\:text-slate-300:hover { color: rgb(203, 213, 225); }
-.ms-scope .hover\:text-white:hover { color: #fff; }
-.ms-scope .hover\:underline:hover { text-decoration: underline; }
-.ms-scope .focus\:border-cyan-500:focus { border-color: rgb(6, 182, 212); }
-.ms-scope .focus\:border-emerald-500:focus { border-color: rgb(16, 185, 129); }
-.ms-scope .focus\:border-indigo-400:focus { border-color: rgb(129, 140, 248); }
-.ms-scope .focus\:border-indigo-500:focus { border-color: rgb(99, 102, 241); }
-.ms-scope .focus\:outline-none:focus { outline: none; }
-.ms-scope .focus\:ring-1:focus { box-shadow: 0 0 0 1px currentColor; }
-.ms-scope .focus\:ring-2:focus { box-shadow: 0 0 0 2px currentColor; }
-.ms-scope .focus\:ring-cyan-500:focus { box-shadow: 0 0 0 1px rgb(6, 182, 212); }
-.ms-scope .focus\:ring-emerald-500\/30:focus { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.3); }
-.ms-scope .focus\:ring-indigo-500:focus { box-shadow: 0 0 0 1px rgb(99, 102, 241); }
-.ms-scope .ring-1 { box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3); }
-.ms-scope .ring-indigo-400\/30 { --tw-ring-color: rgba(129, 140, 248, 0.3); }
-
-/* Group & Peer Switch */
-.ms-scope .group:hover .group-hover\:block { display: block; }
-.ms-scope .group:hover .group-hover\:gap-2 { gap: 0.5rem; }
-.ms-scope .group:hover .group-hover\:scale-105 { transform: scale(1.05); }
-.ms-scope .group:hover .group-hover\:scale-110 { transform: scale(1.1); }
-.ms-scope .group:hover .group-hover\:text-fuchsia-400 { color: rgb(232, 121, 249); }
-.ms-scope .group:hover .group-hover\:text-indigo-300 { color: rgb(165, 180, 252); }
-.ms-scope .group:hover .group-hover\:text-indigo-400 { color: rgb(129, 140, 248); }
-.ms-scope .group:hover .group-hover\:translate-x-1 { transform: translateX(0.25rem); }
-
-.ms-scope .peer:checked + div,
-.ms-scope .peer:checked ~ .peer-checked\:bg-emerald-500 { background-color: rgb(16, 185, 129); }
-.ms-scope .peer:checked ~ .peer-checked\:after\:translate-x-full::after { transform: translateX(100%); }
-.ms-scope .peer:checked ~ .peer-checked\:after\:border-white::after { border-color: #fff; }
-.ms-scope .peer:focus ~ .peer-focus\:outline-none { outline: none; }
-
-/* Shadows */
-.ms-scope .shadow-cyan-600\/20 { box-shadow: 0 10px 20px -5px rgba(8, 145, 178, 0.25); }
-.ms-scope .shadow-emerald-600\/20 { box-shadow: 0 10px 20px -5px rgba(5, 150, 105, 0.25); }
-.ms-scope .shadow-emerald-600\/30 { box-shadow: 0 10px 24px -5px rgba(5, 150, 105, 0.35); }
-.ms-scope .shadow-fuchsia-600\/20 { box-shadow: 0 10px 20px -5px rgba(192, 38, 211, 0.25); }
-.ms-scope .shadow-indigo-500\/20 { box-shadow: 0 10px 20px -5px rgba(99, 102, 241, 0.25); }
-.ms-scope .shadow-indigo-600\/20 { box-shadow: 0 10px 20px -5px rgba(79, 70, 229, 0.25); }
-.ms-scope .shadow-indigo-600\/30 { box-shadow: 0 10px 24px -5px rgba(79, 70, 229, 0.35); }
-.ms-scope .hover\:shadow-indigo-500\/10:hover { box-shadow: 0 12px 24px -6px rgba(99, 102, 241, 0.16); }
-
-/* Prose */
-.ms-scope .prose { color: #cbd5e1; line-height: 1.7; max-width: 100%; }
-.ms-scope .prose h1, .ms-scope .prose h2, .ms-scope .prose h3, .ms-scope .prose h4 { color: #f8fafc; font-weight: 700; margin: 1em 0 0.5em; }
-.ms-scope .prose p { margin: 0.65em 0; }
-.ms-scope .prose a { color: rgb(129, 140, 248); text-decoration: underline; }
-.ms-scope .prose code { background: #020617; padding: 0.15rem 0.375rem; border-radius: 0.25rem; color: rgb(165, 180, 252); font-size: 0.9em; }
-.ms-scope .prose pre { background: #020617; border: 1px solid #1e293b; border-radius: 0.75rem; padding: 1rem; overflow-x: auto; }
-.ms-scope .prose-sm { font-size: 0.875rem; }
-
-/* Animations */
-.ms-scope .fade-in,
+.ms-scope .prose {
+  color: #cbd5e1;
+  line-height: 1.7;
+  max-width: 100%;
+}
+.ms-scope .prose h1,
+.ms-scope .prose h2,
+.ms-scope .prose h3,
+.ms-scope .prose h4 {
+  color: #f8fafc;
+  font-weight: 700;
+  margin: 1em 0 0.5em;
+}
+.ms-scope .prose p {
+  margin: 0.65em 0;
+}
+.ms-scope .prose a {
+  color: rgb(129, 140, 248);
+  text-decoration: underline;
+}
+.ms-scope .prose code {
+  background: #020617;
+  padding: 0.15rem 0.375rem;
+  border-radius: 0.25rem;
+  color: rgb(165, 180, 252);
+  font-size: 0.9em;
+}
+.ms-scope .prose pre {
+  background: #020617;
+  border: 1px solid #1e293b;
+  border-radius: 0.75rem;
+  padding: 1rem;
+  overflow-x: auto;
+}
 .ms-scope .slide-in-from-bottom-3,
 .ms-scope .slide-in-from-right-4,
 .ms-scope .slide-in-from-top-2,
-.ms-scope .slide-in-from-top-5 { animation: phFadeIn 0.2s ease-out; }
-
-/* Responsive Breakpoints */
-@media (min-width: 640px) {
-  .ms-scope .sm\:col-span-1 { grid-column: span 1 / span 1; }
-  .ms-scope .sm\:col-span-2 { grid-column: span 2 / span 2; }
-  .ms-scope .sm\:flex-row { flex-direction: row; }
-  .ms-scope .sm\:gap-3 { gap: 0.75rem; }
-  .ms-scope .sm\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ms-scope .sm\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ms-scope .sm\:h-3\.5 { height: 0.875rem; }
-  .ms-scope .sm\:h-20 { height: 5rem; }
-  .ms-scope .sm\:h-96 { height: 24rem; }
-  .ms-scope .sm\:w-3\.5 { width: 0.875rem; }
-  .ms-scope .sm\:w-20 { width: 5rem; }
-  .ms-scope .sm\:w-auto { width: auto; }
-  .ms-scope .sm\:hidden { display: none; }
-  .ms-scope .sm\:inline { display: inline; }
-  .ms-scope .sm\:items-center { align-items: center; }
-  .ms-scope .sm\:justify-between { justify-content: space-between; }
-  .ms-scope .sm\:mt-5 { margin-top: 1.25rem; }
-  .ms-scope .sm\:p-5 { padding: 1.25rem; }
-  .ms-scope .sm\:p-6 { padding: 1.5rem; }
-  .ms-scope .sm\:p-7 { padding: 1.75rem; }
-  .ms-scope .sm\:p-8 { padding: 2rem; }
-  .ms-scope .sm\:p-10 { padding: 2.5rem; }
-  .ms-scope .sm\:px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
-  .ms-scope .sm\:px-4 { padding-left: 1rem; padding-right: 1rem; }
-  .ms-scope .sm\:px-6 { padding-left: 1.5rem; padding-right: 1.5rem; }
-  .ms-scope .sm\:py-1\.5 { padding-top: 0.375rem; padding-bottom: 0.375rem; }
-  .ms-scope .sm\:py-10 { padding-top: 2.5rem; padding-bottom: 2.5rem; }
-  .ms-scope .sm\:self-auto { align-self: auto; }
-  .ms-scope .sm\:space-y-10 > :not([hidden]) ~ :not([hidden]) { margin-top: 2.5rem; }
-  .ms-scope .sm\:text-xs { font-size: 0.75rem; line-height: 1rem; }
-  .ms-scope .sm\:text-sm { font-size: 0.875rem; line-height: 1.25rem; }
-  .ms-scope .sm\:text-base { font-size: 1rem; line-height: 1.5rem; }
-  .ms-scope .sm\:text-lg { font-size: 1.125rem; line-height: 1.75rem; }
-  .ms-scope .sm\:text-2xl { font-size: 1.5rem; line-height: 2rem; }
-  .ms-scope .sm\:text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
-}
-
-@media (min-width: 768px) {
-  .ms-scope .md\:flex { display: flex; }
-  .ms-scope .md\:flex-row { flex-direction: row; }
-  .ms-scope .md\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ms-scope .md\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ms-scope .md\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .ms-scope .md\:inline { display: inline; }
-  .ms-scope .md\:items-center { align-items: center; }
-  .ms-scope .md\:items-end { align-items: flex-end; }
-  .ms-scope .md\:max-w-md { max-width: 28rem; }
-  .ms-scope .md\:prose-base { font-size: 1rem; line-height: 1.75; }
-  .ms-scope .md\:self-center { align-self: center; }
-  .ms-scope .md\:text-4xl { font-size: 2.25rem; line-height: 2.5rem; }
-}
-
-@media (min-width: 1024px) {
-  .ms-scope .lg\:col-span-1 { grid-column: span 1 / span 1; }
-  .ms-scope .lg\:col-span-2 { grid-column: span 2 / span 2; }
-  .ms-scope .lg\:col-span-5 { grid-column: span 5 / span 5; }
-  .ms-scope .lg\:col-span-7 { grid-column: span 7 / span 7; }
-  .ms-scope .lg\:grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ms-scope .lg\:grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .ms-scope .lg\:grid-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .ms-scope .lg\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
-  .ms-scope .lg\:px-8 { padding-left: 2rem; padding-right: 2rem; }
+.ms-scope .slide-in-from-top-5 {
+  animation: phFadeIn 0.2s ease-out;
 }

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PROFILE_PHOTO_MAX_BYTES = 3 * 1024 * 1024;
@@ -327,7 +328,7 @@ function mockAuthPlugin() {
 }
 
 export default defineConfig({
-  plugins: [react(), mockAuthPlugin()],
+  plugins: [tailwindcss(), react(), mockAuthPlugin()],
   server: {
     host: '0.0.0.0',
     port: 3000,

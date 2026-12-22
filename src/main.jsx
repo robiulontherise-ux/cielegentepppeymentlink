@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
 import EmailLogin from './pages/EmailLogin.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import './tailwind.css';
 import './styles.css';
 
 const router = createBrowserRouter([

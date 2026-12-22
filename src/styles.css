@@ -54,14 +54,14 @@ button { -webkit-tap-highlight-color: transparent; }
 @keyframes auth-dropdown-in { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .auth-box h2 { margin: 0; color: #f3f8ff; font-family: Manrope, sans-serif; font-size: clamp(23px, 3vw, 32px); line-height: 1.08; letter-spacing: -.055em; }
 .form-intro { margin: 9px 0 21px; color: #aac3e4; font-size: 12px; line-height: 1.55; }
-form { display: flex; flex-direction: column; gap: 10px; }
-label { color: #d9e9ff; font-size: 12px; font-weight: 700; }
-input { width: 100%; height: 43px; border: 1px solid rgba(177, 211, 251, .3); border-radius: 8px; padding: 0 12px; color: #f3f8ff; background: rgba(4, 19, 52, .4); outline: none; transition: .15s; }
-input::placeholder { color: #7898c2; }
-input:focus { border-color: #92c4ff; background: rgba(4, 19, 52, .62); box-shadow: 0 0 0 3px rgba(112, 174, 255, .15); }
+.auth-shell form { display: flex; flex-direction: column; gap: 10px; }
+.auth-shell label { color: #d9e9ff; font-size: 12px; font-weight: 700; }
+.auth-shell input { width: 100%; height: 43px; border: 1px solid rgba(177, 211, 251, .3); border-radius: 8px; padding: 0 12px; color: #f3f8ff; background: rgba(4, 19, 52, .4); outline: none; transition: .15s; }
+.auth-shell input::placeholder { color: #7898c2; }
+.auth-shell input:focus { border-color: #92c4ff; background: rgba(4, 19, 52, .62); box-shadow: 0 0 0 3px rgba(112, 174, 255, .15); }
 .primary-button { min-height: 43px; margin-top: 4px; border: 0; border-radius: 8px; color: #071b45; background: #cde5ff; font-size: 12px; font-weight: 800; cursor: pointer; transition: .15s; }
 .primary-button:hover:not(:disabled) { background: #fff; transform: translateY(-1px); }
-button:disabled { opacity: .6; cursor: wait; }
+.auth-shell button:disabled { opacity: .6; cursor: wait; }
 .text-button { align-self: center; margin-top: 3px; padding: 5px 8px; border: 0; color: #abd0fa; background: transparent; font-size: 11px; font-weight: 700; cursor: pointer; }
 .message-area { min-height: 22px; margin-top: 14px; }
 .message { margin: 0; font-size: 11px; line-height: 1.45; }
