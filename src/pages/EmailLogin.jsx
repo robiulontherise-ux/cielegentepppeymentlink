@@ -8,7 +8,7 @@ const money = (amount) => `৳${new Intl.NumberFormat('bn-BD').format(amount)}`;
 
 const serviceCatalog = {
   ecommerce: {
-    label: 'E-Commerce',
+    label: 'F & E-Commerce',
     subtitle: 'Physical product businesses',
     base: { title: 'Social AI Bot (Base)', description: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog', price: 499 },
     audience: 'Facebook, website বা inbox থেকে physical product বিক্রি করেন—তাদের জন্য catalog, order, payment, inventory ও TeleSales এক workflow-এ।',
@@ -354,7 +354,7 @@ export default function EmailLogin() {
           <p className="category-fit">{activeCatalog.audience}</p>
 
           <div className="builder-shell">
-            <div className="builder-header"><div><span>Tick / Untick Builder</span><h2>{activeCatalog.label}</h2></div><div className="builder-total"><small>Current monthly total</small><strong>{money(total)}</strong></div></div>
+            <div className="builder-header"><div><span>Choose your own plan</span><h2>{activeCatalog.label}</h2></div><div className="builder-total"><small>Current monthly total</small><strong>{money(total)}</strong></div></div>
             <div className="builder-section"><h3>Social Section</h3><div className="builder-row base-row"><span className="tick checked">✓</span><div><strong>{activeCatalog.base.title}</strong><small>{activeCatalog.base.description}</small></div><b>{money(activeCatalog.base.price)}</b></div>
               {activeCatalog.orderModes && <div className="choice-block"><div className="choice-title">Order Mode <small>যেকোনো ১টি select করুন</small></div><div className="choice-grid">{activeCatalog.orderModes.map(([key, title, description, price]) => <label className={`choice-card ${orderMode === key ? 'selected' : ''}`} key={key}><input type="radio" name="order-mode" checked={orderMode === key} onChange={() => setOrderMode(key)} /><span><strong>{title}</strong><small>{description}</small></span><b>{price ? `+ ${money(price)}` : '+ ৳০'}</b></label>)}</div></div>}
               {activeCatalog.options.slice(0, 1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
