@@ -21,6 +21,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .landing-copy h1 span { color: #9dccff; }
 .hero-intro { max-width: 780px; margin: 12px auto 14px; color: #afc7e8; font-size: clamp(13.5px, 1.15vw, 17px); line-height: 1.65; text-align: center; }
 .hero-actions { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; text-align: center; }
+.hero-actions.bottom-actions { flex-direction: column; gap: 6px; margin-top: 22px; margin-bottom: 12px; }
 .why-button { padding: 0; border: 0; color: #d5eaff; background: transparent; font-size: clamp(13px, 1vw, 15px); font-weight: 800; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 .hero-actions > span { color: #8fb0da; font-size: clamp(12px, .9vw, 14px); }
 .why-panel { width: 100%; max-width: 820px; margin: 0 auto 20px; padding: 16px 18px; border: 1px solid rgba(119, 191, 255, .4); border-radius: 10px; background: rgba(12, 55, 119, .3); }

@@ -349,8 +349,6 @@ export default function EmailLogin() {
 
           <p className="eyebrow showcase-below-eyebrow">এক dashboard-এ business operation</p>
           <p className="hero-intro">Catalog পাঠানো থেকে payment, invoice, report, inventory ও TeleSales—আপনার business-এর প্রয়োজনীয় workflow এক জায়গা থেকে পরিচালনা করুন।</p>
-          <div className="hero-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার প্রয়োজন অনুযায়ী feature অন করুন</span></div>
-          {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}
 
           <div className="category-tabs" role="tablist" aria-label="Service categories">{Object.entries(serviceCatalog).map(([key, item]) => <button key={key} type="button" role="tab" aria-selected={category === key} className={category === key ? 'active' : ''} onClick={() => changeCategory(key)}><strong>{item.label}</strong><span>{item.subtitle}</span></button>)}</div>
           <p className="category-fit">{activeCatalog.audience}</p>
@@ -367,6 +365,9 @@ export default function EmailLogin() {
             <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
             <button type="button" className="continue-button" onClick={() => openAuth('signup')}>এই setup দিয়ে শুরু করুন · {money(total)} / মাস</button>
           </div>
+
+          <div className="hero-actions bottom-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার প্রয়োজন অনুযায়ী feature অন করুন</span></div>
+          {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}
         </div>
       </section>
     </main>
