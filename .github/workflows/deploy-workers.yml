@@ -58,6 +58,10 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install Worker dependencies
+        shell: bash
+        run: npm ci
+
       - name: Syntax check Worker entry
         shell: bash
         run: |

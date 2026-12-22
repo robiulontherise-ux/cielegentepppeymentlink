@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { Client } from 'pg';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -269,7 +270,40 @@ function extractToken(request) {
   return { token: null, fromCookie: false };
 }
 
-async function issueJwtSession(record, email, env) {
+async function getOrCreateProfileId(env, email) {
+  const hyperdrive = env['worker to neon'];
+  if (!hyperdrive?.connectionString) {
+    throw new Error('Neon Hyperdrive binding is not configured.');
+  }
+
+  const client = new Client({ connectionString: hyperdrive.connectionString });
+  await client.connect();
+  try {
+    const inserted = await client.query(
+      'INSERT INTO public.profiles (email) VALUES ($1) ON CONFLICT (email) DO NOTHING RETURNING id',
+      [email],
+    );
+    if (inserted.rows[0]?.id) return String(inserted.rows[0].id);
+
+    const existing = await client.query('SELECT id FROM public.profiles WHERE email = $1', [email]);
+    if (!existing.rows[0]?.id) {
+      throw new Error('Unable to resolve the profile ID for this email.');
+    }
+    return String(existing.rows[0].id);
+  } finally {
+    await client.end();
+  }
+}
+
+async function getOrCreateClientId(record, email, env) {
+  const user = await record.getUser();
+  if (user?.profileId) return String(user.profileId);
+  const profileId = await getOrCreateProfileId(env, email);
+  await record.saveProfileId(profileId);
+  return profileId;
+}
+
+async function issueJwtSession(record, email, clientId, env) {
   const nowSec = Math.floor(Date.now() / 1000);
   const jti = crypto.randomUUID();
   const exp = nowSec + SESSION_TTL_SECONDS;
@@ -277,6 +311,7 @@ async function issueJwtSession(record, email, env) {
     {
       sub: email,
       email,
+      client_id: clientId,
       iss: JWT_ISSUER,
       iat: nowSec,
       exp,
@@ -443,7 +478,8 @@ async function verifyCode(request, env) {
   const user = await record.getUser();
   if (!user?.passwordHash) return json({ message: 'Complete sign up before signing in.' }, 409);
   await importJwtKey(env.JWT_Secret);
-  const { token, cookie } = await issueJwtSession(record, email, env);
+  const clientId = await getOrCreateClientId(record, email, env);
+  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -472,7 +508,8 @@ async function loginWithPassword(request, env) {
 
   await importJwtKey(env.JWT_Secret);
   await record.clearLoginState();
-  const { token, cookie } = await issueJwtSession(record, email, env);
+  const clientId = await getOrCreateClientId(record, email, env);
+  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -523,6 +560,7 @@ async function setPassword(request, env) {
   }
 
   await importJwtKey(env.JWT_Secret);
+  const clientId = await getOrCreateClientId(record, email, env);
   const { salt, saltEncoding, iterations, hash } = await hashPassword(password);
   await record.savePassword({
     passwordHash: hash,
@@ -536,7 +574,7 @@ async function setPassword(request, env) {
     // Invalidate all previously issued sessions after a password reset.
     await record.clearAllSessions();
   }
-  const { token, cookie } = await issueJwtSession(record, email, env);
+  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -573,6 +611,10 @@ export class AuthVerifyObject extends DurableObject {
     super(ctx, env);
   }
   async getUser() { return (await this.ctx.storage.get('user')) || null; }
+  async saveProfileId(profileId) {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', { ...user, profileId });
+  }
   async getOtp() { return (await this.ctx.storage.get('otp')) || null; }
   async saveOtp(otp) { await this.ctx.storage.put('otp', otp); }
   async clearOtp() { await this.ctx.storage.delete('otp'); }

@@ -1,0 +1,8 @@
+{
+  "name": "mecopay-auth-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.16.3"
+  }
+}
