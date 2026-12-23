@@ -163,6 +163,7 @@ function clientBrand(record) {
     international_api: Boolean(record.international_api),
     serial: record.serial,
     brand_code: record.brand_code,
+    brand_unique_code: record.brand_unique_code,
     version: record.version,
     status: record.status,
     created_at: record.created_at,
@@ -177,10 +178,22 @@ async function readBrand(env, clientId, brandId) {
 }
 
 async function listBrands(env, clientId) {
-  const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
-  const ids = await allocator.listBrandIds(clientId);
-  const brands = await Promise.all(ids.map((id) => readBrand(env, clientId, id)));
-  return brands.filter((brand) => brand?.client_id === clientId).map(clientBrand);
+  const prefix = `${BRAND_PREFIX}${clientId}:`;
+  const keys = [];
+  let cursor;
+  while (true) {
+    const options = { prefix, limit: 1000 };
+    if (cursor) options.cursor = cursor;
+    const page = await env.BRAND_KV.list(options);
+    keys.push(...page.keys.map((entry) => entry.name));
+    if (page.list_complete || !page.cursor) break;
+    cursor = page.cursor;
+  }
+  const brands = await Promise.all(keys.map((key) => env.BRAND_KV.get(key, 'json')));
+  return brands
+    .filter((brand) => brand?.client_id === clientId)
+    .sort((a, b) => Number(b.serial || 0) - Number(a.serial || 0))
+    .map(clientBrand);
 }
 
 async function createBrand(request, env, clientId) {
@@ -197,7 +210,7 @@ async function createBrand(request, env, clientId) {
 
   const id = crypto.randomUUID();
   const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
-  const allocation = await allocator.allocateBrand(clientId, id);
+  const allocation = await allocator.allocateBrand();
   const logo = await saveLogo(body.logo_url, env, clientId, id);
   if (logo.error) return json({ message: logo.error }, 400);
   const now = new Date().toISOString();
@@ -210,6 +223,7 @@ async function createBrand(request, env, clientId) {
     webhook_secret: `whsec_${randomToken(32)}`,
     serial: allocation.serial,
     brand_code: allocation.brand_code,
+    brand_unique_code: allocation.brand_unique_code,
     version: 1,
     status: 'processing',
     created_at: now,

@@ -790,26 +790,17 @@ export class BrandAllocatorObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
   }
-  async allocateBrand(clientId, brandId) {
-    if (typeof clientId !== 'string' || typeof brandId !== 'string') throw new Error('Invalid Brand allocation.');
+  async allocateBrand() {
     return this.ctx.storage.transactionSync(() => {
-      const serialKey = `brandSerial:${clientId}`;
-      const serial = Number(this.ctx.storage.get(serialKey) || 0) + 1;
+      const serial = Number(this.ctx.storage.get('brandSerialCounter') || 0) + 1;
       const nextCode = Number(this.ctx.storage.get('brandCodeCounter') || 0) + 1;
       if (nextCode > 999999) throw new Error('The six-digit Brand code space is exhausted.');
       const brandCode = String(nextCode).padStart(6, '0');
-      const indexKey = `brandIndex:${clientId}`;
-      const index = this.ctx.storage.get(indexKey) || [];
-      index.push({ id: brandId, serial });
-      this.ctx.storage.put(serialKey, serial);
+      const brandUniqueCode = `${serial}-${brandCode}`;
+      this.ctx.storage.put('brandSerialCounter', serial);
       this.ctx.storage.put('brandCodeCounter', nextCode);
-      this.ctx.storage.put(indexKey, index);
-      return { serial, brand_code: brandCode };
+      return { serial, brand_code: brandCode, brand_unique_code: brandUniqueCode };
     });
-  }
-  async listBrandIds(clientId) {
-    const index = await this.ctx.storage.get(`brandIndex:${clientId}`) || [];
-    return index.slice().sort((a, b) => b.serial - a.serial).map((entry) => entry.id);
   }
 }
 

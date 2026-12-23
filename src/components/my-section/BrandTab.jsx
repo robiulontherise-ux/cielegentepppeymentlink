@@ -227,7 +227,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
                         )}
                           <strong>{brand.name}</strong>
                           <small className="ms-muted-text">
-                            SN {brand.serial || '—'} · Code {brand.brand_code || '—'} · v{brand.version || 1}
+                            SN {brand.serial || '—'} · Unique Code {brand.brand_unique_code || '—'} · v{brand.version || 1}
                           </small>
                       </div>
                     </td>

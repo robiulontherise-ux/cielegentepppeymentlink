@@ -7,7 +7,6 @@ const CLIENT_ID = '00000000-0000-4000-8000-000000000001';
 function makeEnv() {
   const values = new Map();
   const queueEvents = [];
-  const ids = [];
   let serial = 0;
   let code = 0;
   const queueBindings = {};
@@ -23,18 +22,21 @@ function makeEnv() {
         return type === 'json' ? JSON.parse(value) : value;
       },
       put: async (key, value) => values.set(key, value),
+      list: async ({ prefix }) => ({
+        keys: [...values.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true,
+      }),
     },
     BRAND_LOGOS: { put: async () => {}, get: async () => null, delete: async () => {} },
     BRAND_ALLOCATOR: {
       idFromName: (name) => name,
       get: () => ({
-        allocateBrand: async (clientId, id) => {
+        allocateBrand: async () => {
           serial += 1;
           code += 1;
-          ids.push(id);
-          return { serial, brand_code: String(code).padStart(6, '0') };
+          const brandCode = String(code).padStart(6, '0');
+          return { serial, brand_code: brandCode, brand_unique_code: `${serial}-${brandCode}` };
         },
-        listBrandIds: async () => ids.slice().reverse(),
       }),
     },
     ...queueBindings,
@@ -78,6 +80,7 @@ test('create writes a pending KV record, server credentials, serial/code, and on
   assert.equal(result.brand.status, 'processing');
   assert.equal(result.brand.serial, 1);
   assert.equal(result.brand.brand_code, '000001');
+  assert.equal(result.brand.brand_unique_code, '1-000001');
   assert.match(result.brand.id, /^[0-9a-f-]{36}$/i);
   assert.match(result.brand.api_key, /^pk_live_/);
   assert.match(result.brand.webhook_secret, /^whsec_/);
@@ -85,7 +88,22 @@ test('create writes a pending KV record, server credentials, serial/code, and on
   assert.equal(env.queueEvents[0].suffix, '00');
   const stored = await env.BRAND_KV.get(`brand:${CLIENT_ID}:${result.brand.id}`, 'json');
   assert.equal(stored.status, 'processing');
+  assert.equal(stored.brand_unique_code, '1-000001');
   assert.equal(env.queueEvents[0].event.brand_id, result.brand.id);
+});
+
+test('serials are global across clients and the combined Brand code remains globally distinct', async () => {
+  const env = makeEnv();
+  const otherClient = { payload: { client_id: '00000000-0000-4000-8000-000000000002' } };
+  const firstResponse = await handleBrandRoutes(request('/api/brands', 'POST', form('Client One Brand')), env, auth);
+  const secondResponse = await handleBrandRoutes(request('/api/brands', 'POST', form('Client Two Brand')), env, otherClient);
+  const first = (await firstResponse.json()).brand;
+  const second = (await secondResponse.json()).brand;
+  assert.equal(first.serial, 1);
+  assert.equal(second.serial, 2);
+  assert.equal(first.brand_unique_code, '1-000001');
+  assert.equal(second.brand_unique_code, '2-000002');
+  assert.notEqual(first.brand_unique_code, second.brand_unique_code);
 });
 
 test('create rejects a case-insensitive duplicate name', async () => {
@@ -115,6 +133,7 @@ test('update increments the KV version and preserves stable IDs without touching
   assert.equal(result.brand.id, brand.id);
   assert.equal(result.brand.api_key, brand.api_key);
   assert.equal(result.brand.serial, brand.serial);
+  assert.equal(result.brand.brand_unique_code, brand.brand_unique_code);
   assert.equal(env.queueEvents.length, 1);
   const after = await env.BRAND_KV.get(key, 'json');
   assert.equal(after.name, 'After');

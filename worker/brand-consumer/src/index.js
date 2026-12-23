@@ -26,6 +26,9 @@ async function persistCreate(env, event) {
   if (!record || record.client_id !== event.client_id || record.id !== event.brand_id) {
     throw new Error('Brand create event has no matching KV record.');
   }
+  if (record.brand_unique_code !== `${record.serial}-${record.brand_code}`) {
+    throw new Error('Brand KV record has no valid composite unique code.');
+  }
   if (record.status === 'completed' && record.db_id) return;
 
   const hyperdrive = env['worker to neon'];
@@ -37,8 +40,8 @@ async function persistCreate(env, event) {
     const inserted = await client.query(
       `INSERT INTO public.brands
         (id, user_id, name, logo_url, support_email, api_key, webhook_secret, created_at,
-         website_url, redirect_links, personal_api, merchant_api, international_api)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13)
+         website_url, redirect_links, personal_api, merchant_api, international_api, brand_unique_code)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14)
        ON CONFLICT (id) DO NOTHING
        RETURNING id`,
       [
@@ -55,14 +58,19 @@ async function persistCreate(env, event) {
         Boolean(record.personal_api),
         Boolean(record.merchant_api),
         Boolean(record.international_api),
+        record.brand_unique_code,
       ],
     );
     if (inserted.rows[0]?.id) {
       dbId = String(inserted.rows[0].id);
     } else {
-      const existing = await client.query('SELECT id, user_id FROM public.brands WHERE id = $1', [record.id]);
-      if (!existing.rows[0] || String(existing.rows[0].user_id) !== String(record.client_id)) {
-        throw new Error('Brand ID already exists for a different client.');
+      const existing = await client.query('SELECT id, user_id, brand_unique_code FROM public.brands WHERE id = $1', [record.id]);
+      if (
+        !existing.rows[0]
+        || String(existing.rows[0].user_id) !== String(record.client_id)
+        || String(existing.rows[0].brand_unique_code) !== String(record.brand_unique_code)
+      ) {
+        throw new Error('Existing Neon Brand record does not match the queued Brand identity.');
       }
       dbId = String(existing.rows[0].id);
     }
