@@ -99,6 +99,31 @@ jobs:
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
 
+      - name: Attach public domain to the Brand logo bucket
+        if: steps.check-cloudflare.outputs.deploy == 'true' && matrix.dir == 'worker'
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          zone_response=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CF_TOKEN" \
+            "https://api.cloudflare.com/client/v4/zones?name=socialagent.site&status=active")
+          zone_id=$(jq -er '.result[] | select(.name == "socialagent.site" and .status == "active") | .id' <<< "$zone_response")
+          domains_url="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/r2/buckets/mecopay-brand-logos/domains/custom"
+          domains_response=$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CF_TOKEN" "$domains_url")
+          existing=$(jq -r '.result[]? | select(.domain == "brand-assets.socialagent.site" and .enabled == true) | .domain' <<< "$domains_response" | head -n 1)
+          if [ "$existing" = "brand-assets.socialagent.site" ]; then
+            echo "Brand logo custom domain is already attached."
+          else
+            export CLOUDFLARE_API_TOKEN="$CF_TOKEN"
+            export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT"
+            npx --yes wrangler r2 bucket domain add mecopay-brand-logos \
+              --domain brand-assets.socialagent.site --zone-id "$zone_id" --min-tls 1.2 --force
+          fi
+
       - name: Deploy ${{ matrix.dir }}
         if: steps.check-cloudflare.outputs.deploy == 'true'
         uses: cloudflare/wrangler-action@v3

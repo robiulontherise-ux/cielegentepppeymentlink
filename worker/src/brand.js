@@ -1,4 +1,5 @@
 const BRAND_PREFIX = 'brand:';
+const BRAND_REQUEST_PREFIX = 'brand-request:';
 const BRAND_NAME_MAX = 80;
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 const LOGO_TYPES = new Map([
@@ -37,6 +38,17 @@ function booleanField(value) {
 
 function getBrandKey(clientId, brandId) {
   return `${BRAND_PREFIX}${clientId}:${brandId}`;
+}
+
+function getBrandRequestKey(clientId, requestId) {
+  return `${BRAND_REQUEST_PREFIX}${clientId}:${requestId}`;
+}
+
+function publicLogoUrl(key, env) {
+  const base = stringField(env.BRAND_LOGO_PUBLIC_BASE_URL, 500).replace(/\/+$/, '');
+  if (!base) return '';
+  const encodedKey = key.split('/').map((part) => encodeURIComponent(part)).join('/');
+  return `${base}/${encodedKey}`;
 }
 
 function getQueue(env, serial) {
@@ -103,11 +115,19 @@ function randomToken(byteLength = 32) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-async function saveLogo(logoValue, env, clientId, brandId, previous = null) {
+async function saveLogo(logoValue, env, brandUniqueCode, previous = null) {
   const value = typeof logoValue === 'string' ? logoValue.trim() : '';
   if (!value) return { logo_url: '', logo_key: null, previousKey: previous?.logo_key || null };
-  if (value.startsWith('/api/brands/') && previous?.logo_key) {
-    return { logo_url: `/api/brands/${brandId}/logo`, logo_key: previous.logo_key, previousKey: null };
+  if (previous?.logo_key && (
+    value === previous.logo_url
+    || value === publicLogoUrl(previous.logo_key, env)
+    || value.startsWith('/api/brands/')
+  )) {
+    return {
+      logo_url: publicLogoUrl(previous.logo_key, env) || previous.logo_url,
+      logo_key: previous.logo_key,
+      previousKey: null,
+    };
   }
   if (!value.startsWith('data:')) {
     let parsed;
@@ -131,11 +151,12 @@ async function saveLogo(logoValue, env, clientId, brandId, previous = null) {
     return { error: 'The uploaded logo is invalid.' };
   }
   if (!env.BRAND_LOGOS) return { error: 'Brand logo storage is not configured.' };
-  const key = `brands/${clientId}/${brandId}/${crypto.randomUUID()}.${extension}`;
+  if (!publicLogoUrl('health-check', env)) return { error: 'The public Brand logo domain is not configured.' };
+  const key = previous?.logo_key || `brands/${brandUniqueCode}/logo`;
   await env.BRAND_LOGOS.put(key, bytes, {
-    httpMetadata: { contentType: mimeType, cacheControl: 'private, no-store, max-age=0' },
+    httpMetadata: { contentType: mimeType, cacheControl: 'public, max-age=0, must-revalidate' },
   });
-  return { logo_url: `/api/brands/${brandId}/logo`, logo_key: key, previousKey: previous?.logo_key || null };
+  return { logo_url: publicLogoUrl(key, env), logo_key: key, previousKey: null };
 }
 
 function clientBrand(record) {
@@ -143,6 +164,7 @@ function clientBrand(record) {
   const links = record.redirect_links || {};
   return {
     id: record.id,
+    request_id: record.request_id || null,
     user_id: record.client_id,
     name: record.name,
     logo_url: record.logo_url || '',
@@ -178,19 +200,24 @@ async function readBrand(env, clientId, brandId) {
 }
 
 async function listBrands(env, clientId) {
-  const prefix = `${BRAND_PREFIX}${clientId}:`;
-  const keys = [];
-  let cursor;
-  while (true) {
-    const options = { prefix, limit: 1000 };
-    if (cursor) options.cursor = cursor;
-    const page = await env.BRAND_KV.list(options);
-    keys.push(...page.keys.map((entry) => entry.name));
-    if (page.list_complete || !page.cursor) break;
-    cursor = page.cursor;
+  async function readPrefix(prefix) {
+    const keys = [];
+    let cursor;
+    while (true) {
+      const options = { prefix, limit: 1000 };
+      if (cursor) options.cursor = cursor;
+      const page = await env.BRAND_KV.list(options);
+      keys.push(...page.keys.map((entry) => entry.name));
+      if (page.list_complete || !page.cursor) break;
+      cursor = page.cursor;
+    }
+    return Promise.all(keys.map((key) => env.BRAND_KV.get(key, 'json')));
   }
-  const brands = await Promise.all(keys.map((key) => env.BRAND_KV.get(key, 'json')));
-  return brands
+  const [storedBrands, pendingRequests] = await Promise.all([
+    readPrefix(`${BRAND_PREFIX}${clientId}:`),
+    readPrefix(`${BRAND_REQUEST_PREFIX}${clientId}:`),
+  ]);
+  return [...storedBrands, ...pendingRequests.filter((record) => record?.status !== 'completed')]
     .filter((brand) => brand?.client_id === clientId)
     .sort((a, b) => Number(b.serial || 0) - Number(a.serial || 0))
     .map(clientBrand);
@@ -208,16 +235,17 @@ async function createBrand(request, env, clientId) {
     return json({ message: 'A brand with this name already exists.' }, 409);
   }
 
-  const id = crypto.randomUUID();
   const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
   const allocation = await allocator.allocateBrand();
-  const logo = await saveLogo(body.logo_url, env, clientId, id);
+  const logo = await saveLogo(body.logo_url, env, allocation.brand_unique_code);
   if (logo.error) return json({ message: logo.error }, 400);
+  const requestId = crypto.randomUUID();
   const now = new Date().toISOString();
   const record = {
     ...validated.fields,
     ...logo,
-    id,
+    id: null,
+    request_id: requestId,
     client_id: clientId,
     api_key: `pk_live_${randomToken(32)}`,
     webhook_secret: `whsec_${randomToken(32)}`,
@@ -232,7 +260,7 @@ async function createBrand(request, env, clientId) {
     error: null,
   };
   delete record.previousKey;
-  const key = getBrandKey(clientId, id);
+  const key = getBrandRequestKey(clientId, requestId);
   await env.BRAND_KV.put(key, JSON.stringify(record));
   const queue = getQueue(env, allocation.serial);
   if (!queue) {
@@ -241,7 +269,7 @@ async function createBrand(request, env, clientId) {
     return json({ message: 'Brand queue is not configured.', brand: clientBrand(failed) }, 503);
   }
   try {
-    await queue.send({ type: 'brand.create', client_id: clientId, brand_id: id, version: 1, queued_at: now });
+    await queue.send({ type: 'brand.create', client_id: clientId, request_id: requestId, version: 1, queued_at: now });
   } catch (error) {
     console.error('brand queue send failed', error);
     const failed = { ...record, status: 'failed', error: 'Unable to enqueue this brand for database creation.' };
@@ -266,7 +294,7 @@ async function updateBrand(request, env, clientId, brandId) {
   );
   if (duplicate) return json({ message: 'A brand with this name already exists.' }, 409);
 
-  const logo = await saveLogo(body.logo_url, env, clientId, brandId, current);
+  const logo = await saveLogo(body.logo_url, env, current.brand_unique_code, current);
   if (logo.error) return json({ message: logo.error }, 400);
   const next = {
     ...current,

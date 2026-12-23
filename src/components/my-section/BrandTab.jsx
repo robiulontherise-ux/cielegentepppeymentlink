@@ -121,11 +121,13 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        if (!isUpdate && result.brand?.id) setBrands((prev) => [...prev, result.brand]);
+        if (!isUpdate && (result.brand?.id || result.brand?.request_id)) setBrands((prev) => [...prev, result.brand]);
         throw new Error(result.message || 'Unable to save Brand.');
       }
       const savedBrand = result.brand;
-      if (!savedBrand?.id) throw new Error('The server returned an invalid Brand response.');
+      if (!savedBrand || (isUpdate ? !savedBrand.id : !(savedBrand.id || savedBrand.request_id))) {
+        throw new Error('The server returned an invalid Brand response.');
+      }
       setBrands((prev) => isUpdate
         ? prev.map((item) => (String(item.id) === String(editingId) ? savedBrand : item))
         : [...prev, savedBrand]);
@@ -214,7 +216,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
                 </tr>
               ) : (
                 brands.map((brand, index) => (
-                  <tr key={brand.id || `brand-${index}`} className={brand.status === 'processing' ? 'ms-opacity-dim' : ''}>
+                  <tr key={brand.id || brand.request_id || `brand-${index}`} className={brand.status === 'processing' ? 'ms-opacity-dim' : ''}>
                     <td className="ms-muted-text">{index + 1}</td>
                     <td>
                       <div className="ms-brand-cell">
@@ -265,7 +267,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
                     <td className="ms-align-right ms-action-cell">
                       <button
                         type="button"
-                        disabled={brand.status === 'processing'}
+                          disabled={brand.status === 'processing' || !brand.id}
                         className="ms-icon-btn"
                         aria-label={`Actions for ${brand.name}`}
                         onClick={() => setActiveDropdown(activeDropdown === brand.id ? null : brand.id)}

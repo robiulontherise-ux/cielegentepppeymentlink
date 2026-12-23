@@ -7,6 +7,7 @@ keep_vars = true
 [vars]
 EMAIL_FROM = "auth@socialagent.site"
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+BRAND_LOGO_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
 
 # JWT_Secret stays encrypted in Cloudflare Dashboard (Settings -> Variables and Secrets -> Type: Secret).
 # Wrangler preserves existing secrets on deploy and never needs them in this file.
