@@ -114,7 +114,7 @@ jobs:
           domains_url="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/r2/buckets/mecopay-brand-logos/domains/custom"
           domains_response=$(curl --fail --silent --show-error \
             -H "Authorization: Bearer $CF_TOKEN" "$domains_url")
-          existing=$(jq -r '.result[]? | select(.domain == "brand-assets.socialagent.site" and .enabled == true) | .domain' <<< "$domains_response" | head -n 1)
+          existing=$(jq -r '.result.domains[]? | select(.domain == "brand-assets.socialagent.site" and .enabled == true) | .domain' <<< "$domains_response" | head -n 1)
           if [ "$existing" = "brand-assets.socialagent.site" ]; then
             echo "Brand logo custom domain is already attached."
           else
