@@ -31,3 +31,51 @@ id = "a847871161eb407b9a6ac46004ccdff9"
 [[r2_buckets]]
 binding = "profileinfobint"
 bucket_name = "profileinfo"
+
+[[r2_buckets]]
+binding = "BRAND_LOGOS"
+bucket_name = "mecopay-brand-logos"
+
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_00"
+queue = "brand-create-00"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_01"
+queue = "brand-create-01"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_02"
+queue = "brand-create-02"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_03"
+queue = "brand-create-03"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_04"
+queue = "brand-create-04"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_05"
+queue = "brand-create-05"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_06"
+queue = "brand-create-06"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_07"
+queue = "brand-create-07"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_08"
+queue = "brand-create-08"
+
+[[queues.producers]]
+binding = "BRAND_QUEUE_09"
+queue = "brand-create-09"

@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Client } from 'pg';
+import { handleBrandRoutes } from './brand.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -743,6 +744,27 @@ export class AuthVerifyObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
   }
+  async allocateBrand(clientId, brandId) {
+    if (typeof clientId !== 'string' || typeof brandId !== 'string') throw new Error('Invalid Brand allocation.');
+    return this.ctx.storage.transactionSync(() => {
+      const serialKey = `brandSerial:${clientId}`;
+      const serial = Number(this.ctx.storage.get(serialKey) || 0) + 1;
+      const nextCode = Number(this.ctx.storage.get('brandCodeCounter') || 0) + 1;
+      if (nextCode > 999999) throw new Error('The six-digit Brand code space is exhausted.');
+      const brandCode = String(nextCode).padStart(6, '0');
+      const indexKey = `brandIndex:${clientId}`;
+      const index = this.ctx.storage.get(indexKey) || [];
+      index.push({ id: brandId, serial });
+      this.ctx.storage.put(serialKey, serial);
+      this.ctx.storage.put('brandCodeCounter', nextCode);
+      this.ctx.storage.put(indexKey, index);
+      return { serial, brand_code: brandCode };
+    });
+  }
+  async listBrandIds(clientId) {
+    const index = await this.ctx.storage.get(`brandIndex:${clientId}`) || [];
+    return index.slice().sort((a, b) => b.serial - a.serial).map((entry) => entry.id);
+  }
   async getUser() { return (await this.ctx.storage.get('user')) || null; }
   async getProfile() { return (await this.ctx.storage.get('profile')) || {}; }
   async saveProfile(profile) { await this.ctx.storage.put('profile', profile); }
@@ -788,7 +810,9 @@ export class AuthVerifyObject extends DurableObject {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/auth/')) {
+    const isAuthPath = url.pathname.startsWith('/api/auth/');
+    const isBrandPath = url.pathname === '/api/brands' || url.pathname.startsWith('/api/brands/');
+    if (!isAuthPath && !isBrandPath) {
       return new Response('Not found', { status: 404 });
     }
 
@@ -796,6 +820,13 @@ export default {
     const isMutation = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE';
     if (!isOriginAllowed(request, env, { requireOrigin: isMutation })) {
       return json({ message: 'Requests from this origin are not allowed.' }, 403);
+    }
+
+    if (isBrandPath) {
+      const auth = await getAuthenticatedSession(request, env);
+      if (!auth) return json({ message: 'Not authenticated.' }, 401);
+      try { return await handleBrandRoutes(request, env, auth); }
+      catch (error) { console.error('brand API request failed', error); return json({ message: 'Unable to process Brand request.' }, 503); }
     }
 
     if (request.method === 'POST' && url.pathname === '/api/auth/request-code') {

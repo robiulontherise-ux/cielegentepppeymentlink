@@ -1,0 +1,319 @@
+const BRAND_PREFIX = 'brand:';
+const BRAND_NAME_MAX = 80;
+const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+const LOGO_TYPES = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
+]);
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
+  });
+}
+
+async function readJson(request) {
+  try {
+    const body = await request.json();
+    return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  } catch {
+    return {};
+  }
+}
+
+function isUuid(value) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+function stringField(value, max = 2048) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function booleanField(value) {
+  return value === true;
+}
+
+function getBrandKey(clientId, brandId) {
+  return `${BRAND_PREFIX}${clientId}:${brandId}`;
+}
+
+function getQueue(env, serial) {
+  const suffix = String((serial - 1) % 10).padStart(2, '0');
+  return env[`BRAND_QUEUE_${suffix}`];
+}
+
+function normalizeRedirectLinks(body) {
+  const input = body.redirect_links && typeof body.redirect_links === 'object' ? body.redirect_links : {};
+  const personalApi = booleanField(body.personal_api);
+  return {
+    allow_telegram: booleanField(body.allow_telegram ?? input.allow_telegram),
+    allow_tally: booleanField(body.allow_tally ?? input.allow_tally),
+    allow_facebook: booleanField(body.allow_facebook ?? input.allow_facebook),
+    allow_drive: booleanField(body.allow_drive ?? input.allow_drive),
+    allow_whatsapp: booleanField(body.allow_whatsapp ?? input.allow_whatsapp),
+    allow_youtube: booleanField(body.allow_youtube ?? input.allow_youtube),
+    verify_trx_id: personalApi && booleanField(body.verify_trx_id ?? input.verify_trx_id),
+    verify_phone: personalApi && booleanField(body.verify_phone ?? input.verify_phone),
+    support_phone: stringField(body.support_phone, 80),
+    whatsapp_number: stringField(body.whatsapp_number, 80),
+    whatsapp_username: stringField(body.whatsapp_username, 100),
+    support_page_url: stringField(body.support_page_url),
+    facebook_page_url: stringField(body.facebook_page_url),
+    telegram_number: stringField(body.telegram_number, 80),
+    telegram_username: stringField(body.telegram_username, 100),
+  };
+}
+
+function validateBrand(body) {
+  const name = stringField(body.name, BRAND_NAME_MAX);
+  if (!name) return { error: 'Please enter a Brand Name.' };
+  if (typeof body.name !== 'string' || body.name.trim().length > BRAND_NAME_MAX) {
+    return { error: `Brand Name must be ${BRAND_NAME_MAX} characters or fewer.` };
+  }
+  const personalApi = booleanField(body.personal_api);
+  const redirectLinks = normalizeRedirectLinks(body);
+  if (personalApi && !redirectLinks.verify_trx_id && !redirectLinks.verify_phone) {
+    return { error: 'Select at least one Personal MFS verification method.' };
+  }
+  const websiteUrl = stringField(body.website_url);
+  const supportEmail = stringField(body.support_email, 254);
+  if (supportEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail)) {
+    return { error: 'Enter a valid support email address.' };
+  }
+  return {
+    fields: {
+      name,
+      website_url: websiteUrl,
+      support_email: supportEmail,
+      personal_api: personalApi,
+      merchant_api: booleanField(body.merchant_api),
+      international_api: booleanField(body.international_api),
+      redirect_links: redirectLinks,
+    },
+  };
+}
+
+function randomToken(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function saveLogo(logoValue, env, clientId, brandId, previous = null) {
+  const value = typeof logoValue === 'string' ? logoValue.trim() : '';
+  if (!value) return { logo_url: '', logo_key: null, previousKey: previous?.logo_key || null };
+  if (value.startsWith('/api/brands/') && previous?.logo_key) {
+    return { logo_url: `/api/brands/${brandId}/logo`, logo_key: previous.logo_key, previousKey: null };
+  }
+  if (!value.startsWith('data:')) {
+    let parsed;
+    try { parsed = new URL(value); } catch { return { error: 'Enter a valid logo URL or upload a JPG, PNG, or WebP image.' }; }
+    if (!['http:', 'https:'].includes(parsed.protocol)) return { error: 'Logo URLs must use HTTP or HTTPS.' };
+    return { logo_url: value, logo_key: null, previousKey: previous?.logo_key || null };
+  }
+
+  const match = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+  if (!match) return { error: 'Upload a JPG, PNG, or WebP logo.' };
+  const mimeType = match[1].toLowerCase();
+  const extension = LOGO_TYPES.get(mimeType);
+  if (!extension) return { error: 'Upload a JPG, PNG, or WebP logo.' };
+  let bytes;
+  try {
+    const binary = atob(match[2]);
+    if (!binary.length || binary.length > LOGO_MAX_BYTES) return { error: 'Brand logos must be 2 MB or smaller.' };
+    bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  } catch {
+    return { error: 'The uploaded logo is invalid.' };
+  }
+  if (!env.BRAND_LOGOS) return { error: 'Brand logo storage is not configured.' };
+  const key = `brands/${clientId}/${brandId}/${crypto.randomUUID()}.${extension}`;
+  await env.BRAND_LOGOS.put(key, bytes, {
+    httpMetadata: { contentType: mimeType, cacheControl: 'private, no-store, max-age=0' },
+  });
+  return { logo_url: `/api/brands/${brandId}/logo`, logo_key: key, previousKey: previous?.logo_key || null };
+}
+
+function clientBrand(record) {
+  if (!record) return null;
+  const links = record.redirect_links || {};
+  return {
+    id: record.id,
+    user_id: record.client_id,
+    name: record.name,
+    logo_url: record.logo_url || '',
+    support_email: record.support_email || '',
+    support_phone: links.support_phone || '',
+    whatsapp_number: links.whatsapp_number || '',
+    whatsapp_username: links.whatsapp_username || '',
+    support_page_url: links.support_page_url || '',
+    facebook_page_url: links.facebook_page_url || '',
+    telegram_number: links.telegram_number || '',
+    telegram_username: links.telegram_username || '',
+    website_url: record.website_url || '',
+    api_key: record.api_key,
+    webhook_secret: record.webhook_secret,
+    redirect_links: links,
+    personal_api: Boolean(record.personal_api),
+    merchant_api: Boolean(record.merchant_api),
+    international_api: Boolean(record.international_api),
+    serial: record.serial,
+    brand_code: record.brand_code,
+    version: record.version,
+    status: record.status,
+    created_at: record.created_at,
+    updated_at: record.updated_at,
+    db_id: record.db_id || null,
+    error: record.status === 'failed' ? (record.error || 'Unable to save this brand to the database.') : undefined,
+  };
+}
+
+async function readBrand(env, clientId, brandId) {
+  return env.BRAND_KV.get(getBrandKey(clientId, brandId), 'json');
+}
+
+async function listBrands(env, clientId) {
+  const allocator = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName('brand-allocator'));
+  const ids = await allocator.listBrandIds(clientId);
+  const brands = await Promise.all(ids.map((id) => readBrand(env, clientId, id)));
+  return brands.filter((brand) => brand?.client_id === clientId).map(clientBrand);
+}
+
+async function createBrand(request, env, clientId) {
+  if (!env.BRAND_KV || !env.AUTH_VERIFY_OBJECT || !env.BRAND_LOGOS) {
+    return json({ message: 'Brand storage is not fully configured.' }, 503);
+  }
+  const body = await readJson(request);
+  const validated = validateBrand(body);
+  if (validated.error) return json({ message: validated.error }, 400);
+  const brands = await listBrands(env, clientId);
+  if (brands.some((brand) => brand.name.trim().toLowerCase() === validated.fields.name.toLowerCase())) {
+    return json({ message: 'A brand with this name already exists.' }, 409);
+  }
+
+  const id = crypto.randomUUID();
+  const allocator = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName('brand-allocator'));
+  const allocation = await allocator.allocateBrand(clientId, id);
+  const logo = await saveLogo(body.logo_url, env, clientId, id);
+  if (logo.error) return json({ message: logo.error }, 400);
+  const now = new Date().toISOString();
+  const record = {
+    ...validated.fields,
+    ...logo,
+    id,
+    client_id: clientId,
+    api_key: `pk_live_${randomToken(32)}`,
+    webhook_secret: `whsec_${randomToken(32)}`,
+    serial: allocation.serial,
+    brand_code: allocation.brand_code,
+    version: 1,
+    status: 'processing',
+    created_at: now,
+    updated_at: now,
+    db_id: null,
+    error: null,
+  };
+  delete record.previousKey;
+  const key = getBrandKey(clientId, id);
+  await env.BRAND_KV.put(key, JSON.stringify(record));
+  const queue = getQueue(env, allocation.serial);
+  if (!queue) {
+    const failed = { ...record, status: 'failed', error: 'Brand queue is not configured.' };
+    await env.BRAND_KV.put(key, JSON.stringify(failed));
+    return json({ message: 'Brand queue is not configured.', brand: clientBrand(failed) }, 503);
+  }
+  try {
+    await queue.send({ type: 'brand.create', client_id: clientId, brand_id: id, version: 1, queued_at: now });
+  } catch (error) {
+    console.error('brand queue send failed', error);
+    const failed = { ...record, status: 'failed', error: 'Unable to enqueue this brand for database creation.' };
+    await env.BRAND_KV.put(key, JSON.stringify(failed));
+    return json({ message: failed.error, brand: clientBrand(failed) }, 503);
+  }
+  return json({ ok: true, brand: clientBrand(record) }, 202);
+}
+
+async function updateBrand(request, env, clientId, brandId) {
+  if (!env.BRAND_KV || !isUuid(brandId)) return json({ message: 'Brand not found.' }, 404);
+  const key = getBrandKey(clientId, brandId);
+  const current = await env.BRAND_KV.get(key, 'json');
+  if (!current || current.client_id !== clientId) return json({ message: 'Brand not found.' }, 404);
+  if (current.status === 'processing') return json({ message: 'Wait for Brand creation to finish before editing.' }, 409);
+
+  const body = await readJson(request);
+  const validated = validateBrand(body);
+  if (validated.error) return json({ message: validated.error }, 400);
+  const duplicate = (await listBrands(env, clientId)).some(
+    (brand) => brand.id !== brandId && brand.name.trim().toLowerCase() === validated.fields.name.toLowerCase(),
+  );
+  if (duplicate) return json({ message: 'A brand with this name already exists.' }, 409);
+
+  const logo = await saveLogo(body.logo_url, env, clientId, brandId, current);
+  if (logo.error) return json({ message: logo.error }, 400);
+  const next = {
+    ...current,
+    ...validated.fields,
+    logo_url: logo.logo_url,
+    logo_key: logo.logo_key,
+    version: Number(current.version || 1) + 1,
+    status: current.status === 'failed' ? 'failed' : 'completed',
+    updated_at: new Date().toISOString(),
+    error: current.status === 'failed' ? current.error : null,
+  };
+  await env.BRAND_KV.put(key, JSON.stringify(next));
+  if (logo.previousKey && logo.previousKey !== logo.logo_key) {
+    await env.BRAND_LOGOS.delete(logo.previousKey).catch(() => {});
+  }
+  // Intentional: Brand edits are KV-only. Never update public.brands here.
+  return json({ ok: true, brand: clientBrand(next) });
+}
+
+async function getLogo(request, env, clientId, brandId) {
+  if (!isUuid(brandId) || !env.BRAND_LOGOS) return json({ message: 'Logo not found.' }, 404);
+  const record = await readBrand(env, clientId, brandId);
+  if (!record?.logo_key) return json({ message: 'Logo not found.' }, 404);
+  const object = await env.BRAND_LOGOS.get(record.logo_key);
+  if (!object) return json({ message: 'Logo not found.' }, 404);
+  const headers = new Headers({ 'cache-control': 'private, no-store, max-age=0', 'x-content-type-options': 'nosniff' });
+  object.writeHttpMetadata(headers);
+  headers.set('cache-control', 'private, no-store, max-age=0');
+  return new Response(object.body, { headers });
+}
+
+export async function handleBrandRoutes(request, env, auth) {
+  const clientId = auth?.payload?.client_id;
+  if (!isUuid(clientId)) return json({ message: 'Authenticated session has no valid client ID.' }, 403);
+  if (!env.BRAND_KV || !env.AUTH_VERIFY_OBJECT) return json({ message: 'Brand storage is not configured.' }, 503);
+
+  const url = new URL(request.url);
+  if (request.method === 'POST' || request.method === 'PUT') {
+    const contentLength = Number(request.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > 3_000_000) {
+      return json({ message: 'Brand request is too large. Logo files must be 2 MB or smaller.' }, 413);
+    }
+  }
+  if (request.method === 'GET' && url.pathname === '/api/brands') {
+    try { return json({ ok: true, brands: await listBrands(env, clientId) }); }
+    catch (error) { console.error('brand list failed', error); return json({ message: 'Unable to read Brands.' }, 503); }
+  }
+  if (request.method === 'POST' && url.pathname === '/api/brands') {
+    try { return await createBrand(request, env, clientId); }
+    catch (error) { console.error('brand create failed', error); return json({ message: 'Unable to create Brand.' }, 503); }
+  }
+  const match = url.pathname.match(/^\/api\/brands\/([0-9a-f-]+)(?:\/(logo))?$/i);
+  if (!match) return json({ message: 'Not found.' }, 404);
+  const brandId = match[1];
+  if (match[2] === 'logo' && request.method === 'GET') {
+    try { return await getLogo(request, env, clientId, brandId); }
+    catch (error) { console.error('brand logo read failed', error); return json({ message: 'Unable to read Brand logo.' }, 503); }
+  }
+  if (!match[2] && request.method === 'PUT') {
+    try { return await updateBrand(request, env, clientId, brandId); }
+    catch (error) { console.error('brand update failed', error); return json({ message: 'Unable to update Brand.' }, 503); }
+  }
+  return json({ message: 'Method not allowed.' }, 405, { allow: 'GET, POST, PUT' });
+}

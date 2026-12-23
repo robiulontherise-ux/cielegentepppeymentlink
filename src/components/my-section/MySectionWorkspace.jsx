@@ -25,6 +25,7 @@ function loadState(userEmail) {
     return {
       ...fallback,
       ...parsed,
+      brands: [],
       forwarderSettings: {
         ...fallback.forwarderSettings,
         ...(parsed.forwarderSettings || {}),
@@ -46,7 +47,7 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(getStorageKey(userEmail), JSON.stringify(state));
+      window.localStorage.setItem(getStorageKey(userEmail), JSON.stringify({ ...state, brands: [] }));
     } catch {
       // Ignore storage quota errors
     }
@@ -66,6 +67,43 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
       brands: typeof updater === 'function' ? updater(prev.brands) : updater,
     }));
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!userEmail) {
+      setBrands([]);
+      return () => { cancelled = true; };
+    }
+    fetch('/api/brands', { credentials: 'same-origin' })
+      .then(async (response) => {
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || 'Unable to load Brands.');
+        return result.brands || [];
+      })
+      .then((brands) => { if (!cancelled) setBrands(brands); })
+      .catch(() => { if (!cancelled) setBrands([]); });
+    return () => { cancelled = true; };
+  }, [userEmail, setBrands]);
+
+  const hasProcessingBrand = state.brands.some((brand) => brand.status === 'processing');
+  useEffect(() => {
+    if (!userEmail || !hasProcessingBrand) return undefined;
+    let cancelled = false;
+    const refreshBrands = async () => {
+      try {
+        const response = await fetch('/api/brands', { credentials: 'same-origin' });
+        const result = await response.json().catch(() => ({}));
+        if (response.ok && !cancelled) setBrands(result.brands || []);
+      } catch {
+        // Keep the current processing status and retry on the next poll.
+      }
+    };
+    const timer = window.setInterval(refreshBrands, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [userEmail, hasProcessingBrand, setBrands]);
 
   const setWebhooks = useCallback((updater) => {
     setState((prev) => ({

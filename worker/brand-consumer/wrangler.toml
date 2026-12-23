@@ -1,0 +1,74 @@
+name = "mecopay-brand-consumer"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[hyperdrive]]
+binding = "worker to neon"
+id = "a847871161eb407b9a6ac46004ccdff9"
+
+[[queues.consumers]]
+queue = "brand-create-00"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-01"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-02"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-03"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-04"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-05"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-06"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-07"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-08"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10
+
+[[queues.consumers]]
+queue = "brand-create-09"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 10

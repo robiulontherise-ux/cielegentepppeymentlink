@@ -13,7 +13,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { copyToClipboard, EMPTY_BRAND_FORM, generateSecureToken } from './shared';
+import { copyToClipboard, EMPTY_BRAND_FORM } from './shared';
 
 export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, showToast }) {
   const logoInputRef = useRef(null);
@@ -22,6 +22,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
   const [activeDropdown, setActiveDropdown] = useState(null);
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const hasBrandOperation = brands.some((brand) => brand.status === 'processing');
 
@@ -63,7 +64,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
     setShowModal(true);
   }
 
-  function handleSave() {
+  async function handleSave() {
     const trimmedName = brandForm.name.trim();
     if (!trimmedName) {
       showToast('Please enter a Brand Name.', 'error');
@@ -107,27 +108,35 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
         personal_api: brandForm.personal_api,
         international_api: brandForm.international_api,
       },
-      status: 'completed',
     };
 
-    if (editingId) {
-      setBrands((prev) =>
-        prev.map((item) => (String(item.id) === String(editingId) ? { ...item, ...payload } : item)),
-      );
-      showToast('Brand updated successfully!', 'success');
-    } else {
-      const newBrand = {
-        ...payload,
-        id: generateSecureToken('br_', 8),
-        api_key: generateSecureToken('pk_live_', 16),
-        webhook_secret: generateSecureToken('whsec_', 16),
-        created_at: new Date().toISOString(),
-      };
-      setBrands((prev) => [...prev, newBrand]);
-      showToast('Brand created successfully!', 'success');
+    setIsSaving(true);
+    const isUpdate = Boolean(editingId);
+    try {
+      const response = await fetch(isUpdate ? `/api/brands/${encodeURIComponent(editingId)}` : '/api/brands', {
+        method: isUpdate ? 'PUT' : 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (!isUpdate && result.brand?.id) setBrands((prev) => [...prev, result.brand]);
+        throw new Error(result.message || 'Unable to save Brand.');
+      }
+      const savedBrand = result.brand;
+      if (!savedBrand?.id) throw new Error('The server returned an invalid Brand response.');
+      setBrands((prev) => isUpdate
+        ? prev.map((item) => (String(item.id) === String(editingId) ? savedBrand : item))
+        : [...prev, savedBrand]);
+      showToast(isUpdate ? 'Brand updated in KV.' : 'Brand queued for database creation.', 'success');
+      setShowModal(false);
+      setEditingId(null);
+    } catch (error) {
+      showToast(error.message || 'Unable to save Brand.', 'error');
+    } finally {
+      setIsSaving(false);
     }
-    setShowModal(false);
-    setEditingId(null);
   }
 
   function confirmDelete() {
@@ -216,7 +225,10 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
                             {brand.name ? brand.name.charAt(0).toUpperCase() : 'B'}
                           </div>
                         )}
-                        <strong>{brand.name}</strong>
+                          <strong>{brand.name}</strong>
+                          <small className="ms-muted-text">
+                            SN {brand.serial || '—'} · Code {brand.brand_code || '—'} · v{brand.version || 1}
+                          </small>
                       </div>
                     </td>
                     <td>
@@ -379,7 +391,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
                       <input
                         type="file"
                         ref={logoInputRef}
-                        accept="image/*"
+                        accept="image/jpeg,image/png,image/webp"
                         hidden
                         onChange={(e) => {
                           const file = e.target.files?.[0];
@@ -624,11 +636,11 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
             </div>
 
             <div className="ms-modal-foot">
-              <button type="button" className="ms-btn ms-btn-slate" onClick={() => setShowModal(false)}>
+              <button type="button" className="ms-btn ms-btn-slate" onClick={() => setShowModal(false)} disabled={isSaving}>
                 Cancel
               </button>
-              <button type="button" className="ms-btn ms-btn-blue" onClick={handleSave}>
-                <Save size={16} /> {editingId ? 'Update Brand' : 'Save Brand'}
+              <button type="button" className="ms-btn ms-btn-blue" onClick={handleSave} disabled={isSaving}>
+                <Save size={16} /> {isSaving ? 'Saving...' : editingId ? 'Update Brand' : 'Save Brand'}
               </button>
             </div>
           </div>
