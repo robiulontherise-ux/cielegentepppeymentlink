@@ -1,0 +1,41 @@
+name = "nocode-middle-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+keep_vars = true
+
+[vars]
+# Root domain used for free subdomains (e.g. myshop.socialagent.site)
+SITE_ROOT_DOMAIN = "socialagent.site"
+# Main Cloudflare Zone ID for free subdomain direct Worker routes
+MAIN_ZONE_ID = "REPLACE_WITH_MAIN_ZONE_ID"
+# Public URL of this Middle Worker (embedded into every Client Worker)
+MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
+# Main authworker public login endpoint URL (footer login button links here)
+AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
+# Public base URL for uploaded R2 media assets
+SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+# Comma-separated dashboard origins allowed to call Middle Worker with credentials
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+# Comma-separated super-admin emails permitted to inspect account counters/sites
+ADMIN_EMAILS = ""
+
+# Multi-account rollover threshold (switches to next account when reached, max 500)
+ACCOUNT_WORKER_LIMIT = "400"
+
+# Configure Account IDs here (non-secret). Add CF_ACCOUNT_3_ID, etc. as you grow.
+CF_ACCOUNT_1_ID = "REPLACE_WITH_ACCOUNT_1_ID"
+CF_ACCOUNT_2_ID = ""
+
+# Required encrypted Secrets (set via Cloudflare Dashboard or `wrangler secret put`):
+# - JWT_Secret          (must match authworker JWT_Secret, >= 32 chars)
+# - CF_ACCOUNT_1_TOKEN  (Scoped API Token for Account 1: Workers Scripts Edit + Zone Routes Edit)
+# - CF_ACCOUNT_2_TOKEN  (Optional: Scoped API Token for Account 2, used once Account 1 hits 400)
+# - INTERNAL_AUTH_SECRET (Random 32+ char secret used to derive per-worker purge secrets)
+
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[r2_buckets]]
+binding = "SITE_ASSETS"
+bucket_name = "mecopay-brand-logos"

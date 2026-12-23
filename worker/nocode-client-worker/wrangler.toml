@@ -1,0 +1,20 @@
+name = "nocode-client-worker-template"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+keep_vars = true
+
+[vars]
+BRAND_UNIQUE_CODE = "REPLACE_WITH_BRAND_UNIQUE_CODE"
+MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
+# Footer Login button links directly to the main authworker No-Code login route.
+AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
+# Optional server-side exchange URL on main authworker (defaults to origin + /api/auth/nc/exchange)
+AUTH_EXCHANGE_URL = "https://socialagent.site/api/auth/nc/exchange"
+SITE_NAME = "My Store"
+SITE_TAGLINE = "Fast digital products & services"
+LOGO_URL = ""
+
+# Required encrypted Secrets (set automatically by Middle Worker on Create Site,
+# or manually with `wrangler secret put` during testing):
+# - WORKER_API_KEY       (per-worker secret matching SHA-256 hash in nc_worker_pool.worker_key_hash)
+# - WORKER_PURGE_SECRET  (per-worker HMAC derived from INTERNAL_AUTH_SECRET + BRAND_UNIQUE_CODE)
