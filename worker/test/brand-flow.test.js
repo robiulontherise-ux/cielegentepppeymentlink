@@ -25,7 +25,7 @@ function makeEnv() {
       put: async (key, value) => values.set(key, value),
     },
     BRAND_LOGOS: { put: async () => {}, get: async () => null, delete: async () => {} },
-    AUTH_VERIFY_OBJECT: {
+    BRAND_ALLOCATOR: {
       idFromName: (name) => name,
       get: () => ({
         allocateBrand: async (clientId, id) => {

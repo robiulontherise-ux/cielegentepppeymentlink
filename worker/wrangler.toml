@@ -19,6 +19,14 @@ class_name = "AuthVerifyObject"
 type = "durable-object"
 storage = "sqlite"
 
+[[durable_objects.bindings]]
+name = "BRAND_ALLOCATOR"
+class_name = "BrandAllocatorObject"
+
+[exports.BrandAllocatorObject]
+type = "durable-object"
+storage = "sqlite"
+
 # Cloudflare Email Service binding.
 # Note: on the Cloudflare Free plan, emails can only be delivered to verified destination addresses.
 [[send_email]]

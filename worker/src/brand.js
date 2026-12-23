@@ -177,14 +177,14 @@ async function readBrand(env, clientId, brandId) {
 }
 
 async function listBrands(env, clientId) {
-  const allocator = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName('brand-allocator'));
+  const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
   const ids = await allocator.listBrandIds(clientId);
   const brands = await Promise.all(ids.map((id) => readBrand(env, clientId, id)));
   return brands.filter((brand) => brand?.client_id === clientId).map(clientBrand);
 }
 
 async function createBrand(request, env, clientId) {
-  if (!env.BRAND_KV || !env.AUTH_VERIFY_OBJECT || !env.BRAND_LOGOS) {
+  if (!env.BRAND_KV || !env.BRAND_ALLOCATOR || !env.BRAND_LOGOS) {
     return json({ message: 'Brand storage is not fully configured.' }, 503);
   }
   const body = await readJson(request);
@@ -196,7 +196,7 @@ async function createBrand(request, env, clientId) {
   }
 
   const id = crypto.randomUUID();
-  const allocator = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName('brand-allocator'));
+  const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
   const allocation = await allocator.allocateBrand(clientId, id);
   const logo = await saveLogo(body.logo_url, env, clientId, id);
   if (logo.error) return json({ message: logo.error }, 400);
@@ -287,7 +287,7 @@ async function getLogo(request, env, clientId, brandId) {
 export async function handleBrandRoutes(request, env, auth) {
   const clientId = auth?.payload?.client_id;
   if (!isUuid(clientId)) return json({ message: 'Authenticated session has no valid client ID.' }, 403);
-  if (!env.BRAND_KV || !env.AUTH_VERIFY_OBJECT) return json({ message: 'Brand storage is not configured.' }, 503);
+  if (!env.BRAND_KV || !env.BRAND_ALLOCATOR) return json({ message: 'Brand storage is not configured.' }, 503);
 
   const url = new URL(request.url);
   if (request.method === 'POST' || request.method === 'PUT') {

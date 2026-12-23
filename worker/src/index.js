@@ -744,27 +744,6 @@ export class AuthVerifyObject extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
   }
-  async allocateBrand(clientId, brandId) {
-    if (typeof clientId !== 'string' || typeof brandId !== 'string') throw new Error('Invalid Brand allocation.');
-    return this.ctx.storage.transactionSync(() => {
-      const serialKey = `brandSerial:${clientId}`;
-      const serial = Number(this.ctx.storage.get(serialKey) || 0) + 1;
-      const nextCode = Number(this.ctx.storage.get('brandCodeCounter') || 0) + 1;
-      if (nextCode > 999999) throw new Error('The six-digit Brand code space is exhausted.');
-      const brandCode = String(nextCode).padStart(6, '0');
-      const indexKey = `brandIndex:${clientId}`;
-      const index = this.ctx.storage.get(indexKey) || [];
-      index.push({ id: brandId, serial });
-      this.ctx.storage.put(serialKey, serial);
-      this.ctx.storage.put('brandCodeCounter', nextCode);
-      this.ctx.storage.put(indexKey, index);
-      return { serial, brand_code: brandCode };
-    });
-  }
-  async listBrandIds(clientId) {
-    const index = await this.ctx.storage.get(`brandIndex:${clientId}`) || [];
-    return index.slice().sort((a, b) => b.serial - a.serial).map((entry) => entry.id);
-  }
   async getUser() { return (await this.ctx.storage.get('user')) || null; }
   async getProfile() { return (await this.ctx.storage.get('profile')) || {}; }
   async saveProfile(profile) { await this.ctx.storage.put('profile', profile); }
@@ -804,6 +783,33 @@ export class AuthVerifyObject extends DurableObject {
     const entries = await this.ctx.storage.list({ prefix: 'session:' });
     const keys = [...entries.keys()];
     if (keys.length > 0) await this.ctx.storage.delete(keys);
+  }
+}
+
+export class BrandAllocatorObject extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+  }
+  async allocateBrand(clientId, brandId) {
+    if (typeof clientId !== 'string' || typeof brandId !== 'string') throw new Error('Invalid Brand allocation.');
+    return this.ctx.storage.transactionSync(() => {
+      const serialKey = `brandSerial:${clientId}`;
+      const serial = Number(this.ctx.storage.get(serialKey) || 0) + 1;
+      const nextCode = Number(this.ctx.storage.get('brandCodeCounter') || 0) + 1;
+      if (nextCode > 999999) throw new Error('The six-digit Brand code space is exhausted.');
+      const brandCode = String(nextCode).padStart(6, '0');
+      const indexKey = `brandIndex:${clientId}`;
+      const index = this.ctx.storage.get(indexKey) || [];
+      index.push({ id: brandId, serial });
+      this.ctx.storage.put(serialKey, serial);
+      this.ctx.storage.put('brandCodeCounter', nextCode);
+      this.ctx.storage.put(indexKey, index);
+      return { serial, brand_code: brandCode };
+    });
+  }
+  async listBrandIds(clientId) {
+    const index = await this.ctx.storage.get(`brandIndex:${clientId}`) || [];
+    return index.slice().sort((a, b) => b.serial - a.serial).map((entry) => entry.id);
   }
 }
 
