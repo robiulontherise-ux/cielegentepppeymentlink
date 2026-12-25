@@ -1,0 +1,850 @@
+
+128.0k
+
+
+Cline wants to edit this file:
+
+
+Cline wants to edit this file:
+
+
+Cline wants to edit this file:
+
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+
+Cline wants to edit this file:
+
+
+
+এখন টেস্ট ফাইল তৈরি করছি — ইমেইল টেমপ্লেট ও সম্পূর্ণ nc লগইন ফ্লো (request-code → verify-code → exchange)।
+
+
+Cline wants to create a new file:
+
+Cline wants to create a new file:
+
+
+Cline wants to create a new file:
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+
+
+সব ফাইল লেখা শেষ। এখন syntax check + সব টেস্ট চালাচ্ছি।
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" || echo "FAILED $f"; done; echo SYNTAX_DONE
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" || echo "FAILED $f"; done; echo SYNTAX_DONE
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" || echo "FAILED $f"; done; echo SYNTAX_DONE
+/workspaces/cielegentepppeymentlink/worker/test/nocode-auth-flow.test.js:98
+test('GET /api/auth/nc/login renders the hosted page for an allowed host without an Origin header', async () => {
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+SyntaxError: Unexpected string
+    at checkSyntax (node:internal/main/check_syntax:84:5)
+
+Node.js v24.22.2
+FAILED test/nocode-auth-flow.test.js
+SYNTAX_DONE
+@robiulontherise-ux ➜ /workspaces/ciel
+
+Cline read 1 file:
+
+worker/test/nocode-auth-flow.test.js · lines 85-130‎
+
+Cline wants to edit this file:
+Cline read 1 file:
+
+worker/test/nocode-auth-flow.test.js · lines 178-215‎
+
+Cline wants to edit this file:
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; node --check test/nocode-auth-flow.test.js; echo EXIT=$?
+/workspaces/cielegentepppeymentlink/worker/test/nocode-auth-flow.test.js:258
+});
+^
+
+SyntaxError: Unexpected token '}'
+    at checkSyntax (node:internal/main/check_syntax:84:5)
+
+Node.js v24.22.2
+EXIT=1
+Cline read 1 file:
+
+worker/test/nocode-auth-flow.test.js · lines 214-262‎
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker/test; head -n 255 nocode-auth-flow.test.js > /tmp/ncflow.js; mv /tmp/ncflow.js nocode-auth-flow.test.js; tail -n 6 nocode-auth-flow.test.js; node --check nocode-auth-flow.test.js; echo CHECK_EXIT=$?
+const response = await handleNoCodeAuthRoute(post('/api/auth/nc/unknown', {}), env, helpers);
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).message, 'Not found.');
+});
+CHECK_EXIT=0
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/brand.js
+OK src/nocode-auth/routes.js
+OK src/nocode-auth/email.js
+OK test/brand-flow.test.js
+OK test/nocode-auth-flow.test.js
+OK test/nocode-auth-email.test.js
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; node --test test/ 2>&1 | tail -40
+node:internal/modules/cjs/loader:1568
+  throw err;
+  ^
+
+Error: Cannot find module '/workspaces/cielegentepppeymentlink/worker/test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1341:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.22.2
+✖ test (42.854932ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.076676
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (42.854932ms)
+  'test failed'
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; node --test test/*.test.js 2>&1 | tail -50
+✔ create stages a request ID, not a Brand ID, and queues exactly version 1 (51.902375ms)
+✔ serials are global across clients and composite codes remain globally distinct (2.365482ms)
+✔ create uploads to the stable public object path derived from the composite code (1.60842ms)
+✔ create rejects a case-insensitive duplicate name within the same client (5.573246ms)
+✔ updates increment the KV version only and replace a logo at the same object key (3.432018ms)
+✔ an update can derive the code-based logo key when no image key exists yet (1.837046ms)
+✔ update rejects a duplicate brand name for the same client without queuing (1.806438ms)
+✔ server repeats the Personal MFS verification validation (0.460148ms)
+✔ login email card shows the hostname, a big selectable code box and a plain-text fallback (1.350969ms)
+✔ login email card escapes hostnames and codes instead of injecting markup (0.218347ms)
+✔ login email card honours a custom expiry window (1.073602ms)
+✔ GET /api/auth/nc/login renders the hosted page for an allowed host without an Origin header (30.280291ms)
+✔ GET /api/auth/nc/login rejects a host that is not mapped to the brand (0.606351ms)
+✔ request-code emails the HTML card, verify-code returns a handoff code and exchange issues a token (5.743101ms)
+✔ exchange rejects a mismatched return_to even with a valid handoff code (3.559548ms)
+✔ request-code rejects a disallowed browser origin but allows the hosted page origin (0.872757ms)
+✔ request-code rate limits a second email inside the cooldown window (0.828566ms)
+✔ unknown /api/auth/nc/* paths fall through to a JSON 404 (0.564162ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 328.205686
+
+
+
+সব টেস্ট পাস (18/18)। এখন বাকি worker-গুলোও যাচাই করছি এবং README-র পুরনো ফাইল-পাথ ঠিক করছি।
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker/middle-worker; for f in src/index.js src/clientTemplate.js; do node --check "$f" && echo "OK $f"; done && cd /workspaces/cielegentepppeymentlink/worker/nocode-client-worker; node --check src/index.js && echo "OK src/index.js" && cd /workspaces/cielegentepppeymentlink/worker/brand-consumer; node --check src/index.js && echo "OK src/index.js"; node --test test/*.test.js 2>&1 | tail -12
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal has been left open and will not be closed automatically.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --check test/nocode-auth-flow.test.js; echo EXIT=$?
+/workspaces/cielegentepppeymentlink/worker/test/nocode-auth-flow.test.js:258
+});
+^
+
+SyntaxError: Unexpected token '}'
+    at checkSyntax (node:internal/main/check_syntax:84:5)
+
+Node.js v24.22.2
+EXIT=1
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/test; head -n 255 nocode-auth-flow.test.js > /tmp/ncflow.js; mv /tmp/ncflow.js nocode-auth-flow.test.js; tail -n 6 nocode-auth-flow.test.js; node --check nocode-auth-flow.test.js; echo CHECK_EXIT=$?
+
+  const response = await handleNoCodeAuthRoute(post('/api/auth/nc/unknown', {}), env, helpers);
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).message, 'Not found.');
+});
+CHECK_EXIT=0
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker/test (main)
+ $                cd "/workspaces/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/brand.js
+OK src/nocode-auth/routes.js
+OK src/nocode-auth/email.js
+OK test/brand-flow.test.js
+OK test/nocode-auth-flow.test.js
+OK test/nocode-auth-email.test.js
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/ 2>&1 | tail -40
+node:internal/modules/cjs/loader:1568
+  throw err;
+  ^
+
+Error: Cannot find module '/workspaces/cielegentepppeymentlink/worker/test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1341:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.22.2
+✖ test (42.854932ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.076676
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (42.854932ms)
+  'test failed'
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/*.test.js 2>&1 | tail -50
+✔ create stages a request ID, not a Brand ID, and queues exactly version 1 (51.902375ms)
+✔ serials are global across clients and composite codes remain globally distinct (2.365482ms)
+✔ create uploads to the stable public object path derived from the composite code (1.60842ms)
+✔ create rejects a case-insensitive duplicate name within the same client (5.573246ms)
+✔ updates increment the KV version only and replace a logo at the same object key (3.432018ms)
+✔ an update can derive the code-based logo key when no image key exists yet (1.837046ms)
+✔ update rejects a duplicate brand name for the same client without queuing (1.806438ms)
+✔ server repeats the Personal MFS verification validation (0.460148ms)
+✔ login email card shows the hostname, a big selectable code box and a plain-text fallback (1.350969ms)
+✔ login email card escapes hostnames and codes instead of injecting markup (0.218347ms)
+✔ login email card honours a custom expiry window (1.073602ms)
+✔ GET /api/auth/nc/login renders the hosted page for an allowed host without an Origin header (30.280291ms)
+✔ GET /api/auth/nc/login rejects a host that is not mapped to the brand (0.606351ms)
+✔ request-code emails the HTML card, verify-code returns a handoff code and exchange issues a token (5.743101ms)
+✔ exchange rejects a mismatched return_to even with a valid handoff code (3.559548ms)
+✔ request-code rejects a disallowed browser origin but allows the hosted page origin (0.872757ms)
+✔ request-code rate limits a second email inside the cooldown window (0.828566ms)
+✔ unknown /api/auth/nc/* paths fall through to a JSON 404 (0.564162ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 328.205686
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/middle-worker; for f in src/index.js src/clientTemplate.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/clientTemplate.js
+@robiulontherise-ux ➜ /workspaces/ciel
+[Shell integration did not report command completion (this happens e.g. inside ssh or nested shells); output was captured with a timing heuristic, may be incomplete or include the shell prompt, and the command may still be running.]
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --check test/nocode-auth-flow.test.js; echo EXIT=$?
+/workspaces/cielegentepppeymentlink/worker/test/nocode-auth-flow.test.js:258
+});
+^
+
+SyntaxError: Unexpected token '}'
+    at checkSyntax (node:internal/main/check_syntax:84:5)
+
+Node.js v24.22.2
+EXIT=1
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/test; head -n 255 nocode-auth-flow.test.js > /tmp/ncflow.js; mv /tmp/ncflow.js nocode-auth-flow.test.js; tail -n 6 nocode-auth-flow.test.js; node --check nocode-auth-flow.test.js; echo CHECK_EXIT=$?
+
+  const response = await handleNoCodeAuthRoute(post('/api/auth/nc/unknown', {}), env, helpers);
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).message, 'Not found.');
+});
+CHECK_EXIT=0
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker/test (main)
+ $                cd "/workspaces/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/brand.js
+OK src/nocode-auth/routes.js
+OK src/nocode-auth/email.js
+OK test/brand-flow.test.js
+OK test/nocode-auth-flow.test.js
+OK test/nocode-auth-email.test.js
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/ 2>&1 | tail -40
+node:internal/modules/cjs/loader:1568
+  throw err;
+  ^
+
+Error: Cannot find module '/workspaces/cielegentepppeymentlink/worker/test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1341:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.22.2
+✖ test (42.854932ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.076676
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (42.854932ms)
+  'test failed'
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/*.test.js 2>&1 | tail -50
+✔ create stages a request ID, not a Brand ID, and queues exactly version 1 (51.902375ms)
+✔ serials are global across clients and composite codes remain globally distinct (2.365482ms)
+✔ create uploads to the stable public object path derived from the composite code (1.60842ms)
+✔ create rejects a case-insensitive duplicate name within the same client (5.573246ms)
+✔ updates increment the KV version only and replace a logo at the same object key (3.432018ms)
+✔ an update can derive the code-based logo key when no image key exists yet (1.837046ms)
+✔ update rejects a duplicate brand name for the same client without queuing (1.806438ms)
+✔ server repeats the Personal MFS verification validation (0.460148ms)
+✔ login email card shows the hostname, a big selectable code box and a plain-text fallback (1.350969ms)
+✔ login email card escapes hostnames and codes instead of injecting markup (0.218347ms)
+✔ login email card honours a custom expiry window (1.073602ms)
+✔ GET /api/auth/nc/login renders the hosted page for an allowed host without an Origin header (30.280291ms)
+✔ GET /api/auth/nc/login rejects a host that is not mapped to the brand (0.606351ms)
+✔ request-code emails the HTML card, verify-code returns a handoff code and exchange issues a token (5.743101ms)
+✔ exchange rejects a mismatched return_to even with a valid handoff code (3.559548ms)
+✔ request-code rejects a disallowed browser origin but allows the hosted page origin (0.872757ms)
+✔ request-code rate limits a second email inside the cooldown window (0.828566ms)
+✔ unknown /api/auth/nc/* paths fall through to a JSON 404 (0.564162ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 328.205686
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/middle-worker; for f in src/index.js src/clientTemplate.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/clientTemplate.js
+@robiulontherise-ux ➜ /workspaces/ciel
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --check test/nocode-auth-flow.test.js; echo EXIT=$?
+/workspaces/cielegentepppeymentlink/worker/test/nocode-auth-flow.test.js:258
+});
+^
+
+SyntaxError: Unexpected token '}'
+    at checkSyntax (node:internal/main/check_syntax:84:5)
+
+Node.js v24.22.2
+EXIT=1
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/test; head -n 255 nocode-auth-flow.test.js > /tmp/ncflow.js; mv /tmp/ncflow.js nocode-auth-flow.test.js; tail -n 6 nocode-auth-flow.test.js; node --check nocode-auth-flow.test.js; echo CHECK_EXIT=$?
+
+  const response = await handleNoCodeAuthRoute(post('/api/auth/nc/unknown', {}), env, helpers);
+
+  assert.equal(response.status, 404);
+  assert.equal((await response.json()).message, 'Not found.');
+});
+CHECK_EXIT=0
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker/test (main)
+ $                cd "/workspaces/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; for f in src/index.js src/brand.js src/nocode-auth/routes.js src/nocode-auth/email.js test/brand-flow.test.js test/nocode-auth-flow.test.js test/nocode-auth-email.test.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/brand.js
+OK src/nocode-auth/routes.js
+OK src/nocode-auth/email.js
+OK test/brand-flow.test.js
+OK test/nocode-auth-flow.test.js
+OK test/nocode-auth-email.test.js
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/ 2>&1 | tail -40
+node:internal/modules/cjs/loader:1568
+  throw err;
+  ^
+
+Error: Cannot find module '/workspaces/cielegentepppeymentlink/worker/test'
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1564:15)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1118:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1142:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1169:12)
+    at Module._load (node:internal/modules/cjs/loader:1341:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  code: 'MODULE_NOT_FOUND',
+  requireStack: []
+}
+
+Node.js v24.22.2
+✖ test (42.854932ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 142.076676
+
+✖ failing tests:
+
+test at test:1:1
+✖ test (42.854932ms)
+  'test failed'
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node --test test/*.test.js 2>&1 | tail -50
+✔ create stages a request ID, not a Brand ID, and queues exactly version 1 (51.902375ms)
+✔ serials are global across clients and composite codes remain globally distinct (2.365482ms)
+✔ create uploads to the stable public object path derived from the composite code (1.60842ms)
+✔ create rejects a case-insensitive duplicate name within the same client (5.573246ms)
+✔ updates increment the KV version only and replace a logo at the same object key (3.432018ms)
+✔ an update can derive the code-based logo key when no image key exists yet (1.837046ms)
+✔ update rejects a duplicate brand name for the same client without queuing (1.806438ms)
+✔ server repeats the Personal MFS verification validation (0.460148ms)
+✔ login email card shows the hostname, a big selectable code box and a plain-text fallback (1.350969ms)
+✔ login email card escapes hostnames and codes instead of injecting markup (0.218347ms)
+✔ login email card honours a custom expiry window (1.073602ms)
+✔ GET /api/auth/nc/login renders the hosted page for an allowed host without an Origin header (30.280291ms)
+✔ GET /api/auth/nc/login rejects a host that is not mapped to the brand (0.606351ms)
+✔ request-code emails the HTML card, verify-code returns a handoff code and exchange issues a token (5.743101ms)
+✔ exchange rejects a mismatched return_to even with a valid handoff code (3.559548ms)
+✔ request-code rejects a disallowed browser origin but allows the hosted page origin (0.872757ms)
+✔ request-code rate limits a second email inside the cooldown window (0.828566ms)
+✔ unknown /api/auth/nc/* paths fall through to a JSON 404 (0.564162ms)
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 328.205686
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink/worker (main) $ cd "/workspac
+es/cielegentepppeymentlink"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker/middle-worker; for f in src/index.js src/clientTemplate.js; do node --check "$f" && echo "OK $f"; done
+OK src/index.js
+OK src/clientTemplate.js
+@robiulontherise-ux ➜ /workspaces/ciel
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink; (cd worker/nocode-client-worker && node --check src/index.js && echo NC_CLIENT_OK); (cd worker/brand-consumer && node --check src/index.js && echo BC_OK && node --test test/*.test.js 2>&1 | tail -8) > /tmp/checks.txt 2>&1; cat /tmp/checks.txt
+Command failed: Command execution aborted
+
+
+admin email er besouy skip kore onno baki kej complete
+
+
+
+বুঝেছি — ADMIN_EMAILS বাদ। বাকি কাজ শেষ করছি: README-র পুরনো পাথ আপডেট + বাকি worker-গুলোর syntax/test যাচাই।
+
+
+Cline wants to edit this file:
+
+Cline wants to edit this file:
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker/nocode-client-worker && node --check src/index.js && echo NC_CLIENT_OK
+NC_CLIENT_OK
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker/brand-consumer && node --check src/index.js && echo BC_SYNTAX_OK && node --test test/brand-consumer.test.js 2>&1 | tail -10
+BC_SYNTAX_OK
+✔ create rejects any Queue or KV version other than 1 before connecting to Neon (0.67534ms)
+✔ Queue retry after an insert conflict resolves by brand_unique_code and writes the existing Neon ID (0.479484ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 109.706447
+
+
+Cline wants to execute this command:
+Completed
+printenv | grep -ci cloudflare; echo "ACCOUNT=${CLOUDFLARE_ACCOUNT_ID:-<unset>}" && cd /workspaces/cielegentepppeymentlink && git status --short
+0
+ACCOUNT=<unset>
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+egentepppeymentlink (main) $         printenv | grep -ci cloudflare; echo "ACCOUNT=${CLOUDFLARE_ACCOUNT_ID:-<unset>}"
+0
+ACCOUNT=<unset>
+@robiulontherise-ux ➜ /workspaces/ciel
+
+
+Cline wants to execute this command:
+Completed
+ls -la ~/.wrangler 2>/dev/null; ls -la ~/.config/.wrangler 2>/dev/null; echo "---"; ls /workspaces/cielegentepppeymentlink/node_modules/.bin | grep -i wrangler || echo 'no local wrangler'
+---
+no local wrangler
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker/middle-worker; CI=true WRANGLER_SEND_METRICS=false timeout 150 npx --yes wrangler whoami </dev/null > /tmp/whoami.txt 2>&1; echo EXIT=$?; tail -20 /tmp/whoami.txt
+EXIT=0
+
+ ⛅️ wrangler 4.177.0
+────────────────────
+Getting User settings...
+You are not authenticated. Please run `wrangler login`.
+To deploy without logging in, run a command like `wrangler deploy --temporary` to use a temporary preview account.
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink; git --no-pager diff -- worker/src/index.js worker/middle-worker/wrangler.toml worker/middle-worker/README.md
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink; git --no-pager diff -- worker/src/index.js worker/middle-worker/wrangler.toml worker/middle-worker/README.md
+diff --git a/worker/middle-worker/README.md b/worker/middle-worker/README.md
+index 950fc0a..3d6b558 100644
+--- a/worker/middle-worker/README.md
++++ b/worker/middle-worker/README.md
+@@ -16,9 +16,11 @@ Two standalone Cloudflare Workers for the No-Code Website Builder (completely se
+    - Caches Middle Worker responses via `caches.default` and supports `/__purge` with a per-worker HMAC secret.
+    - Proxies `/admin/api/*` server-side so `WORKER_API_KEY` never reaches the browser.
+ 
+-3. **`worker/middle-worker/authworker-nocode-routes.js`** — Ready-to-wire route module for the main `authworker`:
++3. **`worker/src/nocode-auth/routes.js`** — No-Code login routes mounted in the main `authworker` at `/api/auth/nc/*`:
+    - Verifies `brand_unique_code` + `return_to` hostname against `BRAND_KV` (`allowed-host:{hostname}`).
+    - Stores OTP & sessions in `AuthVerifyObject` keyed by `nc:${brand_unique_code}:${email}`.
++   - Sends the login code as a compact HTML card (`worker/src/nocode-auth/email.js`) with a
++     selectable 6-digit code box and a plain-text fallback (Gmail blocks copy buttons).
+ 
+ ## Deploy steps (no SQL needed)
+ 
+@@ -29,4 +31,5 @@ Two standalone Cloudflare Workers for the No-Code Website Builder (completely se
+    - `INTERNAL_AUTH_SECRET` (random 32+ char secret)
+ 3. Deploy `worker/middle-worker/` (`cd worker/middle-worker && npx wrangler deploy`).
+ 4. When Account 1 approaches 400 Workers, add `CF_ACCOUNT_2_ID` variable and `CF_ACCOUNT_2_TOKEN` secret on `nocode-middle-worker`—new sites roll over automatically.
+-5. Mount `authworker-nocode-routes.js` in `worker/src/index.js` under `/api/auth/nc/` (binding `BRAND_KV`) and redeploy `authworker`.
++5. The No-Code routes are already mounted in `worker/src/index.js` (`/api/auth/nc/*`) and ship with
++   `authworker` — just deploy `worker/` after the secrets above are in place.
+diff --git a/worker/middle-worker/wrangler.toml b/worker/middle-worker/wrangler.toml
+index 11e7abb..b5fc423 100644
+--- a/worker/middle-worker/wrangler.toml
++++ b/worker/middle-worker/wrangler.toml
+@@ -19,11 +19,13 @@ ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+ # Comma-separated super-admin emails permitted to inspect account counters/sites
+ ADMIN_EMAILS = ""
+ 
+-# Multi-account rollover threshold (switches to next account when reached, max 500)
+-ACCOUNT_WORKER_LIMIT = "400"
++# Multi-account rollover threshold (switches to next account when reached, max 500).
++# TEMPORARY: kept at "2" only to exercise the Account 1 -> Account 2 rollover test;
++# restore to "400" (or "500") right after the test finishes.
++ACCOUNT_WORKER_LIMIT = "2"
+ 
+ # Configure Account IDs here (non-secret). Add CF_ACCOUNT_3_ID, etc. as you grow.
+-CF_ACCOUNT_1_ID = "REPLACE_WITH_ACCOUNT_1_ID"
++CF_ACCOUNT_1_ID = "fb351b8bac2c238f7705938e9ca75f71"
+ CF_ACCOUNT_2_ID = ""
+ 
+ # Required encrypted Secrets (set via Cloudflare Dashboard or `wrangler secret put`):
+diff --git a/worker/src/index.js b/worker/src/index.js
+index e8505f4..0e4236f 100644
+--- a/worker/src/index.js
++++ b/worker/src/index.js
+@@ -1,6 +1,7 @@
+ import { DurableObject } from 'cloudflare:workers';
+ import { Client } from 'pg';
+ import { handleBrandRoutes } from './brand.js';
++import { handleNoCodeAuthRoute } from './nocode-auth/routes.js';
+ 
+ const OTP_TTL_MS = 10 * 60 * 1000;
+ const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+@@ -813,6 +814,28 @@ export default {
+       return new Response('Not found', { status: 404 });
+     }
+ 
++    // No-Code login routes are mounted before the global origin gate:
++    // GET /api/auth/nc/login is a top-level navigation and POST /api/auth/nc/exchange is a
++    // server-to-server call from Client Workers — neither carries an Origin header, and the
++    // routes module applies its own (relaxed) origin policy for the hosted login form.
++    if (url.pathname.startsWith('/api/auth/nc/')) {
++      try {
++        return await handleNoCodeAuthRoute(request, env, {
++          json,
++          readJson,
++          normalizeEmail,
++          hashText,
++          randomCode,
++          randomToken,
++          signJwt,
++          isOriginAllowed,
++        });
++      } catch (error) {
++        console.error('no-code auth request failed', error);
++        return json({ message: 'Unable to complete the no-code login request.' }, 503);
++      }
++    }
++
+     // Reject cross-domain browser requests outside the configured allowed origins.
+     const isMutation = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE';
+     if (!isOriginAllowed(request, env, { requireOrigin: isMutation })) {
+@robiulontherise-ux ➜ /workspaces/ciel
+
+Cline read 1 file:
+
+worker/src/nocode-auth/routes.js · lines 105-215‎
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker; node -e "import('./src/nocode-auth/email.js').then(m=>{const msg=m.buildNoCodeLoginEmail({code:'482913',hostname:'myshop.socialagent.site',brandCode:'12-000012'});console.log('SUBJECT:',msg.subject);console.log('HTML_BYTES:',msg.html.length);console.log('TEXT:\n'+msg.text);require('node:fs').writeFileSync('/tmp/login-email.html',msg.html);})"
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+cd /workspaces/cielegentepppeymentlink/worker; node -e "import('./src/nocode-auth/email.js').then(m=>{const msg=m.buildNoCodeLoginEmail({code:'482913',hostname:'myshop.socialagent.site',brandCode:'12-000012'});console.log('SUBJECT:',msg.subject);console.log('HTML_BYTES:',msg.html.length);console.log('TEXT:\n'+msg.text);require('node:fs').writeFileSync('/tmp/login-email.html',msg.html);})"
+@robiulontherise-ux ➜ /workspaces/ciel
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink/worker; node -e "import('./src/nocode-auth/email.js').then(m=>{const msg=m.buildNoCodeLoginEmail({code:'482913',hostname:'myshop.socialagent.site',brandCode:'12-000012'});console.log('SUBJECT:',msg.subject);console.log('HTML_BYTES:',msg.html.length);console.log('TEXT:\n'+msg.text);require('node:fs').writeFileSync('/tmp/login-email.html',msg.html);})"
+SUBJECT: Login code for myshop.socialagent.site
+HTML_BYTES: 2845
+TEXT:
+Login code for myshop.socialagent.site
+
+Your 6-digit login code is: 482913
+
+Enter this code on the myshop.socialagent.site sign-in page. It expires in 10 minutes.
+Tap and hold the code to copy it (email apps block one-tap copy buttons).
+
+If you did not request this code, you can safely ignore this email.
+Never share this code with anyone — we will never ask you for it.
+@robiulontherise-ux ➜ /workspaces/ciel
+
+Cline read 1 file:
+
+worker/README.md‎
+
+Cline wants to edit this file:
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink; grep -rn "authworker-nocode-routes" --include='*.js' --include='*.md' --include='*.toml' --include='*.yml' . 2>/dev/null | grep -v node_modules || echo 'NO_STALE_REFS'
+[Command completion could not be observed; the command may still be running and must not be assumed to have succeeded. The terminal remains open for now, but starting another foreground command will attempt to close it, stopping the command if it is still running.]
+The command's output could not be captured through shell integration. Here is the current terminal's content, which may include the command's output:
+
+egentepppeymentlink (main) $         cd /workspaces/cielegentepppeymentlink; grep -rn "authworker-nocode-routes" --include='*.js' --include='*.md' --include='*.toml' --include='*.yml' . 2>/dev/null | grep -v node_modules || echo 'NO_STALE_REFS'
+NO_STALE_REFS
+@robiulontherise-ux ➜ /workspaces/ciel
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink/worker && node --test test/*.test.js 2>&1 | tail -8
+ℹ tests 18
+ℹ suites 0
+ℹ pass 18
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 378.655463
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink && git status --short && echo '---' && git --no-pager diff --stat
+M .github/workflows/deploy-workers.yml
+ M package-lock.json
+ M worker/README.md
+ M worker/middle-worker/README.md
+ M worker/middle-worker/wrangler.toml
+ M worker/src/index.js
+RM worker/middle-worker/authworker-nocode-routes.js -> worker/src/nocode-auth/routes.js
+?? .clinerules
+?? worker/middle-worker/package-lock.json
+?? worker/src/nocode-auth/email.js
+?? worker/test/nocode-auth-email.test.js
+?? worker/test/nocode-auth-flow.test.js
+---
+ ...ers.yml |   11 +-
+ ...ck.json | 2275 +++++-
+ ...ADME.md |   12 +
+ ...ADME.md |    7 +-
+ ...er.toml |    8 +-
+ ...ndex.js |   23 +
+ ...utes.js |   46 +-
+ 7 files changed, 2243 insertions(+), 139 deletions(-)
+
+
+Cline wants to execute this command:
+Completed
+cd /workspaces/cielegentepppeymentlink; grep -n "ZONE_ID_RE\s*=\|ACCOUNT_ID_RE\s*=" worker/middle-worker/src/index.js
+12:const ZONE_ID_RE = /^[a-f0-9]{32}$/i;
+13:const ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i;
+
+
+Completed
+
+সব কোড কাজ শেষ এবং যাচাই করা হয়েছে। নিচে পূর্ণ রিপোর্ট:
+
+✅ যা যা করা হলো
+১) worker/middle-worker/wrangler.toml
+
+CF_ACCOUNT_1_ID = "fb351b8bac2c238f7705938e9ca75f71" ✅ (.clinerules-এর অনুমোদিত একমাত্র অ্যাকাউন্ট)
+ACCOUNT_WORKER_LIMIT = "2" — রোলওভার টেস্টের জন্য সাময়িক, উপরে কমেন্টে লেখা আছে টেস্ট শেষে "400"/"500" করতে হবে
+MAIN_ZONE_ID এখনো REPLACE_WITH_MAIN_ZONE_ID — আপনার কাছ থেকে মান পাইনি, তাই বসাইনি (নিচে নোট দেখুন)
+ADMIN_EMAILS = "" — আপনার নির্দেশে বাদ দেওয়া হলো
+কোনো টোকেন/সিক্রেট ফাইলে রাখা হয়নি
+২) authworker-এ নো-কোড লগইন পাথ
+
+worker/middle-worker/authworker-nocode-routes.js → worker/src/nocode-auth/routes.js (git rename, ইতিহাস অক্ষুণ্ণ)
+worker/src/index.js-এ মাউন্ট: 404-গেটের পরে, গ্লোবাল ALLOWED_ORIGINS গেটের আগে /api/auth/nc/* → তাই GET /api/auth/nc/login (navigation, Origin হেডার থাকে না) আর POST /api/auth/nc/exchange (server-to-server) ব্লক হয় না। request-code/verify-code-এ আলাদা relaxed origin চেক (evil origin → 403, hosted page origin → OK)
+পুরনো /api/auth/* (request-code, verify-code, login, set-password, profile, me, logout) এবং ব্র্যান্ড/কিউ ফ্লো-তে একটি লাইনও বদলায়নি (শুধু additive import + মাউন্ট ব্লক)
+৩) নতুন OTP ইমেইল কার্ড — worker/src/nocode-auth/email.js
+
+সাবজেক্ট ও হেডিং: "Login code for myshop.socialagent.site" (হোস্টনেম স্পষ্ট)
+টেবিল-বেইজড, ইনলাইন-স্টাইল, ~2.8 KB ছোট কার্ড (Gmail-safe, <script> নেই)
+বড় ৬-ডিজিট কোড বক্স -webkit-user-select:all;user-select:all
+নিচে "Tap and hold the code above, then choose Copy" নির্দেশনা + preheader + সম্পূর্ণ plain-text ফলব্যাক
+সব hostname/brand মান escHtml দিয়ে escape করা
+৪) ডকুমেন্টেশন — worker/README.md-এ /api/auth/nc/* সেকশন, worker/middle-worker/README.md-এ নতুন পাথ
+
+🧪 ভেরিফিকেশন (সব পাস)
+চেক	ফলাফল
+node --check — worker/src/{index,brand,nocode-auth/routes,nocode-auth/email}.js	✅ OK
+node --check — middle-worker, nocode-client-worker, brand-consumer	✅ OK
+node --test test/*.test.js (worker)	✅ 18/18 pass (৮ brand-flow + ৩ email + ৭ nc-flow)
+node --test (brand-consumer)	✅ 3/3 pass
+নতুন টেস্টগুলো আসল ফ্লো যাচাই করে: allowed/blocked host, ইমেইল কার্ডের কনটেন্ট, ভুল কোড → 400, verify → handoff code, exchange → JWT (Origin ছাড়া), replay → 403, mismatched return_to → 403, cooldown → 429, disallowed origin → 403।
+
+⚠️ ডিপ্লয় হয়নি — কারণ
+
+npx wrangler whoami  →  "You are not authenticated. Please run `wrangler login`."
+এই টার্মিনালে CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID export করা নেই (এবং ~/.wrangler auth-ও নেই)। .clinerules অনুযায়ী আমি নিজে থেকে টোকেন ধরে নিইনি। আপনার টার্মিনালে এগুলো সেট করে জানালে (এবং অনুমতি দিলে) আমি ডিপ্লয় করব:
+
+
+export CLOUDFLARE_API_TOKEN="<আপনার টোকেন>"
+export CLOUDFLARE_ACCOUNT_ID="fb351b8bac2c238f7705938e9ca75f71"
+npx wrangler whoami
+# তারপর:
+cd worker/middle-worker && npx wrangler deploy --keep-vars
+cd ../../worker && npx wrangler deploy --keep-vars
+📌 ডিপ্লয়ের আগে ৩টি জরুরি নোট
+MAIN_ZONE_ID এখনো placeholder — এটা ছাড়া nocode-middle-worker ক্র্যাশ করবে না, কিন্তু ফ্রি সাবডোমেইনের direct Worker route অ্যাটাচ হবে না (ZONE_ID_RE চেক fail করে skip হয়)। socialagent.site-এর Zone ID দিলে বসিয়ে দেব।
+রোলওভার টেস্ট করতে CF_ACCOUNT_2_ID (var) + CF_ACCOUNT_2_TOKEN (secret) সেট থাকতে হবে, নাহলে Account 1-এর limit-এ পৌঁছে রোলওভার হবে না। লিমিট এখন "2" — টেস্ট শেষে ফেরত বদলাতে ভুলবেন না।
+সিক্রেট (ফাইলে কিছুই হার্ডকোড করা হয়নি): nocode-middle-worker-এ JWT_Secret (authworker-এর সমান), CF_ACCOUNT_1_TOKEN, INTERNAL_AUTH_SECRET; authworker-এর JWT_Secret আগে থেকেই আছে। প্রয়োজন 

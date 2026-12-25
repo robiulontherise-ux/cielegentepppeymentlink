@@ -16,6 +16,8 @@ import {
   SERVICE_BILLING_COUNTRIES,
   SERVICE_BILLING_LANGUAGES,
 } from './shared';
+import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
+import { USD_TO_BDT_RATE, formatBdt, usdToBdt } from '../../lib/pricingCatalog.js';
 
 const FEATURE_ICONS = {
   'no-code-website': <Layers size={19} className="ms-text-indigo" />,
@@ -44,6 +46,7 @@ export default function ServiceBillingTab({
   const [fundAmount, setFundAmount] = useState('');
   const [selectedCountryCode, setSelectedCountryCode] = useState('BD');
   const [language, setLanguage] = useState('en');
+  const [edTechEstimate, setEdTechEstimate] = useState(null);
 
   const countryObj = SERVICE_BILLING_COUNTRIES.find((c) => c.code === selectedCountryCode);
   const pricingTier = countryObj?.tier === 'tier1' ? 'tier1' : 'tier3';
@@ -53,6 +56,10 @@ export default function ServiceBillingTab({
   );
   const monthlyTotal = selectedFeatures.reduce((total, feature) => total + feature.price, 0);
   const planTotal = isYearly ? Math.round(monthlyTotal * 12 * 0.9) : monthlyTotal;
+  const mediaMonthlyUsd = edTechEstimate ? edTechEstimate.totalClientUsd : 0;
+  const mediaPlanUsd = isYearly ? mediaMonthlyUsd * 12 * 0.9 : mediaMonthlyUsd;
+  const combinedUsd = planTotal + mediaPlanUsd;
+  const combinedBdt = usdToBdt(combinedUsd);
   const copyMap = BILLING_FEATURE_COPY[language] || BILLING_FEATURE_COPY.en;
 
   function handleAddFundSubmit() {
@@ -243,7 +250,11 @@ export default function ServiceBillingTab({
                   <strong>Example:</strong> {example}
                 </p>
                 <p className="ms-fc-price">
-                  {feature.available ? (feature.price === 0 ? 'FREE' : `$${feature.price}/mo`) : 'N/A'}
+                  {feature.available
+                    ? feature.price === 0
+                      ? 'FREE'
+                      : `$${feature.price}/mo (${formatBdt(usdToBdt(feature.price))})`
+                    : 'N/A'}
                 </p>
               </button>
             );
@@ -251,22 +262,45 @@ export default function ServiceBillingTab({
         </div>
 
         <aside className="ms-summary-card">
-          <p className="ms-kicker">Selected services</p>
-          <h3>{selectedFeatures.length} services</h3>
+          <p className="ms-kicker">Selected services · 1 USD = ৳{USD_TO_BDT_RATE}</p>
+          <h3>
+            {selectedFeatures.length} services{edTechEstimate ? ' + EdTech Media' : ''}
+          </h3>
           <div className="ms-summary-total">
-            <strong>${planTotal.toLocaleString()}</strong>
+            <strong>{formatBdt(combinedBdt)}</strong>
             <span>/{isYearly ? 'year' : 'month'}</span>
           </div>
+          <p className="ms-muted-sm">USD Total: ${combinedUsd.toFixed(2)} (decimal BDT rounds up +1)</p>
           <div className="ms-summary-list">
-            {selectedFeatures.length > 0 ? (
-              selectedFeatures.map((feature) => (
-                <div key={feature.id} className="ms-summary-line">
-                  <span>{feature.name}</span>
-                  <span>
-                    ${isYearly ? Math.round(feature.price * 12 * 0.9).toLocaleString() : feature.price}
-                  </span>
-                </div>
-              ))
+            {selectedFeatures.length > 0 || edTechEstimate ? (
+              <>
+                {selectedFeatures.map((feature) => {
+                  const featureUsd = isYearly ? Math.round(feature.price * 12 * 0.9) : feature.price;
+                  return (
+                    <div key={feature.id} className="ms-summary-line">
+                      <span>{feature.name}</span>
+                      <span>
+                        {formatBdt(usdToBdt(featureUsd))} (${featureUsd})
+                      </span>
+                    </div>
+                  );
+                })}
+                {edTechEstimate && (
+                  <div className="ms-summary-line">
+                    <span>EdTech Video &amp; Live Media</span>
+                    <span>
+                      {formatBdt(usdToBdt(mediaPlanUsd))} (${mediaPlanUsd.toFixed(2)})
+                      <button
+                        type="button"
+                        className="ml-2 text-xs text-rose-400 hover:underline"
+                        onClick={() => setEdTechEstimate(null)}
+                      >
+                        Remove
+                      </button>
+                    </span>
+                  </div>
+                )}
+              </>
             ) : (
               <p className="ms-muted-sm">Select a service to start building your plan.</p>
             )}
@@ -275,20 +309,34 @@ export default function ServiceBillingTab({
             type="button"
             className="ms-btn ms-btn-indigo-full"
             onClick={() => {
-              if (!selectedFeatures.length) {
+              if (!selectedFeatures.length && !edTechEstimate) {
                 showToast('Please select at least one service first.', 'error');
                 return;
               }
-              showToast(`Plan request prepared (${selectedFeatures.length} services).`, 'success');
+              showToast(
+                `Plan request prepared: ${formatBdt(combinedBdt)} ($${combinedUsd.toFixed(2)}).`,
+                'success',
+              );
             }}
           >
             Request this plan
           </button>
           <p className="ms-summary-disclaimer">
-            Illustrative starting prices are shown for planning. Processing or third-party usage charges may be separate where applicable.
+            1 USD = ৳{USD_TO_BDT_RATE} (rounded up to whole BDT). Cloudflare Stream &amp; RealtimeKit usage charges apply based on verified consumption.
           </p>
         </aside>
       </div>
+
+      <EdTechMediaPricing
+        variant="billing"
+        onSelectEstimate={(estimate) => {
+          setEdTechEstimate(estimate);
+          showToast(
+            `EdTech Media added: ${formatBdt(estimate.totalClientBdt)}/mo ($${estimate.totalClientUsd.toFixed(2)})`,
+            'success',
+          );
+        }}
+      />
     </div>
   );
 }

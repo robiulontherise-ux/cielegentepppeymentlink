@@ -1,0 +1,676 @@
+/**
+ * =========================================================================
+ * MecoPay Enterprise Gateway Worker (Full Production Engine - Final Synchronized)
+ * Features:
+ * 1. Global Ads Click ID Capturing:
+ *    - Meta (FB/IG): fbclid, _fbp, _fbc
+ *    - Google Ads: gclid, wbraid, gbraid
+ *    - TikTok: ttclid
+ *    - Twitter / X: twclid
+ *    - LinkedIn: li_fat_id
+ *    - Pinterest: epik, ppclid, _epik
+ *    - Bing / Microsoft: msclkid
+ * 2. Real-Time Cache Sync Endpoint: POST /api/internal/sync-cache (KV Update with Supabase Auth Verification & Multi-Brand Isolation)
+ * 3. Time-Spent Beacon Ping Endpoint: POST /api/capi/ping
+ * 4. Smart Dynamic Routing & Service Guard:
+ *    - Service Status Check (Active / Suspended / Billing Expired)
+ *    - Custom Websites (Woo/Laravel/Custom SPA): Reverse Proxy + Edge Cache + Universal TimeTracker Injection
+ *    - Bot Handling: Custom sites pass directly to origin server (preserving native SEO/Yoast); No-code sites pass to SEO Worker
+ *    - No-Code Websites: Subdomain / Custom Domain routing to Cloudflare Pages (Host: mecopay.pages.dev overridden)
+ *    - Subdomain to Custom Domain Auto 301 Redirect (SEO Duplicate Content & Link Authority Protection)
+ *    - Mother Website: Direct Cloudflare Pages routing
+ * 5. Native Direct Multi-Platform Server-Side CAPI (Dynamic Platform-Level Expiry Control):
+ *    - Meta Conversions API (v19.0)
+ *    - Google Analytics 4 (GA4) Measurement Protocol
+ *    - TikTok Events API (v1.3)
+ *    - Twitter / X Conversions API (v12)
+ *    - LinkedIn Conversions API (REST v202401)
+ *    - Pinterest Conversions API (v5)
+ *    - Zero Supabase hop -> 100% Edge-to-Platform Direct & Non-blocking via ctx.waitUntil
+ * 6. Universal Time Tracker:
+ *    - Automatically handles full page reloads (WordPress / WooCommerce / PHP)
+ *    - Automatically captures Single-Page Application (React / Vue / Next.js) route changes via HTML5 History API
+ * =========================================================================
+ */
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    const hostname = url.hostname.toLowerCase();
+    const kv = env.MECOPAY_KV || env.SITE_CACHE;
+
+    // CORS Preflight হ্যান্ডলার
+    if (request.method === 'OPTIONS' && url.pathname === '/api/internal/sync-cache') {
+      return new Response(null, {
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+        }
+      });
+    }
+
+    // ==========================================================
+    // ১. ইন্টারনাল ক্যাশ সিঙ্ক এপিআই (Database / Dashboard -> KV Cache Sync)
+    //    [SECURITY HARDENED WITH SUPABASE AUTH & MULTI-BRAND SUPPORT]
+    // ==========================================================
+    if (url.pathname === '/api/internal/sync-cache' && request.method === 'POST') {
+      try {
+        const authHeader = request.headers.get('Authorization') || '';
+        if (!authHeader.startsWith('Bearer ')) {
+          return new Response(JSON.stringify({ error: 'Unauthorized: Missing or invalid token' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+
+        const token = authHeader.replace('Bearer ', '').trim();
+        const payload = await request.json();
+        const syncHost = (payload.hostname || '').toLowerCase().trim();
+        
+        if (!syncHost) {
+          return new Response(JSON.stringify({ error: 'Missing hostname' }), { 
+            status: 400, 
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } 
+          });
+        }
+
+        const supabaseUrl = env.SUPABASE_URL || 'https://fwonuakvherzofqximno.supabase.co';
+        const supabaseAnonKey = env.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZ3b251YWt2aGVyem9mcXhpbW5vIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ4MzA5MDEsImV4cCI6MjEwMDQwNjkwMX0.29mIqf8zwUczPXIfIILw6ybJRKJ_l8HUttNU-6s-cL0';
+
+        const authRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'apikey': supabaseAnonKey
+          }
+        });
+
+        if (!authRes.ok) {
+          return new Response(JSON.stringify({ error: 'Unauthorized: Invalid Supabase session' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+
+        const authUser = await authRes.json();
+        if (!authUser || !authUser.id) {
+          return new Response(JSON.stringify({ error: 'Unauthorized: User not found' }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+
+        if (payload.client_id && authUser.id !== payload.client_id) {
+          return new Response(JSON.stringify({ error: 'Forbidden: You cannot modify another client\'s cache' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+
+        const targetKvKey = `domain_config:${syncHost}`;
+        let existing = {};
+        if (kv) {
+          existing = (await kv.get(targetKvKey, 'json')) || (await kv.get(syncHost, 'json')) || {};
+        }
+
+        if (existing.client_id && existing.client_id !== authUser.id) {
+          return new Response(JSON.stringify({ error: 'Forbidden: Domain belongs to another client' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+          });
+        }
+
+        const mergedData = {
+          ...existing,
+          ...payload,
+          client_id: authUser.id,
+          brand_id: payload.brand_id || existing.brand_id || null,
+          hostname: syncHost,
+          domain: syncHost,
+          tracking: payload.tracking ? { ...(existing.tracking || {}), ...payload.tracking } : (existing.tracking || {}),
+          updated_at: Math.floor(Date.now() / 1000)
+        };
+
+        if (kv) {
+          await kv.put(targetKvKey, JSON.stringify(mergedData));
+        }
+
+        return new Response(JSON.stringify({ ok: true, cached: syncHost }), {
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), { 
+          status: 500, 
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } 
+        });
+      }
+    }
+
+    // ==========================================================
+    // ২. Time-Spent Ping Endpoint (ব্রাউজার থেকে সেকেন্ডের হিসাব রিসিভ করা)
+    // ==========================================================
+    if (url.pathname === '/api/capi/ping' && request.method === 'POST') {
+      try {
+        const pingData = await request.json();
+        const targetHost = (pingData.domain || hostname).toLowerCase();
+
+        let hostMeta = null;
+        if (kv) {
+          hostMeta = (await kv.get(`domain_config:${targetHost}`, 'json')) || (await kv.get(targetHost, 'json'));
+        }
+
+        const tracking = hostMeta?.tracking;
+        const isTrackingActive = tracking && (
+          (tracking.meta_enabled !== false && tracking.meta_pixel_id) || 
+          (tracking.ga4_enabled !== false && tracking.ga4_measurement_id) || 
+          (tracking.tiktok_enabled !== false && tracking.tiktok_pixel_id) ||
+          (tracking.twitter_enabled !== false && tracking.twitter_pixel_id) ||
+          (tracking.linkedin_enabled !== false && tracking.linkedin_partner_id) ||
+          (tracking.pinterest_enabled !== false && tracking.pinterest_tag_id)
+        );
+
+        if (isTrackingActive) {
+          const pingIP = request.headers.get('cf-connecting-ip') || '';
+          const pingUA = request.headers.get('user-agent') || '';
+          ctx.waitUntil(this.sendTimeSpentToCapi(env, targetHost, pingData, tracking, pingIP, pingUA));
+        }
+
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+      } catch (e) {
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+
+    // ==========================================================
+    // ৩. ইউজারের ডাটা এবং পৃথিবীর সব মেজর Ads Click IDs সংগ্রহ
+    // ==========================================================
+    const userAgent = request.headers.get('user-agent') || '';
+    const userIP = request.headers.get('cf-connecting-ip') || '';
+    const cookies = request.headers.get('cookie') || '';
+    
+    const clickIDs = {
+      fbclid: url.searchParams.get('fbclid') || '',
+      igshid: url.searchParams.get('igshid') || '',
+      fbp: this.getCookie(cookies, '_fbp'),
+      fbc: this.getCookie(cookies, '_fbc'),
+      gclid: url.searchParams.get('gclid') || '',
+      wbraid: url.searchParams.get('wbraid') || '',
+      gbraid: url.searchParams.get('gbraid') || '',
+      ttclid: url.searchParams.get('ttclid') || '',
+      twclid: url.searchParams.get('twclid') || '',
+      li_fat_id: url.searchParams.get('li_fat_id') || '',
+      epik: url.searchParams.get('epik') || url.searchParams.get('ppclid') || '',
+      _epik: this.getCookie(cookies, '_epik'),
+      msclkid: url.searchParams.get('msclkid') || ''
+    };
+
+    // ==========================================================
+    // ৪. এজ ক্যাশ থেকে ডোমেইন মেটাডাটা নেওয়া (Zero-DB Hit)
+    // ==========================================================
+    const isMother = (hostname === 'mecopay.space' || hostname === 'www.mecopay.space');
+    const isMecoSubdomain = hostname.endsWith('.mecopay.space') && !isMother;
+    const rawSubdomain = isMecoSubdomain ? hostname.replace('.mecopay.space', '') : '';
+
+    let domainMeta = null;
+    if (kv) {
+      domainMeta = await kv.get(`domain_config:${hostname}`, 'json');
+      if (!domainMeta && isMecoSubdomain && rawSubdomain) {
+        domainMeta = await kv.get(`domain_config:${rawSubdomain}`, 'json');
+      }
+      if (!domainMeta) {
+        domainMeta = await kv.get(hostname, 'json');
+      }
+    }
+
+    // 🔥 [স্মার্ট বট ফিল্টারিং]: কাস্টম সাইট হলে বট সোজা অরিজিনে যাবে, নো-কোড হলে SEO Worker-এ
+    const botRegex = /bot|crawler|spider|facebookexternalhit|whatsapp|google|bing|twitter|slack|linkedin|tiktok|instagram|pinterest|skype|viber|yahoo/i;
+    const isCustom = domainMeta && (domainMeta.app_type === 'custom' || domainMeta.app_type === 'wordpress');
+
+    if (!isCustom && botRegex.test(userAgent) && env.SEO_WORKER) {
+      const seoResponse = await env.SEO_WORKER.fetch(request);
+      return this.stripNoindexForPagesProxy(seoResponse, hostname);
+    }
+
+    // 🔥 [STRICT SECURITY & BILLING GUARD - আন-রেজিস্টার্ড ডোমেন ও মেয়াদোত্তীর্ণ সাইট ব্লক]
+    if (!isMother) {
+      const isDomainActive = isMecoSubdomain ? true : (domainMeta?.domain_status === 'active');
+      const isServiceActive = Boolean(domainMeta?.website_service_active !== false);
+
+      if (!domainMeta || !isDomainActive || !isServiceActive) {
+        return new Response(`
+          <!DOCTYPE html>
+          <html lang="bn">
+          <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Storefront Inactive - MecoPay</title>
+          </head>
+          <body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;background:#090d16;color:#fff;text-align:center;margin:0;">
+            <div style="max-width:500px;padding:36px;border:1px solid #1e293b;border-radius:20px;background:#0f172a;box-shadow:0 20px 25px -5px rgba(0,0,0,0.5);">
+              <div style="width:56px;height:56px;border-radius:16px;background:rgba(244,63,94,0.1);color:#f43f5e;display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:26px;font-weight:bold;">!</div>
+              <h1 style="color:#f43f5e;font-size:22px;margin:0 0 10px;font-weight:700;">Storefront Temporarily Inactive</h1>
+              <p style="color:#94a3b8;font-size:14px;line-height:1.6;margin:0 0 20px;">
+                This storefront is currently not verified or the subscription has expired. Please verify your custom domain or renew your subscription from the MecoPay Dashboard.
+              </p>
+              <a href="https://mecopay.space/dashboard" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;font-size:13px;font-weight:600;padding:10px 20px;border-radius:10px;">Go to Dashboard</a>
+            </div>
+          </body>
+          </html>
+        `, {
+          status: 403,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' }
+        });
+      }
+    }
+
+    // Route auth only for the Mother site and MecoPay no-code sites.
+    const isAuthPath = url.pathname === '/api/auth' || url.pathname.startsWith('/api/auth/');
+    const isNoCodeSite = domainMeta?.app_type === 'no_code';
+    if (isAuthPath && (isMother || isNoCodeSite)) {
+      if (!env.AUTH_WORKER) {
+        return new Response('Auth Worker binding is missing', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+      }
+      return env.AUTH_WORKER.fetch(request);
+    }
+
+    const tracking = domainMeta?.tracking || {};
+    const isTrackingActive = Boolean(
+      (tracking.meta_enabled !== false && tracking.meta_pixel_id) || 
+      (tracking.ga4_enabled !== false && tracking.ga4_measurement_id) || 
+      (tracking.tiktok_enabled !== false && tracking.tiktok_pixel_id) ||
+      (tracking.twitter_enabled !== false && tracking.twitter_pixel_id) ||
+      (tracking.linkedin_enabled !== false && tracking.linkedin_partner_id) ||
+      (tracking.pinterest_enabled !== false && tracking.pinterest_tag_id)
+    );
+
+    // Initial PageView CAPI ফায়ারিং
+    if (isTrackingActive || Object.values(clickIDs).some(Boolean)) {
+      ctx.waitUntil(
+        this.sendToCapi(env, hostname, url.pathname, userIP, userAgent, clickIDs, tracking)
+      );
+    }
+
+    // ==========================================================
+    // ৫. কাস্টম সাইট (WooCommerce / Laravel / Custom Website):
+    //    ক্লায়েন্টের নিজস্ব সার্ভারে প্রক্সি + এজ ক্যাশ + ইউনিভার্সাল ট্র্যাকার ইনজেকশন
+    // ==========================================================
+    if (domainMeta && (domainMeta.app_type === 'custom' || domainMeta.app_type === 'wordpress')) {
+      const originBase = domainMeta.origin_url ? new URL(domainMeta.origin_url) : new URL(request.url);
+      const targetReqUrl = new URL(request.url);
+      targetReqUrl.protocol = originBase.protocol;
+      targetReqUrl.host = originBase.host;
+      targetReqUrl.port = originBase.port;
+
+      const isDynamicPath = url.pathname.includes('/cart') || 
+                            url.pathname.includes('/checkout') || 
+                            url.pathname.includes('/wp-admin') ||
+                            url.pathname.includes('/wp-login.php') ||
+                            request.method === 'POST' ||
+                            cookies.includes('wordpress_logged_in') ||
+                            cookies.includes('woocommerce_items_in_cart');
+
+      const proxyHeaders = new Headers(request.headers);
+      proxyHeaders.set('host', originBase.host);
+      proxyHeaders.set('x-forwarded-host', hostname);
+      proxyHeaders.set('x-forwarded-proto', url.protocol.replace(':', ''));
+
+      const proxyReq = new Request(targetReqUrl.toString(), {
+        method: request.method,
+        headers: proxyHeaders,
+        body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
+        redirect: 'manual'
+      });
+
+      const response = await fetch(proxyReq, {
+        cf: isDynamicPath ? { cacheEverything: false } : { cacheEverything: true, cacheTtl: 7200 }
+      });
+
+      const contentType = response.headers.get('content-type') || '';
+      if (isTrackingActive && contentType.includes('text/html')) {
+        return new HTMLRewriter()
+          .on('body', new TimeTrackerInjector(hostname, url.pathname))
+          .transform(response);
+      }
+
+      return response;
+    }
+
+    // ==========================================================
+    // ৬. No-Code ওয়েবসাইট ও মাদার সাইট (Cloudflare Pages রাউটিং)
+    // ==========================================================
+    
+    // [SUBDOMAIN -> CUSTOM DOMAIN AUTO 301 REDIRECT]
+    if (isMecoSubdomain && domainMeta && domainMeta.custom_domain && domainMeta.custom_domain.toLowerCase().trim() !== hostname) {
+      const redirectUrl = new URL(request.url);
+      redirectUrl.hostname = domainMeta.custom_domain.toLowerCase().trim();
+      return Response.redirect(redirectUrl.toString(), 301);
+    }
+
+    let targetUrl = new URL(`https://mecopay.pages.dev${url.pathname}`);
+    const isAsset = /\.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot|webp|json|map)$/i.test(url.pathname);
+    
+    if (isMecoSubdomain) {
+      targetUrl.searchParams.set('subdomain', rawSubdomain); 
+      if (!isAsset) {
+        targetUrl.pathname = `/src/mysite/index.html`; 
+      }
+    } else if (!isMother) {
+      targetUrl.searchParams.set('custom_domain', hostname);
+      if (!isAsset) {
+        targetUrl.pathname = `/src/mysite/index.html`; 
+      }
+    } else {
+      targetUrl.searchParams.set('platform', 'mother');
+    }
+
+    const pagesHeaders = new Headers(request.headers);
+    pagesHeaders.set('host', 'mecopay.pages.dev');
+
+    const pagesReq = new Request(targetUrl.toString(), {
+      method: request.method,
+      headers: pagesHeaders,
+      body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
+      redirect: 'follow'
+    });
+
+    const pagesResponse = await fetch(pagesReq);
+
+    if (hostname === 'mecopay.space' || hostname === 'www.mecopay.space') {
+      const allowIframe = /^\/(?:checkout|pay)(?:\/[^/]+)?\/?$/.test(url.pathname);
+      const headers = new Headers(pagesResponse.headers);
+
+      if (allowIframe) {
+        headers.delete('X-Frame-Options');
+        headers.set('Content-Security-Policy', 'frame-ancestors *');
+      } else {
+        headers.set('X-Frame-Options', 'DENY');
+        headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+      }
+
+      const framedResponse = new Response(pagesResponse.body, {
+        status: pagesResponse.status,
+        statusText: pagesResponse.statusText,
+        headers
+      });
+      return this.stripNoindexForPagesProxy(framedResponse, hostname);
+    }
+
+    return this.stripNoindexForPagesProxy(pagesResponse, hostname);
+  },
+
+  stripNoindexForPagesProxy(response, hostname) {
+    if (hostname.endsWith('.pages.dev')) return response;
+    const robots = response.headers.get('X-Robots-Tag');
+    if (!robots || robots.trim().toLowerCase() !== 'noindex, nofollow') return response;
+    const headers = new Headers(response.headers);
+    headers.delete('X-Robots-Tag');
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers
+    });
+  },
+
+  getCookie(cookieString, name) {
+    const match = cookieString.match(new RegExp('(^| )' + name + '=([^;]+)'));
+    return match ? match[2] : '';
+  },
+
+  // ==========================================================
+  // ৭. সরাসরি অফিসিয়াল প্ল্যাটফর্মে CAPI ইভেন্ট প্রেরণ ইঞ্জিন
+  // ==========================================================
+  async sendToCapi(env, host, path, ip, ua, clickIDs, tracking) {
+    await this.dispatchAllCapi(env, host, path, ip, ua, clickIDs, tracking, 'PageView', null);
+  },
+
+  async sendTimeSpentToCapi(env, host, data, tracking, ip = '', ua = '') {
+    const path = data.path || '/';
+    await this.dispatchAllCapi(env, host, path, ip, ua, {}, tracking, 'TimeSpent', data);
+  },
+
+  async dispatchAllCapi(env, host, path, ip, ua, clickIDs, tracking, eventType, extraData) {
+    if (!tracking) return;
+    const promises = [];
+    const eventTime = Math.floor(Date.now() / 1000);
+    const fullUrl = `https://${host}${path}`;
+
+    // ১. META (FACEBOOK & INSTAGRAM) CONVERSIONS API (CAPI v19.0)
+    if (tracking.meta_enabled !== false && tracking.meta_pixel_id && (tracking.meta_access_token || env.META_ACCESS_TOKEN)) {
+      const token = tracking.meta_access_token || env.META_ACCESS_TOKEN;
+      const eventName = eventType === 'TimeSpent' ? 'TimeSpentOnPage' : 'PageView';
+      const metaPayload = {
+        data: [
+          {
+            event_name: eventName,
+            event_time: eventTime,
+            event_source_url: fullUrl,
+            action_source: 'website',
+            user_data: {
+              ...(ip ? { client_ip_address: ip } : {}),
+              ...(ua ? { client_user_agent: ua } : {}),
+              ...(clickIDs.fbp ? { fbp: clickIDs.fbp } : {}),
+              ...(clickIDs.fbc ? { fbc: clickIDs.fbc } : (clickIDs.fbclid ? { fbc: `fb.1.${Date.now()}.${clickIDs.fbclid}` } : {}))
+            },
+            custom_data: extraData ? { time_spent_sec: extraData.time_spent_sec } : {},
+            ...(tracking.meta_test_code ? { test_event_code: tracking.meta_test_code } : {})
+          }
+        ]
+      };
+      promises.push(
+        fetch(`https://graph.facebook.com/v19.0/${tracking.meta_pixel_id}/events?access_token=${token}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(metaPayload)
+        }).catch(() => {})
+      );
+    }
+
+    // ২. GOOGLE ANALYTICS 4 (GA4) MEASUREMENT PROTOCOL
+    if (tracking.ga4_enabled !== false && tracking.ga4_measurement_id && tracking.ga4_api_secret) {
+      const gaEventName = eventType === 'TimeSpent' ? 'user_engagement' : 'page_view';
+      const gaPayload = {
+        client_id: clickIDs.gclid || clickIDs.fbp || `meco.${Date.now()}.${Math.floor(Math.random() * 1000000)}`,
+        events: [
+          {
+            name: gaEventName,
+            params: {
+              page_location: fullUrl,
+              page_title: host,
+              ...(ip ? { ip_override: ip } : {}),
+              ...(ua ? { user_agent: ua } : {}),
+              ...(clickIDs.gclid ? { gclid: clickIDs.gclid } : {}),
+              ...(clickIDs.wbraid ? { wbraid: clickIDs.wbraid } : {}),
+              ...(clickIDs.gbraid ? { gbraid: clickIDs.gbraid } : {}),
+              ...(extraData?.time_spent_sec ? { engagement_time_msec: extraData.time_spent_sec * 1000 } : {})
+            }
+          }
+        ]
+      };
+      promises.push(
+        fetch(`https://www.google-analytics.com/mp/collect?measurement_id=${tracking.ga4_measurement_id}&api_secret=${tracking.ga4_api_secret}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(gaPayload)
+        }).catch(() => {})
+      );
+    }
+
+    // ৩. TIKTOK EVENTS API (v1.3)
+    if (tracking.tiktok_enabled !== false && tracking.tiktok_pixel_id && (tracking.tiktok_access_token || env.TIKTOK_ACCESS_TOKEN)) {
+      const token = tracking.tiktok_access_token || env.TIKTOK_ACCESS_TOKEN;
+      const ttEventName = eventType === 'TimeSpent' ? 'StayOnPage' : 'PageView';
+      const ttPayload = {
+        pixel_code: tracking.tiktok_pixel_id,
+        event: ttEventName,
+        event_time: eventTime,
+        context: {
+          ad: {
+            ...(clickIDs.ttclid ? { callback: clickIDs.ttclid } : {})
+          },
+          page: {
+            url: fullUrl
+          },
+          user: {
+            ...(ip ? { ip: ip } : {}),
+            ...(ua ? { user_agent: ua } : {})
+          }
+        },
+        properties: extraData ? { time_spent_sec: extraData.time_spent_sec } : {}
+      };
+      promises.push(
+        fetch('https://business-api.tiktok.com/open_api/v1.3/event/track/', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Access-Token': token
+          },
+          body: JSON.stringify(ttPayload)
+        }).catch(() => {})
+      );
+    }
+
+    // ৪. TWITTER / X CONVERSIONS API (v12)
+    if (tracking.twitter_enabled !== false && tracking.twitter_pixel_id && (tracking.twitter_token || env.TWITTER_ACCESS_TOKEN)) {
+      const token = tracking.twitter_token || env.TWITTER_ACCESS_TOKEN;
+      const xPayload = {
+        conversions: [
+          {
+            conversion_time: new Date().toISOString(),
+            event_id: `x_${eventType}_${Date.now()}`,
+            identifiers: [
+              ...(clickIDs.twclid ? [{ twclid: clickIDs.twclid }] : [])
+            ]
+          }
+        ]
+      };
+      promises.push(
+        fetch(`https://ads-api.x.com/12/measurement/conversions/${tracking.twitter_pixel_id}`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(xPayload)
+        }).catch(() => {})
+      );
+    }
+
+    // ৫. LINKEDIN CONVERSIONS API (REST v202401)
+    if (tracking.linkedin_enabled !== false && tracking.linkedin_partner_id && (tracking.linkedin_access_token || env.LINKEDIN_ACCESS_TOKEN)) {
+      const token = tracking.linkedin_access_token || env.LINKEDIN_ACCESS_TOKEN;
+      const liPayload = {
+        conversion: `urn:lla:llaPartnerConversion:${tracking.linkedin_partner_id}`,
+        conversionHappenedAt: Date.now(),
+        user: {
+          ...(clickIDs.li_fat_id ? { userId: { li_fat_id: clickIDs.li_fat_id } } : {})
+        }
+      };
+      promises.push(
+        fetch('https://api.linkedin.com/rest/conversionEvents', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'Linkedin-Version': '202401',
+            'X-Restli-Protocol-Version': '2.0.0'
+          },
+          body: JSON.stringify(liPayload)
+        }).catch(() => {})
+      );
+    }
+
+    // ৬. PINTEREST CONVERSIONS API (v5)
+    if (tracking.pinterest_enabled !== false && tracking.pinterest_tag_id && (tracking.pinterest_access_token || env.PINTEREST_ACCESS_TOKEN)) {
+      const token = tracking.pinterest_access_token || env.PINTEREST_ACCESS_TOKEN;
+      const pinPayload = {
+        data: [
+          {
+            event_name: eventType === 'TimeSpent' ? 'custom' : 'page_visit',
+            action_source: 'web',
+            event_time: eventTime,
+            event_source_url: fullUrl,
+            user_data: {
+              ...(clickIDs.epik || clickIDs._epik ? { click_id: clickIDs.epik || clickIDs._epik } : {}),
+              ...(ip ? { client_ip_address: ip } : {}),
+              ...(ua ? { client_user_agent: ua } : {})
+            }
+          }
+        ]
+      };
+      promises.push(
+        fetch(`https://api.pinterest.com/v5/ad_accounts/${tracking.pinterest_ad_account_id || 'me'}/events`, {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify(pinPayload)
+        }).catch(() => {})
+      );
+    }
+
+    await Promise.allSettled(promises);
+  }
+};
+
+// ==========================================================
+// ইউনিভার্সাল লাইটওয়েট ইনজেক্টর (WordPress / Laravel & React SPA Auto-Listener)
+// ==========================================================
+class TimeTrackerInjector {
+  constructor(domain, path) {
+    this.domain = domain;
+    this.path = path;
+  }
+  element(element) {
+    element.append(
+      `<script>
+      (function(){
+        var currentPath = window.location.pathname || "${this.path}";
+        var domain = "${this.domain}";
+        var startTime = Date.now();
+
+        function sendTimeBeacon(pathToSend) {
+          var sec = Math.round((Date.now() - startTime) / 1000);
+          if (sec >= 1 && navigator.sendBeacon) {
+            var data = JSON.stringify({ 
+              domain: domain, 
+              path: pathToSend, 
+              time_spent_sec: sec 
+            });
+            navigator.sendBeacon('/api/capi/ping', data);
+          }
+          startTime = Date.now();
+        }
+
+        window.addEventListener('visibilitychange', function(){
+          if (document.visibilityState === 'hidden') {
+            sendTimeBeacon(currentPath);
+          }
+        });
+        window.addEventListener('pagehide', function(){
+          sendTimeBeacon(currentPath);
+        });
+
+        var originalPushState = history.pushState;
+        history.pushState = function() {
+          sendTimeBeacon(currentPath);
+          var result = originalPushState.apply(this, arguments);
+          currentPath = window.location.pathname;
+          startTime = Date.now();
+          return result;
+        };
+
+        window.addEventListener('popstate', function() {
+          sendTimeBeacon(currentPath);
+          currentPath = window.location.pathname;
+          startTime = Date.now();
+        });
+      })();
+      </script>`,
+      { html: true }
+    );
+  }
+}

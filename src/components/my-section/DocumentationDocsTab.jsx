@@ -12,7 +12,9 @@ import {
   Layers,
   Cpu,
   AlertCircle,
-  Info
+  Info,
+  HelpCircle,
+  Link2
 } from 'lucide-react';
 import { copyToClipboard } from './shared';
 
@@ -198,6 +200,30 @@ export default function DocumentationDocsTab({ showToast }) {
           }`}
         >
           <ShieldCheck className="w-4 h-4" /> ৪. API Credentials & Base URL
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('payment-link')}
+          className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all flex items-center gap-2 border-b-2 whitespace-nowrap ${
+            activeTab === 'payment-link'
+              ? 'border-cyan-500 text-cyan-400 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          <Link2 className="w-4 h-4" /> ৫. Custom Site Payment Link
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('tour-confused')}
+          className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all flex items-center gap-2 border-b-2 whitespace-nowrap ${
+            activeTab === 'tour-confused'
+              ? 'border-amber-500 text-amber-400 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          <HelpCircle className="w-4 h-4" /> Tour / Confused?
         </button>
       </div>
 
@@ -1285,6 +1311,212 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
               <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
                 * ব্র্যান্ডের API Key পেতে ড্যাশবোর্ডের মেনু থেকে <strong>Brand</strong> সেকশনে যান। কোনো Brand ID আলাদা পাস করতে হবে না, API Key থেকে MecoPay Server Engine অটো ব্র্যান্ড ডিটেক্ট করবে।
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: CUSTOM WEBSITE PAYMENT LINK GUIDE */}
+      {activeTab === 'payment-link' && (
+        <div className="space-y-6">
+          <div className="bg-slate-900/60 border border-cyan-500/30 rounded-3xl p-6 sm:p-8 space-y-5">
+            <div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-300 text-xs font-semibold border border-cyan-500/20 mb-2">
+                <Link2 className="w-3.5 h-3.5" /> API ছাড়াই Custom Website Integration
+              </div>
+              <h3 className="text-lg font-bold text-white">
+                Custom Website-এ Payment Link ব্যবহার করে নিজের ড্যাশবোর্ডে Order / Access নেওয়ার গাইড
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                আপনার কাস্টম সাইটের (WordPress, Laravel, Node, Next.js ইত্যাদি) নিজস্ব লগইন চেক আপনার সাইটই করবে। আমাদের Social Agent-এ লগইন করতে হবে না—শুধু Payment Link-এর শেষে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono">ref</code> পাঠিয়ে দিন আর <code className="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono">Webhook URL</code> সেট করুন।
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-cyan-300">ধাপ ১ • আপনার সাইটে Buy Now লিংক</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  কাস্টমার আপনার সাইটে লগইন থাকলে <code className="font-mono text-cyan-200">require_login: false</code> রাখা Payment Link-এর সাথে তার user/order ID (<code className="font-mono text-cyan-200">ref</code>) জুড়ে রিডাইরেক্ট করুন।
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-emerald-300">ধাপ ২ • পেমেন্ট ও ডেলিভারি</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  কাস্টমার <strong className="text-white">Info → Summary → Gateway</strong> সম্পন্ন করলেই ডিজিটাল প্রোডাক্টে সাথে সাথে ডাউনলোড/Telegram ১-বারের লিংক পাবে।
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-amber-300">ধাপ ৩ • আপনার ড্যাশবোর্ডে Sync</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  আমাদের Worker আপনার <code className="font-mono text-amber-200">Webhook URL</code>-এ <strong className="text-white">HMAC-SHA256</strong> সাইনড <code className="font-mono text-emerald-200">paid</code> ডাটা পাঠাবে—ওই <code className="font-mono text-cyan-200">ref</code> দেখে নিজের DB-তে সেভ করে ড্যাশবোর্ডে দেখান।
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Payment Link উদাহরণ (`?ref=` সহ)</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      'https://checkout.socialagent.site/pay/12-000012/link_abc123?sig=<HMAC_SIG>&ts=<UNIX_TS>&ref=USER_45_ORDER_901',
+                      201,
+                    )
+                  }
+                  className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 border border-slate-700"
+                >
+                  {copiedIndex === 201 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy Link
+                </button>
+              </div>
+              <pre className="font-mono text-xs text-cyan-300 bg-slate-900/90 p-3 rounded-xl border border-slate-800 overflow-x-auto">
+{`https://checkout.socialagent.site/pay/12-000012/link_abc123?sig=<HMAC_SIG>&ts=<UNIX_TS>&ref=USER_45_ORDER_901`}
+              </pre>
+            </div>
+
+            <div className="bg-slate-950 p-4 rounded-2xl border border-emerald-500/20 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Webhook JSON Payload (Paid হলে যা আপনার সাইটে যাবে)</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      JSON.stringify(
+                        {
+                          invoice_no: 'inv_9f8a12bc',
+                          status: 'paid',
+                          amount: 1200,
+                          currency: 'BDT',
+                          ref: 'USER_45_ORDER_901',
+                          product_name: 'Full Course Bundle',
+                          customer_name: 'Rahim',
+                          customer_email: 'rahim@example.com',
+                          customer_phone: '01700000000',
+                        },
+                        null,
+                        2,
+                      ),
+                      202,
+                    )
+                  }
+                  className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 border border-slate-700"
+                >
+                  {copiedIndex === 202 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy JSON
+                </button>
+              </div>
+              <pre className="font-mono text-xs text-emerald-300 bg-slate-900/90 p-3 rounded-xl border border-slate-800 overflow-x-auto">
+{`{
+  "invoice_no": "inv_9f8a12bc",
+  "status": "paid",
+  "amount": 1200,
+  "currency": "BDT",
+  "ref": "USER_45_ORDER_901",
+  "product_name": "Full Course Bundle",
+  "customer_name": "Rahim",
+  "customer_email": "rahim@example.com",
+  "customer_phone": "01700000000"
+}`}
+              </pre>
+              <p className="text-[11px] text-amber-300 leading-relaxed">
+                ⚠️ নিরাপত্তা নিয়ম: শুধু <code className="font-mono">success_url</code> রিডাইরেক্ট দেখে কখনো অর্ডার বা কোর্স চালু করবেন না—সবসময় <strong className="text-white">HMAC-SHA256</strong> সিগনেচার যাচাই করেই Webhook থেকে অ্যাক্টিভ করুন।
+              </p>
+            </div>
+
+            <div className="bg-slate-950 p-4 rounded-2xl border border-indigo-500/30 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-300">AI-কে দিয়ে ২ মিনিটে সেটআপ করার রেডি প্রম্পট</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopy(
+                      'Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append &ref=<USER_ID_OR_ORDER_ID> (redirect unauthenticated users to my own login page first). (2) Create a POST /api/socialagent-webhook endpoint that verifies the X-Signature header using HMAC-SHA256 against process.env.SOCIAL_AGENT_WEBHOOK_SECRET, checks payload.status === "paid", prevents duplicate processing by payload.invoice_no, saves the order/access under payload.ref in my database, and displays it inside the customer dashboard.',
+                      203,
+                    )
+                  }
+                  className="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1"
+                >
+                  {copiedIndex === 203 ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copy AI Prompt
+                </button>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/80 p-3 rounded-xl border border-slate-800">
+                Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append <code className="font-mono text-cyan-300">&amp;ref=&lt;USER_ID_OR_ORDER_ID&gt;</code> (redirect unauthenticated users to my own login page first). (2) Create a <code className="font-mono text-emerald-300">POST /api/socialagent-webhook</code> endpoint that verifies the <code className="font-mono text-amber-300">X-Signature</code> header using HMAC-SHA256 against <code className="font-mono text-slate-200">SOCIAL_AGENT_WEBHOOK_SECRET</code>, checks <code className="font-mono text-emerald-300">payload.status === "paid"</code>, deduplicates by <code className="font-mono text-slate-200">invoice_no</code>, saves the order/access under <code className="font-mono text-cyan-300">payload.ref</code> in my database, and displays it inside the customer dashboard.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: TOUR / CONFUSED? QUICK FLOW HELPER */}
+      {activeTab === 'tour-confused' && (
+        <div className="space-y-6">
+          <div className="bg-slate-900/60 border border-amber-500/30 rounded-3xl p-6 sm:p-8 space-y-5">
+            <div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-xs font-semibold border border-amber-500/20 mb-2">
+                <HelpCircle className="w-3.5 h-3.5" /> Quick Flow Tour • ১০ সেকেন্ডে সব ক্লিয়ার!
+              </div>
+              <h3 className="text-lg font-bold text-white">
+                কোন লিংক কখন ব্যবহার হবে? (কনফিউশন দূর করার গাইড)
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed mt-1">
+                আমাদের <code className="font-mono text-cyan-300">checkoutworker</code> কখনো <strong>hostname</strong> দেখে না—ও শুধু <strong>URL-এর প্রথম শব্দ</strong> (<code className="font-mono text-white">/web</code>, <code className="font-mono text-white">/social</code>, <code className="font-mono text-white">/pay</code>), <code className="font-mono text-cyan-300">brand_unique_code</code> আর <code className="font-mono text-amber-300">require_login</code> দেখে কাজ করে।
+              </p>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-slate-800">
+              <table className="w-full min-w-[640px] text-left text-xs border-collapse bg-slate-950">
+                <thead className="bg-slate-900 text-slate-300">
+                  <tr>
+                    <th className="p-3.5 border-b border-slate-800">লিংক ফরম্যাট</th>
+                    <th className="p-3.5 border-b border-slate-800">কখন ব্যবহার হবে</th>
+                    <th className="p-3.5 border-b border-slate-800">লগইন লাগবে?</th>
+                    <th className="p-3.5 border-b border-slate-800">Paid হলে কোথায় যাবে</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800 text-slate-200">
+                  <tr>
+                    <td className="p-3.5 font-mono text-emerald-300">/web/&#123;brand&#125;/&#123;invoice&#125;</td>
+                    <td className="p-3.5">Custom Website <strong>API</strong> (WordPress / Laravel / Node)</td>
+                    <td className="p-3.5 text-slate-400">না (আগেই সাইটে ফর্ম ভরা)</td>
+                    <td className="p-3.5">ওদের <code className="font-mono text-amber-300">Webhook URL</code>-এ সাইনড Paid</td>
+                  </tr>
+                  <tr>
+                    <td className="p-3.5 font-mono text-purple-300">/social/&#123;brand&#125;/&#123;order&#125;</td>
+                    <td className="p-3.5"><strong>Social Agent</strong> চ্যাট (FB / IG / WhatsApp / TG)</td>
+                    <td className="p-3.5 text-slate-400">না (চ্যাটেই অর্ডার নেওয়া)</td>
+                    <td className="p-3.5">ড্যাশবোর্ডে সেভ + TG/Drive/Email ডেলিভারি</td>
+                  </tr>
+                  <tr>
+                    <td className="p-3.5 font-mono text-cyan-300">/pay/&#123;brand&#125;/&#123;link_id&#125;</td>
+                    <td className="p-3.5"><strong>Payment Link</strong> (No-Code, Custom Site বা সরাসরি শেয়ার)</td>
+                    <td className="p-3.5">
+                      <span className="text-amber-300 font-semibold">টগল অনুযায়ী:</span><br />
+                      <span className="text-[11px] text-slate-400">require_login: true / false</span>
+                    </td>
+                    <td className="p-3.5">
+                      <strong className="text-emerald-300">true</strong> → Customer DO (<code className="font-mono">Orders/Access</code>)<br />
+                      <strong className="text-cyan-300">false</strong> → ডেলিভারি + (থাকলে) <code className="font-mono">?ref=</code> Webhook
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-slate-950 border border-emerald-500/20 space-y-1.5">
+                <div className="text-xs font-bold text-emerald-300">যার Website + Social Agent দুটোই আছে:</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  • ইনবক্স/চ্যাট অর্ডার → সবসময় <strong><code className="font-mono">/social/...</code></strong> (ফাস্ট চেকআউট, লগইন ছাড়াই)।<br />
+                  • No-Code ওয়েবসাইটের Buy Now → <strong><code className="font-mono">/pay/...</code></strong> (<code className="font-mono">require_login: true</code>)।<br />
+                  • Custom ওয়েবসাইট → API থাকলে <strong><code className="font-mono">/web/...</code></strong>, নাহলে <strong><code className="font-mono">/pay/...&amp;ref=...</code></strong> (<code className="font-mono">require_login: false</code>)।
+                </p>
+              </div>
+              <div className="p-4 rounded-2xl bg-slate-950 border border-cyan-500/20 space-y-1.5">
+                <div className="text-xs font-bold text-cyan-300">চেকআউট স্টেপ (রিফ্রেশ-সেফ, ২য় কল নেই):</div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  • <strong><code className="font-mono">/pay</code></strong>: Info Form → Checkout (Invoice তৈরি) → Summary (Green Badge + Report) → Continue → Gateway Select (<code className="font-mono">?step=gateways</code>)।<br />
+                  • <strong><code className="font-mono">/web</code> ও <code className="font-mono">/social</code></strong>: সরাসরি Summary → Continue → Gateway Select।
+                </p>
+              </div>
             </div>
           </div>
         </div>

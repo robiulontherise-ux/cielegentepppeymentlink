@@ -1,0 +1,255 @@
+/**
+ * Unified Social Agent & EdTech Media Pricing Catalog
+ * Single source of truth for both landing page (EmailLogin.jsx) and Service & Billing tab.
+ *
+ * Conversion rule: 1 USD = 125 BDT. Any fractional BDT rounds UP by 1 (Math.ceil).
+ * Cloudflare media rates verified against Cloudflare Stream & RealtimeKit pricing:
+ *  - Stream storage: $5.00 / 1,000 mins / month ($0.005 / min). Ingress & encoding FREE.
+ *  - Stream delivery (adaptive HLS/DASH): $1.00 / 1,000 mins ($0.001 / min).
+ *  - RealtimeKit A/V participant: $0.002 / min (first 10,000 mins/mo free on account).
+ *  - RealtimeKit Audio-Only participant: $0.0005 / min (first 10,000 mins/mo free).
+ *  - RealtimeKit Recording/HLS Export: $0.010 / min (first 100 mins/mo free).
+ *
+ * Note: Profit calculations conservatively use post-free-tier Cloudflare rates so
+ * margins remain safe even after the monthly free allowance is exceeded.
+ */
+
+export const USD_TO_BDT_RATE = 125;
+
+export function usdToBdt(usd) {
+  const value = Number(usd);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  // Avoid floating-point artifacts like 4.00 * 125 = 500.00000000000006
+  const scaled = Math.round(value * USD_TO_BDT_RATE * 1e6) / 1e6;
+  return Math.ceil(scaled);
+}
+
+export function formatBdt(amount) {
+  return `৳${new Intl.NumberFormat('bn-BD').format(Math.round(Number(amount) || 0))}`;
+}
+
+export function formatUsd(amount) {
+  const n = Number(amount) || 0;
+  return `$${n.toFixed(2)}`;
+}
+
+export const EXTRA_CHANNEL_PRICE_USD = 1.6; // $1.60 * 125 = ৳200
+
+export const SOCIAL_AGENT_PLANS = {
+  ecommerce: {
+    label: 'F & E-Commerce',
+    subtitle: 'Physical product businesses',
+    base: {
+      title: 'Social AI Bot (Base)',
+      description: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
+      priceUsd: 4.0, // ৳500
+    },
+    audience:
+      'Facebook, website বা inbox থেকে physical product বিক্রি করেন—তাদের জন্য catalog, order, payment, inventory ও TeleSales এক workflow-এ।',
+    orderModes: [
+      ['cod', 'Full COD Mode', 'শুধু নাম-ঠিকানা নিয়ে COD order', 0],
+      ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD এবং Buyer Protection', 3.2], // ৳400
+    ],
+    options: [
+      ['socialCapi', 'Social Server-Side CAPI', 'Paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', 4.0], // ৳500
+      ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
+      ['siteCapi', 'Site Server-Side CAPI', 'Website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
+    ],
+    sections: [
+      ['Social Section', 'Social AI Bot, Order Mode, Social CAPI, Add Platform ও Extra Credits'],
+      ['Site Section', 'Site Payment, CNAME Edge Cache ও Site CAPI'],
+    ],
+  },
+  digital: {
+    label: 'Digital & Course (EdTech)',
+    subtitle: 'Digital product, recorded course & live class businesses',
+    base: {
+      title: 'Digital Social AI Agent (Base)',
+      description: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
+      priceUsd: 6.4, // ৳800
+    },
+    audience:
+      'Course, membership, recorded video, live class বা digital product বিক্রি করেন—তাদের জন্য payment-এর পর controlled access, adaptive streaming ও live classroom।',
+    orderModes: null,
+    options: [
+      ['socialCapi', 'Social Server-Side CAPI', 'Course বা digital product purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', 4.0], // ৳500
+      ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
+      ['siteCapi', 'Site Server-Side CAPI', 'Website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
+    ],
+    sections: [
+      ['Social Section', 'Digital Social Agent, Social CAPI, Add Platform ও Extra Credits'],
+      ['Site Section', 'Site Payment, Telegram Anti-Piracy, CNAME Edge Cache ও Site CAPI'],
+    ],
+  },
+};
+
+export const CLOUDFLARE_MEDIA_RATES = {
+  // Cloudflare wholesale cost (USD)
+  cf: {
+    streamStoragePerMinUsd: 0.005, // $5.00 per 1,000 stored mins / month
+    streamDeliveryPerMinUsd: 0.001, // $1.00 per 1,000 watched mins
+    liveAvPerParticipantMinUsd: 0.002, // RealtimeKit Audio/Video after 10k free mins/mo
+    liveAudioPerParticipantMinUsd: 0.0005, // RealtimeKit Audio-Only after 10k free mins/mo
+    liveBroadcastPerViewerMinUsd: 0.001, // Stream Live one-way passive broadcast
+    liveRecordExportPerMinUsd: 0.01, // RealtimeKit recording / HLS export after 100 free mins/mo
+  },
+  // Our platform client rate (USD) — transparent sustainable margin
+  client: {
+    streamStoragePerMinUsd: 0.01, // $10.00 per 1,000 stored mins / month (2x, 50% margin)
+    streamDeliveryPerMinUsd: 0.002, // $2.00 per 1,000 watched mins (৳250 / 1k min, 50% margin)
+    liveAvPerParticipantMinUsd: 0.004, // $4.00 per 1,000 participant-mins (৳0.50/min, 50% margin)
+    liveAudioPerParticipantMinUsd: 0.001, // $1.00 per 1,000 participant-mins (50% margin)
+    liveBroadcastPerViewerMinUsd: 0.002, // $2.00 per 1,000 viewer-mins (50% margin)
+    liveRecordExportPerMinUsd: 0.015, // $15.00 per 1,000 export mins (33% margin)
+  },
+  freeAllowances: {
+    realtimeKitParticipantMinsPerMonth: 10000,
+    realtimeKitExportMinsPerMonth: 100,
+  },
+};
+
+export const EDTECH_STORAGE_PACKS = [
+  { id: 'starter', label: 'Starter', mins: 500, hours: '8.3 hrs', cfUsd: 2.5, clientUsd: 5.0 },
+  { id: 'growth', label: 'Growth', mins: 1000, hours: '16.6 hrs', cfUsd: 5.0, clientUsd: 10.0 },
+  { id: 'pro', label: 'Pro Academy', mins: 3000, hours: '50 hrs', cfUsd: 15.0, clientUsd: 27.0 },
+  { id: 'scale', label: 'Scale Institute', mins: 10000, hours: '166 hrs', cfUsd: 50.0, clientUsd: 85.0 },
+];
+
+export const EDTECH_LIVE_MODES = [
+  {
+    id: 'interactive_av',
+    label: 'Interactive Video Call (20+ Live)',
+    shortLabel: 'A/V Call',
+    banglaNote: 'একসাথে ২০+ জন ক্যামেরা/মাইকে কথা, স্ক্রিন শেয়ার ও পোল',
+    cfRate: CLOUDFLARE_MEDIA_RATES.cf.liveAvPerParticipantMinUsd,
+    clientRate: CLOUDFLARE_MEDIA_RATES.client.liveAvPerParticipantMinUsd,
+  },
+  {
+    id: 'audio_only',
+    label: 'Audio-Only Classroom',
+    shortLabel: 'Audio Only',
+    banglaNote: 'শুধু ভয়েস ক্লাস + স্ক্রিন/পোল — খরচ ৪ গুণ কম',
+    cfRate: CLOUDFLARE_MEDIA_RATES.cf.liveAudioPerParticipantMinUsd,
+    clientRate: CLOUDFLARE_MEDIA_RATES.client.liveAudioPerParticipantMinUsd,
+  },
+  {
+    id: 'broadcast',
+    label: 'Stream Live Broadcast (100s–1,000s)',
+    shortLabel: 'Broadcast',
+    banglaNote: 'টিচার লাইভ করবেন, শত/হাজার স্টুডেন্ট দেখবে (YouTube Live-এর মতো)',
+    cfRate: CLOUDFLARE_MEDIA_RATES.cf.liveBroadcastPerViewerMinUsd,
+    clientRate: CLOUDFLARE_MEDIA_RATES.client.liveBroadcastPerViewerMinUsd,
+  },
+];
+
+export const EDTECH_PRESET_SCENARIOS = [
+  {
+    name: '20 জন × 60 মিনিট (A/V কল)',
+    detail: '২০ জন একসাথে ভিডিও কলে কথা, স্ক্রিন শেয়ার ও পোল',
+    mode: 'interactive_av',
+    participants: 20,
+    durationMins: 60,
+  },
+  {
+    name: '50 জন × 60 মিনিট (Webinar A/V)',
+    detail: 'স্টেজে টিচার + Q&A, বাকিদের পোল/চ্যাট ও স্টেজ রিকোয়েস্ট',
+    mode: 'interactive_av',
+    participants: 50,
+    durationMins: 60,
+  },
+  {
+    name: '100 জন × 60 মিনিট (Audio ক্লাস)',
+    detail: 'অডিও + চ্যাট + পোল — কম খরচে বড় ব্যাচ',
+    mode: 'audio_only',
+    participants: 100,
+    durationMins: 60,
+  },
+  {
+    name: '500 জন × 60 মিনিট (Stream Live)',
+    detail: 'টিচার ব্রডকাস্ট করবেন, ৫০০ জন বাফারিং ছাড়া দেখবে',
+    mode: 'broadcast',
+    participants: 500,
+    durationMins: 60,
+  },
+];
+
+function findStoragePricing(storageMins) {
+  const exact = EDTECH_STORAGE_PACKS.find((p) => p.mins === storageMins);
+  if (exact) return { cfUsd: exact.cfUsd, clientUsd: exact.clientUsd };
+  return {
+    cfUsd: storageMins * CLOUDFLARE_MEDIA_RATES.cf.streamStoragePerMinUsd,
+    clientUsd: storageMins * CLOUDFLARE_MEDIA_RATES.client.streamStoragePerMinUsd,
+  };
+}
+
+export function calculateEdTechCosts({
+  storageMins = 1000,
+  students = 50,
+  watchMinsPerStudent = 120,
+  liveSessions = 4,
+  liveDurationMins = 60,
+  liveParticipants = 20,
+  liveMode = 'interactive_av',
+  recordLive = false,
+} = {}) {
+  const safeStorage = Math.max(0, Number(storageMins) || 0);
+  const safeStudents = Math.max(0, Number(students) || 0);
+  const safeWatchPerStudent = Math.max(0, Number(watchMinsPerStudent) || 0);
+  const safeSessions = Math.max(0, Number(liveSessions) || 0);
+  const safeDuration = Math.max(0, Number(liveDurationMins) || 0);
+  const safeParticipants = Math.max(0, Number(liveParticipants) || 0);
+
+  const storagePricing = findStoragePricing(safeStorage);
+  const recordedWatchMins = safeStudents * safeWatchPerStudent;
+  const recordedWatchCfUsd = recordedWatchMins * CLOUDFLARE_MEDIA_RATES.cf.streamDeliveryPerMinUsd;
+  const recordedWatchClientUsd = recordedWatchMins * CLOUDFLARE_MEDIA_RATES.client.streamDeliveryPerMinUsd;
+
+  const modeObj = EDTECH_LIVE_MODES.find((m) => m.id === liveMode) || EDTECH_LIVE_MODES[0];
+  const liveTotalMins = safeSessions * safeDuration;
+  const liveParticipantMins = liveTotalMins * safeParticipants;
+  const liveCfUsd = liveParticipantMins * modeObj.cfRate;
+  const liveClientUsd = liveParticipantMins * modeObj.clientRate;
+
+  const liveRecordCfUsd = recordLive ? liveTotalMins * CLOUDFLARE_MEDIA_RATES.cf.liveRecordExportPerMinUsd : 0;
+  const liveRecordClientUsd = recordLive ? liveTotalMins * CLOUDFLARE_MEDIA_RATES.client.liveRecordExportPerMinUsd : 0;
+
+  const totalCfUsd = storagePricing.cfUsd + recordedWatchCfUsd + liveCfUsd + liveRecordCfUsd;
+  const totalClientUsd = storagePricing.clientUsd + recordedWatchClientUsd + liveClientUsd + liveRecordClientUsd;
+  const profitUsd = Math.max(0, totalClientUsd - totalCfUsd);
+  const marginPct = totalClientUsd > 0 ? Math.round((profitUsd / totalClientUsd) * 100) : 0;
+
+  return {
+    storageMins: safeStorage,
+    recordedStorageCfUsd: storagePricing.cfUsd,
+    recordedStorageClientUsd: storagePricing.clientUsd,
+    recordedStorageClientBdt: usdToBdt(storagePricing.clientUsd),
+
+    recordedWatchMins,
+    recordedWatchCfUsd,
+    recordedWatchClientUsd,
+    recordedWatchClientBdt: usdToBdt(recordedWatchClientUsd),
+
+    liveMode: modeObj,
+    liveTotalMins,
+    liveParticipantMins,
+    liveCfUsd,
+    liveClientUsd,
+    liveClientBdt: usdToBdt(liveClientUsd),
+
+    liveRecordCfUsd,
+    liveRecordClientUsd,
+    liveRecordClientBdt: usdToBdt(liveRecordClientUsd),
+
+    totalCfUsd,
+    totalCfBdt: usdToBdt(totalCfUsd),
+    totalClientUsd,
+    totalClientBdt: usdToBdt(totalClientUsd),
+    profitUsd,
+    profitBdt: usdToBdt(profitUsd),
+    marginPct,
+  };
+}
