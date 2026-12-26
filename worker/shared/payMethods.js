@@ -1,0 +1,135 @@
+// Shared payment-method configuration (`platform:pay-methods` KV).
+//
+// - bangla_qr / nagad : QR image only (scan or Download QR). NO address copy button.
+// - rizon / redotpay  : QR image + Download QR + Address/ID copy + Copy Amount.
+//
+// Used by accessmaintainworker (admin upload/config) and billingworker (invoice
+// page rendering). The QR binary lives in R2 `SITE_ASSETS`; only its public URL
+// is stored in KV. No secret is ever stored or returned here.
+
+export const PAY_METHODS_KV_KEY = 'platform:pay-methods';
+export const PAY_METHOD_KEYS = Object.freeze(['bangla_qr', 'nagad', 'rizon', 'redotpay']);
+export const QR_ONLY_METHODS = Object.freeze(['bangla_qr', 'nagad']);
+export const ADDRESS_METHODS = Object.freeze(['rizon', 'redotpay']);
+export const DEFAULT_QR_MAX_BYTES = 300 * 1024;
+export const DEFAULT_SITE_ASSETS_BASE = 'https://site-assets.socialagent.site';
+
+const DEFAULT_LABELS = Object.freeze({
+  bangla_qr: 'Bangla QR',
+  nagad: 'Nagad',
+  rizon: 'Rizon',
+  redotpay: 'RedotPay',
+});
+
+function text(value, max = 300) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+export function normalizePayMethodKey(value) {
+  const key = text(value, 32).toLowerCase();
+  return PAY_METHOD_KEYS.includes(key) ? key : '';
+}
+
+export function siteAssetsBase(env) {
+  return text(env?.PAY_METHODS_PUBLIC_BASE_URL || env?.SITE_ASSETS_PUBLIC_BASE_URL, 200).replace(/\/+$/, '') || DEFAULT_SITE_ASSETS_BASE;
+}
+
+export function qrAssetKey(method, extension = 'png') {
+  const key = normalizePayMethodKey(method) || 'nagad';
+  return `pay-methods/${key}/qr.${text(extension, 8) || 'png'}`;
+}
+
+export function qrPublicUrl(env, method) {
+  const key = normalizePayMethodKey(method) || 'nagad';
+  return `${siteAssetsBase(env)}/${qrAssetKey(key)}`;
+}
+
+function normalizeMethodEntry(entry, method) {
+  const source = entry && typeof entry === 'object' ? entry : {};
+  return {
+    method,
+    label: text(source.label, 60) || DEFAULT_LABELS[method],
+    enabled: source.enabled === false ? false : true,
+    qr_image_url: text(source.qr_image_url || source.qr_url, 500),
+    address: text(source.address, 200),
+    account_id: text(source.account_id || source.id_value, 200),
+    updated_at: text(source.updated_at, 40),
+  };
+}
+
+export function normalizePayMethods(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const input = source.methods && typeof source.methods === 'object' ? source.methods : source;
+  const methods = {};
+  for (const method of PAY_METHOD_KEYS) {
+    methods[method] = normalizeMethodEntry(input?.[method], method);
+  }
+  return { methods, updated_at: text(source.updated_at, 40) };
+}
+
+// Public view consumed by billingworker's payment page. `copy_address` is FALSE
+// for the QR-only methods (Bangla QR / Nagad) — the page never renders an address
+// copy button there.
+export function publicPayMethods(raw) {
+  const config = normalizePayMethods(raw);
+  return PAY_METHOD_KEYS.map((method) => {
+    const entry = config.methods[method];
+    return {
+      method,
+      label: entry.label,
+      enabled: entry.enabled,
+      qr_image_url: entry.qr_image_url,
+      address: ADDRESS_METHODS.includes(method) ? entry.address : '',
+      account_id: ADDRESS_METHODS.includes(method) ? entry.account_id : '',
+      copy_address: ADDRESS_METHODS.includes(method) && Boolean(entry.address || entry.account_id),
+      copy_amount: true,
+      download_qr: true,
+    };
+  });
+}
+
+export function mergePayMethod(raw, method, patch = {}) {
+  const key = normalizePayMethodKey(method);
+  if (!key) return { ok: false, error: 'invalid_method', config: normalizePayMethods(raw) };
+  const config = normalizePayMethods(raw);
+  const current = config.methods[key];
+  const next = {
+    ...current,
+    label: text(patch.label, 60) || current.label,
+    enabled: patch.enabled === undefined ? current.enabled : patch.enabled !== false,
+    qr_image_url: patch.qr_image_url === undefined ? current.qr_image_url : text(patch.qr_image_url, 500),
+    address: patch.address === undefined ? current.address : text(patch.address, 200),
+    account_id: patch.account_id === undefined ? current.account_id : text(patch.account_id, 200),
+    updated_at: new Date().toISOString(),
+  };
+  config.methods[key] = next;
+  return { ok: true, error: '', config: { methods: config.methods, updated_at: next.updated_at } };
+}
+
+// Accepts `data:image/png;base64,...` (png / jpeg / webp) and enforces a size cap.
+export function parseImageDataUrl(dataUrl, { maxBytes = DEFAULT_QR_MAX_BYTES } = {}) {
+  const raw = typeof dataUrl === 'string' ? dataUrl.trim() : '';
+  const match = raw.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return { ok: false, error: 'invalid_image' };
+  const contentType = match[1].toLowerCase().replace('image/jpg', 'image/jpeg');
+  const binary = atob(match[2].replace(/\s+/g, ''));
+  if (!binary.length) return { ok: false, error: 'empty_image' };
+  if (binary.length > maxBytes) return { ok: false, error: 'image_too_large' };
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const extension = contentType === 'image/jpeg' ? 'jpg' : contentType.split('/').pop();
+  return { ok: true, error: '', contentType, bytes, extension };
+}
+
+export default {
+  PAY_METHODS_KV_KEY,
+  PAY_METHOD_KEYS,
+  ADDRESS_METHODS,
+  normalizePayMethods,
+  publicPayMethods,
+  mergePayMethod,
+  parseImageDataUrl,
+  qrAssetKey,
+  qrPublicUrl,
+  siteAssetsBase,
+};

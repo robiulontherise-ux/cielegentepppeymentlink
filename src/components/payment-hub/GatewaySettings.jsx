@@ -3,7 +3,19 @@ import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { showConfirm } from "./uiBridge";
 import { notifyMerchantWebhook } from "./uiBridge";
+import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
+
+// Personal MFS limits enforced by ClientMfsObject (checkoutworker):
+// max 2 Android devices per brand, max 2 MFS numbers per device.
+const MAX_DEVICES_PER_BRAND = 2;
+const MAX_NUMBERS_PER_DEVICE = 2;
+
+const toLimit = (value) => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : 0;
+};
+
 export default function GatewaySettings({ brands, isAdmin }) {
   const [gateways, setGateways] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
@@ -30,6 +42,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [deviceName2, setDeviceName2] = useState("");
   const [availableDevices, setAvailableDevices] = useState([]);
   const [additionalNumbers, setAdditionalNumbers] = useState([]);
+  const [dailyLimit, setDailyLimit] = useState("50000");
+  const [monthlyLimit, setMonthlyLimit] = useState("500000");
+  const [secondaryDailyLimit, setSecondaryDailyLimit] = useState("");
+  const [secondaryMonthlyLimit, setSecondaryMonthlyLimit] = useState("");
   const [minAmount, setMinAmount] = useState("1");
   const [maxAmount, setMaxAmount] = useState("100000");
   const [currency, setCurrency] = useState("BDT");
@@ -206,9 +222,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
         merchant_api_active: true,
         auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
       });
-      supabase.functions.invoke("cloudflare-custom-hostname", {
-        body: { action: "sync_brand", brand_id: selectedBrandId }
-      }).catch((err) => console.warn("Edge KV sync error:", err));
+      invokeCustomHostname({
+        action: "sync_brand",
+        brand_unique_code: brandCodeOf(brand, selectedBrandId)
+      }).catch((err) => console.warn("Worker KV sync error:", err));
     } catch (err) {
       showToast("Failed to save merchant credentials: " + err.message, "error");
     } finally {
@@ -243,9 +260,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
         merchant_api_active: Object.keys(updatedConfig).length > 0,
         auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
       });
-      supabase.functions.invoke("cloudflare-custom-hostname", {
-        body: { action: "sync_brand", brand_id: brandId }
-      }).catch((err) => console.warn("Edge KV sync error:", err));
+      invokeCustomHostname({
+        action: "sync_brand",
+        brand_unique_code: brandCodeOf(brand, brandId)
+      }).catch((err) => console.warn("Worker KV sync error:", err));
     } catch (e) {
       showToast("Error deleting merchant gateway: " + e.message, "error");
     }
@@ -255,19 +273,55 @@ export default function GatewaySettings({ brands, isAdmin }) {
       showToast("Please fill required fields!", "error");
       return;
     }
+    // ClientMfsObject enforces these limits; validate here so nothing is silently dropped.
+    const deviceUsage = new Map();
+    const registerDeviceUse = (value) => {
+      const key = value && String(value).trim() ? String(value).trim() : "__any__";
+      deviceUsage.set(key, (deviceUsage.get(key) || 0) + 1);
+    };
+    registerDeviceUse(deviceName);
+    if (secondaryAccountNumber) registerDeviceUse(deviceName2);
+    additionalNumbers
+      .filter((item) => item && item.number && item.number.trim() !== "")
+      .forEach((item) => registerDeviceUse(item.device_name));
+    const overloaded = [...deviceUsage.entries()].find(([, count]) => count > MAX_NUMBERS_PER_DEVICE);
+    if (overloaded) {
+      showToast(`Each device can hold at most ${MAX_NUMBERS_PER_DEVICE} MFS numbers.`, "error");
+      return;
+    }
+    const distinctDevices = [...deviceUsage.keys()].filter((key) => key !== "__any__").length;
+    if (distinctDevices > MAX_DEVICES_PER_BRAND) {
+      showToast(`Maximum ${MAX_DEVICES_PER_BRAND} devices per brand.`, "error");
+      return;
+    }
     setIsSaving(true);
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("No user found");
       for (const provider of selectedProviders) {
-        const sanitizedAdditionalNumbers = additionalNumbers.filter((item) => item && item.number && item.number.trim() !== "").map((item) => ({
-          number: item.number.trim(),
-          device_name: item.device_name || null
-        }));
+        const sanitizedAdditionalNumbers = additionalNumbers
+          .filter((item) => item && item.number && item.number.trim() !== "")
+          .slice(0, MAX_NUMBERS_PER_DEVICE)
+          .map((item) => ({
+            number: item.number.trim(),
+            device_name: item.device_name || null,
+            daily_limit: toLimit(item.daily_limit),
+            monthly_limit: toLimit(item.monthly_limit)
+          }));
         const enrichedAdditionalNumbers = [
           ...sanitizedAdditionalNumbers,
-          ...deviceName ? [{ _meta_type: "primary", device_name: deviceName }] : [],
-          ...deviceName2 ? [{ _meta_type: "secondary", device_name: deviceName2 }] : []
+          ...deviceName ? [{
+            _meta_type: "primary",
+            device_name: deviceName,
+            daily_limit: toLimit(dailyLimit),
+            monthly_limit: toLimit(monthlyLimit)
+          }] : [],
+          ...deviceName2 ? [{
+            _meta_type: "secondary",
+            device_name: deviceName2,
+            daily_limit: toLimit(secondaryDailyLimit),
+            monthly_limit: toLimit(secondaryMonthlyLimit)
+          }] : []
         ];
         const payloadWithColumns = {
           number: accountNumber,
@@ -276,6 +330,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
           additional_numbers: enrichedAdditionalNumbers,
           min_amount: parseFloat(minAmount) || 1,
           max_amount: parseFloat(maxAmount) || 1e5,
+          daily_limit: toLimit(dailyLimit),
+          monthly_limit: toLimit(monthlyLimit),
+          number_2_daily_limit: secondaryAccountNumber ? toLimit(secondaryDailyLimit) : 0,
+          number_2_monthly_limit: secondaryAccountNumber ? toLimit(secondaryMonthlyLimit) : 0,
           provider,
           device_name: deviceName || null,
           device_name_2: deviceName2 || null
@@ -336,9 +394,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
           merchant_api_active: brand?.merchant_api ?? false,
           auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
         });
-        supabase.functions.invoke("cloudflare-custom-hostname", {
-          body: { action: "sync_brand", brand_id: selectedBrandId }
-        }).catch((err) => console.warn("Edge KV sync error:", err));
+        invokeCustomHostname({
+          action: "sync_brand",
+          brand_unique_code: brandCodeOf(brand, selectedBrandId)
+        }).catch((err) => console.warn("Worker KV sync error:", err));
       }
     } catch (err) {
       console.error("Save gateway error:", err);
@@ -461,6 +520,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName("");
       setDeviceName2("");
       setAdditionalNumbers([]);
+      setDailyLimit("50000");
+      setMonthlyLimit("500000");
+      setSecondaryDailyLimit("");
+      setSecondaryMonthlyLimit("");
       setSelectedProvider(null);
       setSelectedMerchantProvider(null);
       setSelectedInternationalProvider(null);
@@ -593,9 +656,20 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName(d1);
       setDeviceName2(d2);
       const parsedAdd = getRealBackupNumbers(gw).map(
-        (item) => typeof item === "object" && item !== null ? { number: item.number || "", device_name: item.device_name || "" } : { number: String(item || ""), device_name: "" }
+        (item) => typeof item === "object" && item !== null
+          ? {
+            number: item.number || "",
+            device_name: item.device_name || "",
+            daily_limit: item.daily_limit ? String(item.daily_limit) : "",
+            monthly_limit: item.monthly_limit ? String(item.monthly_limit) : ""
+          }
+          : { number: String(item || ""), device_name: "", daily_limit: "", monthly_limit: "" }
       );
       setAdditionalNumbers(parsedAdd);
+      setDailyLimit(gw.daily_limit ? String(gw.daily_limit) : "50000");
+      setMonthlyLimit(gw.monthly_limit ? String(gw.monthly_limit) : "500000");
+      setSecondaryDailyLimit(gw.number_2_daily_limit ? String(gw.number_2_daily_limit) : "");
+      setSecondaryMonthlyLimit(gw.number_2_monthly_limit ? String(gw.number_2_monthly_limit) : "");
       if (d1) setAvailableDevices((prev) => Array.from(/* @__PURE__ */ new Set([...prev, d1])));
       if (d2) setAvailableDevices((prev) => Array.from(/* @__PURE__ */ new Set([...prev, d2])));
       parsedAdd.forEach((pa) => {
@@ -688,6 +762,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName("");
       setDeviceName2("");
       setAdditionalNumbers([]);
+      setDailyLimit("50000");
+      setMonthlyLimit("500000");
+      setSecondaryDailyLimit("");
+      setSecondaryMonthlyLimit("");
     }}
     className={`flex flex-col items-center justify-center p-6 bg-[#0f1523] border border-slate-800/80 rounded-xl hover:border-slate-600 transition-colors gap-5 h-36`}
   >
@@ -1141,6 +1219,30 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
+                          <input
+    type="number"
+    min="0"
+    value={dailyLimit}
+    onChange={(e) => setDailyLimit(e.target.value)}
+    placeholder="e.g. 50000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
+                          <input
+    type="number"
+    min="0"
+    value={monthlyLimit}
+    onChange={(e) => setMonthlyLimit(e.target.value)}
+    placeholder="e.g. 500000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                        </div>
+                      </div>
                     </div>
 
                     <div className="p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl space-y-3">
@@ -1169,6 +1271,30 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
+                          <input
+    type="number"
+    min="0"
+    value={secondaryDailyLimit}
+    onChange={(e) => setSecondaryDailyLimit(e.target.value)}
+    placeholder="e.g. 50000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
+                          <input
+    type="number"
+    min="0"
+    value={secondaryMonthlyLimit}
+    onChange={(e) => setSecondaryMonthlyLimit(e.target.value)}
+    placeholder="e.g. 500000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                        </div>
+                      </div>
                     </div>
                   </div>
                   
@@ -1182,10 +1308,17 @@ export default function GatewaySettings({ brands, isAdmin }) {
                       </label>
                       <button
     type="button"
-    onClick={() => setAdditionalNumbers([...additionalNumbers, { number: "", device_name: "" }])}
-    className="text-xs font-semibold px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 rounded-lg transition-colors flex items-center gap-1"
+    onClick={() => {
+      if (additionalNumbers.length >= MAX_NUMBERS_PER_DEVICE) {
+        showToast(`Maximum ${MAX_NUMBERS_PER_DEVICE} numbers per device.`, "error");
+        return;
+      }
+      setAdditionalNumbers([...additionalNumbers, { number: "", device_name: "", daily_limit: "", monthly_limit: "" }]);
+    }}
+    disabled={additionalNumbers.length >= MAX_NUMBERS_PER_DEVICE}
+    className="text-xs font-semibold px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
   >
-                        + Add Backup Number
+                        + Add Backup Number ({additionalNumbers.length}/{MAX_NUMBERS_PER_DEVICE})
                       </button>
                     </div>
 
@@ -1236,12 +1369,45 @@ export default function GatewaySettings({ brands, isAdmin }) {
                               {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                             </select>
                           </div>
+                          <div>
+                            <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
+                            <input
+    type="number"
+    min="0"
+    value={item.daily_limit || ""}
+    onChange={(e) => {
+      const newArr = [...additionalNumbers];
+      newArr[idx] = { ...newArr[idx], daily_limit: e.target.value };
+      setAdditionalNumbers(newArr);
+    }}
+    placeholder="e.g. 50000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                          </div>
+                          <div>
+                            <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
+                            <input
+    type="number"
+    min="0"
+    value={item.monthly_limit || ""}
+    onChange={(e) => {
+      const newArr = [...additionalNumbers];
+      newArr[idx] = { ...newArr[idx], monthly_limit: e.target.value };
+      setAdditionalNumbers(newArr);
+    }}
+    placeholder="e.g. 500000"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+  />
+                          </div>
                         </div>
                       </div>)}
                   </div>
                   
                   <p className="text-xs text-slate-500 mt-3">
-                    * If a number reaches its limit, the system will automatically route to the next available backup number in sequence. When the limit resets, it starts from the primary number again.
+                    * Personal MFS limits: <strong className="text-slate-300">max {MAX_DEVICES_PER_BRAND} devices per brand</strong> and{" "}
+                    <strong className="text-slate-300">max {MAX_NUMBERS_PER_DEVICE} MFS numbers per device</strong>. Each number has a
+                    daily and monthly limit that resets automatically when the date / month changes. If a number reaches its limit,
+                    the system routes to the next available number; when the limit resets, it starts from the primary number again.
                   </p>
                 </div>
 

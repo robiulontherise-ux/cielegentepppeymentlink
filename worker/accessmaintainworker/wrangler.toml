@@ -1,0 +1,60 @@
+name = "accessmaintainworker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Dedicated route. `socialagent.site/*` (gatewayworker) still matches everything else;
+# Cloudflare always gives the most specific route to this Worker, so /api/access/*
+# never reaches the gateway and never conflicts with /api/auth/* or /api/billing/*.
+routes = [
+  { pattern = "socialagent.site/api/access/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+ACCESS_HOST = "socialagent.site"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+# Signed Teacher Join Link base (same HMAC token format as the Middle Worker's
+# 1-click guest link: /api/nc/v1/live/join?token=...).
+MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
+# Public base for the QR images uploaded to R2 `SITE_ASSETS` (pay-methods/<method>/qr.png).
+SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+PAY_METHODS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+
+# Existing live Hyperdrive config `accessmaintain` (neondb). Never create a duplicate.
+[[hyperdrive]]
+binding = "accessmaintain"
+id = "f0af09489c1e4f16a1fe60e1e429b233"
+
+# platform:pricing + platform:pay-methods + the shared hostname registry.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# Second half of the 2-KV service ON/OFF map (kept for parity with billingworker).
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Real QR upload target.
+[[r2_buckets]]
+binding = "SITE_ASSETS"
+bucket_name = "mecopay-brand-logos"
+
+# Service bindings: coupon validation for billingworker + the client's permanent
+# Durable Object for TeleSales call history.
+[[services]]
+binding = "BILLING_WORKER"
+service = "billingworker"
+
+[[services]]
+binding = "CHECKOUT_WORKER"
+service = "checkoutworker"
+
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret  (>= 32 chars, byte-identical to authworker; verifies every /api/access/* caller)
+# - HMAC_SECRET (>= 32 chars, byte-identical to billingworker / checkoutworker; signs
+#                /internal/coupons/* and the TeleSales call-log proxy). The
+#                `hmac_secret` lowercase spelling is accepted through secretCompat.js.

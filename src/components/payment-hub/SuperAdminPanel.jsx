@@ -1,0 +1,495 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Loader2, QrCode, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
+import { showToast } from './uiBridge';
+import {
+  fetchAccessMe,
+  fetchInfluencers,
+  fetchPayMethodConfig,
+  fetchPlatformPricing,
+  fetchSubAdmins,
+  updateCouponQuota,
+  updatePayMethodConfig,
+  updateServicePrice,
+  updateServiceVisibility,
+  uploadPayMethodQr,
+  upsertInfluencer,
+  upsertSubAdmin,
+} from './accessClient';
+
+const TABS = [
+  ['pricing', 'PDF Pricing'],
+  ['payments', 'QR + Address'],
+  ['influencers', 'Influencers'],
+  ['subadmins', 'Sub-Admins'],
+];
+
+export default function SuperAdminPanel() {
+  const [me, setMe] = useState(null);
+  const [tab, setTab] = useState('pricing');
+  const [pricing, setPricing] = useState(null);
+  const [prices, setPrices] = useState({});
+  const [payMethods, setPayMethods] = useState([]);
+  const [influencers, setInfluencers] = useState([]);
+  const [subAdmins, setSubAdmins] = useState([]);
+  const [permissionKeys, setPermissionKeys] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
+  const [quota, setQuota] = useState({ code: '', max_uses: '' });
+  const [subAdminForm, setSubAdminForm] = useState({ email: '', permissions: [], status: 'active' });
+
+  const permissions = me?.permissions || [];
+  const isSuper = me?.role?.role === 'super_admin';
+  const can = (key) => isSuper || permissions.includes(key);
+
+  const loadMe = useCallback(async () => {
+    const result = await fetchAccessMe();
+    if (result.ok) setMe(result.data);
+    else setMe(null);
+  }, []);
+
+  const loadPricing = useCallback(async () => {
+    const result = await fetchPlatformPricing();
+    if (!result.ok) return;
+    setPricing(result.data.pricing || null);
+    const next = {};
+    for (const service of result.data.pricing?.services || []) next[service.id] = service.price;
+    setPrices(next);
+  }, []);
+
+  const loadPayMethods = useCallback(async () => {
+    const result = await fetchPayMethodConfig();
+    if (!result.ok) return;
+    setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
+  }, []);
+
+  const loadInfluencers = useCallback(async () => {
+    const result = await fetchInfluencers();
+    if (!result.ok) return;
+    setInfluencers(Array.isArray(result.data.influencers) ? result.data.influencers : []);
+  }, []);
+
+  const loadSubAdmins = useCallback(async () => {
+    const result = await fetchSubAdmins();
+    if (!result.ok) return;
+    setSubAdmins(Array.isArray(result.data.sub_admins) ? result.data.sub_admins : []);
+    setPermissionKeys(Array.isArray(result.data.permission_keys) ? result.data.permission_keys : []);
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      setLoading(true);
+      await loadMe();
+      setLoading(false);
+    })();
+  }, [loadMe]);
+
+  useEffect(() => {
+    if (!me?.role) return;
+    if (can('pricing.edit') || can('pricing.visibility')) void loadPricing();
+    if (can('qr.manage')) void loadPayMethods();
+    if (can('influencers.manage')) void loadInfluencers();
+    if (can('subadmins.manage')) void loadSubAdmins();
+  }, [me, loadPricing, loadPayMethods, loadInfluencers, loadSubAdmins]);
+
+  async function savePrice(service) {
+    setBusy(`price-${service.id}`);
+    const result = await updateServicePrice(service.id, Number(prices[service.id]));
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the price.', 'error');
+      return;
+    }
+    setPricing(result.data.pricing);
+    showToast('Price saved to platform:pricing with a new signature.', 'success');
+  }
+
+  async function toggleVisibility(service) {
+    setBusy(`visible-${service.id}`);
+    const result = await updateServiceVisibility(service.id, service.visible === false);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not update visibility.', 'error');
+      return;
+    }
+    setPricing(result.data.pricing);
+    showToast(service.visible === false ? 'Service is now visible.' : 'Service hidden from the client catalogue.', 'success');
+  }
+
+  async function savePayMethod(method, patch) {
+    setBusy(`pay-${method.method}`);
+    const result = await updatePayMethodConfig({ method: method.method, ...patch });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the payment method.', 'error');
+      return;
+    }
+    setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
+    showToast('Payment method saved.', 'success');
+  }
+
+  async function uploadQr(method, file) {
+    if (!file) return;
+    if (file.size > 300 * 1024) {
+      showToast('Upload a QR image under 300 KB.', 'error');
+      return;
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    setBusy(`qr-${method}`);
+    const result = await uploadPayMethodQr({ method, image_base64: dataUrl });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not upload the QR image.', 'error');
+      return;
+    }
+    await loadPayMethods();
+    showToast('Real QR image uploaded to R2.', 'success');
+  }
+
+  async function addInfluencer() {
+    setBusy('influencer-add');
+    const payload = {
+      email: influencerForm.email,
+      code: influencerForm.code,
+      discount_pct: Number(influencerForm.discount_pct) || 10,
+      commission_pct: Number(influencerForm.commission_pct) || 40,
+      status: 'active',
+    };
+    if (String(influencerForm.max_uses).trim() !== '') payload.max_uses = Number(influencerForm.max_uses);
+    const result = await upsertInfluencer(payload);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || result.data.error || 'Could not save the influencer.', 'error');
+      return;
+    }
+    setInfluencerForm({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
+    await loadInfluencers();
+    showToast('Influencer saved by email.', 'success');
+  }
+
+  async function saveQuota() {
+    setBusy('quota');
+    const maxUses = String(quota.max_uses).trim() === '' ? null : Number(quota.max_uses);
+    const result = await updateCouponQuota(quota.code, maxUses);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not update the quota.', 'error');
+      return;
+    }
+    await loadInfluencers();
+    showToast('Coupon quota updated (admin only).', 'success');
+  }
+
+  async function saveSubAdmin() {
+    setBusy('subadmin-add');
+    const result = await upsertSubAdmin(subAdminForm);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the sub-admin.', 'error');
+      return;
+    }
+    setSubAdminForm({ email: '', permissions: [], status: 'active' });
+    await loadSubAdmins();
+    showToast('Sub-admin permissions saved.', 'success');
+  }
+
+  if (loading) {
+    return (
+      <section className="mt-6 flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-sm text-slate-400">
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading platform access…
+      </section>
+    );
+  }
+
+  return (
+    <section className="mt-6 rounded-2xl border border-cyan-500/20 bg-slate-950/60 p-5 sm:p-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-cyan-500/10 p-2.5 text-cyan-200"><ShieldCheck className="h-5 w-5" /></span>
+          <div>
+            <h2 className="text-lg font-bold text-white">Platform Admin</h2>
+            <p className="text-sm text-slate-400">
+              {me.email} · {me.role.role} · {isSuper ? 'all permissions' : `${permissions.length} permission(s)`}
+            </p>
+          </div>
+        </div>
+        <button type="button" onClick={() => void loadMe()} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+          <RefreshCw className="h-3.5 w-3.5" /> Refresh role
+        </button>
+      </header>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {TABS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === key ? 'bg-cyan-600 text-white' : 'border border-slate-700 text-slate-300'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'pricing' && (
+        <div className="mt-5">
+          <p className="text-sm text-slate-400">
+            PDF prices (BDT / month). Saving recomputes the HMAC `pricing_signature`. “Show OFF” hides a service from the
+            client catalogue and blocks checkout.
+          </p>
+          <div className="mt-3 space-y-2">
+            {(pricing?.services || []).map((service) => (
+              <div key={service.id} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
+                <div>
+                  <p className="font-semibold text-white">{service.name}</p>
+                  <p className="text-xs text-slate-500">{service.id} · {service.category} · {service.visible === false ? 'hidden' : 'visible'}</p>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={prices[service.id] ?? service.price}
+                  onChange={(event) => setPrices((current) => ({ ...current, [service.id]: event.target.value }))}
+                  disabled={!can('pricing.edit')}
+                  className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  onClick={() => void savePrice(service)}
+                  disabled={!can('pricing.edit') || busy === `price-${service.id}`}
+                  className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  {busy === `price-${service.id}` ? 'Saving…' : 'Save price'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void toggleVisibility(service)}
+                  disabled={!can('pricing.visibility') || busy === `visible-${service.id}`}
+                  className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                >
+                  {service.visible === false ? 'Show ON' : 'Show OFF'}
+                </button>
+              </div>
+            ))}
+          </div>
+          {pricing?.combos?.length > 0 && (
+            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-sm text-slate-300">
+              <p className="font-semibold text-white">Recommended combos (no lock-in)</p>
+              <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+                {pricing.combos.map((combo) => (
+                  <li key={combo.id}>{combo.name} — BDT {combo.price}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'payments' && (
+        <div className="mt-5 space-y-3">
+          <p className="text-sm text-slate-400">
+            Bangla QR / Nagad show the QR + Download only (no address copy). Rizon / RedotPay also show the address/ID
+            with Copy Address and the unique-cent Copy Amount.
+          </p>
+          {payMethods.map((method) => (
+            <div key={method.method} className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-white">{method.label} <span className="text-xs text-slate-500">({method.method})</span></p>
+                  <p className="text-xs text-slate-500">{method.copy_address ? 'QR + Download + Copy Address + Copy Amount' : 'QR + Download only'}</p>
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200">
+                  {busy === `qr-${method.method}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />} Upload QR
+                  <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(event) => void uploadQr(method.method, event.target.files?.[0])} disabled={!can('qr.manage')} />
+                </label>
+              </div>
+              {method.qr_image_url && (
+                <img src={method.qr_image_url} alt={`${method.label} QR`} className="mt-3 h-32 w-32 rounded-lg bg-white p-1 object-contain" />
+              )}
+              <PayMethodEditor method={method} disabled={!can('qr.manage')} busy={busy === `pay-${method.method}`} onSave={savePayMethod} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'influencers' && (
+        <div className="mt-5 space-y-4">
+          <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:grid-cols-2 lg:grid-cols-5">
+            <input
+              value={influencerForm.email}
+              onChange={(event) => setInfluencerForm((current) => ({ ...current, email: event.target.value }))}
+              placeholder="influencer@example.com"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <input
+              value={influencerForm.code}
+              onChange={(event) => setInfluencerForm((current) => ({ ...current, code: event.target.value.toUpperCase() }))}
+              placeholder="SAVE10"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            />
+            <input
+              type="number"
+              value={influencerForm.discount_pct}
+              onChange={(event) => setInfluencerForm((current) => ({ ...current, discount_pct: event.target.value }))}
+              placeholder="Discount %"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <input
+              type="number"
+              value={influencerForm.commission_pct}
+              onChange={(event) => setInfluencerForm((current) => ({ ...current, commission_pct: event.target.value }))}
+              placeholder="Commission %"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <input
+              type="number"
+              value={influencerForm.max_uses}
+              onChange={(event) => setInfluencerForm((current) => ({ ...current, max_uses: event.target.value }))}
+              placeholder="Max uses (empty = blocked)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <button
+              type="button"
+              onClick={() => void addInfluencer()}
+              disabled={!can('influencers.manage') || busy === 'influencer-add'}
+              className="rounded-lg bg-cyan-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40 sm:col-span-2 lg:col-span-5"
+            >
+              {busy === 'influencer-add' ? 'Saving…' : 'Add / update influencer by email'}
+            </button>
+          </div>
+
+          <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:grid-cols-3">
+            <input
+              value={quota.code}
+              onChange={(event) => setQuota((current) => ({ ...current, code: event.target.value.toUpperCase() }))}
+              placeholder="Coupon code"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+            />
+            <input
+              type="number"
+              value={quota.max_uses}
+              onChange={(event) => setQuota((current) => ({ ...current, max_uses: event.target.value }))}
+              placeholder="Max uses (empty = blocked)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <button
+              type="button"
+              onClick={() => void saveQuota()}
+              disabled={!can('coupons.quota') || busy === 'quota'}
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-bold text-amber-100 disabled:opacity-40"
+            >
+              Set quota (admin only)
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            {influencers.map((influencer) => (
+              <div key={influencer.id || influencer.code} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+                <p className="font-semibold text-white">{influencer.influencer_email || '—'} · <span className="font-mono">{influencer.code}</span></p>
+                <p className="text-xs text-slate-500">
+                  {influencer.discount_pct}% off · {influencer.commission_pct}% commission · used {influencer.used_count}
+                  {influencer.max_uses === null ? ' / blocked' : ` / ${influencer.max_uses}`} · {influencer.status} · earned BDT {Number(influencer.commission_earned || 0).toFixed(2)}
+                </p>
+              </div>
+            ))}
+            {influencers.length === 0 && <p className="text-sm text-slate-500">No influencer coupons yet.</p>}
+          </div>
+        </div>
+      )}
+
+      {tab === 'subadmins' && (
+        <div className="mt-5 space-y-4">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <input
+              value={subAdminForm.email}
+              onChange={(event) => setSubAdminForm((current) => ({ ...current, email: event.target.value }))}
+              placeholder="subadmin@example.com"
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+            />
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {permissionKeys.map((key) => (
+                <label key={key} className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 px-3 py-2 text-sm text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={subAdminForm.permissions.includes(key)}
+                    onChange={() => setSubAdminForm((current) => ({
+                      ...current,
+                      permissions: current.permissions.includes(key)
+                        ? current.permissions.filter((item) => item !== key)
+                        : [...current.permissions, key],
+                    }))}
+                    className="accent-cyan-500"
+                  />
+                  {key}
+                </label>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => void saveSubAdmin()}
+              disabled={!can('subadmins.manage') || busy === 'subadmin-add'}
+              className="mt-3 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+            >
+              {busy === 'subadmin-add' ? 'Saving…' : 'Save sub-admin permissions'}
+            </button>
+          </div>
+          <div className="space-y-2">
+            {subAdmins.map((row) => (
+              <div key={row.email} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+                <p className="font-semibold text-white">{row.email} · {row.status}</p>
+                <p className="text-xs text-slate-500">{(row.permissions || []).join(', ') || 'no permissions'}</p>
+              </div>
+            ))}
+            {subAdmins.length === 0 && <p className="text-sm text-slate-500">No sub-admins yet.</p>}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PayMethodEditor({ method, disabled, busy, onSave }) {
+  const [address, setAddress] = useState(method.address || '');
+  const [accountId, setAccountId] = useState(method.account_id || '');
+
+  useEffect(() => {
+    setAddress(method.address || '');
+    setAccountId(method.account_id || '');
+  }, [method.address, method.account_id]);
+
+  return (
+    <div className="mt-3 flex flex-wrap items-end gap-2">
+      {method.copy_address && (
+        <>
+          <label className="text-xs text-slate-400">Address / ID
+            <input
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              className="mt-1 block w-64 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+          </label>
+          <label className="text-xs text-slate-400">Account ID
+            <input
+              value={accountId}
+              onChange={(event) => setAccountId(event.target.value)}
+              className="mt-1 block w-48 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+            />
+          </label>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={() => onSave(method, { address, account_id: accountId })}
+        disabled={disabled || busy}
+        className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+      >
+        {busy ? 'Saving…' : 'Save method'}
+      </button>
+    </div>
+  );
+}

@@ -1,0 +1,9 @@
+{
+  "name": "socialagent-accessmaintain-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/store.js && node --check src/rbac.js && node --check src/coupons.js && node --check src/pricing.js && node --check src/paymethods.js && node --check src/db.js && node --check src/jwt.js && node --check ../shared/couponSignature.js",
+    "test": "node --test test/*.test.js"
+  }
+}

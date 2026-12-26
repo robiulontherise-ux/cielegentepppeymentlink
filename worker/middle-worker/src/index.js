@@ -1,8 +1,88 @@
 // KV + R2 only Middle Worker for the No-Code Website Builder (zero SQL / zero Hyperdrive).
-// Automatically rolls over to the next configured Cloudflare $5 Paid account
-// (CF_ACCOUNT_1_ID/TOKEN -> CF_ACCOUNT_2_ID/TOKEN -> ...) once ACCOUNT_WORKER_LIMIT (default 400) is reached.
+//
+// Storage split
+// -------------
+// NC_POOL_STATE_KV  (middle-worker only) -> site records, per-account serials/counters, site lists
+// BRAND_KV                                -> posts only: posts_index:{brand} + post:{brand}:{slug}
+// SOCIAL_AGENT_WEBSITE_SERVICE_KV         -> hostname -> { brand_unique_code, status: "on"|"off" }
+// SITE_ASSETS (R2)                        -> uploaded media
+//
+// Worker pool
+// -----------
+// Account 1 keeps 50 Workers reserved, so the first No-Code site gets serial 51 and each new
+// site adds one (51, 52, ... 500). When an account's serial range is exhausted the next
+// configured account (CF_ACCOUNT_2_ID + CF_ACCOUNT_2_TOKEN, then CF_ACCOUNT_3_*) is used.
+// Cross-account Worker Routes do not work, so a site's free-subdomain route is always created
+// in the zone of the account that owns the Worker (CF_ACCOUNT_N_ZONE_ID).
+//
+// Auth: the only secret used for user sessions is JWT_Secret (same value as authworker).
+// JWT_Secret is never embedded into a Client Worker. Cache purges use each Worker's own
+// WORKER_API_KEY.
 
-import { DEFAULT_DESIGN, sanitizeDesign, buildClientWorkerSource } from './clientTemplate.js';
+import {
+  DEFAULT_DESIGN,
+  sanitizeDesign,
+  sanitizeCategories,
+  buildClientWorkerSource,
+} from './clientTemplate.js';
+import { resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
+import {
+  addQuotaUsage,
+  applyRecordingToCourse,
+  applyRoomEvent,
+  buildRealtimeKitRoomRequest,
+  buildStreamDirectUploadRequest,
+  buildTeacherJoinClaims,
+  creditQuota,
+  emptyRoomState,
+  integrationState,
+  listenerQueuePosition,
+  normalizeCurriculum,
+  normalizeEdtechQuota,
+  normalizeTeacherJoinRole,
+  normalizeTopupPackages,
+  quotaView,
+  recordingIsReady,
+  recordingSignatureText,
+  reorderCurriculum,
+  roomEventSignatureText,
+  roomPresenceView,
+  signTeacherJoinToken,
+  teacherJoinUrl,
+  verifyTeacherJoinToken,
+} from './edtech.js';
+import {
+  applyStockDecrement,
+  authenticityView,
+  flagOn,
+  inventoryItems,
+  inventorySignatureText,
+  lowStockState,
+  normalizeAuthenticityType,
+  normalizeLowStockThreshold,
+  normalizeStock,
+  stockBlocksCheckout,
+  stockView,
+} from '../../shared/inventory.js';
+import {
+  buildCreateCustomHostnameRequest,
+  buildLookupCustomHostnameRequest,
+  customHostnameOrigin,
+  normalizeHostname as normalizeCustomHostname,
+  summarizeCustomHostname,
+} from './custom-hostname.js';
+import {
+  bookCourier,
+  courierKey,
+  courierStatusView,
+  courierSwitchOn,
+  normalizeCourierConfig,
+  shouldAutoBook,
+  verifyCourierAuto,
+} from './courier.js';
+import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
+import { couponKey, normalizeCouponCode, normalizeCouponRecord } from '../../shared/coupons.js';
+import { withSecretCompat } from '../../shared/secretCompat.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
@@ -18,18 +98,80 @@ const ALLOWED_UPLOAD_TYPES = {
   'image/png': 'png',
   'image/webp': 'webp',
 };
+// Exam question papers / handwritten answer scans (metadata only for now, see EDTECH_EXAM_PLAN.md).
+const PDF_UPLOAD_TYPES = { 'application/pdf': 'pdf' };
+const PDF_MAX_BYTES = 10 * 1024 * 1024;
 
-const kvKeys = {
-  accountCounts: 'nc:account_counts',
-  sitesIndex: 'nc:sites_index',
-  site: (brand) => `nc:site:${brand}`,
-  subdomain: (host) => `nc:subdomain:${host}`,
-  ownerSites: (email) => `nc:owner:${email}`,
-  postsIndex: (brand) => `posts_index:${brand}`,
-  post: (brand, slug) => `post:${brand}:${slug}`,
-  categories: (brand) => `categories:${brand}`,
-  allowedHost: (host) => `allowed-host:${host}`,
+// 50 Workers are reserved on Account 1, so the first No-Code site serial is 51.
+export const FIRST_SITE_SERIAL = 51;
+export const DEFAULT_ACCOUNT_LIMIT = 500;
+
+const poolKeys = {
+  counters: 'nc:pool:counters',
+  sites: 'nc:pool:sites',
+  index: 'nc:pool:index',
+  site: (brand) => `nc:pool:site:${brand}`,
+  owner: (email) => `nc:pool:owner:${email}`,
+  hostname: (host) => `nc:pool:hostname:${host}`,
 };
+
+// ---------- Site types ----------
+// "ecommerce" -> /account dashboard shows the fixed buttons Orders + Access.
+// "edtech"    -> /account dashboard shows Orders, Access, Classes, Live Class, Exams, Results
+//                and the public site gets a Products/Shop button for product posts.
+export const SITE_TYPES = Object.freeze(['ecommerce', 'edtech']);
+export const DEFAULT_SITE_TYPE = 'ecommerce';
+
+export const ACCOUNT_MENU = Object.freeze({
+  ecommerce: Object.freeze([
+    Object.freeze({ id: 'orders', label: 'Orders', href: '/account/orders' }),
+    Object.freeze({ id: 'access', label: 'Access', href: '/account/access' }),
+  ]),
+  edtech: Object.freeze([
+    Object.freeze({ id: 'orders', label: 'Orders', href: '/account/orders' }),
+    Object.freeze({ id: 'access', label: 'Access', href: '/account/access' }),
+    Object.freeze({ id: 'classes', label: 'Classes', href: '/account/classes' }),
+    Object.freeze({ id: 'live', label: 'Live Class', href: '/account/live-class' }),
+    Object.freeze({ id: 'exams', label: 'Exams', href: '/account/exams' }),
+    Object.freeze({ id: 'results', label: 'Results', href: '/account/results' }),
+  ]),
+});
+
+export function normalizeSiteType(value) {
+  const type = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return SITE_TYPES.includes(type) ? type : '';
+}
+
+export function accountMenuFor(siteType) {
+  return ACCOUNT_MENU[normalizeSiteType(siteType) || DEFAULT_SITE_TYPE];
+}
+
+// KV layout (hostname is never used as a key, only brand_unique_code):
+//   posts_cats:{brand}                       -> ['general', 'classes', ...]
+//   posts_index:{brand}:{category_slug}      -> [{ slug, title, serial, thumb_url, type, price, isHidden, course_id }]
+//   post:{brand}:{category_slug}:{post_slug} -> full post + seoTitle/seoDescription/seoKeywords/og_image/...
+const postKeys = {
+  categories: (brand) => `posts_cats:${brand}`,
+  index: (brand, category) => `posts_index:${brand}:${category}`,
+  post: (brand, category, slug) => `post:${brand}:${category}:${slug}`,
+  // Pre-category-slug layout, read-only fallback so already published posts keep rendering.
+  legacyIndex: (brand) => `posts_index:${brand}`,
+  legacyPost: (brand, slug) => `post:${brand}:${slug}`,
+};
+
+// EdTech course access pages: one record per course_id, auto-created from a course post.
+const courseKeys = {
+  index: (brand) => `courses_index:${brand}`,
+  course: (brand, courseId) => `course:${brand}:${courseId}`,
+};
+
+// Owner-granted access (manual payment / admin grant). Marketplace-driven access lives in the
+// authworker NoCodeAuthObject access_list; this KV grant is the second, independent source.
+const accessKeys = {
+  grant: (brand, email, courseId) => `access:${brand}:${normalizeEmail(email)}:${courseId}`,
+};
+
+// ---------- CORS / JSON ----------
 
 function getCorsHeaders(request, env) {
   const origin = request.headers.get('origin') || '';
@@ -39,10 +181,10 @@ function getCorsHeaders(request, env) {
     for (const raw of env.ALLOWED_ORIGINS.split(',')) {
       const candidate = raw.trim();
       if (!candidate) continue;
-      try { allowed.add(new URL(candidate).origin); } catch {}
+      try { allowed.add(new URL(candidate).origin); } catch { /* ignore malformed entry */ }
     }
   }
-  try { allowed.add(new URL(request.url).origin); } catch {}
+  try { allowed.add(new URL(request.url).origin); } catch { /* ignore invalid request URL */ }
   if (allowed.has(origin)) {
     return {
       'access-control-allow-origin': origin,
@@ -84,17 +226,16 @@ function normalizeEmail(value) {
 
 function normalizeHostname(value) {
   if (typeof value !== 'string') return '';
-  return value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
 }
 
 function bytesToHex(bytes) {
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function base64UrlEncodeBytes(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function base64UrlDecodeToBytes(input) {
@@ -131,7 +272,9 @@ async function sha256Hex(value) {
 function randomSecret(byteLength = 32) {
   const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
-  return base64UrlEncodeBytes(bytes);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
 function safeHttpsUrl(value) {
@@ -148,69 +291,164 @@ function safeHttpsUrl(value) {
   return '';
 }
 
-function isSuperAdmin(email, env) {
-  if (!email || typeof env.ADMIN_EMAILS !== 'string') return false;
-  const admins = env.ADMIN_EMAILS.split(',').map((s) => normalizeEmail(s)).filter(Boolean);
-  return admins.includes(normalizeEmail(email));
-}
-
 // ---------- KV helpers ----------
 
-async function readJsonKv(env, key, fallback) {
+function poolKv(env) {
+  if (!env.NC_POOL_STATE_KV) throw new Error('NC_POOL_STATE_KV binding is not configured.');
+  return env.NC_POOL_STATE_KV;
+}
+
+function brandKv(env) {
   if (!env.BRAND_KV) throw new Error('BRAND_KV binding is not configured.');
-  const raw = await env.BRAND_KV.get(key);
+  return env.BRAND_KV;
+}
+
+async function readJsonKv(kv, key, fallback) {
+  const raw = await kv.get(key);
   if (!raw) return fallback;
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
-async function writeJsonKv(env, key, value) {
-  if (!env.BRAND_KV) throw new Error('BRAND_KV binding is not configured.');
-  await env.BRAND_KV.put(key, JSON.stringify(value));
+async function writeJsonKv(kv, key, value) {
+  await kv.put(key, JSON.stringify(value));
 }
 
-// ---------- Multi-account env discovery & 400-worker rollover ----------
-
-function getWorkerLimitPerAccount(env) {
-  const parsed = Number(env.ACCOUNT_WORKER_LIMIT);
-  if (!Number.isFinite(parsed) || parsed < 1) return 400;
-  return Math.min(Math.floor(parsed), 500);
+function readPool(env, key, fallback) {
+  return readJsonKv(poolKv(env), key, fallback);
 }
 
-function getConfiguredAccounts(env) {
+function writePool(env, key, value) {
+  return writeJsonKv(poolKv(env), key, value);
+}
+
+function readBrandKv(env, key, fallback) {
+  return readJsonKv(brandKv(env), key, fallback);
+}
+
+function writeBrandKv(env, key, value) {
+  return writeJsonKv(brandKv(env), key, value);
+}
+
+// ---------- SOCIAL_AGENT_WEBSITE_SERVICE_KV (hostname registry) ----------
+// Shared with the mother-site website service: key = hostname, value = JSON with
+// brand_unique_code + status. Existing unknown fields are preserved on update.
+
+export async function upsertServiceHost(env, {
+  hostname,
+  brandCode,
+  status,
+  siteUrl,
+  customHostnameId,
+  hostnameStatus,
+  sslStatus,
+  origin,
+} = {}) {
+  const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const host = normalizeHostname(hostname);
+  if (!kv || !host || !BRAND_CODE_RE.test(String(brandCode || ''))) return false;
+
+  let existing = null;
+  const raw = await kv.get(host);
+  if (raw) {
+    try { existing = JSON.parse(raw); } catch { existing = null; }
+  }
+  const base = existing && typeof existing === 'object' ? existing : {};
+  const record = {
+    ...base,
+    hostname: host,
+    brand_unique_code: brandCode,
+    status: status === 'off' ? 'off' : 'on',
+    site_url: siteUrl || base.site_url || '',
+    updated_at: new Date().toISOString(),
+  };
+  if (customHostnameId !== undefined) record.custom_hostname_id = String(customHostnameId || '');
+  if (hostnameStatus !== undefined) record.hostname_status = String(hostnameStatus || '');
+  if (sslStatus !== undefined) record.ssl_status = String(sslStatus || '');
+  if (origin !== undefined) record.origin = String(origin || '');
+  await kv.put(host, JSON.stringify(record));
+  return true;
+}
+
+export async function removeServiceHost(env, hostname) {
+  const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const host = normalizeHostname(hostname);
+  if (!kv || !host) return false;
+  await kv.delete(host);
+  return true;
+}
+
+export async function readServiceHost(env, hostname) {
+  const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const host = normalizeHostname(hostname);
+  if (!kv || !host) return null;
+  const raw = await kv.get(host);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        hostname: host,
+        brandUniqueCode: String(parsed.brand_unique_code || '').trim(),
+        status: String(parsed.status || 'on').trim().toLowerCase() || 'on',
+      };
+    }
+  } catch {
+    // legacy bare brand-code value
+  }
+  return { hostname: host, brandUniqueCode: String(raw).trim(), status: 'on' };
+}
+
+// ---------- Account pool & serial allocation ----------
+
+export function getAccountLimit(env) {
+  const parsed = Number(env && env.ACCOUNT_WORKER_LIMIT);
+  if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_ACCOUNT_LIMIT;
+  return Math.min(Math.floor(parsed), DEFAULT_ACCOUNT_LIMIT);
+}
+
+// Account 1: 51..500 (the first 50 Workers stay reserved), Account 2: 501..1000, and so on.
+export function computeSerialRange(slot, limit = DEFAULT_ACCOUNT_LIMIT) {
+  const safeSlot = Math.max(1, Math.floor(Number(slot) || 1));
+  const cap = Math.max(1, Math.floor(Number(limit) || DEFAULT_ACCOUNT_LIMIT));
+  const end = cap * safeSlot;
+  const start = safeSlot === 1 ? Math.min(FIRST_SITE_SERIAL, end) : end - cap + 1;
+  return { slot: safeSlot, start, end, capacity: Math.max(0, end - start + 1) };
+}
+
+export function allocateSerial({ counters, limit, slots }) {
+  const list = Array.isArray(slots) ? slots : [];
+  for (const slot of list) {
+    const range = computeSerialRange(slot, limit);
+    const entry = counters && counters[slot] ? counters[slot] : {};
+    const used = Math.max(0, Number(entry.used) || 0);
+    if (used < range.capacity) {
+      return { slot, serial: range.start + used, used, range };
+    }
+  }
+  return null;
+}
+
+export function getConfiguredAccounts(env) {
   const accounts = [];
   for (let slot = 1; slot <= 20; slot += 1) {
     const accountId = String(env[`CF_ACCOUNT_${slot}_ID`] || '').trim();
     const apiToken = String(env[`CF_ACCOUNT_${slot}_TOKEN`] || '').trim();
-    if (ACCOUNT_ID_RE.test(accountId) && apiToken.length >= 20) {
-      accounts.push({ slot: String(slot), accountId, apiToken });
-    }
+    if (!ACCOUNT_ID_RE.test(accountId) || apiToken.length < 20) continue;
+    const zoneId = slot === 1
+      ? String(env.MAIN_ZONE_ID || '').trim()
+      : String(env[`CF_ACCOUNT_${slot}_ZONE_ID`] || '').trim();
+    const rootDomain = slot === 1
+      ? String(env.SITE_ROOT_DOMAIN || '').trim().toLowerCase()
+      : String(env[`CF_ACCOUNT_${slot}_ROOT_DOMAIN`] || '').trim().toLowerCase();
+    accounts.push({ slot, accountId, apiToken, zoneId, rootDomain });
   }
   return accounts;
 }
 
-function findAccountBySlot(env, slot) {
-  const accounts = getConfiguredAccounts(env);
-  return accounts.find((a) => a.slot === String(slot)) || null;
+export function findAccountBySlot(env, slot) {
+  return getConfiguredAccounts(env).find((account) => String(account.slot) === String(slot)) || null;
 }
 
-async function getAccountCounts(env) {
-  const raw = await readJsonKv(env, kvKeys.accountCounts, {});
-  return raw && typeof raw === 'object' ? raw : {};
-}
-
-async function pickAvailableAccount(env) {
-  const limit = getWorkerLimitPerAccount(env);
-  const accounts = getConfiguredAccounts(env);
-  const counts = await getAccountCounts(env);
-
-  for (const acc of accounts) {
-    const used = Math.max(0, Number(counts[acc.slot]) || 0);
-    if (used < limit) {
-      return { account: acc, used, limit, counts };
-    }
-  }
-  return { account: null, used: 0, limit, counts, accountsCount: accounts.length };
-}
 
 // ---------- JWT verification (matches authworker HS256 format) ----------
 
@@ -247,18 +485,18 @@ function isOriginAllowed(request, env) {
   if (!origin) return false;
   try {
     if (origin === new URL(request.url).origin) return true;
-  } catch {}
+  } catch { /* ignore invalid request URL */ }
   if (typeof env.ALLOWED_ORIGINS === 'string') {
     for (const raw of env.ALLOWED_ORIGINS.split(',')) {
       const candidate = raw.trim();
       if (!candidate) continue;
-      try { if (origin === new URL(candidate).origin) return true; } catch {}
+      try { if (origin === new URL(candidate).origin) return true; } catch { /* ignore */ }
     }
   }
   return false;
 }
 
-async function authenticateUser(request, env) {
+export async function authenticateUser(request, env) {
   const { token, fromCookie } = extractBearerOrCookie(request);
   if (!token) return null;
   const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method);
@@ -285,12 +523,7 @@ async function authenticateUser(request, env) {
   if (header?.alg !== 'HS256' || header?.typ !== 'JWT') return null;
 
   const key = await importJwtKey(env.JWT_Secret);
-  const valid = await crypto.subtle.verify(
-    'HMAC',
-    key,
-    sBytes,
-    new TextEncoder().encode(`${hSeg}.${pSeg}`),
-  );
+  const valid = await crypto.subtle.verify('HMAC', key, sBytes, new TextEncoder().encode(`${hSeg}.${pSeg}`));
   if (!valid) return null;
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -308,28 +541,26 @@ async function authenticateUser(request, env) {
     email: normalizeEmail(payload.sub),
     clientId: payload.client_id ? String(payload.client_id) : '',
     brandCode: payload.brand_unique_code ? String(payload.brand_unique_code) : '',
-    isAdmin: isSuperAdmin(payload.sub, env),
   };
 }
 
 // ---------- Worker-to-Worker auth (X-Brand-Code + X-Worker-Key) ----------
 
-async function authenticateWorker(request, env) {
+export async function authenticateWorker(request, env) {
   const brandCode = String(request.headers.get('x-brand-code') || '').trim();
   const workerKey = String(request.headers.get('x-worker-key') || '').trim();
   if (!BRAND_CODE_RE.test(brandCode) || workerKey.length < 24) return null;
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site?.worker_key_hash) return null;
 
   const providedHash = await sha256Hex(workerKey);
   if (!timingSafeEqualText(providedHash, site.worker_key_hash)) return null;
 
-  // Optionally double-check calling origin/hostname when browser or custom header passes it.
   const hostHeader = normalizeHostname(request.headers.get('x-site-host') || '');
   if (hostHeader && HOSTNAME_RE.test(hostHeader)) {
-    const mapped = await env.BRAND_KV.get(kvKeys.allowedHost(hostHeader));
-    if (mapped !== brandCode) return null;
+    const host = await readServiceHost(env, hostHeader);
+    if (!host || host.brandUniqueCode !== brandCode) return null;
   }
   return site;
 }
@@ -346,60 +577,10 @@ async function cfRequest(token, path, options = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.success === false) {
-    const errMsg = data?.errors?.map((e) => e.message).join('; ') || `Cloudflare API HTTP ${res.status}`;
+    const errMsg = data?.errors?.map((error) => error.message).join('; ') || `Cloudflare API HTTP ${res.status}`;
     throw new Error(errMsg);
   }
   return data.result;
-}
-
-async function deriveWorkerPurgeSecret(env, brandCode) {
-  if (!env.INTERNAL_AUTH_SECRET || !brandCode) return '';
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(env.INTERNAL_AUTH_SECRET),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`nc-purge:${brandCode}`));
-  return bytesToHex(new Uint8Array(sig));
-}
-
-async function deployClientWorkerScript({ env, account, workerName, brandCode, workerKey, design }) {
-  const source = buildClientWorkerSource({ design });
-  const purgeSecret = await deriveWorkerPurgeSecret(env, brandCode);
-
-  const bindings = [
-    { type: 'plain_text', name: 'BRAND_UNIQUE_CODE', text: brandCode },
-    { type: 'plain_text', name: 'MIDDLE_WORKER_URL', text: String(env.MIDDLE_WORKER_URL || '') },
-    { type: 'plain_text', name: 'AUTH_LOGIN_URL', text: String(env.AUTH_LOGIN_URL || '') },
-    { type: 'plain_text', name: 'SITE_NAME', text: design.siteName },
-    { type: 'plain_text', name: 'SITE_TAGLINE', text: design.tagline },
-    { type: 'plain_text', name: 'LOGO_URL', text: design.logoUrl },
-  ];
-  if (workerKey) {
-    bindings.push({ type: 'secret_text', name: 'WORKER_API_KEY', text: workerKey });
-    if (purgeSecret) {
-      bindings.push({ type: 'secret_text', name: 'WORKER_PURGE_SECRET', text: purgeSecret });
-    }
-  }
-
-  const metadata = {
-    main_module: 'index.js',
-    compatibility_date: '2026-12-22',
-    bindings,
-    keep_bindings: workerKey ? [] : ['secret_text'],
-  };
-
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
-  form.append('index.js', new Blob([source], { type: 'application/javascript+module' }), 'index.js');
-
-  await cfRequest(
-    account.apiToken,
-    `/accounts/${encodeURIComponent(account.accountId)}/workers/scripts/${encodeURIComponent(workerName)}`,
-    { method: 'PUT', body: form },
-  );
 }
 
 async function attachZoneRoute({ cfToken, zoneId, pattern, workerName }) {
@@ -430,39 +611,744 @@ async function attachWorkerCustomDomain({ cfToken, accountId, zoneId, hostname, 
   });
 }
 
-// SSRF-safe purge: only calls verified KV-stored subdomain over HTTPS with per-worker HMAC secret.
+// ---------- Client Worker deploy / purge ----------
+
+// Deploys (or redeploys) the self-contained Client Worker into the site's own account.
+// The Client Worker never receives JWT_Secret — only public URLs plus its own API key.
+export async function deployClientWorkerScript({ env, account, workerName, brandCode, design, workerKey, siteType, status }) {
+  const source = buildClientWorkerSource({ design });
+  const normalizedType = normalizeSiteType(siteType) || DEFAULT_SITE_TYPE;
+  const bindings = [
+    { type: 'plain_text', name: 'BRAND_UNIQUE_CODE', text: brandCode },
+    // ecommerce -> Orders/Access dashboard; edtech -> Orders/Access/Classes/Live Class/Exams/Results.
+    { type: 'plain_text', name: 'SITE_TYPE', text: normalizedType },
+    { type: 'plain_text', name: 'MIDDLE_WORKER_URL', text: String(env.MIDDLE_WORKER_URL || '') },
+    { type: 'plain_text', name: 'AUTH_LOGIN_URL', text: String(env.AUTH_LOGIN_URL || '') },
+    { type: 'plain_text', name: 'SITE_NAME', text: design.siteName },
+    { type: 'plain_text', name: 'SITE_TAGLINE', text: design.tagline },
+    { type: 'plain_text', name: 'LOGO_URL', text: design.logoUrl },
+    { type: 'plain_text', name: 'ORDER_ACCESS_URL', text: design.orderAccessUrl },
+    { type: 'plain_text', name: 'ORDER_ACCESS_LABEL', text: design.orderAccessLabel },
+  ];
+  if (workerKey) {
+    bindings.push({ type: 'secret_text', name: 'WORKER_API_KEY', text: workerKey });
+  }
+
+  const metadata = {
+    main_module: 'index.js',
+    compatibility_date: '2026-12-22',
+    bindings,
+    // Keep the existing WORKER_API_KEY secret when only the design changes.
+    keep_bindings: workerKey ? [] : ['secret_text'],
+  };
+
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
+  form.append('index.js', new Blob([source], { type: 'application/javascript+module' }), 'index.js');
+
+  await cfRequest(
+    account.apiToken,
+    `/accounts/${encodeURIComponent(account.accountId)}/workers/scripts/${encodeURIComponent(workerName)}`,
+    { method: 'PUT', body: form },
+  );
+  return source;
+}
+
+// SSRF-safe purge: only calls the KV-stored hostname over HTTPS with the Worker's own key.
 async function purgeClientWorkerCache(site, env) {
-  const host = normalizeHostname(site?.subdomain || '');
-  if (!host || !HOSTNAME_RE.test(host) || !site?.brand_unique_code) return;
-  const purgeSecret = await deriveWorkerPurgeSecret(env, site.brand_unique_code);
-  if (!purgeSecret) return;
+  const host = normalizeHostname(site?.subdomain || site?.site_url || '');
+  if (!host || !HOSTNAME_RE.test(host) || !site?.worker_key) return false;
   try {
-    await fetch(`https://${host}/__purge`, {
+    const res = await fetch(`https://${host}/__purge`, {
       method: 'POST',
-      headers: { 'x-worker-purge': purgeSecret },
+      headers: { 'x-worker-key': site.worker_key },
     });
+    return res.ok;
   } catch {
-    // Non-blocking: cache TTL expires cleanly even if unreachable.
+    // Non-blocking: the cache TTL expires cleanly even if the Worker is unreachable.
+    return false;
   }
 }
 
-function publicSiteView(site) {
+async function redeploySite(env, site, design, status) {
+  const account = findAccountBySlot(env, site.account_slot);
+  if (!account) {
+    throw new Error(`Cloudflare account slot ${site.account_slot} is not configured (CF_ACCOUNT_${site.account_slot}_ID / CF_ACCOUNT_${site.account_slot}_TOKEN).`);
+  }
+  await deployClientWorkerScript({
+    env,
+    account,
+    workerName: site.worker_name,
+    brandCode: site.brand_unique_code,
+    design,
+    workerKey: null,
+    siteType: site.site_type,
+    status,
+  });
+  const now = new Date().toISOString();
+  const next = {
+    ...site,
+    design_config: design,
+    status: status === 'off' ? 'off' : 'on',
+    last_deployed_at: now,
+    updated_at: now,
+  };
+  await writePool(env, poolKeys.site(site.brand_unique_code), next);
+  return next;
+}
+
+// ---------- Public views ----------
+
+export function publicSiteView(site) {
+  const siteType = normalizeSiteType(site.site_type) || DEFAULT_SITE_TYPE;
   return {
     brand_unique_code: site.brand_unique_code,
+    site_type: siteType,
+    account_menu: accountMenuFor(siteType),
+    serial: site.serial,
     worker_name: site.worker_name,
     account_slot: site.account_slot,
     subdomain: site.subdomain,
-    url: site.subdomain ? `https://${site.subdomain}` : '',
+    site_url: site.site_url || (site.subdomain ? `https://${site.subdomain}` : ''),
     custom_domains: site.custom_domains || [],
+    status: site.status || 'on',
     design_config: site.design_config || DEFAULT_DESIGN,
+    categories: (site.design_config && site.design_config.categories) || [],
     created_at: site.created_at,
     last_deployed_at: site.last_deployed_at,
   };
 }
 
-// ---------- A. Site Lifecycle (auto-deploys to account with < 400 workers) ----------
+function normalizePostIndex(list) {
+  const items = Array.isArray(list) ? list.slice() : [];
+  return items
+    .map((item, index) => {
+      const rawOrder = Number(item?.serial ?? item?.order ?? item?.position);
+      const order = Number.isFinite(rawOrder) && rawOrder > 0 ? rawOrder : index + 1;
+      return { ...item, order, position: order, serial: order };
+    })
+    .sort((a, b) => a.order - b.order)
+    .map((item, index) => ({ ...item, order: index + 1, position: index + 1, serial: index + 1 }));
+}
 
-async function handleCreateSite(request, env) {
+// Category slugs are the KV key segment, so they are restricted to a-z0-9-_ (same as design ids).
+export function normalizeCategorySlug(value) {
+  const slug = String(value === null || value === undefined ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  return slug.slice(0, 40) || 'general';
+}
+
+// serial is admin controlled: an explicit positive integer wins, otherwise max+1.
+export function normalizeSerial(value, fallback = 0) {
+  const parsed = Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+  const safeFallback = Number(fallback);
+  return Number.isFinite(safeFallback) && safeFallback > 0 ? Math.floor(safeFallback) : 0;
+}
+
+export function nextSerial(index) {
+  const list = Array.isArray(index) ? index : [];
+  let max = 0;
+  for (const item of list) {
+    const serial = Number(item && item.serial);
+    if (Number.isFinite(serial) && serial > max) max = Math.floor(serial);
+  }
+  return max + 1;
+}
+
+// posts_index:{brand}:{category} summary rows (serial order, hidden flag preserved).
+export function postSummary(record, serial) {
+  const stock = stockView(record);
+  const authenticity = authenticityView(record);
+  return {
+    slug: record.slug,
+    title: record.title,
+    category: record.category,
+    serial,
+    thumb_url: record.thumb_url || '',
+    type: record.product_type || 'digital',
+    product_category: record.product_category || 'ecommerce',
+    price: Number(record.price) || 0,
+    isHidden: record.isHidden === true,
+    course_id: record.course_id || '',
+    // Inventory summary (3 ON/OFF controls) + gadget authenticity badge.
+    stock: stock.stock,
+    out_of_stock: stock.out_of_stock,
+    stock_blocked: stock.blocked,
+    low_stock: stock.low_stock,
+    authenticity_type: authenticity.type,
+    authenticity_label: authenticity.label,
+  };
+}
+
+function sortIndexBySerial(list) {
+  return (Array.isArray(list) ? list.slice() : []).sort((a, b) => {
+    const sa = Number(a && a.serial);
+    const sb = Number(b && b.serial);
+    const na = Number.isFinite(sa) && sa > 0 ? sa : Number.MAX_SAFE_INTEGER;
+    const nb = Number.isFinite(sb) && sb > 0 ? sb : Number.MAX_SAFE_INTEGER;
+    if (na !== nb) return na - nb;
+    return String((a && a.slug) || '').localeCompare(String((b && b.slug) || ''));
+  });
+}
+async function readCategoryList(env, brandCode) {
+  const raw = await readBrandKv(env, postKeys.categories(brandCode), []);
+  const list = Array.isArray(raw) ? raw : [];
+  return [...new Set(list.map((item) => normalizeCategorySlug(item)))];
+}
+
+async function writeCategoryList(env, brandCode, categories) {
+  const list = [...new Set((Array.isArray(categories) ? categories : []).map((item) => normalizeCategorySlug(item)))];
+  await writeBrandKv(env, postKeys.categories(brandCode), list);
+  return list;
+}
+
+async function readCategoryIndex(env, brandCode, category) {
+  const slug = normalizeCategorySlug(category);
+  const raw = await readBrandKv(env, postKeys.index(brandCode, slug), []);
+  return sortIndexBySerial(Array.isArray(raw) ? raw : []);
+}
+
+async function writeCategoryIndex(env, brandCode, category, list) {
+  const slug = normalizeCategorySlug(category);
+  const next = sortIndexBySerial(list);
+  await writeBrandKv(env, postKeys.index(brandCode, slug), next);
+  const categories = await readCategoryList(env, brandCode);
+  if (!categories.includes(slug)) await writeCategoryList(env, brandCode, [...categories, slug]);
+  return next;
+}
+
+// Every category index of a brand, concatenated in serial order (public feed + sitemap).
+export async function readAllPostIndex(env, brandCode) {
+  const categories = await readCategoryList(env, brandCode);
+  if (!categories.length) {
+    const legacy = await readBrandKv(env, postKeys.legacyIndex(brandCode), []);
+    return normalizePostIndex(Array.isArray(legacy) ? legacy : []);
+  }
+  const lists = await Promise.all(categories.map((category) => readCategoryIndex(env, brandCode, category)));
+  const seen = new Set();
+  const merged = [];
+  for (const list of lists) {
+    for (const item of list) {
+      const key = `${item.category}:${item.slug}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({ ...item, category: item.category || 'general' });
+    }
+  }
+  return sortIndexBySerial(merged);
+}
+
+export function filterPublicPosts(list) {
+  return (Array.isArray(list) ? list : []).filter((item) => item && item.isHidden !== true);
+}
+
+// Locate a post record without knowing its category (legacy /:slug admin routes).
+async function findPostLocation(env, brandCode, slug) {
+  const categories = await readCategoryList(env, brandCode);
+  for (const category of categories) {
+    const index = await readCategoryIndex(env, brandCode, category);
+    if (index.some((item) => item.slug === slug)) return { category, index, legacy: false };
+  }
+  const legacy = await readBrandKv(env, postKeys.legacyPost(brandCode, slug), null);
+  if (legacy) {
+    const category = normalizeCategorySlug(legacy.category);
+    return { category, index: await readCategoryIndex(env, brandCode, category), legacy: true };
+  }
+  return null;
+}
+// ---------- EdTech courses (auto-linked hidden access pages) ----------
+
+export function normalizeCourseId(value) {
+  const id = String(value === null || value === undefined ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return id.slice(0, 60);
+}
+
+function safeText(value, max) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function safeInt(value, fallback = 0, max = 100000) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.min(Math.floor(parsed), max);
+}
+
+// Course record: video (Stream video_uid or R2 url), live class schedule, exam PDF metadata and
+// the one-time Telegram invite slot. MCQ / AI checking is intentionally NOT implemented here
+// (see worker/docs/EDTECH_EXAM_PLAN.md) — only the metadata + hook placeholders exist.
+export function normalizeCourseRecord(body = {}, existing = null) {
+  const base = existing || {};
+  const liveInput = (body.live_class && typeof body.live_class === 'object') ? body.live_class : {};
+  const examInput = (body.exam && typeof body.exam === 'object') ? body.exam : {};
+  const telegramInput = (body.telegram && typeof body.telegram === 'object') ? body.telegram : {};
+  const liveBase = base.live_class || {};
+  const examBase = base.exam || {};
+  const telegramBase = base.telegram || {};
+  // Class -> Subject -> Serial Lessons curriculum (drag-and-drop order + paging).
+  const curriculum = normalizeCurriculum(body, base);
+  return {
+    course_id: normalizeCourseId(body.course_id || base.course_id),
+    title: safeText(body.title, 140) || base.title || '',
+    class_name: curriculum.class_name,
+    subject: curriculum.subject,
+    subjects: curriculum.subjects,
+    display: curriculum.display,
+    thumb_url: safeHttpsUrl(body.thumb_url !== undefined ? body.thumb_url : base.thumb_url),
+    video_uid: safeText(body.video_uid !== undefined ? body.video_uid : base.video_uid, 120),
+    video_url: safeHttpsUrl(body.video_url !== undefined ? body.video_url : base.video_url),
+    video_serial: normalizeSerial(body.video_serial !== undefined ? body.video_serial : base.video_serial, 1) || 1,
+    live_class: {
+      title: safeText(liveInput.title !== undefined ? liveInput.title : liveBase.title, 120),
+      schedule_at: safeText(liveInput.schedule_at !== undefined ? liveInput.schedule_at : liveBase.schedule_at, 40),
+      join_url: safeHttpsUrl(liveInput.join_url !== undefined ? liveInput.join_url : liveBase.join_url),
+      placeholder: safeText(liveInput.placeholder !== undefined ? liveInput.placeholder : liveBase.placeholder, 200),
+    },
+    exam: {
+      pdf_url: safeHttpsUrl(examInput.pdf_url !== undefined ? examInput.pdf_url : examBase.pdf_url),
+      pdf_key: safeText(examInput.pdf_key !== undefined ? examInput.pdf_key : examBase.pdf_key, 300),
+      available_window_hours: safeInt(
+        examInput.available_window_hours !== undefined ? examInput.available_window_hours : examBase.available_window_hours,
+        24,
+        8760,
+      ),
+      duration_mins: safeInt(examInput.duration_mins !== undefined ? examInput.duration_mins : examBase.duration_mins, 60, 1440),
+      grace_mins: safeInt(examInput.grace_mins !== undefined ? examInput.grace_mins : examBase.grace_mins, 5, 240),
+      // Placeholders for the future MCQ + AI queue (not implemented yet).
+      mcq_enabled: false,
+      ai_check_queue: '',
+    },
+    telegram: {
+      invite_link: safeHttpsUrl(telegramInput.invite_link !== undefined ? telegramInput.invite_link : telegramBase.invite_link),
+      member_limit: 1,
+      tg_used: telegramBase.tg_used === true,
+    },
+    updated_at: new Date().toISOString(),
+    created_at: base.created_at || new Date().toISOString(),
+  };
+}
+
+async function ensureCourseRecord(env, brandCode, courseId, patch = {}) {
+  const id = normalizeCourseId(courseId);
+  if (!id) return null;
+  const key = courseKeys.course(brandCode, id);
+  const existing = await readBrandKv(env, key, null);
+  const record = normalizeCourseRecord({ course_id: id, ...patch }, existing);
+  await writeBrandKv(env, key, record);
+  const index = await readBrandKv(env, courseKeys.index(brandCode), []);
+  const list = Array.isArray(index) ? index.slice() : [];
+  if (!list.includes(id)) {
+    list.push(id);
+    await writeBrandKv(env, courseKeys.index(brandCode), list);
+  }
+  return record;
+}
+
+
+
+// ---------- EdTech quota wallet (Video & Live Class minutes) ----------
+// Stored per brand in BRAND_KV: edtech_quota:{brand} -> { video_total, video_used,
+// live_total, live_used }. The Top-Up packages are read from
+// SOCIAL_AGENT_WEBSITE_SERVICE_KV `platform:edtech-topup` (or platform:pricing).
+
+const edtechKeys = {
+  quota: (brand) => `edtech_quota:${brand}`,
+  topup: (brand, invoiceNo) => `edtech_topup:${brand}:${invoiceNo}`,
+};
+
+async function readEdtechQuota(env, brandCode) {
+  const raw = await readBrandKv(env, edtechKeys.quota(brandCode), null);
+  return normalizeEdtechQuota(raw);
+}
+
+async function writeEdtechQuota(env, brandCode, quota) {
+  await writeBrandKv(env, edtechKeys.quota(brandCode), normalizeEdtechQuota(quota));
+  return normalizeEdtechQuota(quota);
+}
+
+async function readEdtechTopupPackages(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let raw = null;
+  try {
+    const direct = await kv?.get('platform:edtech-topup');
+    if (direct) raw = JSON.parse(direct);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    try {
+      const pricing = await kv?.get('platform:pricing');
+      if (pricing) {
+        const parsed = JSON.parse(pricing);
+        if (parsed?.edtech_topup) raw = parsed.edtech_topup;
+      }
+    } catch {
+      raw = null;
+    }
+  }
+  return normalizeTopupPackages(raw);
+}
+
+function findTopupPackage(packages, kind, packageId) {
+  const list = packages && Array.isArray(packages[kind]) ? packages[kind] : [];
+  return list.find((entry) => entry.id === String(packageId || '').trim().toLowerCase()) || null;
+}
+
+export async function handleAdminEdtechQuota(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const quota = await readEdtechQuota(env, check.brandCode);
+  const packages = await readEdtechTopupPackages(env);
+  return json({
+    ok: true,
+    brand_unique_code: check.brandCode,
+    quota: quotaView(quota, packages),
+    integrations: integrationState(env),
+  }, 200, request, env);
+}
+
+// Creates a pending billingworker top-up invoice (price always from KV).
+export async function handleAdminEdtechTopup(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const kind = body.kind === 'live' ? 'live' : 'video';
+  const packages = await readEdtechTopupPackages(env);
+  const pack = findTopupPackage(packages, kind, body.package_id);
+  if (!pack) return json({ message: 'Choose a valid top-up package.', packages }, 400, request, env);
+
+  const secret = String(env?.HMAC_SECRET || '');
+  const clientId = String(check.site?.client_id || check.site?.owner_email || check.brandCode).trim();
+  if (!secret) {
+    return json({
+      ok: false,
+      configured: false,
+      state: 'clean_setup',
+      message: 'HMAC_SECRET is not configured on the Middle Worker.',
+    }, 503, request, env);
+  }
+  const ts = currentTimestamp();
+  const signature = await hmacSha256Hex(secret, `topup|${check.brandCode}|${clientId}|${kind}|${pack.id}|${ts}`);
+  const payload = JSON.stringify({
+    brand_unique_code: check.brandCode,
+    client_id: clientId,
+    kind,
+    package_id: pack.id,
+    ts,
+    signature,
+  });
+  const binding = env?.BILLING_WORKER;
+  const base = String(env?.BILLING_URL || 'https://billing.socialagent.site').replace(/\/+$/, '');
+  const authHeader = request.headers.get('authorization') || '';
+  const callHeaders = {
+    'content-type': 'application/json',
+    ...(authHeader ? { authorization: authHeader } : {}),
+  };
+  try {
+    const response = binding && typeof binding.fetch === 'function'
+      ? await binding.fetch(new Request('https://billingworker/api/topup/invoices', {
+        method: 'POST',
+        headers: callHeaders,
+        body: payload,
+      }))
+      : await fetch(`${base}/api/topup/invoices`, {
+        method: 'POST',
+        headers: callHeaders,
+        body: payload,
+      });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok !== true) {
+      return json({
+        ok: false,
+        message: data.message || 'The top-up invoice could not be created.',
+        packages,
+      }, response.status || 502, request, env);
+    }
+    return json({
+      ok: true,
+      configured: true,
+      package: pack,
+      invoice_no: data.invoice_no,
+      amount: data.amount,
+      currency: data.currency,
+      pay_url: data.pay_url,
+      billing_base: base,
+    }, 201, request, env);
+  } catch (error) {
+    return json({
+      ok: false,
+      message: String(error?.message || 'Billing Worker is unreachable.'),
+      packages,
+    }, 503, request, env);
+  }
+}
+
+// Cloudflare Stream direct creator upload (auto HLS). Blocked when the video
+// minutes quota is exhausted — the page then shows the Top-Up card instead.
+export async function handleAdminStreamDirectUpload(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const quota = await readEdtechQuota(env, check.brandCode);
+  const packages = await readEdtechTopupPackages(env);
+  const view = quotaView(quota, packages);
+  if (view.video_exhausted) {
+    return json({
+      ok: false,
+      code: 'quota_exhausted',
+      message: 'Video minutes are exhausted. Top up to upload more.',
+      quota: view,
+    }, 402, request, env);
+  }
+  const maxSeconds = Math.min(Math.max(Number(body.max_duration_seconds) || 3600, 60), 86400);
+  const requestSpec = buildStreamDirectUploadRequest({
+    accountId: env?.STREAM_ACCOUNT_ID,
+    token: env?.STREAM_API_TOKEN,
+    maxDurationSeconds: maxSeconds,
+    name: body.name,
+  });
+  if (!requestSpec.ok) {
+    return json({
+      ok: true,
+      configured: false,
+      state: 'clean_setup',
+      message: 'Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN to enable Cloudflare Stream uploads.',
+      required_env: ['STREAM_ACCOUNT_ID', 'STREAM_API_TOKEN'],
+      quota: view,
+    }, 200, request, env);
+  }
+  try {
+    const response = await fetch(requestSpec.url, {
+      method: 'POST',
+      headers: requestSpec.headers,
+      body: JSON.stringify(requestSpec.body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success !== true) {
+      return json({ ok: false, message: data.errors?.[0]?.message || 'Stream upload could not be created.' }, 502, request, env);
+    }
+    const used = await writeEdtechQuota(
+      env,
+      check.brandCode,
+      addQuotaUsage(quota, { video_minutes: Math.ceil(maxSeconds / 60) }),
+    );
+    return json({
+      ok: true,
+      configured: true,
+      upload_url: data.result?.uploadURL || '',
+      uid: data.result?.uid || '',
+      quota: quotaView(used, packages),
+    }, 201, request, env);
+  } catch (error) {
+    return json({ ok: false, message: String(error?.message || 'Stream upload failed.') }, 502, request, env);
+  }
+}
+
+// Cloudflare RealtimeKit SFU room for a live class. Blocked when live minutes are
+// exhausted. Missing env vars -> a clean setup state (no error, no fake room).
+export async function handleAdminLiveRoom(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const quota = await readEdtechQuota(env, check.brandCode);
+  const packages = await readEdtechTopupPackages(env);
+  const view = quotaView(quota, packages);
+  if (view.live_exhausted) {
+    return json({
+      ok: false,
+      code: 'quota_exhausted',
+      message: 'Live class minutes are exhausted. Top up to start a new live class.',
+      quota: view,
+    }, 402, request, env);
+  }
+  const durationMins = Math.min(Math.max(Number(body.duration_mins) || 60, 1), 600);
+  const requestSpec = buildRealtimeKitRoomRequest({
+    accountId: env?.REALTIMEKIT_ACCOUNT_ID || env?.STREAM_ACCOUNT_ID,
+    appId: env?.REALTIMEKIT_APP_ID,
+    token: env?.REALTIMEKIT_API_TOKEN,
+    title: body.title,
+  });
+  if (!requestSpec.ok) {
+    return json({
+      ok: true,
+      configured: false,
+      state: 'clean_setup',
+      message: 'Add REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID and REALTIMEKIT_API_TOKEN to enable SFU live classes.',
+      required_env: ['REALTIMEKIT_ACCOUNT_ID', 'REALTIMEKIT_APP_ID', 'REALTIMEKIT_API_TOKEN'],
+      quota: view,
+    }, 200, request, env);
+  }
+  try {
+    const response = await fetch(requestSpec.url, {
+      method: 'POST',
+      headers: requestSpec.headers,
+      body: JSON.stringify(requestSpec.body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success !== true) {
+      return json({ ok: false, message: data.errors?.[0]?.message || 'Live room could not be created.' }, 502, request, env);
+    }
+    const result = data.result || {};
+    const used = await writeEdtechQuota(
+      env,
+      check.brandCode,
+      addQuotaUsage(quota, { live_minutes: durationMins }),
+    );
+    return json({
+      ok: true,
+      configured: true,
+      meeting_id: result.id || result.meeting_id || '',
+      join_url: result.join_link || result.link || result.url || '',
+      quota: quotaView(used, packages),
+    }, 201, request, env);
+  } catch (error) {
+    return json({ ok: false, message: String(error?.message || 'Live room creation failed.') }, 502, request, env);
+  }
+}
+
+// Drag-and-drop save for subjects / serial lessons.
+export async function handleAdminReorderCurriculum(request, env, courseIdParam) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const existing = await readBrandKv(env, courseKeys.course(check.brandCode, courseId), null);
+  if (!existing) return json({ message: 'Course not found.' }, 404, request, env);
+  const body = await readJson(request);
+  const curriculum = reorderCurriculum(existing, body);
+  const record = normalizeCourseRecord({
+    course_id: courseId,
+    class_name: curriculum.class_name,
+    subject: curriculum.subject,
+    subjects: curriculum.subjects,
+    display: curriculum.display,
+  }, existing);
+  await writeBrandKv(env, courseKeys.course(check.brandCode, courseId), record);
+  await purgeClientWorkerCache(check.site, env);
+  return json({ ok: true, course: record }, 200, request, env);
+}
+
+// billingworker -> Middle Worker: credit a paid EdTech top-up (HMAC verified).
+export async function handleInternalEdtechTopupCredit(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const kind = body.kind === 'live' ? 'live' : 'video';
+  const minutes = Math.min(Math.max(Math.floor(Number(body.minutes) || 0), 0), 100000);
+  const invoiceNo = String(body.invoice_no || '').trim().slice(0, 128);
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !invoiceNo || !secret) {
+    return json({ message: 'brand_unique_code, invoice_no and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  const expected = await hmacSha256Hex(secret, `topup-credit|${brand}|${kind}|${minutes}|${invoiceNo}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return json({ message: 'The top-up credit signature is not valid.' }, 401, request, env);
+  }
+  const stampSec = Number(ts);
+  if (!Number.isInteger(stampSec) || Math.abs(Math.floor(Date.now() / 1000) - stampSec) > 900) {
+    return json({ message: 'The top-up credit signature has expired.' }, 401, request, env);
+  }
+  const existing = await readBrandKv(env, edtechKeys.topup(brand, invoiceNo), null);
+  if (existing && existing.status === 'credited') {
+    const quota = await readEdtechQuota(env, brand);
+    const packages = await readEdtechTopupPackages(env);
+    return json({ ok: true, already: true, quota: quotaView(quota, packages) }, 200, request, env);
+  }
+  const quota = await readEdtechQuota(env, brand);
+  const updated = await writeEdtechQuota(env, brand, creditQuota(quota, { kind, minutes }));
+  await writeBrandKv(env, edtechKeys.topup(brand, invoiceNo), {
+    invoice_no: invoiceNo,
+    kind,
+    minutes,
+    status: 'credited',
+    credited_at: new Date().toISOString(),
+  });
+  const packages = await readEdtechTopupPackages(env);
+  return json({ ok: true, already: false, quota: quotaView(updated, packages) }, 200, request, env);
+}
+
+// ---------- Coupons (shared with checkoutworker / apiworker) ----------
+// coupon:{brand}:{CODE} -> { code, type: percent|fixed, value, min_total, max_discount,
+// max_uses, used_count, status, expires_at }. Validation + used_count +1 happen on the
+// server (checkoutworker / apiworker), never in the browser.
+
+export async function handleAdminListCoupons(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const kv = brandKv(env);
+  if (!kv) return json({ message: 'KV storage is not configured.' }, 503, request, env);
+  try {
+    const listed = await kv.list({ prefix: `coupon:${check.brandCode}:`, limit: 200 });
+    const keys = (listed?.keys || []).map((entry) => entry.name);
+    const records = await Promise.all(keys.map((key) => readBrandKv(env, key, null)));
+    return json({
+      ok: true,
+      coupons: records.map((record) => normalizeCouponRecord(record)).filter(Boolean),
+    }, 200, request, env);
+  } catch {
+    return json({ ok: true, coupons: [] }, 200, request, env);
+  }
+}
+
+export async function handleAdminSaveCoupon(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const code = normalizeCouponCode(body.code);
+  if (!code) return json({ message: 'A valid coupon code is required (A-Z, 0-9, _ and -).' }, 400, request, env);
+  const record = normalizeCouponRecord({ ...body, code, updated_at: new Date().toISOString() }, code);
+  if (!record) return json({ message: 'Coupon type/value is not valid.' }, 400, request, env);
+  const existing = await readBrandKv(env, couponKey(check.brandCode, code), null);
+  const saved = {
+    ...record,
+    // used_count is only ever incremented by the paid transition.
+    used_count: existing && Number(existing.used_count) > 0 ? Number(existing.used_count) : record.used_count,
+  };
+  await writeBrandKv(env, couponKey(check.brandCode, code), saved);
+  return json({ ok: true, coupon: saved }, 201, request, env);
+}
+
+// Customer order list (invoice info + Complete badge + PDF on /account/orders).
+export async function handleAccountOrders(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  }
+  const base = String(env.AUTH_LOGIN_URL || '').trim();
+  let origin = '';
+  try { origin = new URL(base).origin; } catch { origin = ''; }
+  const token = bearerFromRequest(request);
+  if (!origin || !token) return json({ ok: true, orders: [] }, 200, request, env);
+  try {
+    const response = await fetch(`${origin}/api/auth/nc/orders?brand=${encodeURIComponent(brandCode)}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return json({ message: data.message || 'Orders are unavailable.' }, response.status, request, env);
+    return json({ ok: true, orders: Array.isArray(data.orders) ? data.orders : [] }, 200, request, env);
+  } catch {
+    return json({ ok: true, orders: [] }, 200, request, env);
+  }
+}
+
+
+
+
+
+
+// ---------- A. Site lifecycle (serial 51..500 on Account 1, then automatic rollover) ----------
+
+export async function handleCreateSite(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
 
@@ -475,196 +1361,269 @@ async function handleCreateSite(request, env) {
   if (!SUBDOMAIN_RE.test(sub)) {
     return json({ message: 'Subdomain must be 3-50 lowercase letters, numbers, or hyphens.' }, 400, request, env);
   }
-
-  const rootDomain = String(env.SITE_ROOT_DOMAIN || '').trim().toLowerCase();
-  const fullSubdomain = `${sub}.${rootDomain}`;
-  if (!HOSTNAME_RE.test(fullSubdomain)) {
-    return json({ message: 'SITE_ROOT_DOMAIN is not configured properly.' }, 500, request, env);
+  // site_type is chosen in WebsiteBuilderHub before Create can be pressed. A missing value is
+  // treated as "ecommerce" for older clients; anything else must be ecommerce or edtech.
+  const requestedSiteType = body.site_type === undefined || body.site_type === null || body.site_type === ''
+    ? DEFAULT_SITE_TYPE
+    : normalizeSiteType(body.site_type);
+  if (!requestedSiteType) {
+    return json({
+      message: 'site_type must be "ecommerce" or "edtech".',
+      allowed: SITE_TYPES,
+    }, 400, request, env);
   }
 
-  const existing = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const existing = await readPool(env, poolKeys.site(brandCode), null);
   if (existing) {
     return json({ message: 'A site already exists for this brand.', site: publicSiteView(existing) }, 409, request, env);
   }
-  const subOwner = await env.BRAND_KV.get(kvKeys.subdomain(fullSubdomain));
-  if (subOwner) {
-    return json({ message: 'This subdomain is already taken.' }, 409, request, env);
-  }
 
-  const picked = await pickAvailableAccount(env);
-  if (!picked.account) {
+  const accounts = getConfiguredAccounts(env);
+  if (!accounts.length) {
     return json({
-      message: `All configured Cloudflare accounts reached the ${picked.limit}-worker limit. Add CF_ACCOUNT_N_ID and CF_ACCOUNT_N_TOKEN secret to continue.`,
-      accounts_configured: picked.accountsCount || 0,
+      message: 'No Cloudflare account is configured. Set CF_ACCOUNT_1_ID plus the CF_ACCOUNT_1_TOKEN secret.',
+      code: 'NO_ACCOUNT',
     }, 503, request, env);
   }
 
-  const design = sanitizeDesign(body.design || {}, {
-    ...DEFAULT_DESIGN,
-    siteName: typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : brandCode,
-  });
+  const limit = getAccountLimit(env);
+  const counters = await readPool(env, poolKeys.counters, {});
+  const assignment = allocateSerial({ counters, limit, slots: accounts.map((account) => account.slot) });
+  if (!assignment) {
+    return json({
+      message: `All configured Cloudflare accounts reached the ${limit}-worker limit. Add CF_ACCOUNT_N_ID + CF_ACCOUNT_N_TOKEN to roll over automatically.`,
+      code: 'POOL_EXHAUSTED',
+      accounts_configured: accounts.length,
+      limit,
+    }, 503, request, env);
+  }
+
+  const account = accounts.find((item) => item.slot === assignment.slot);
+  const rootDomain = account.rootDomain || String(env.SITE_ROOT_DOMAIN || '').trim().toLowerCase();
+  const fullSubdomain = rootDomain ? `${sub}.${rootDomain}` : '';
+  if (fullSubdomain && !HOSTNAME_RE.test(fullSubdomain)) {
+    return json({ message: 'SITE_ROOT_DOMAIN is not configured properly.' }, 500, request, env);
+  }
+  if (fullSubdomain) {
+    const taken = await readPool(env, poolKeys.hostname(fullSubdomain), null);
+    if (taken) return json({ message: 'This subdomain is already taken.' }, 409, request, env);
+  }
+
+  const fallbackName = typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : brandCode;
+  const designInput = {
+    ...(body.design && typeof body.design === 'object' ? body.design : {}),
+    categories: (body.design && body.design.categories) || body.categories || [],
+  };
+  const design = sanitizeDesign(designInput, { ...DEFAULT_DESIGN, siteName: fallbackName });
 
   const workerName = `nc-${brandCode.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48)}`;
   const workerKey = randomSecret(32);
   const workerKeyHash = await sha256Hex(workerKey);
 
-  // 1. Deploy new No-Code Client Worker straight into the selected account.
+  // 1. Deploy the Client Worker straight into the account that owns this serial.
+  //    SITE_TYPE decides the fixed /account buttons + the edtech Products/Shop button.
   await deployClientWorkerScript({
     env,
-    account: picked.account,
+    account,
     workerName,
     brandCode,
-    workerKey,
     design,
+    workerKey,
+    siteType: requestedSiteType,
+    status: 'on',
   });
 
-  // 2. Attach direct Worker Route for free subdomain on MAIN_ZONE_ID (if configured).
-  let mainRouteId = null;
-  if (env.MAIN_ZONE_ID && ZONE_ID_RE.test(env.MAIN_ZONE_ID)) {
-    const mainAcc = findAccountBySlot(env, '1') || picked.account;
-    const rt = await attachZoneRoute({
-      cfToken: mainAcc.apiToken,
-      zoneId: env.MAIN_ZONE_ID,
+  // 2. Free-subdomain route lives in THIS account's own zone (cross-account routes fail).
+  let routeId = null;
+  if (fullSubdomain && account.zoneId && ZONE_ID_RE.test(account.zoneId)) {
+    const route = await attachZoneRoute({
+      cfToken: account.apiToken,
+      zoneId: account.zoneId,
       pattern: `${fullSubdomain}/*`,
       workerName,
     });
-    mainRouteId = rt?.id || null;
+    routeId = route?.id || null;
   }
 
-  // 3. Persist minimal site state & initial empty post/category indexes in BRAND_KV.
   const now = new Date().toISOString();
   const siteRecord = {
     brand_unique_code: brandCode,
+    site_type: requestedSiteType,
     owner_email: auth.email,
-    account_slot: picked.account.slot,
-    cf_account_id: picked.account.accountId,
+    account_slot: String(assignment.slot),
+    cf_account_id: account.accountId,
+    zone_id: account.zoneId || '',
     worker_name: workerName,
+    worker_key: workerKey,
     worker_key_hash: workerKeyHash,
+    serial: assignment.serial,
     subdomain: fullSubdomain,
-    main_route_id: mainRouteId,
+    site_url: fullSubdomain ? `https://${fullSubdomain}` : '',
+    route_id: routeId,
     custom_domains: [],
     domain_routes: {},
     design_config: design,
+    status: 'on',
     created_at: now,
     updated_at: now,
     last_deployed_at: now,
   };
 
-  const nextCounts = { ...picked.counts, [picked.account.slot]: picked.used + 1 };
-  const ownerList = await readJsonKv(env, kvKeys.ownerSites(auth.email), []);
-  const allList = await readJsonKv(env, kvKeys.sitesIndex, []);
+  const previous = counters?.[assignment.slot] || {};
+  const nextCounters = {
+    ...counters,
+    [assignment.slot]: {
+      used: assignment.used + 1,
+      active: Math.max(0, Number(previous.active) || 0) + 1,
+      last_serial: assignment.serial,
+      serial_start: assignment.range.start,
+      serial_end: assignment.range.end,
+      limit,
+    },
+  };
+  const perAccount = await readPool(env, poolKeys.sites, {});
+  const slotSites = Array.isArray(perAccount?.[assignment.slot]) ? perAccount[assignment.slot] : [];
+  const nextSites = { ...perAccount, [assignment.slot]: [...slotSites, brandCode] };
+  const index = await readPool(env, poolKeys.index, []);
+  const ownerList = await readPool(env, poolKeys.owner(auth.email), []);
 
   await Promise.all([
-    writeJsonKv(env, kvKeys.site(brandCode), siteRecord),
-    writeJsonKv(env, kvKeys.accountCounts, nextCounts),
-    env.BRAND_KV.put(kvKeys.subdomain(fullSubdomain), brandCode),
-    env.BRAND_KV.put(kvKeys.allowedHost(fullSubdomain), brandCode),
-    writeJsonKv(env, kvKeys.postsIndex(brandCode), []),
-    writeJsonKv(env, kvKeys.categories(brandCode), []),
-    writeJsonKv(env, kvKeys.ownerSites(auth.email), ownerList.includes(brandCode) ? ownerList : [...ownerList, brandCode]),
-    writeJsonKv(env, kvKeys.sitesIndex, allList.includes(brandCode) ? allList : [...allList, brandCode]),
+    writePool(env, poolKeys.site(brandCode), siteRecord),
+    writePool(env, poolKeys.counters, nextCounters),
+    writePool(env, poolKeys.sites, nextSites),
+    writePool(env, poolKeys.index, index.includes(brandCode) ? index : [...index, brandCode]),
+    writePool(env, poolKeys.owner(auth.email), ownerList.includes(brandCode) ? ownerList : [...ownerList, brandCode]),
+    fullSubdomain ? writePool(env, poolKeys.hostname(fullSubdomain), brandCode) : Promise.resolve(true),
+    // New category-scoped post keys + the legacy empty index (kept for older data/tests).
+    writeBrandKv(env, postKeys.categories(brandCode), []),
+    writeBrandKv(env, postKeys.legacyIndex(brandCode), []),
+    writeBrandKv(env, courseKeys.index(brandCode), []),
+    upsertServiceHost(env, {
+      hostname: fullSubdomain,
+      brandCode,
+      status: 'on',
+      siteUrl: siteRecord.site_url,
+    }),
   ]);
 
-  return json({ ok: true, site: publicSiteView(siteRecord) }, 201, request, env);
+  return json({
+    ok: true,
+    serial: assignment.serial,
+    account_slot: String(assignment.slot),
+    site: publicSiteView(siteRecord),
+  }, 201, request, env);
 }
-
-async function handleListSites(request, env) {
+export async function handleListSites(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
 
-  const codes = auth.isAdmin
-    ? await readJsonKv(env, kvKeys.sitesIndex, [])
-    : await readJsonKv(env, kvKeys.ownerSites(auth.email), []);
+  const codes = await readPool(env, poolKeys.owner(auth.email), []);
   const list = Array.isArray(codes) ? codes : [];
-  const sites = (await Promise.all(list.map((c) => readJsonKv(env, kvKeys.site(c), null))))
+  const sites = (await Promise.all(list.map((code) => readPool(env, poolKeys.site(code), null))))
     .filter(Boolean)
     .map(publicSiteView);
   return json({ ok: true, sites }, 200, request, env);
 }
 
-async function handleGetSite(request, env, brandCode) {
+export async function handleGetSite(request, env, brandCode) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Invalid brand code.' }, 400, request, env);
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
   return json({ ok: true, site: publicSiteView(site) }, 200, request, env);
 }
 
-async function handleRedeploySite(request, env, brandCode) {
+export async function handleRedeploySite(request, env, brandCode) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Invalid brand code.' }, 400, request, env);
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
-  const account = findAccountBySlot(env, site.account_slot);
-  if (!account) return json({ message: `Cloudflare account slot ${site.account_slot} is not configured.` }, 503, request, env);
-
-  const design = sanitizeDesign(site.design_config || {});
-  await deployClientWorkerScript({
-    env,
-    account,
-    workerName: site.worker_name,
-    brandCode,
-    workerKey: null,
-    design,
-  });
-  const now = new Date().toISOString();
-  await writeJsonKv(env, kvKeys.site(brandCode), { ...site, last_deployed_at: now, updated_at: now });
-  return json({ ok: true, brand_unique_code: brandCode }, 200, request, env);
+  const design = sanitizeDesign(site.design_config || {}, DEFAULT_DESIGN);
+  try {
+    const saved = await redeploySite(env, site, design, site.status);
+    await purgeClientWorkerCache(saved, env);
+    return json({ ok: true, brand_unique_code: brandCode }, 200, request, env);
+  } catch (error) {
+    return json({ message: `Redeploy failed: ${error.message}` }, 503, request, env);
+  }
 }
 
-async function handleDeleteSite(request, env, brandCode) {
+export async function handleDeleteSite(request, env, brandCode) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Invalid brand code.' }, 400, request, env);
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
   const account = findAccountBySlot(env, site.account_slot);
-  const mainAcc = findAccountBySlot(env, '1') || account;
-  if (mainAcc && site.main_route_id && env.MAIN_ZONE_ID) {
-    await deleteZoneRoute({ cfToken: mainAcc.apiToken, zoneId: env.MAIN_ZONE_ID, routeId: site.main_route_id }).catch(() => {});
+  if (account && site.route_id && site.zone_id) {
+    await deleteZoneRoute({ cfToken: account.apiToken, zoneId: site.zone_id, routeId: site.route_id }).catch(() => {});
   }
   if (account && site.domain_routes) {
     for (const [host, meta] of Object.entries(site.domain_routes)) {
       if (meta?.route_id && meta?.zone_id) {
         await deleteZoneRoute({ cfToken: account.apiToken, zoneId: meta.zone_id, routeId: meta.route_id }).catch(() => {});
       }
-      await env.BRAND_KV.delete(kvKeys.allowedHost(host)).catch(() => {});
+      await removeServiceHost(env, host).catch(() => {});
     }
   }
-  if (site.subdomain) {
-    await Promise.all([
-      env.BRAND_KV.delete(kvKeys.subdomain(site.subdomain)).catch(() => {}),
-      env.BRAND_KV.delete(kvKeys.allowedHost(site.subdomain)).catch(() => {}),
-    ]);
-  }
+  if (site.subdomain) await removeServiceHost(env, site.subdomain).catch(() => {});
 
-  const counts = await getAccountCounts(env);
-  const nextCounts = { ...counts, [site.account_slot]: Math.max(0, (Number(counts[site.account_slot]) || 0) - 1) };
-  const ownerList = (await readJsonKv(env, kvKeys.ownerSites(site.owner_email), [])).filter((c) => c !== brandCode);
-  const allList = (await readJsonKv(env, kvKeys.sitesIndex, [])).filter((c) => c !== brandCode);
+  const categories = await readCategoryList(env, brandCode);
+  const legacyPosts = normalizePostIndex(await readBrandKv(env, postKeys.legacyIndex(brandCode), []));
+  const postKeysToDelete = [postKeys.categories(brandCode), postKeys.legacyIndex(brandCode), courseKeys.index(brandCode)];
+  for (const category of categories) {
+    const index = await readCategoryIndex(env, brandCode, category);
+    postKeysToDelete.push(postKeys.index(brandCode, category));
+    for (const post of index) postKeysToDelete.push(postKeys.post(brandCode, category, post.slug));
+  }
+  for (const post of legacyPosts) postKeysToDelete.push(postKeys.legacyPost(brandCode, post.slug));
+  const courseIds = await readBrandKv(env, courseKeys.index(brandCode), []);
+  for (const courseId of Array.isArray(courseIds) ? courseIds : []) {
+    postKeysToDelete.push(courseKeys.course(brandCode, courseId));
+  }
+  await Promise.all(postKeysToDelete.map((key) => brandKv(env).delete(key).catch(() => {})));
+
+  const counters = await readPool(env, poolKeys.counters, {});
+  const previous = counters?.[site.account_slot] || {};
+  // `used` stays monotonic so a serial is never reissued; only the active count drops.
+  const nextCounters = {
+    ...counters,
+    [site.account_slot]: {
+      ...previous,
+      active: Math.max(0, (Number(previous.active) || 0) - 1),
+    },
+  };
+  const perAccount = await readPool(env, poolKeys.sites, {});
+  const slotSites = (Array.isArray(perAccount?.[site.account_slot]) ? perAccount[site.account_slot] : [])
+    .filter((code) => code !== brandCode);
+  const ownerList = (await readPool(env, poolKeys.owner(site.owner_email), [])).filter((code) => code !== brandCode);
+  const index = (await readPool(env, poolKeys.index, [])).filter((code) => code !== brandCode);
 
   await Promise.all([
-    env.BRAND_KV.delete(kvKeys.site(brandCode)),
-    writeJsonKv(env, kvKeys.accountCounts, nextCounts),
-    writeJsonKv(env, kvKeys.ownerSites(site.owner_email), ownerList),
-    writeJsonKv(env, kvKeys.sitesIndex, allList),
+    poolKv(env).delete(poolKeys.site(brandCode)),
+    site.subdomain ? poolKv(env).delete(poolKeys.hostname(site.subdomain)).catch(() => {}) : Promise.resolve(true),
+    writePool(env, poolKeys.counters, nextCounters),
+    writePool(env, poolKeys.sites, { ...perAccount, [site.account_slot]: slotSites }),
+    writePool(env, poolKeys.owner(site.owner_email), ownerList),
+    writePool(env, poolKeys.index, index),
   ]);
+
   return json({ ok: true, deleted: brandCode }, 200, request, env);
 }
 
-// ---------- B. Direct Custom Domain Routing (no Custom Hostname) ----------
+// ---------- B. Domains (route must live in the account that owns the Worker) ----------
 
-async function handleAttachDomain(request, env) {
+export async function handleAttachDomain(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
 
@@ -678,47 +1637,60 @@ async function handleAttachDomain(request, env) {
     return json({ message: 'Valid brand_unique_code, hostname, and cf_zone_id are required.' }, 400, request, env);
   }
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
   const account = findAccountBySlot(env, site.account_slot);
-  if (!account) return json({ message: `Cloudflare account slot ${site.account_slot} is not configured.` }, 503, request, env);
-
-  let routeId = null;
-  if (routeType === 'custom_domain') {
-    const dom = await attachWorkerCustomDomain({
-      cfToken: account.apiToken,
-      accountId: account.accountId,
-      zoneId,
-      hostname,
-      workerName: site.worker_name,
-    });
-    routeId = dom?.id || null;
-  } else {
-    const rt = await attachZoneRoute({
-      cfToken: account.apiToken,
-      zoneId,
-      pattern: `${hostname}/*`,
-      workerName: site.worker_name,
-    });
-    routeId = rt?.id || null;
+  if (!account) {
+    return json({ message: `Cloudflare account slot ${site.account_slot} is not configured.` }, 503, request, env);
   }
 
-  const nextDomains = Array.isArray(site.custom_domains) && site.custom_domains.includes(hostname)
+  let routeId = null;
+  try {
+    if (routeType === 'custom_domain') {
+      const domain = await attachWorkerCustomDomain({
+        cfToken: account.apiToken,
+        accountId: account.accountId,
+        zoneId,
+        hostname,
+        workerName: site.worker_name,
+      });
+      routeId = domain?.id || null;
+    } else {
+      const route = await attachZoneRoute({
+        cfToken: account.apiToken,
+        zoneId,
+        pattern: `${hostname}/*`,
+        workerName: site.worker_name,
+      });
+      routeId = route?.id || null;
+    }
+  } catch (error) {
+    return json({
+      message: `Could not attach ${hostname}: ${error.message}. The zone must belong to Cloudflare account slot ${site.account_slot}.`,
+    }, 502, request, env);
+  }
+
+  const nextDomains = (site.custom_domains || []).includes(hostname)
     ? site.custom_domains
     : [...(site.custom_domains || []), hostname];
   const nextRoutes = { ...(site.domain_routes || {}), [hostname]: { zone_id: zoneId, route_id: routeId, route_type: routeType } };
 
   await Promise.all([
-    env.BRAND_KV.put(kvKeys.allowedHost(hostname), brandCode),
-    writeJsonKv(env, kvKeys.site(brandCode), { ...site, custom_domains: nextDomains, domain_routes: nextRoutes, updated_at: new Date().toISOString() }),
+    writePool(env, poolKeys.site(brandCode), {
+      ...site,
+      custom_domains: nextDomains,
+      domain_routes: nextRoutes,
+      updated_at: new Date().toISOString(),
+    }),
+    upsertServiceHost(env, { hostname, brandCode, status: site.status || 'on', siteUrl: `https://${hostname}` }),
   ]);
 
   return json({ ok: true, hostname, route_type: routeType, cf_route_id: routeId }, 200, request, env);
 }
 
-async function handleDetachDomain(request, env) {
+export async function handleDetachDomain(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
 
@@ -729,9 +1701,9 @@ async function handleDetachDomain(request, env) {
     return json({ message: 'Valid brand_unique_code and hostname are required.' }, 400, request, env);
   }
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
   const meta = site.domain_routes?.[hostname];
   const account = findAccountBySlot(env, site.account_slot);
@@ -741,342 +1713,1278 @@ async function handleDetachDomain(request, env) {
 
   const nextRoutes = { ...(site.domain_routes || {}) };
   delete nextRoutes[hostname];
-  const nextDomains = (site.custom_domains || []).filter((d) => d !== hostname);
+  const nextDomains = (site.custom_domains || []).filter((domain) => domain !== hostname);
 
   await Promise.all([
-    env.BRAND_KV.delete(kvKeys.allowedHost(hostname)),
-    writeJsonKv(env, kvKeys.site(brandCode), { ...site, custom_domains: nextDomains, domain_routes: nextRoutes, updated_at: new Date().toISOString() }),
+    removeServiceHost(env, hostname).catch(() => {}),
+    writePool(env, poolKeys.site(brandCode), {
+      ...site,
+      custom_domains: nextDomains,
+      domain_routes: nextRoutes,
+      updated_at: new Date().toISOString(),
+    }),
   ]);
 
   return json({ ok: true, detached: hostname }, 200, request, env);
 }
-
-async function handleDomainStatus(request, env, url) {
+export async function handleDomainStatus(request, env, url) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
   const brandCode = String(url.searchParams.get('brand_unique_code') || '').trim();
-  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid brand_unique_code is required.' }, 400, request, env);
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return json({ message: 'Valid brand_unique_code is required.' }, 400, request, env);
+  }
 
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  if (!auth.isAdmin && site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
+  if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
-  return json({ ok: true, subdomain: site.subdomain, custom_domains: site.custom_domains || [], domain_routes: site.domain_routes || {} }, 200, request, env);
-}
-
-// ---------- C. Account Rollover Stats (Super Admin only) ----------
-
-async function handleAccountsStats(request, env) {
-  const auth = await authenticateUser(request, env);
-  if (!auth?.isAdmin) return json({ message: 'Admin access required.' }, 403, request, env);
-
-  const limit = getWorkerLimitPerAccount(env);
-  const accounts = getConfiguredAccounts(env);
-  const counts = await getAccountCounts(env);
-
-  const stats = accounts.map((a) => {
-    const used = Math.max(0, Number(counts[a.slot]) || 0);
-    return {
-      slot: a.slot,
-      cf_account_id: a.accountId,
-      used_workers: used,
-      limit,
-      remaining: Math.max(0, limit - used),
-    };
-  });
   return json({
     ok: true,
-    needs_next_account: stats.every((s) => s.remaining === 0),
+    subdomain: site.subdomain,
+    status: site.status || 'on',
+    custom_domains: site.custom_domains || [],
+    domain_routes: site.domain_routes || {},
+  }, 200, request, env);
+}
+
+// ---------- C. Account pool stats (authenticated; no account IDs or tokens leak) ----------
+
+export async function handleAccountsStats(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+
+  const limit = getAccountLimit(env);
+  const accounts = getConfiguredAccounts(env);
+  const counters = await readPool(env, poolKeys.counters, {});
+  const stats = accounts.map((account) => {
+    const range = computeSerialRange(account.slot, limit);
+    const used = Math.max(0, Number(counters?.[account.slot]?.used) || 0);
+    return {
+      slot: account.slot,
+      serial_start: range.start,
+      serial_end: range.end,
+      capacity: range.capacity,
+      used_workers: used,
+      active_sites: Math.max(0, Number(counters?.[account.slot]?.active) || 0),
+      remaining: Math.max(0, range.capacity - used),
+      zone_configured: Boolean(account.zoneId),
+    };
+  });
+
+  return json({
+    ok: true,
+    first_serial: FIRST_SITE_SERIAL,
+    needs_next_account: stats.length > 0 && stats.every((entry) => entry.remaining === 0),
     accounts: stats,
   }, 200, request, env);
 }
 
-// ---------- D. Live Site Data API (Client Worker -> Middle Worker, KV + R2) ----------
+// ---------- D. Live site data API (Client Worker -> Middle Worker) ----------
 
-async function handleWorkerGetPosts(request, env) {
+export async function handleWorkerGetPosts(request, env, url) {
   const site = await authenticateWorker(request, env);
   if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
-  const list = await readJsonKv(env, kvKeys.postsIndex(site.brand_unique_code), []);
-  const sorted = (Array.isArray(list) ? list : []).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
-  return json({ ok: true, posts: sorted }, 200, request, env);
+  const brand = site.brand_unique_code;
+  const requestedCategory = url && url.searchParams.get('category')
+    ? normalizeCategorySlug(url.searchParams.get('category'))
+    : '';
+  const includeHidden = Boolean(url && url.searchParams.get('include_hidden') === '1');
+  const index = requestedCategory
+    ? await readCategoryIndex(env, brand, requestedCategory)
+    : await readAllPostIndex(env, brand);
+  const posts = includeHidden ? index : filterPublicPosts(index);
+  return json({
+    ok: true,
+    category: requestedCategory || '',
+    categories: await readCategoryList(env, brand),
+    posts,
+  }, 200, request, env);
 }
 
-async function handleWorkerGetPost(request, env, slug) {
+// Public single post lookup: /api/nc/v1/posts/:slug (legacy) or /:category/:slug (new keys).
+export async function handleWorkerGetPost(request, env, slug, categoryParam) {
   const cleanSlug = String(slug || '').trim().toLowerCase();
   if (!SLUG_RE.test(cleanSlug)) return json({ message: 'Invalid slug.' }, 400, request, env);
   const site = await authenticateWorker(request, env);
   if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
-  const post = await readJsonKv(env, kvKeys.post(site.brand_unique_code, cleanSlug), null);
+  const brand = site.brand_unique_code;
+
+  let post = null;
+  if (categoryParam) {
+    const category = normalizeCategorySlug(categoryParam);
+    post = await readBrandKv(env, postKeys.post(brand, category, cleanSlug), null);
+  } else {
+    const location = await findPostLocation(env, brand, cleanSlug);
+    if (location) post = await readBrandKv(env, postKeys.post(brand, location.category, cleanSlug), null);
+    if (!post) post = await readBrandKv(env, postKeys.legacyPost(brand, cleanSlug), null);
+  }
   if (!post) return json({ message: 'Post not found.' }, 404, request, env);
   return json({ ok: true, post }, 200, request, env);
 }
 
-async function handleWorkerGetCategories(request, env) {
+// sitemap.xml source: public (isHidden !== true) posts only, serial order per category.
+export async function handleWorkerGetSitemap(request, env) {
   const site = await authenticateWorker(request, env);
   if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
-  const list = await readJsonKv(env, kvKeys.categories(site.brand_unique_code), []);
-  const sorted = (Array.isArray(list) ? list : []).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0));
-  return json({ ok: true, categories: sorted }, 200, request, env);
+  const brand = site.brand_unique_code;
+  const posts = filterPublicPosts(await readAllPostIndex(env, brand));
+  return json({
+    ok: true,
+    brand_unique_code: brand,
+    site_url: site.site_url || (site.subdomain ? `https://${site.subdomain}` : ''),
+    categories: await readCategoryList(env, brand),
+    posts: posts.map((post) => ({
+      slug: post.slug,
+      title: post.title,
+      category: post.category,
+      serial: post.serial,
+      updated_at: post.updated_at || '',
+    })),
+  }, 200, request, env);
 }
 
-async function handleWorkerGetBrand(request, env) {
+export async function handleWorkerGetBrand(request, env) {
   const site = await authenticateWorker(request, env);
   if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
+  const design = site.design_config || DEFAULT_DESIGN;
+  const siteType = normalizeSiteType(site.site_type) || DEFAULT_SITE_TYPE;
   return json({
     ok: true,
     brand: {
       brand_unique_code: site.brand_unique_code,
-      name: site.design_config?.siteName || site.brand_unique_code,
-      logo_url: site.design_config?.logoUrl || '',
+      site_type: siteType,
+      account_menu: accountMenuFor(siteType),
+      name: design.siteName || site.brand_unique_code,
+      logo_url: design.logoUrl || '',
       subdomain: site.subdomain || '',
+      site_url: site.site_url || '',
+      status: site.status || 'on',
       custom_domains: site.custom_domains || [],
+      categories: design.categories || [],
     },
   }, 200, request, env);
 }
 
-async function handleVerifyAllowedHost(request, env, url) {
+export async function handleVerifyAllowedHost(request, env, url) {
   const host = normalizeHostname(url.searchParams.get('host') || '');
   const brandCode = String(url.searchParams.get('brand') || '').trim();
   if (!HOSTNAME_RE.test(host) || !BRAND_CODE_RE.test(brandCode)) {
     return json({ ok: false, allowed: false }, 400, request, env);
   }
-  const mapped = await env.BRAND_KV.get(kvKeys.allowedHost(host));
-  return json({ ok: true, allowed: mapped === brandCode }, 200, request, env);
+  const entry = await readServiceHost(env, host);
+  const allowed = Boolean(entry && entry.brandUniqueCode === brandCode && entry.status !== 'off');
+  return json({ ok: true, allowed, status: entry ? entry.status : 'unknown' }, 200, request, env);
 }
 
-// Public R2 media reader (optional fallback when no public R2 custom domain is bound)
-async function handleGetPublicMedia(env, objectKey) {
+// Public R2 media reader (fallback when no public R2 custom domain is bound)
+export async function handleGetPublicMedia(env, objectKey) {
   if (!env.SITE_ASSETS) return new Response('Storage unavailable', { status: 503 });
   if (!objectKey || !objectKey.startsWith('nc-sites/') || objectKey.includes('..')) {
     return new Response('Not found', { status: 404 });
   }
-  const obj = await env.SITE_ASSETS.get(objectKey);
-  if (!obj) return new Response('Not found', { status: 404 });
+  const object = await env.SITE_ASSETS.get(objectKey);
+  if (!object) return new Response('Not found', { status: 404 });
   const headers = new Headers({
     'cache-control': 'public, max-age=31536000, immutable',
     'x-content-type-options': 'nosniff',
   });
-  obj.writeHttpMetadata(headers);
-  return new Response(obj.body, { headers });
+  object.writeHttpMetadata(headers);
+  return new Response(object.body, { headers });
 }
 
-// ---------- E. Admin Panel Updates (JWT + Ownership) ----------
 
-async function requireAdminSite(request, env) {
+// ---------- E. Admin panel API (JWT + site ownership; no super-admin list) ----------
+
+async function requireOwnedSite(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return { error: json({ message: 'Authentication required.' }, 401, request, env) };
 
-  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  // x-brand-code is preferred; x-site-host (subdomain / custom domain) is resolved through the
+  // hostname registry so the dashboard can call this API without knowing the brand code.
+  let brandCode = String(request.headers.get('x-brand-code') || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) brandCode = String(auth.brandCode || '').trim();
   if (!BRAND_CODE_RE.test(brandCode)) {
-    return { error: json({ message: 'Valid x-brand-code header is required.' }, 400, request, env) };
+    const host = normalizeHostname(request.headers.get('x-site-host') || '');
+    if (host && HOSTNAME_RE.test(host)) {
+      const mapped = await readPool(env, poolKeys.hostname(host), null);
+      if (typeof mapped === 'string') brandCode = mapped.trim();
+    }
   }
-  const site = await readJsonKv(env, kvKeys.site(brandCode), null);
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return { error: json({ message: 'Valid x-brand-code or x-site-host header is required.' }, 400, request, env) };
+  }
+  const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return { error: json({ message: 'Site not found.' }, 404, request, env) };
-  if (!auth.isAdmin && site.owner_email !== auth.email) {
+  if (site.owner_email !== auth.email) {
     return { error: json({ message: 'Forbidden.' }, 403, request, env) };
   }
   return { auth, site, brandCode };
 }
 
-async function handleAdminUpdateDesign(request, env) {
-  const check = await requireAdminSite(request, env);
-  if (check.error) return check.error;
-
-  const account = findAccountBySlot(env, check.site.account_slot);
-  if (!account) return json({ message: `Cloudflare account slot ${check.site.account_slot} is not configured.` }, 503, request, env);
-
-  const body = await readJson(request);
-  const nextDesign = sanitizeDesign(body, check.site.design_config || DEFAULT_DESIGN);
-
-  await deployClientWorkerScript({
-    env,
-    account,
-    workerName: check.site.worker_name,
-    brandCode: check.brandCode,
-    workerKey: null,
-    design: nextDesign,
-  });
-  const now = new Date().toISOString();
-  await writeJsonKv(env, kvKeys.site(check.brandCode), { ...check.site, design_config: nextDesign, last_deployed_at: now, updated_at: now });
-  await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, design: nextDesign }, 200, request, env);
+async function saveDesignAndRedeploy(request, env, check, design) {
+  try {
+    const saved = await redeploySite(env, check.site, design, check.site.status);
+    await purgeClientWorkerCache(saved, env);
+    return null;
+  } catch (error) {
+    return json({ message: `Redeploy failed: ${error.message}` }, 503, request, env);
+  }
 }
 
-async function handleAdminCreatePost(request, env) {
-  const check = await requireAdminSite(request, env);
+// Full design (colours, sizes, radii, social links, order button, categories) in one call.
+export async function handleAdminUpdateDesign(request, env) {
+  const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
 
   const body = await readJson(request);
-  const title = String(body.title || '').trim().slice(0, 140);
-  const slug = String(body.slug || '').trim().toLowerCase();
-  const content = String(body.body || '').slice(0, 100_000);
-  const category = String(body.category || 'general').trim().slice(0, 60);
-  const price = Math.max(0, Number(body.price) || 0);
-  const thumb = safeHttpsUrl(body.thumb || '');
-  const productType = body.product_type === 'physical' ? 'physical' : 'digital';
-  const buttons = (Array.isArray(body.buttons) ? body.buttons : [])
-    .slice(0, 6)
-    .map((b) => ({ label: String(b?.label || '').trim().slice(0, 40), url: safeHttpsUrl(b?.url || '') }))
-    .filter((b) => b.label && b.url);
+  const design = sanitizeDesign(body, check.site.design_config || DEFAULT_DESIGN);
+  const failure = await saveDesignAndRedeploy(request, env, check, design);
+  if (failure) return failure;
+  return json({ ok: true, design }, 200, request, env);
+}
 
-  if (!title || !SLUG_RE.test(slug)) {
-    return json({ message: 'Valid title and slug (lowercase letters, numbers, hyphens) are required.' }, 400, request, env);
+export async function handleAdminSaveCategories(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+
+  const body = await readJson(request);
+  const categories = sanitizeCategories(body.categories);
+  const design = sanitizeDesign(
+    { ...(check.site.design_config || {}), categories },
+    DEFAULT_DESIGN,
+  );
+  const failure = await saveDesignAndRedeploy(request, env, check, design);
+  if (failure) return failure;
+  return json({ ok: true, categories: design.categories }, 200, request, env);
+}
+
+export async function handleAdminSaveSocial(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+
+  const body = await readJson(request);
+  const design = sanitizeDesign(
+    { ...(check.site.design_config || {}), socialLinks: body.socialLinks },
+    DEFAULT_DESIGN,
+  );
+  const failure = await saveDesignAndRedeploy(request, env, check, design);
+  if (failure) return failure;
+  return json({ ok: true, socialLinks: design.socialLinks }, 200, request, env);
+}
+
+export async function handleAdminSaveOrderAccess(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+
+  const body = await readJson(request);
+  const design = sanitizeDesign(
+    {
+      ...(check.site.design_config || {}),
+      orderAccessLabel: body.orderAccessLabel,
+      orderAccessUrl: body.orderAccessUrl,
+      orderAccessEnabled: body.orderAccessEnabled,
+    },
+    DEFAULT_DESIGN,
+  );
+  const failure = await saveDesignAndRedeploy(request, env, check, design);
+  if (failure) return failure;
+  return json({
+    ok: true,
+    orderAccessLabel: design.orderAccessLabel,
+    orderAccessUrl: design.orderAccessUrl,
+    orderAccessEnabled: design.orderAccessEnabled,
+  }, 200, request, env);
+}
+
+// Turn a site on/off. "off" blocks every login through SOCIAL_AGENT_WEBSITE_SERVICE_KV.
+export async function handleAdminSiteStatus(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+
+  const body = await readJson(request);
+  const status = body.status === 'off' ? 'off' : 'on';
+  const design = sanitizeDesign(check.site.design_config || {}, DEFAULT_DESIGN);
+  const failure = await saveDesignAndRedeploy(request, env, check, design);
+  if (failure) return failure;
+
+  const hosts = [check.site.subdomain, ...(check.site.custom_domains || [])].filter(Boolean);
+  await Promise.all(hosts.map((host) => upsertServiceHost(env, {
+    hostname: host,
+    brandCode: check.brandCode,
+    status,
+    siteUrl: check.site.site_url,
+  })));
+
+  return json({ ok: true, status, hosts }, 200, request, env);
+}
+
+export async function handleAdminPurge(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const purged = await purgeClientWorkerCache(check.site, env);
+  return json({ ok: true, purged }, 200, request, env);
+}
+
+// ---------- F. Posts ----------
+// KV only: posts_index:{brand}:{category_slug} (serial summaries) +
+// post:{brand}:{category_slug}:{post_slug} (full data + SEO + hidden + course_id).
+// serial is admin controlled (max+1 when omitted) and every list is served serial-sorted.
+
+function parsePostFields(body, existing, siteType = '') {
+  const base = existing || {};
+  const keywordsInput = body.seoKeywords !== undefined ? body.seoKeywords : base.seoKeywords;
+  const keywords = Array.isArray(keywordsInput)
+    ? keywordsInput.map((item) => String(item).trim()).filter(Boolean).slice(0, 20)
+    : String(keywordsInput || '').split(',').map((item) => item.trim()).filter(Boolean).slice(0, 20);
+  const thumbInput = body.thumb_url !== undefined ? body.thumb_url : (body.thumb !== undefined ? body.thumb : base.thumb_url);
+  const typeInput = String(body.product_type !== undefined ? body.product_type : (base.product_type || '')).trim().toLowerCase();
+  // Legacy post types stay valid; the four payment product types are accepted too so a
+  // product can carry the exact checkout policy (physical_cod / advance / full / digital).
+  // `gadget` is the E-commerce electronics type: it additionally REQUIRES authenticity_type.
+  const productType = [
+    'physical', 'digital', 'course', 'just_form', 'gadget',
+    'physical_cod', 'physical_advance', 'physical_full_payment',
+  ].includes(typeInput)
+    ? typeInput
+    : (base.product_type || 'digital');
+  // E-commerce / EdTech category is explicit per product (an EdTech site may sell books).
+  const categoryInput = String(
+    body.product_category !== undefined ? body.product_category : (base.product_category || ''),
+  ).trim().toLowerCase();
+  const productCategory = ['ecommerce', 'edtech'].includes(categoryInput)
+    ? categoryInput
+    : (normalizeSiteType(siteType) || DEFAULT_SITE_TYPE);
+  const hiddenInput = body.isHidden !== undefined ? body.isHidden : base.isHidden;
+  const isHidden = hiddenInput === true || hiddenInput === 'true' || hiddenInput === 1 || hiddenInput === '1';
+  // Inventory: -1 means "unlimited". `stock_auto_decrement` / `stock_block_when_zero`
+  // are the automation flags consumed by /api/nc/v1/internal/inventory/order-paid.
+  const stockInput = body.stock !== undefined ? body.stock : base.stock;
+  const stock = stockInput === undefined || stockInput === null || stockInput === ''
+    ? -1
+    : Math.max(-1, Math.trunc(Number(stockInput) || 0));
+  const autoInput = body.stock_auto_decrement !== undefined ? body.stock_auto_decrement : base.stock_auto_decrement;
+  const blockInput = body.stock_block_when_zero !== undefined ? body.stock_block_when_zero : base.stock_block_when_zero;
+  const lowAlertInput = body.low_stock_alert !== undefined ? body.low_stock_alert : base.low_stock_alert;
+  const lowThresholdInput = body.low_stock_threshold !== undefined ? body.low_stock_threshold : base.low_stock_threshold;
+  const truthyFlag = flagOn;
+  // Gadget authenticity: only `original` | `master_copy` | `copy` are accepted, and the
+  // value is mandatory for product_type "gadget" (enforced by the admin form + publish).
+  const authenticityType = normalizeAuthenticityType(
+    body.authenticity_type !== undefined ? body.authenticity_type : base.authenticity_type,
+  );
+  // Auto courier is a SEPARATE per-product-type switch set (never mixed with inventory).
+  // Missing switches are OFF: nothing books a parcel until the merchant opts in.
+  // Both the nested `courier_auto` object and the flat client-admin form fields are accepted.
+  const baseCourierAuto = base.courier_auto && typeof base.courier_auto === 'object' ? base.courier_auto : {};
+  const bodyCourierAuto = body.courier_auto && typeof body.courier_auto === 'object' ? body.courier_auto : {};
+  const courierAutoInput = {
+    full_cod: body.courier_full_cod !== undefined ? body.courier_full_cod : (bodyCourierAuto.full_cod !== undefined ? bodyCourierAuto.full_cod : baseCourierAuto.full_cod),
+    partial_cod: body.courier_partial_cod !== undefined ? body.courier_partial_cod : (bodyCourierAuto.partial_cod !== undefined ? bodyCourierAuto.partial_cod : baseCourierAuto.partial_cod),
+    prepaid: body.courier_prepaid !== undefined ? body.courier_prepaid : (bodyCourierAuto.prepaid !== undefined ? bodyCourierAuto.prepaid : baseCourierAuto.prepaid),
+  };
+  const courierAuto = {
+    full_cod: courierSwitchOn(courierAutoInput.full_cod),
+    partial_cod: courierSwitchOn(courierAutoInput.partial_cod),
+    prepaid: courierSwitchOn(courierAutoInput.prepaid),
+  };
+  return {
+    title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 140) : (base.title || ''),
+    body: typeof body.body === 'string' ? body.body.slice(0, 100_000) : (base.body || ''),
+    price: body.price !== undefined ? Math.max(0, Number(body.price) || 0) : (Number(base.price) || 0),
+    stock,
+    stock_auto_decrement: truthyFlag(autoInput),
+    stock_block_when_zero: truthyFlag(blockInput),
+    low_stock_alert: truthyFlag(lowAlertInput),
+    low_stock_threshold: normalizeLowStockThreshold(lowThresholdInput),
+    stock_blocked: base.stock_blocked === true && !(stock > 0),
+    authenticity_type: authenticityType,
+    courier_auto: courierAuto,
+    thumb_url: safeHttpsUrl(thumbInput),
+    product_type: productType,
+    product_category: productCategory,
+    type: productType,
+    buttons: Array.isArray(body.buttons)
+      ? body.buttons.slice(0, 6)
+        .map((button) => ({ label: String(button?.label || '').trim().slice(0, 40), url: safeHttpsUrl(button?.url || '') }))
+        .filter((button) => button.label && button.url)
+      : (Array.isArray(base.buttons) ? base.buttons : []),
+    seoTitle: safeText(body.seoTitle !== undefined ? body.seoTitle : base.seoTitle, 70) || (base.seoTitle || ''),
+    seoDescription: safeText(body.seoDescription !== undefined ? body.seoDescription : base.seoDescription, 180) || (base.seoDescription || ''),
+    seoKeywords: keywords,
+    og_image: safeHttpsUrl(body.og_image !== undefined ? body.og_image : (base.og_image || thumbInput)),
+    isHidden,
+    course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
+    updatedAt: Date.now(),
+  };
+}
+
+export async function handleAdminListPosts(request, env, url) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const requestedCategory = url && url.searchParams.get('category')
+    ? normalizeCategorySlug(url.searchParams.get('category'))
+    : '';
+  const index = requestedCategory
+    ? await readCategoryIndex(env, check.brandCode, requestedCategory)
+    : await readAllPostIndex(env, check.brandCode);
+  const records = await Promise.all(index.map((item) => readBrandKv(
+    env,
+    postKeys.post(check.brandCode, item.category || 'general', item.slug),
+    null,
+  )));
+  const posts = records
+    .map((record, position) => (record ? { ...record, serial: index[position].serial } : null))
+    .filter(Boolean);
+  return json({
+    ok: true,
+    category: requestedCategory,
+    categories: await readCategoryList(env, check.brandCode),
+    posts,
+  }, 200, request, env);
+}
+
+export async function handleAdminCreatePost(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+
+  const body = await readJson(request);
+  const slug = String(body.slug || '').trim().toLowerCase();
+  if (!slug || !SLUG_RE.test(slug)) {
+    return json({ message: 'Valid slug (lowercase letters, numbers, hyphens) is required.' }, 400, request, env);
+  }
+  const fields = parsePostFields(body, null, check.site?.site_type);
+  if (!fields.title) return json({ message: 'A title is required.' }, 400, request, env);
+  if (fields.product_type === 'gadget' && !fields.authenticity_type) {
+    return json({
+      message: 'Gadget products must declare authenticity_type: original | master_copy | copy.',
+      error: 'authenticity_type_required',
+    }, 400, request, env);
   }
 
-  const postRecord = { slug, title, body: content, category, price, thumb, product_type: productType, buttons, updatedAt: Date.now() };
-  const index = await readJsonKv(env, kvKeys.postsIndex(check.brandCode), []);
-  const list = Array.isArray(index) ? index : [];
-  const maxOrder = list.reduce((m, item) => Math.max(m, Number(item.order) || 0), 0);
-  const existingIdx = list.findIndex((item) => item.slug === slug);
-  const summary = {
-    slug,
-    title,
-    category,
-    price,
-    thumb,
-    product_type: productType,
-    order: existingIdx >= 0 ? list[existingIdx].order : maxOrder + 1,
-  };
-  if (existingIdx >= 0) list[existingIdx] = summary;
-  else list.push(summary);
+  const brand = check.brandCode;
+  const category = normalizeCategorySlug(body.category || 'general');
+  const location = await findPostLocation(env, brand, slug);
+  const existing = location
+    ? await readBrandKv(env, postKeys.post(brand, location.category, slug), null)
+    : null;
+  const merged = existing ? { ...existing, ...fields } : fields;
+  const targetIndex = await readCategoryIndex(env, brand, category);
+  const previousSerial = location && location.category === category
+    ? normalizeSerial((targetIndex.find((item) => item.slug === slug) || {}).serial, 0)
+    : 0;
+  const serial = normalizeSerial(body.serial, previousSerial || nextSerial(targetIndex));
+  const record = { slug, category, ...merged, serial, updatedAt: Date.now() };
 
+  // Category change: remove the old index row + old KV record first.
+  if (location && location.category !== category) {
+    const oldIndex = (await readCategoryIndex(env, brand, location.category)).filter((item) => item.slug !== slug);
+    await writeCategoryIndex(env, brand, location.category, oldIndex);
+    await brandKv(env).delete(postKeys.post(brand, location.category, slug)).catch(() => {});
+  }
+
+  const nextIndex = [...targetIndex.filter((item) => item.slug !== slug), postSummary(record, serial)];
   await Promise.all([
-    writeJsonKv(env, kvKeys.post(check.brandCode, slug), postRecord),
-    writeJsonKv(env, kvKeys.postsIndex(check.brandCode), list),
+    writeBrandKv(env, postKeys.post(brand, category, slug), record),
+    writeCategoryIndex(env, brand, category, nextIndex),
   ]);
+
+  // EdTech course post -> hidden access page /account/course/:course_id is auto-created.
+  if (record.course_id && (normalizeSiteType(check.site.site_type) === 'edtech' || record.product_type === 'course')) {
+    await ensureCourseRecord(env, brand, record.course_id, {
+      title: record.title,
+      thumb_url: record.thumb_url,
+    });
+  }
+
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, post: postRecord }, 201, request, env);
+  return json({ ok: true, post: record, serial, category }, existing ? 200 : 201, request, env);
 }
 
-async function handleAdminUpdatePost(request, env, slugParam) {
+export async function handleAdminUpdatePost(request, env, slugParam, categoryParam) {
   const slug = String(slugParam || '').trim().toLowerCase();
   if (!SLUG_RE.test(slug)) return json({ message: 'Invalid slug.' }, 400, request, env);
 
-  const check = await requireAdminSite(request, env);
+  const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
+  const brand = check.brandCode;
 
-  const existing = await readJsonKv(env, kvKeys.post(check.brandCode, slug), null);
+  const location = categoryParam
+    ? { category: normalizeCategorySlug(categoryParam) }
+    : await findPostLocation(env, brand, slug);
+  if (!location) return json({ message: 'Post not found.' }, 404, request, env);
+  const existing = await readBrandKv(env, postKeys.post(brand, location.category, slug), null);
   if (!existing) return json({ message: 'Post not found.' }, 404, request, env);
 
   const body = await readJson(request);
+  const nextCategory = body.category !== undefined ? normalizeCategorySlug(body.category) : location.category;
+  const index = await readCategoryIndex(env, brand, nextCategory);
+  const previousSerial = normalizeSerial((index.find((item) => item.slug === slug) || {}).serial, existing.serial);
+  const serial = normalizeSerial(body.serial, previousSerial || nextSerial(index));
   const nextPost = {
     ...existing,
-    title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 140) : existing.title,
-    body: typeof body.body === 'string' ? body.body.slice(0, 100_000) : existing.body,
-    category: typeof body.category === 'string' && body.category.trim() ? body.category.trim().slice(0, 60) : existing.category,
-    price: body.price !== undefined ? Math.max(0, Number(body.price) || 0) : existing.price,
-    thumb: body.thumb !== undefined ? safeHttpsUrl(body.thumb) : existing.thumb,
-    buttons: Array.isArray(body.buttons)
-      ? body.buttons.slice(0, 6).map((b) => ({ label: String(b?.label || '').trim().slice(0, 40), url: safeHttpsUrl(b?.url || '') })).filter((b) => b.label && b.url)
-      : existing.buttons,
-    updatedAt: Date.now(),
+    ...parsePostFields(body, existing, check.site?.site_type),
+    slug,
+    category: nextCategory,
+    serial,
   };
+  if (nextPost.product_type === 'gadget' && !nextPost.authenticity_type) {
+    return json({
+      message: 'Gadget products must declare authenticity_type: original | master_copy | copy.',
+      error: 'authenticity_type_required',
+    }, 400, request, env);
+  }
 
-  const index = await readJsonKv(env, kvKeys.postsIndex(check.brandCode), []);
-  const list = (Array.isArray(index) ? index : []).map((item) => (
-    item.slug === slug
-      ? { ...item, title: nextPost.title, category: nextPost.category, price: nextPost.price, thumb: nextPost.thumb }
-      : item
-  ));
+  if (nextCategory !== location.category) {
+    const oldIndex = (await readCategoryIndex(env, brand, location.category)).filter((item) => item.slug !== slug);
+    await writeCategoryIndex(env, brand, location.category, oldIndex);
+    await brandKv(env).delete(postKeys.post(brand, location.category, slug)).catch(() => {});
+  }
 
+  const nextIndex = [...index.filter((item) => item.slug !== slug), postSummary(nextPost, serial)];
   await Promise.all([
-    writeJsonKv(env, kvKeys.post(check.brandCode, slug), nextPost),
-    writeJsonKv(env, kvKeys.postsIndex(check.brandCode), list),
+    writeBrandKv(env, postKeys.post(brand, nextCategory, slug), nextPost),
+    writeCategoryIndex(env, brand, nextCategory, nextIndex),
   ]);
+
+  if (nextPost.course_id) {
+    await ensureCourseRecord(env, brand, nextPost.course_id, {
+      title: nextPost.title,
+      thumb_url: nextPost.thumb_url,
+    });
+  }
+
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, post: nextPost }, 200, request, env);
+  return json({ ok: true, post: nextPost, serial, category: nextCategory }, 200, request, env);
 }
 
-async function handleAdminDeletePost(request, env, slugParam) {
+export async function handleAdminDeletePost(request, env, slugParam, categoryParam) {
   const slug = String(slugParam || '').trim().toLowerCase();
   if (!SLUG_RE.test(slug)) return json({ message: 'Invalid slug.' }, 400, request, env);
 
-  const check = await requireAdminSite(request, env);
+  const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
+  const brand = check.brandCode;
 
-  const index = await readJsonKv(env, kvKeys.postsIndex(check.brandCode), []);
-  const list = (Array.isArray(index) ? index : []).filter((item) => item.slug !== slug);
+  const location = categoryParam
+    ? { category: normalizeCategorySlug(categoryParam) }
+    : await findPostLocation(env, brand, slug);
+  if (!location) return json({ message: 'Post not found.' }, 404, request, env);
+
+  const index = (await readCategoryIndex(env, brand, location.category)).filter((item) => item.slug !== slug);
   await Promise.all([
-    env.BRAND_KV.delete(kvKeys.post(check.brandCode, slug)),
-    writeJsonKv(env, kvKeys.postsIndex(check.brandCode), list),
+    brandKv(env).delete(postKeys.post(brand, location.category, slug)).catch(() => {}),
+    brandKv(env).delete(postKeys.legacyPost(brand, slug)).catch(() => {}),
+    writeCategoryIndex(env, brand, location.category, index),
   ]);
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, deleted: slug }, 200, request, env);
+  return json({ ok: true, deleted: slug, category: location.category }, 200, request, env);
 }
 
-async function handleAdminReorderPosts(request, env) {
-  const check = await requireAdminSite(request, env);
+// serial edit: { category, slugs: [...] } renumbers 1..n inside that category (index + records).
+export async function handleAdminReorderPosts(request, env) {
+  const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
 
   const body = await readJson(request);
-  const orderedSlugs = Array.isArray(body.slugs) ? body.slugs.map((s) => String(s).trim().toLowerCase()) : [];
-  const index = await readJsonKv(env, kvKeys.postsIndex(check.brandCode), []);
-  const list = Array.isArray(index) ? index : [];
-  const orderMap = new Map();
-  orderedSlugs.forEach((s, idx) => orderMap.set(s, idx + 1));
-
-  const updated = list
-    .map((item, idx) => ({
+  const brand = check.brandCode;
+  const category = normalizeCategorySlug(body.category || 'general');
+  const orderedSlugs = Array.isArray(body.slugs)
+    ? body.slugs.map((slug) => String(slug).trim().toLowerCase()).filter((slug) => SLUG_RE.test(slug))
+    : [];
+  const index = await readCategoryIndex(env, brand, category);
+  const orderMap = new Map(orderedSlugs.map((slug, position) => [slug, position + 1]));
+  const reordered = index
+    .map((item, position) => ({
       ...item,
-      order: orderMap.has(item.slug) ? orderMap.get(item.slug) : orderedSlugs.length + idx + 1,
+      serial: orderMap.has(item.slug) ? orderMap.get(item.slug) : orderedSlugs.length + position + 1,
     }))
-    .sort((a, b) => a.order - b.order);
+    .sort((a, b) => Number(a.serial) - Number(b.serial))
+    .map((item, position) => ({ ...item, serial: position + 1 }));
 
-  await writeJsonKv(env, kvKeys.postsIndex(check.brandCode), updated);
+  await writeCategoryIndex(env, brand, category, reordered);
+  await Promise.all(reordered.map(async (item) => {
+    const key = postKeys.post(brand, category, item.slug);
+    const record = await readBrandKv(env, key, null);
+    if (record) await writeBrandKv(env, key, { ...record, serial: item.serial });
+  }));
+
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, posts: updated }, 200, request, env);
+  return json({ ok: true, category, posts: reordered }, 200, request, env);
 }
 
-async function handleAdminSaveCategories(request, env) {
-  const check = await requireAdminSite(request, env);
-  if (check.error) return check.error;
-
-  const body = await readJson(request);
-  const rawCats = Array.isArray(body.categories) ? body.categories : [];
-  const categories = rawCats
-    .slice(0, 50)
-    .map((c, idx) => ({
-      id: String(c?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40),
-      name: String(c?.name || '').trim().slice(0, 60),
-      order: Number.isFinite(Number(c?.order)) ? Number(c.order) : idx + 1,
-    }))
-    .filter((c) => c.id && c.name)
-    .sort((a, b) => a.order - b.order);
-
-  await writeJsonKv(env, kvKeys.categories(check.brandCode), categories);
-  await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, categories }, 200, request, env);
-}
-
-async function handleAdminUpload(request, env) {
-  const check = await requireAdminSite(request, env);
+export async function handleAdminUpload(request, env) {
+  const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
   if (!env.SITE_ASSETS) return json({ message: 'R2 storage is not configured.' }, 503, request, env);
 
   let form;
   try { form = await request.formData(); } catch { return json({ message: 'Invalid multipart upload.' }, 400, request, env); }
   const file = form.get('file');
-  if (!file || typeof file.arrayBuffer !== 'function') return json({ message: 'Image file is required.' }, 400, request, env);
-  if (file.size <= 0 || file.size > UPLOAD_MAX_BYTES) {
-    return json({ message: 'Images must be 3 MB or smaller.' }, 413, request, env);
+  if (!file || typeof file.arrayBuffer !== 'function') return json({ message: 'Image or PDF file is required.' }, 400, request, env);
+  const contentType = String(file.type || '').toLowerCase();
+  const isPdf = PDF_UPLOAD_TYPES[contentType] === 'pdf';
+  const maxBytes = isPdf ? PDF_MAX_BYTES : UPLOAD_MAX_BYTES;
+  if (file.size <= 0 || file.size > maxBytes) {
+    return json({ message: isPdf ? 'PDF files must be 10 MB or smaller.' : 'Images must be 3 MB or smaller.' }, 413, request, env);
   }
-  const ext = ALLOWED_UPLOAD_TYPES[String(file.type || '').toLowerCase()];
-  if (!ext) return json({ message: 'Only JPG, PNG, and WebP images are allowed.' }, 415, request, env);
+  const ext = isPdf ? PDF_UPLOAD_TYPES[contentType] : ALLOWED_UPLOAD_TYPES[contentType];
+  if (!ext) return json({ message: 'Only JPG, PNG, WebP images and PDF documents are allowed.' }, 415, request, env);
 
-  const objectKey = `nc-sites/${check.brandCode}/${crypto.randomUUID()}.${ext}`;
+  // R2 layout: {brand_unique_code}/{course_id}/thumbnails/... and .../notes/...
+  // (legacy posts keep nc-sites/{brand}/{media|docs}/...).
+  const uploadCourseId = normalizeCourseId(form.get('course_id'));
+  const uploadKindRaw = String(form.get('kind') || '').toLowerCase();
+  const uploadKind = uploadKindRaw === 'notes' || uploadKindRaw === 'note' || isPdf ? 'notes' : 'thumbnails';
+  const folder = isPdf ? 'docs' : 'media';
+  const objectKey = uploadCourseId
+    ? `${check.brandCode}/${uploadCourseId}/${uploadKind}/${crypto.randomUUID()}.${ext}`
+    : `nc-sites/${check.brandCode}/${folder}/${crypto.randomUUID()}.${ext}`;
   await env.SITE_ASSETS.put(objectKey, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type, cacheControl: 'public, max-age=31536000, immutable' },
+    httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
   });
   const publicBase = String(env.SITE_ASSETS_PUBLIC_BASE_URL || '').replace(/\/+$/, '');
   const fallbackBase = String(env.MIDDLE_WORKER_URL || '').replace(/\/+$/, '');
-  const url = publicBase ? `${publicBase}/${objectKey}` : `${fallbackBase}/api/nc/v1/media/${objectKey}`;
-  return json({ ok: true, key: objectKey, url }, 201, request, env);
+  const mediaUrl = publicBase ? `${publicBase}/${objectKey}` : `${fallbackBase}/api/nc/v1/media/${objectKey}`;
+  return json({
+    ok: true,
+    key: objectKey,
+    url: mediaUrl,
+    kind: uploadCourseId ? uploadKind : (isPdf ? 'pdf' : 'image'),
+    course_id: uploadCourseId,
+  }, 201, request, env);
+}
+
+// ---------- F2. Cloudflare for SaaS Custom Hostname (Worker, no Supabase edge) ----------
+
+export async function handleCustomHostname(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const action = ['create', 'verify', 'sync_brand'].includes(body.action) ? body.action : 'create';
+  const origin = customHostnameOrigin(env);
+  const firstDomain = Array.isArray(check.site.custom_domains) ? check.site.custom_domains[0] : '';
+  const hostname = normalizeCustomHostname(body.hostname || body.domain || firstDomain || '');
+  if (!hostname) return json({ message: 'A valid custom hostname is required.' }, 400, request, env);
+  if (hostname === normalizeCustomHostname(check.site.subdomain || '')) {
+    return json({ message: 'This is the free subdomain; a custom hostname is not needed.' }, 400, request, env);
+  }
+
+  if (action === 'sync_brand') {
+    const saved = await upsertServiceHost(env, {
+      hostname,
+      brandCode: check.brandCode,
+      status: check.site.status,
+      siteUrl: `https://${hostname}`,
+      customHostnameId: body.hostname_id || '',
+      hostnameStatus: body.status || 'pending',
+      sslStatus: body.ssl_status || 'pending',
+      origin,
+    });
+    return json({ ok: saved === true, synced: saved === true, hostname, origin }, saved ? 200 : 503, request, env);
+  }
+
+  const zoneId = String(env.CF_CUSTOM_HOSTNAME_ZONE_ID || env.MAIN_ZONE_ID || '').trim();
+  const token = String(env.CF_CUSTOM_HOSTNAME_TOKEN || env.CF_ACCOUNT_1_TOKEN || '').trim();
+  const spec = action === 'create'
+    ? buildCreateCustomHostnameRequest({ zoneId, token, hostname, origin })
+    : buildLookupCustomHostnameRequest({ zoneId, token, hostname, hostnameId: body.hostname_id });
+  if (!spec.ok) {
+    return json({
+      ok: false,
+      configured: false,
+      state: 'clean_setup',
+      message: 'Add CF_CUSTOM_HOSTNAME_ZONE_ID and CF_CUSTOM_HOSTNAME_TOKEN (or CF_ACCOUNT_1_TOKEN) to enable Custom Hostnames.',
+      required_env: ['CF_CUSTOM_HOSTNAME_ZONE_ID', 'CF_CUSTOM_HOSTNAME_TOKEN'],
+      origin,
+    }, 200, request, env);
+  }
+  try {
+    const response = await fetch(spec.url, spec.init);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.success !== true) {
+      return json({
+        ok: false,
+        message: data.errors?.[0]?.message || 'Cloudflare Custom Hostname request failed.',
+      }, 502, request, env);
+    }
+    const summary = summarizeCustomHostname(data);
+    const resolvedHost = summary.hostname || hostname;
+    const saved = await upsertServiceHost(env, {
+      hostname: resolvedHost,
+      brandCode: check.brandCode,
+      status: check.site.status,
+      siteUrl: `https://${resolvedHost}`,
+      customHostnameId: summary.hostname_id,
+      hostnameStatus: summary.status,
+      sslStatus: summary.ssl_status,
+      origin,
+    });
+    return json({
+      ok: true,
+      configured: true,
+      ...summary,
+      origin,
+      saved,
+      record: {
+        hostname: resolvedHost,
+        brand_unique_code: check.brandCode,
+        custom_hostname_id: summary.hostname_id,
+        hostname_status: summary.status,
+        ssl_status: summary.ssl_status,
+        origin,
+      },
+    }, action === 'create' ? 201 : 200, request, env);
+  } catch (error) {
+    return json({ ok: false, message: String(error?.message || 'Cloudflare API is unreachable.') }, 502, request, env);
+  }
+}
+
+// ---------- G. EdTech courses (hidden access pages + admin connect fields) ----------
+
+export async function handleAdminListCourses(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const ids = await readBrandKv(env, courseKeys.index(check.brandCode), []);
+  const list = Array.isArray(ids) ? ids : [];
+  const records = await Promise.all(list.map((courseId) => readBrandKv(env, courseKeys.course(check.brandCode, courseId), null)));
+  return json({ ok: true, courses: records.filter(Boolean) }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/courses -> create or patch the course access page record.
+export async function handleAdminSaveCourse(request, env, courseIdParam) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(courseIdParam || body.course_id);
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const record = await ensureCourseRecord(env, check.brandCode, courseId, body);
+  await purgeClientWorkerCache(check.site, env);
+  return json({ ok: true, course: record }, 200, request, env);
+}
+
+export async function handleAdminDeleteCourse(request, env, courseIdParam) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const ids = await readBrandKv(env, courseKeys.index(check.brandCode), []);
+  const next = (Array.isArray(ids) ? ids : []).filter((id) => id !== courseId);
+  await Promise.all([
+    brandKv(env).delete(courseKeys.course(check.brandCode, courseId)).catch(() => {}),
+    writeBrandKv(env, courseKeys.index(check.brandCode), next),
+  ]);
+  await purgeClientWorkerCache(check.site, env);
+  return json({ ok: true, deleted: courseId }, 200, request, env);
+}
+// Owner-granted course access (manual payment / invoice): written to BRAND_KV so the
+// /account/course/:course_id page can open without the marketplace flow. status: "revoked"
+// closes it again. The authworker DO access_list stays the independent marketplace source.
+export async function handleAdminGrantAccess(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const email = normalizeEmail(body.email);
+  const courseId = normalizeCourseId(body.course_id);
+  if (!EMAIL_RE.test(email) || !courseId) {
+    return json({ message: 'A valid customer email and course_id are required.' }, 400, request, env);
+  }
+  const status = body.status === 'revoked' ? 'revoked' : 'active';
+  const record = {
+    email,
+    course_id: courseId,
+    item_type: 'course',
+    status,
+    expires_at: typeof body.expires_at === 'string' && body.expires_at.trim() ? body.expires_at.trim().slice(0, 40) : null,
+    invoice_id: typeof body.invoice_id === 'string' ? body.invoice_id.trim().slice(0, 80) : '',
+    tg_used: false,
+    granted_at: new Date().toISOString(),
+  };
+  await writeBrandKv(env, accessKeys.grant(check.brandCode, email, courseId), record);
+  return json({ ok: true, access: record }, 200, request, env);
+}
+
+
+
+// ---------- H. Customer account / course access (JWT, proxied to the authworker DO) ----------
+
+function bearerFromRequest(request) {
+  const auth = request.headers.get('authorization') || '';
+  return auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+}
+
+// The access_list lives in the authworker's NoCodeAuthObject DO. The customer's own JWT is
+// forwarded (no new shared secret) so the authworker can verify it with JWT_Secret and read
+// the DO entry `${brand_unique_code}:${email}`.
+async function callAuthworkerAccess(request, env, brandCode, courseId, action) {
+  const base = String(env.AUTH_LOGIN_URL || '').trim();
+  if (!base) return null;
+  let origin = '';
+  try { origin = new URL(base).origin; } catch { return null; }
+  const token = bearerFromRequest(request);
+  if (!token) return null;
+  const target = action === 'telegram'
+    ? `${origin}/api/auth/nc/access/telegram`
+    : `${origin}/api/auth/nc/access?brand=${encodeURIComponent(brandCode)}&course_id=${encodeURIComponent(courseId)}`;
+  try {
+    const res = await fetch(target, {
+      method: action === 'telegram' ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: action === 'telegram' ? JSON.stringify({ brand_unique_code: brandCode, course_id: courseId }) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data: data || {} };
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/nc/v1/account/course/:course_id -> owner (admin view) or an "active" access entry.
+export async function handleAccountCourse(request, env, courseIdParam) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ message: 'Site not found.' }, 404, request, env);
+
+  const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
+  if (!course) return json({ message: 'Course not found.' }, 404, request, env);
+
+  // Site owner = admin view: always allowed, never needs an access_list row.
+  if (site.owner_email === auth.email) {
+    return json({ ok: true, admin: true, course, access: { course_id: courseId, status: 'owner' } }, 200, request, env);
+  }
+
+  // Owner-granted KV access (manual payment) is checked before the DO access_list.
+  const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
+  if (kvGrant && kvGrant.status === 'active') {
+    return json({ ok: true, admin: false, course, access: kvGrant, source: 'kv_grant' }, 200, request, env);
+  }
+
+  const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
+  if (!access) return json({ message: 'Access service unavailable.' }, 503, request, env);
+  if (access.status === 401) return json({ message: 'Please sign in again.' }, 401, request, env);
+  if (!access.ok) {
+    if (access.status === 403) {
+      return json({
+        message: access.data.message || 'Locked — this course is not active for your account.',
+        code: 'LOCKED',
+      }, 403, request, env);
+    }
+    return json({ message: access.data.message || 'Access denied.' }, access.status || 403, request, env);
+  }
+  const entry = access.data.access || null;
+  if (!entry || entry.status !== 'active') {
+    return json({ message: 'Locked — this course is not active for your account.', code: 'LOCKED' }, 403, request, env);
+  }
+  return json({ ok: true, admin: false, course, access: entry }, 200, request, env);
+}
+
+// POST /api/nc/v1/account/course/:course_id/telegram -> one-time invite (member_limit: 1).
+export async function handleAccountCourseTelegram(request, env, courseIdParam) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+
+  const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
+  if (!course) return json({ message: 'Course not found.' }, 404, request, env);
+
+  const claim = await callAuthworkerAccess(request, env, brandCode, courseId, 'telegram');
+  if (!claim) return json({ message: 'Access service unavailable.' }, 503, request, env);
+  if (!claim.ok) return json({ message: claim.data.message || 'Invite unavailable.' }, claim.status || 403, request, env);
+  return json({
+    ok: true,
+    invite_link: course.telegram?.invite_link || '',
+    member_limit: 1,
+    tg_used: true,
+  }, 200, request, env);
+}
+
+// ---------- I. EdTech media: signed Teacher Join Link, 30s room ping, Auto-Record ----------
+
+const edtechRoomKeys = {
+  room: (brand, courseId) => `edtech_room:${brand}:${courseId}`,
+};
+
+function freshEdtechTimestamp(ts, maxAgeSeconds = 900) {
+  const stamp = Number(ts);
+  if (!Number.isInteger(stamp) || stamp <= 0) return false;
+  return Math.abs(Math.floor(Date.now() / 1000) - stamp) <= maxAgeSeconds;
+}
+
+// POST /api/nc/v1/admin/live/teacher-link -> host / speaker (max 20) / listener link.
+export async function handleAdminTeacherJoinLink(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id);
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const requestedRole = normalizeTeacherJoinRole(body.role) || 'listener';
+  const state = await readBrandKv(env, edtechRoomKeys.room(check.brandCode, courseId), emptyRoomState());
+  const presence = roomPresenceView(state);
+  const role = requestedRole === 'speaker' && presence.speaker_full ? 'listener' : requestedRole;
+  const built = buildTeacherJoinClaims({
+    brand: check.brandCode,
+    courseId,
+    role,
+    name: body.name || check.auth?.email || '',
+    email: body.email || '',
+    ttlMinutes: body.ttl_minutes,
+  });
+  if (!built.ok) return json({ message: 'The join link could not be created.' }, 400, request, env);
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) {
+    return json({
+      ok: false,
+      configured: false,
+      state: 'clean_setup',
+      message: 'HMAC_SECRET is not configured on the Middle Worker.',
+    }, 503, request, env);
+  }
+  const token = await signTeacherJoinToken(built.claims, secret);
+  if (!token) return json({ message: 'The join link could not be signed.' }, 503, request, env);
+  const base = String(env.MIDDLE_WORKER_URL || new URL(request.url).origin);
+  return json({
+    ok: true,
+    role,
+    requested_role: requestedRole,
+    downgraded: role !== requestedRole,
+    participant_id: built.claims.participant_id,
+    token,
+    join_url: teacherJoinUrl(base, token),
+    expires_at: new Date(built.claims.exp * 1000).toISOString(),
+    speaker_max: presence.speaker_max,
+    speaker_full: presence.speaker_full,
+  }, 201, request, env);
+}
+
+// GET /api/nc/v1/live/join?token=... -> role + listener queue position (no JWT needed).
+export async function handleLiveJoin(request, env, url) {
+  const token = url.searchParams.get('token') || '';
+  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || ''));
+  if (!verified.ok) {
+    return json({ ok: false, error: verified.error, message: 'This join link is not valid or has expired.' }, 403, request, env);
+  }
+  const claims = verified.claims;
+  const state = await readBrandKv(env, edtechRoomKeys.room(claims.brand, claims.course_id), emptyRoomState());
+  const presence = roomPresenceView(state);
+  const role = claims.role === 'speaker' && presence.speaker_full ? 'listener' : claims.role;
+  const queuePosition = role === 'listener'
+    ? (listenerQueuePosition(state, claims.participant_id) || presence.listeners + 1)
+    : 0;
+  return json({
+    ok: true,
+    brand_unique_code: claims.brand,
+    course_id: claims.course_id,
+    role,
+    requested_role: claims.role,
+    downgraded: role !== claims.role,
+    participant_id: claims.participant_id,
+    name: claims.name || '',
+    queue_position: queuePosition,
+    presence,
+    expires_at: new Date(claims.exp * 1000).toISOString(),
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/internal/edtech/room-event (RealtimeKit webhook, HMAC).
+export async function handleInternalRoomEvent(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const courseId = normalizeCourseId(body.course_id);
+  const event = String(body.event || '').toLowerCase();
+  const participantId = String(body.participant_id || '').trim();
+  const role = normalizeTeacherJoinRole(body.role) || 'listener';
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '').trim().toLowerCase();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !courseId || !participantId || !secret) {
+    return json({ message: 'brand_unique_code, course_id, participant_id and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  if (!freshEdtechTimestamp(ts)) return json({ message: 'The room event signature has expired.' }, 401, request, env);
+  const expected = await hmacSha256Hex(secret, roomEventSignatureText({ brand, courseId, event, participantId, role, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return json({ message: 'The room event signature is not valid.' }, 401, request, env);
+  }
+  const key = edtechRoomKeys.room(brand, courseId);
+  const state = await readBrandKv(env, key, emptyRoomState());
+  const result = applyRoomEvent(state, { type: event, participantId, role, name: body.name || '' });
+  if (!result.ok) return json({ message: 'The room event could not be applied.', error: result.error }, 400, request, env);
+  await writeBrandKv(env, key, result.state);
+  return json({ ok: true, participant: result.participant, presence: result.presence }, 200, request, env);
+}
+
+// POST /api/nc/v1/internal/edtech/recording (RealtimeKit recording.statusUpdate, HMAC).
+export async function handleInternalRecording(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const courseId = normalizeCourseId(body.course_id);
+  const status = String(body.status || '').toLowerCase();
+  const recordingUrl = String(body.recording_url || body.r2_key || '').trim().slice(0, 500);
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '').trim().toLowerCase();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !courseId || !recordingUrl || !secret) {
+    return json({ message: 'brand_unique_code, course_id, recording_url and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  if (!freshEdtechTimestamp(ts)) return json({ message: 'The recording signature has expired.' }, 401, request, env);
+  const expected = await hmacSha256Hex(secret, recordingSignatureText({ brand, courseId, status, recordingUrl, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return json({ message: 'The recording signature is not valid.' }, 401, request, env);
+  }
+  if (!recordingIsReady(status)) {
+    return json({ ok: true, ignored: true, status }, 200, request, env);
+  }
+  const course = await readBrandKv(env, courseKeys.course(brand, courseId), null);
+  if (!course) return json({ message: 'Course not found.' }, 404, request, env);
+  const url = /^https?:\/\//i.test(recordingUrl)
+    ? recordingUrl
+    : `${String(env.SITE_ASSETS_PUBLIC_BASE_URL || '').replace(/\/+$/, '')}/${recordingUrl.replace(/^\/+/, '')}`;
+  const result = applyRecordingToCourse(course, {
+    recordingUrl: url,
+    title: body.title,
+    durationMins: body.duration_mins,
+    lessonId: body.lesson_id,
+    subjectId: body.subject_id,
+  });
+  if (!result.ok) return json({ message: 'The recording could not be attached.', error: result.error }, 400, request, env);
+  await writeBrandKv(env, courseKeys.course(brand, courseId), result.course);
+  return json({ ok: true, lesson: result.lesson, updated: result.updated, course_id: courseId }, 200, request, env);
+}
+
+// ---------- J. Inventory automation (manual stock click + order-paid hook) ----------
+
+// Low-stock / order warning with the strict 3-tier alert priority
+// (worker/shared/alertTarget.js):
+//   1. `alert_telegram_chat_id` (Profile -> Brand "Connect Telegram for Service Alert")
+//   2. the client's login `telegram_chat_id`
+//   3. the client's email
+// `ALERT_TELEGRAM_CHAT_ID` is only the optional platform-owner fallback. This Worker has
+// no EMAIL binding, so the email tier leaves the always-on dashboard flag as the warning.
+// Never throws — a failed alert must not fail the order.
+export async function sendLowStockAlert(env, { brand, item, low }) {
+  if (!low?.low) return { skipped: true, reason: 'not_low' };
+  let contact = null;
+  try {
+    const site = await readBrandKv(env, poolKeys.site(brand), null);
+    const clientId = String(site?.client_id || '').trim();
+    if (clientId) contact = await readBrandKv(env, `client:${clientId}:contact`, null);
+  } catch {
+    contact = null;
+  }
+  const target = resolveAlertTarget(contact || {}, env);
+  if (target.channel !== 'telegram') {
+    return { skipped: true, reason: 'no_telegram_target', tier: target.tier, channel: target.channel };
+  }
+  const text = `Low stock warning: ${item?.title || item?.slug || 'product'} `
+    + `(${item?.slug || ''}) has ${low.stock} unit(s) left (threshold ${low.threshold}).`;
+  const sent = await sendTelegramAlert(env, { chatId: target.chat_id, text });
+  return { ...sent, via: 'telegram', tier: target.tier };
+}
+
+// POST /api/nc/v1/admin/inventory/stock -> the manual stock click.
+export async function handleAdminInventoryStock(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const slug = String(body.slug || '').trim().toLowerCase();
+  if (!SLUG_RE.test(slug)) return json({ message: 'A valid slug is required.' }, 400, request, env);
+  const location = body.category
+    ? { category: normalizeCategorySlug(body.category) }
+    : await findPostLocation(env, check.brandCode, slug);
+  if (!location) return json({ message: 'Post not found.' }, 404, request, env);
+  const key = postKeys.post(check.brandCode, location.category, slug);
+  const record = await readBrandKv(env, key, null);
+  if (!record) return json({ message: 'Post not found.' }, 404, request, env);
+  const stock = normalizeStock(body.stock);
+  const lowAlertInput = body.low_stock_alert;
+  const lowThresholdInput = body.low_stock_threshold;
+  const next = {
+    ...record,
+    stock,
+    stock_auto_decrement: body.stock_auto_decrement !== false,
+    stock_block_when_zero: body.stock_block_when_zero !== false,
+    low_stock_alert: lowAlertInput !== undefined ? flagOn(lowAlertInput) : flagOn(record.low_stock_alert),
+    low_stock_threshold: lowThresholdInput !== undefined
+      ? normalizeLowStockThreshold(lowThresholdInput)
+      : normalizeLowStockThreshold(record.low_stock_threshold),
+    stock_blocked: stock === 0 && body.stock_block_when_zero !== false,
+    stock_updated_at: new Date().toISOString(),
+  };
+  await writeBrandKv(env, key, next);
+  return json({
+    ok: true,
+    post: { slug, category: location.category, title: next.title, ...stockView(next) },
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/internal/inventory/order-paid (HMAC from checkoutworker/fulfillment).
+// Body: { brand_unique_code, order_id, items:[{slug, category?, qty}], ts, signature }
+export async function handleInternalInventoryOrderPaid(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const orderId = String(body.order_id || body.invoice_no || '').trim();
+  const items = inventoryItems(body.items);
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '').trim().toLowerCase();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !orderId || !items.length || !secret) {
+    return json({ message: 'brand_unique_code, order_id, items and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  if (!freshEdtechTimestamp(ts)) return json({ message: 'The inventory signature has expired.' }, 401, request, env);
+  const expected = await hmacSha256Hex(secret, inventorySignatureText({ brand, orderId, items, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return json({ message: 'The inventory signature is not valid.' }, 401, request, env);
+  }
+  const updated = [];
+  const skipped = [];
+  const alerts = [];
+  for (const item of items) {
+    const location = item.category
+      ? { category: normalizeCategorySlug(item.category) }
+      : await findPostLocation(env, brand, item.slug);
+    if (!location) { skipped.push({ ...item, reason: 'post_not_found' }); continue; }
+    const key = postKeys.post(brand, location.category, item.slug);
+    const record = await readBrandKv(env, key, null);
+    if (!record) { skipped.push({ ...item, reason: 'post_not_found' }); continue; }
+    const result = applyStockDecrement(record, item.qty);
+    if (result.changed) await writeBrandKv(env, key, result.record);
+    if (result.changed && result.low_stock?.low) {
+      // Third inventory control: dashboard flag (returned below) + optional Telegram alert.
+      alerts.push(await sendLowStockAlert(env, {
+        brand,
+        item: { slug: item.slug, title: record.title },
+        low: result.low_stock,
+      }));
+    }
+    updated.push({
+      slug: item.slug,
+      category: location.category,
+      qty: item.qty,
+      changed: result.changed,
+      reason: result.reason,
+      ...stockView(result.record),
+    });
+  }
+  return json({ ok: true, order_id: orderId, updated, skipped, low_stock_alerts: alerts }, 200, request, env);
+}
+
+// ---------- K. Auto courier (SEPARATE from inventory) ----------
+
+async function readCourierConfig(env, brand) {
+  return normalizeCourierConfig(await readBrandKv(env, courierKey(brand), null));
+}
+
+// GET /api/nc/v1/admin/courier/status -> { configured, ready, missing, provider }
+export async function handleAdminCourierStatus(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const config = await readCourierConfig(env, check.brandCode);
+  return json({ ok: true, courier: courierStatusView(config) }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/courier/config -> store the real provider credentials (KV only).
+export async function handleAdminCourierConfig(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const current = await readCourierConfig(env, check.brandCode);
+  const merged = normalizeCourierConfig({
+    ...current,
+    ...(body.provider !== undefined ? { provider: body.provider } : {}),
+    ...(body.api_key !== undefined ? { api_key: body.api_key } : {}),
+    ...(body.secret_key !== undefined ? { secret_key: body.secret_key } : {}),
+    ...(body.store_id !== undefined ? { store_id: body.store_id } : {}),
+    ...(body.access_token !== undefined ? { access_token: body.access_token } : {}),
+    ...(body.delivery_area_id !== undefined ? { delivery_area_id: body.delivery_area_id } : {}),
+    updated_at: new Date().toISOString(),
+  });
+  if (!merged.provider) {
+    return json({ message: 'provider must be steadfast, pathao or redx.' }, 400, request, env);
+  }
+  await writeBrandKv(env, courierKey(check.brandCode), merged);
+  return json({ ok: true, courier: courierStatusView(merged) }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/courier/send -> the 1-click "Send to Courier" button.
+export async function handleAdminCourierSend(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const config = await readCourierConfig(env, check.brandCode);
+  const status = courierStatusView(config);
+  if (!status.ready) {
+    return json({
+      ok: false,
+      error: 'courier_credentials_missing',
+      missing: status.missing,
+      status: 'pending_courier',
+      message: 'Add the real courier API credentials in Courier Service first.',
+    }, 400, request, env);
+  }
+  const booking = await bookCourier(config, body.parcel || body);
+  if (!booking.ok) {
+    return json({ ok: false, status: 'pending_courier', ...booking }, 400, request, env);
+  }
+  return json({ ok: true, status: 'courier_booked', ...booking }, 200, request, env);
+}
+
+// POST /api/nc/v1/internal/courier/auto-book (HMAC) — called by checkoutworker when an
+// order is created (full_cod) or paid (partial_cod / prepaid) and the per-type switch is ON.
+export async function handleInternalCourierAutoBook(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const orderId = String(body.order_id || body.invoice_no || '').trim();
+  const productType = String(body.product_type || '').trim().toLowerCase();
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '').trim().toLowerCase();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !orderId || !secret) {
+    return json({ message: 'brand_unique_code, order_id and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  if (!freshEdtechTimestamp(ts)) return json({ message: 'The courier signature has expired.' }, 401, request, env);
+  const valid = await verifyCourierAuto(secret, { brand, orderId, productType, ts }, signature);
+  if (!valid) return json({ message: 'The courier signature is not valid.' }, 401, request, env);
+
+  const decision = shouldAutoBook(productType, body.courier_auto);
+  if (!decision.auto) {
+    return json({ ok: true, status: 'pending_courier', reason: decision.reason, switch: decision.switch }, 200, request, env);
+  }
+  const config = await readCourierConfig(env, brand);
+  const status = courierStatusView(config);
+  if (!status.ready) {
+    return json({
+      ok: false,
+      status: 'pending_courier',
+      error: 'courier_credentials_missing',
+      missing: status.missing,
+    }, 200, request, env);
+  }
+  const booking = await bookCourier(config, body.parcel || {});
+  return json({
+    ok: booking.ok,
+    status: booking.ok ? 'courier_booked' : 'pending_courier',
+    switch: decision.switch,
+    ...booking,
+  }, 200, request, env);
 }
 
 // ---------- Router ----------
 
 export default {
   async fetch(request, env) {
+    // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`,
+    // but a deployment may have stored it as `hmac_secret` (lowercase). Worker secret
+    // names are case-sensitive, so both spellings are accepted (same shim as
+    // checkoutworker / apiworker / billingworker).
+    env = withSecretCompat(env);
     const url = new URL(request.url);
     const { pathname } = url;
     const method = request.method;
@@ -1085,11 +2993,16 @@ export default {
       return new Response(null, { status: 204, headers: getCorsHeaders(request, env) });
     }
     if (method === 'GET' && pathname === '/api/nc/health') {
-      return json({ ok: true, service: 'nocode-middle-worker', storage: 'kv+r2' }, 200, request, env);
+      return json({
+        ok: true,
+        service: 'nocode-middle-worker',
+        storage: 'kv+r2',
+        first_serial: FIRST_SITE_SERIAL,
+      }, 200, request, env);
     }
 
     try {
-      // A. Site Lifecycle
+      // A. Site lifecycle
       if (method === 'POST' && pathname === '/api/nc/sites/create') return await handleCreateSite(request, env);
       if (method === 'GET' && pathname === '/api/nc/sites') return await handleListSites(request, env);
       const siteMatch = pathname.match(/^\/api\/nc\/sites\/([^/]+)$/);
@@ -1098,34 +3011,110 @@ export default {
       const redeployMatch = pathname.match(/^\/api\/nc\/sites\/([^/]+)\/redeploy$/);
       if (redeployMatch && method === 'POST') return await handleRedeploySite(request, env, decodeURIComponent(redeployMatch[1]));
 
-      // B. Domains & Direct Routes
+      // B. Domains & direct routes
       if (method === 'POST' && pathname === '/api/nc/domains/attach') return await handleAttachDomain(request, env);
       if (method === 'POST' && pathname === '/api/nc/domains/detach') return await handleDetachDomain(request, env);
       if (method === 'GET' && pathname === '/api/nc/domains/status') return await handleDomainStatus(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/custom-hostname') return await handleCustomHostname(request, env);
 
-      // C. Multi-Account 400-worker rollover stats
+      // C. Multi-account pool stats
       if (method === 'GET' && pathname === '/api/nc/accounts/stats') return await handleAccountsStats(request, env);
 
-      // D. Live Site Data API (Client Worker -> Middle Worker, KV + R2)
-      if (method === 'GET' && pathname === '/api/nc/v1/posts') return await handleWorkerGetPosts(request, env);
+      // D. Live site data API (Client Worker -> Middle Worker)
+      if (method === 'GET' && pathname === '/api/nc/v1/posts') return await handleWorkerGetPosts(request, env, url);
+      const categoryPostMatch = pathname.match(/^\/api\/nc\/v1\/posts\/([^/]+)\/([^/]+)$/);
+      if (categoryPostMatch && method === 'GET') {
+        return await handleWorkerGetPost(
+          request,
+          env,
+          decodeURIComponent(categoryPostMatch[2]),
+          decodeURIComponent(categoryPostMatch[1]),
+        );
+      }
       const postGetMatch = pathname.match(/^\/api\/nc\/v1\/posts\/([^/]+)$/);
       if (postGetMatch && method === 'GET') return await handleWorkerGetPost(request, env, decodeURIComponent(postGetMatch[1]));
-      if (method === 'GET' && pathname === '/api/nc/v1/categories') return await handleWorkerGetCategories(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/sitemap') return await handleWorkerGetSitemap(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/brand') return await handleWorkerGetBrand(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/auth/verify-host') return await handleVerifyAllowedHost(request, env, url);
       if (method === 'GET' && pathname.startsWith('/api/nc/v1/media/')) {
         return await handleGetPublicMedia(env, decodeURIComponent(pathname.slice('/api/nc/v1/media/'.length)));
       }
 
-      // E. Admin Panel Updates
+      // D2. Customer account (JWT; course access is verified by the authworker DO access_list)
+      const accountCourseTelegramMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/telegram$/);
+      if (accountCourseTelegramMatch && method === 'POST') {
+        return await handleAccountCourseTelegram(request, env, decodeURIComponent(accountCourseTelegramMatch[1]));
+      }
+      const accountCourseMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)$/);
+      if (accountCourseMatch && method === 'GET') {
+        return await handleAccountCourse(request, env, decodeURIComponent(accountCourseMatch[1]));
+      }
+
+      // E. Admin panel updates (JWT + ownership)
       if (method === 'POST' && pathname === '/api/nc/v1/admin/design') return await handleAdminUpdateDesign(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/categories') return await handleAdminSaveCategories(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/social') return await handleAdminSaveSocial(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/order') return await handleAdminSaveOrderAccess(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/status') return await handleAdminSiteStatus(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/purge') return await handleAdminPurge(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/posts') return await handleAdminListPosts(request, env, url);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/posts') return await handleAdminCreatePost(request, env);
       if (method === 'PATCH' && pathname === '/api/nc/v1/admin/posts/reorder') return await handleAdminReorderPosts(request, env);
       const adminPostMatch = pathname.match(/^\/api\/nc\/v1\/admin\/posts\/([^/]+)$/);
       if (adminPostMatch && method === 'PUT') return await handleAdminUpdatePost(request, env, decodeURIComponent(adminPostMatch[1]));
       if (adminPostMatch && method === 'DELETE') return await handleAdminDeletePost(request, env, decodeURIComponent(adminPostMatch[1]));
-      if (method === 'POST' && pathname === '/api/nc/v1/admin/categories') return await handleAdminSaveCategories(request, env);
+      const adminPostCategoryMatch = pathname.match(/^\/api\/nc\/v1\/admin\/posts\/([^/]+)\/([^/]+)$/);
+      if (adminPostCategoryMatch && method === 'PUT') {
+        return await handleAdminUpdatePost(
+          request,
+          env,
+          decodeURIComponent(adminPostCategoryMatch[2]),
+          decodeURIComponent(adminPostCategoryMatch[1]),
+        );
+      }
+      if (adminPostCategoryMatch && method === 'DELETE') {
+        return await handleAdminDeletePost(
+          request,
+          env,
+          decodeURIComponent(adminPostCategoryMatch[2]),
+          decodeURIComponent(adminPostCategoryMatch[1]),
+        );
+      }
       if (method === 'POST' && pathname === '/api/nc/v1/admin/upload') return await handleAdminUpload(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/courses') return await handleAdminListCourses(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/courses') return await handleAdminSaveCourse(request, env);
+      const adminCourseMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)$/);
+      if (adminCourseMatch && method === 'POST') return await handleAdminSaveCourse(request, env, decodeURIComponent(adminCourseMatch[1]));
+      if (adminCourseMatch && method === 'DELETE') return await handleAdminDeleteCourse(request, env, decodeURIComponent(adminCourseMatch[1]));
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/access') return await handleAdminGrantAccess(request, env);
+      // EdTech: quota wallet, top-up, Stream, RealtimeKit and curriculum reorder.
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/edtech/quota') return await handleAdminEdtechQuota(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminListCoupons(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminSaveCoupon(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/topup') return await handleAdminEdtechTopup(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/stream/direct-upload') return await handleAdminStreamDirectUpload(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/live/room') return await handleAdminLiveRoom(request, env);
+      const curriculumMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/reorder$/);
+      if (curriculumMatch && method === 'POST') {
+        return await handleAdminReorderCurriculum(request, env, decodeURIComponent(curriculumMatch[1]));
+      }
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/topup/credit') {
+        return await handleInternalEdtechTopupCredit(request, env);
+      }
+      // EdTech media: signed Teacher Join Link, room presence and Auto-Record.
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/live/teacher-link') return await handleAdminTeacherJoinLink(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/live/join') return await handleLiveJoin(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/room-event') return await handleInternalRoomEvent(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/recording') return await handleInternalRecording(request, env);
+      // Inventory automation (manual stock click + order-paid hook).
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/inventory/stock') return await handleAdminInventoryStock(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/inventory/order-paid') return await handleInternalInventoryOrderPaid(request, env);
+      // Auto courier (separate from inventory).
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/courier/status') return await handleAdminCourierStatus(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/config') return await handleAdminCourierConfig(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/send') return await handleAdminCourierSend(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/courier/auto-book') return await handleInternalCourierAutoBook(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/account/orders') return await handleAccountOrders(request, env);
 
       return json({ message: 'Not found.' }, 404, request, env);
     } catch (error) {
@@ -1134,3 +3123,13 @@ export default {
     }
   },
 };
+
+
+
+
+
+
+
+
+
+

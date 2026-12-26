@@ -4,10 +4,13 @@ import GatewaySettings from './GatewaySettings';
 import PaymentLinks from './PaymentLinks';
 import Invoices from './Invoices';
 import TeleSalesAccessPanel from './TeleSalesAccessPanel';
-import DigitalService from './DigitalService';
+import TeacherAccessPanel from './TeacherAccessPanel';
+import InfluencerDashboard from './InfluencerDashboard';
+import SuperAdminPanel from './SuperAdminPanel';
+import DigitalService from './DigitalServiceTelegram';
 import FullCodService from './FullCodService';
 import CourierService from './CourierService';
-import SmsServiceSettings from './SmsServiceSettings';
+import NotificationsSettings from './NotificationsSettings';
 import AnalyticsTab from './AnalyticsTab';
 import { setPaymentHubUser } from './uiBridge';
 import './payment-hub.css';
@@ -90,14 +93,20 @@ export default function PaymentHubWorkspace({ activeSubSection, user }) {
     content = <Invoices brands={brands} />;
   } else if (activeSubSection === 'Tele Sales Access') {
     content = <TeleSalesAccessPanel brands={brands} userId={user?.id || userEmail || 'local-owner'} />;
+  } else if (activeSubSection === 'Teacher Access') {
+    content = <TeacherAccessPanel brands={brands} />;
+  } else if (activeSubSection === 'Influencer Dashboard') {
+    content = <InfluencerDashboard />;
+  } else if (activeSubSection === 'Platform Admin') {
+    content = <SuperAdminPanel />;
   } else if (activeSubSection === 'Digital Service') {
     content = <DigitalService brands={brands} user={user} />;
   } else if (activeSubSection === 'Full COD Service') {
     content = <FullCodService brands={brands} user={user} />;
   } else if (activeSubSection === 'Courier Service') {
     content = <CourierService brands={brands} user={user} />;
-  } else if (activeSubSection === 'SMS + WhatsApp Service') {
-    content = <SmsServiceSettings user={user} brands={brands} />;
+  } else if (activeSubSection === 'Notifications' || activeSubSection === 'SMS + WhatsApp Service') {
+    content = <NotificationsSettings user={user} brands={brands} />;
   } else if (activeSubSection === 'Transactions') {
     // Matches mecopay shared-dashboard/pages/transactions.tsx: invoice-backed transaction table
     content = <Invoices brands={brands} />;

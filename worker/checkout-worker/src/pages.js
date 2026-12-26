@@ -1,0 +1,802 @@
+// HTML rendering for checkoutworker (3-step refresh-safe checkout).
+//
+// Every dynamic value goes through escapeHtml() or serializeJsonForScript(); the
+// machine-readable context is embedded as escaped JSON in
+// `<script type="application/json" id="sa-checkout-data">`.
+//
+// The page never calls the API on "Continue": invoice + brand(badge_enabled) +
+// active_gateways are embedded on the first load, and `history.replaceState` only
+// flips `?step=gateways` so F5 on any step keeps the view.
+
+import { escapeHtml, serializeJsonForScript } from './html.js';
+import { GATEWAY_CATEGORY_LABELS } from '../../shared/brandStore.js';
+import {
+  DELIVERY_ZONE_LABELS,
+  DELIVERY_ZONES,
+  DEFAULT_DELIVERY_FEES,
+  PRODUCT_CATEGORY_LABELS,
+  PRODUCT_TYPE_LABELS,
+} from './product.js';
+import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
+
+const SEAL_GREEN = '#10b981';
+
+function sealPath(cx = 32, cy = 32, outer = 30, inner = 25.5, lobes = 12) {
+  const points = [];
+  const steps = lobes * 2;
+  for (let index = 0; index < steps; index += 1) {
+    const angle = (Math.PI * 2 * index) / steps - Math.PI / 2;
+    const radius = index % 2 === 0 ? outer : inner;
+    points.push([cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)]);
+  }
+  let path = `M${points[0][0].toFixed(2)} ${points[0][1].toFixed(2)}`;
+  for (let index = 1; index <= points.length; index += 1) {
+    const current = points[index % points.length];
+    const next = points[(index + 1) % points.length];
+    const midX = (current[0] + next[0]) / 2;
+    const midY = (current[1] + next[1]) / 2;
+    path += ` Q${current[0].toFixed(2)} ${current[1].toFixed(2)} ${midX.toFixed(2)} ${midY.toFixed(2)}`;
+  }
+  return `${path} Z`;
+}
+
+const SEAL_PATH = sealPath();
+
+// Green scalloped (Facebook-verified style) seal with a white tick.
+export function renderSeal(badgeEnabled) {
+  if (!badgeEnabled) return '';
+  return `<div class="sa-seal" role="img" aria-label="Secured by Social Agent">
+        <svg viewBox="0 0 64 64" width="46" height="46" aria-hidden="true" focusable="false">
+          <path d="${SEAL_PATH}" fill="${SEAL_GREEN}"></path>
+          <path d="M19 33.5 L27.5 42 L45 23.5" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <span class="sa-seal-label">Secured by Social Agent</span>
+      </div>`;
+}
+
+const STYLES = `
+      :root { color-scheme: light dark; --sa-bg:#0b1120; --sa-card:#111c33; --sa-text:#e2e8f0; --sa-muted:#94a3b8;
+        --sa-accent:${SEAL_GREEN}; --sa-border:#1e293b; }
+      * { box-sizing: border-box; }
+      body { margin:0; min-height:100vh; padding:1.25rem; display:flex; align-items:center; justify-content:center;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--sa-bg); color:var(--sa-text); }
+      main { position:relative; width:100%; max-width:34rem; background:var(--sa-card); border:1px solid var(--sa-border);
+        border-radius:1rem; padding:1.5rem; }
+      h1 { font-size:1.2rem; margin:0 0 .35rem; padding-right:9rem; }
+      h2 { font-size:1rem; margin:1.25rem 0 .5rem; }
+      h3 { font-size:.85rem; margin:1rem 0 .5rem; color:var(--sa-muted); text-transform:uppercase; letter-spacing:.05em; }
+      p { margin:0; color:var(--sa-muted); line-height:1.6; }
+      .steps { display:flex; gap:.4rem; flex-wrap:wrap; font-size:.7rem; letter-spacing:.04em; text-transform:uppercase;
+        color:var(--sa-muted); margin-bottom:1rem; }
+      .steps span { border:1px solid var(--sa-border); border-radius:999px; padding:.15rem .55rem; }
+      .steps span[data-active="1"] { color:#052e1b; background:var(--sa-accent); border-color:var(--sa-accent); font-weight:700; }
+      .amount { margin:1rem 0; font-size:1.6rem; font-weight:800; letter-spacing:-.02em; }
+      dl { display:grid; grid-template-columns:auto 1fr; gap:.4rem .9rem; margin:1rem 0 0; font-size:.9rem; }
+      dt { color:var(--sa-muted); }
+      dd { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; word-break:break-all; }
+      label { display:block; font-size:.8rem; color:var(--sa-muted); margin:.75rem 0 .25rem; }
+      input, textarea, select { width:100%; background:#0a0f1c; color:var(--sa-text); border:1px solid var(--sa-border);
+        border-radius:.6rem; padding:.6rem .7rem; font:inherit; }
+      textarea { min-height:4.5rem; resize:vertical; }
+      button { font:inherit; cursor:pointer; border-radius:.7rem; border:1px solid var(--sa-border); background:#16233d;
+        color:var(--sa-text); padding:.7rem 1rem; font-weight:600; }
+      button.primary { width:100%; margin-top:1rem; background:var(--sa-accent); color:#04140c; border-color:var(--sa-accent); }
+      button:disabled { opacity:.5; cursor:not-allowed; }
+      .actions { display:flex; gap:.6rem; margin-top:1.1rem; }
+      .actions button { flex:1; }
+      .sa-seal { position:absolute; top:.9rem; right:.9rem; display:flex; align-items:center; gap:.35rem; max-width:10.5rem; }
+      .sa-seal-label { font-size:.62rem; line-height:1.15; font-weight:700; color:${SEAL_GREEN}; text-align:right; }
+      .gw-group { margin-top:.75rem; }
+      .gw-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(7.5rem,1fr)); gap:.5rem; }
+      .gw { display:flex; align-items:center; gap:.5rem; padding:.55rem .6rem; text-align:left; }
+      .gw img { width:26px; height:26px; object-fit:contain; border-radius:4px; background:#fff; }
+      .gw span { font-size:.78rem; font-weight:600; }
+      .gw[data-offline="1"] { opacity:.45; }
+      .pill { display:inline-block; font-size:.62rem; padding:.1rem .45rem; border-radius:999px; background:rgba(16,185,129,.15);
+        color:var(--sa-accent); text-transform:uppercase; letter-spacing:.04em; }
+      .pill.off { background:rgba(148,163,184,.15); color:var(--sa-muted); }
+      .error { margin-top:.8rem; color:#fca5a5; font-size:.82rem; }
+      .links { margin-top:1rem; font-size:.78rem; }
+      .links a { color:var(--sa-accent); }
+      .report-panel { margin-top:.8rem; padding:.75rem; border:1px dashed var(--sa-border); border-radius:.6rem; font-size:.8rem; }
+      .paid-badge { display:flex; align-items:center; gap:.6rem; margin:1rem 0; font-size:1.1rem; font-weight:800; color:var(--sa-accent); }
+      .complete-badge { font-size:.68rem; letter-spacing:.06em; text-transform:uppercase; background:rgba(16,185,129,.16);
+        border:1px solid var(--sa-accent); border-radius:999px; padding:.12rem .5rem; }
+      .breakdown { margin:1rem 0; border:1px solid var(--sa-border); border-radius:.7rem; padding:.65rem .8rem; font-size:.88rem; }
+      .breakdown-row { display:flex; justify-content:space-between; gap:1rem; padding:.18rem 0; color:var(--sa-muted); }
+      .breakdown-row strong { color:var(--sa-text); }
+      .breakdown-row.now strong { color:var(--sa-accent); }
+      .breakdown-row.cod strong { color:#fbbf24; }
+      .zone-box, .coupon-box { margin-top:.8rem; display:flex; gap:.5rem; align-items:flex-end; flex-wrap:wrap; }
+      .zone-box select, .coupon-box input { flex:1; min-width:9rem; }
+      .cancel-line { margin-top:.7rem; font-size:.78rem; color:var(--sa-muted); }
+      .cancel-line button { padding:.45rem .8rem; font-size:.78rem; }
+      .pdf-btn { display:inline-block; margin-top:.9rem; text-decoration:none; }
+      footer { margin-top:1.1rem; font-size:.7rem; color:var(--sa-muted); }
+      [hidden] { display:none !important; }
+`;
+
+export function pageShell({ title, body, data }) {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>${escapeHtml(title)}</title>
+    <style>${STYLES}</style>
+  </head>
+  <body data-step="${escapeHtml(data?.initial_step || 'summary')}">
+    ${body}
+    <script type="application/json" id="sa-checkout-data">${serializeJsonForScript(data || {})}</script>
+  </body>
+</html>
+`;
+}
+
+export function renderErrorPage(status, title, message) {
+  const body = `<main>
+      <h1 style="padding-right:0">${escapeHtml(title)}</h1>
+      <p>${escapeHtml(message)}</p>
+      <footer>Error ${escapeHtml(String(status))} — Social Agent checkout</footer>
+    </main>`;
+  return pageShell({ title, body, data: { error: title, status } });
+}
+
+function stepBar(active) {
+  const steps = ['1 Info', '2 Summary', '3 Payment'];
+  return `<div class="steps">${steps
+    .map((label, index) => `<span data-active="${index + 1 === active ? '1' : '0'}">${escapeHtml(label)}</span>`)
+    .join('')}</div>`;
+}
+
+function money(currency, amount) {
+  const value = Number(amount);
+  const text = Number.isFinite(value) ? value.toFixed(2).replace(/\.00$/, '') : '0';
+  return `${escapeHtml(String(currency || ''))} ${escapeHtml(text)}`.trim();
+}
+
+// Clean, server-computed breakdown: product price / delivery fee (hidden for
+// digital) / coupon discount / Payable Now / Due on Delivery.
+function breakdownLines(publicData) {
+  if (Array.isArray(publicData.breakdown_lines) && publicData.breakdown_lines.length) {
+    return publicData.breakdown_lines;
+  }
+  const lines = [{ key: 'product_price', label: 'Product price', amount: Number(publicData.product_price) || 0 }];
+  if (!publicData.delivery_hidden) {
+    lines.push({ key: 'delivery_fee', label: 'Delivery fee', amount: Number(publicData.delivery_fee) || 0 });
+  }
+  if (Number(publicData.coupon_discount) > 0) {
+    lines.push({ key: 'coupon_discount', label: `Coupon ${publicData.coupon_code || ''}`.trim(), amount: -Number(publicData.coupon_discount) });
+  }
+  lines.push({ key: 'payable_now', label: 'Payable now', amount: Number(publicData.payable_amount) || 0 });
+  if (Number(publicData.cod_due) > 0) {
+    lines.push({ key: 'due_on_delivery', label: 'Due on delivery (COD)', amount: Number(publicData.cod_due) });
+  }
+  return lines;
+}
+
+function renderBreakdown(publicData) {
+  const rows = breakdownLines(publicData).map((line) => {
+    const cls = line.key === 'payable_now' ? ' now' : (line.key === 'due_on_delivery' ? ' cod' : '');
+    return `<div class="breakdown-row${cls}"><span>${escapeHtml(line.label)}</span><strong>${money(publicData.currency, line.amount)}</strong></div>`;
+  }).join('');
+  return `<div class="breakdown" id="sa-breakdown">${rows}</div>`;
+}
+
+function assetUrl(base, path) {
+  const clean = String(path || '');
+  if (!clean) return '';
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `${String(base || '').replace(/\/+$/, '')}${clean}`;
+}
+
+
+
+function renderField(field) {
+  const name = escapeHtml(field.name);
+  const label = escapeHtml(field.label);
+  const required = field.required ? ' required' : '';
+  const placeholder = field.placeholder ? ` placeholder="${escapeHtml(field.placeholder)}"` : '';
+  let control = '';
+  if (field.type === 'textarea') {
+    control = `<textarea id="f_${name}" name="${name}"${placeholder}${required}></textarea>`;
+  } else if (field.type === 'select') {
+    const options = (field.options || [])
+      .map((option) => `<option value="${escapeHtml(option)}">${escapeHtml(option)}</option>`)
+      .join('');
+    control = `<select id="f_${name}" name="${name}"${required}><option value="">Select…</option>${options}</select>`;
+  } else {
+    const type = ['email', 'tel', 'number'].includes(field.type) ? field.type : 'text';
+    control = `<input id="f_${name}" type="${type}" name="${name}"${placeholder}${required} />`;
+  }
+  return `<label for="f_${name}">${label}${field.required ? ' *' : ''}</label>${control}`;
+}
+
+// Step 1 — /pay/:brand/:link_id (custom info form, optional ?ref= preserved).
+export function renderStep1Page({ paylink, brand, signature, ref, login, customer }) {
+  const fields = Array.isArray(paylink.fields) ? paylink.fields : [];
+  const data = {
+    step: 1,
+    initial_step: 'info',
+    brand: brand.public,
+    paylink,
+    signature,
+    ref: ref || '',
+    login,
+    customer,
+    submit_url: '/api/invoices',
+  };
+
+  const image = paylink.image_url
+    ? `<img src="${escapeHtml(paylink.image_url)}" alt="" style="width:100%;max-height:11rem;object-fit:cover;border-radius:.75rem;margin-bottom:.9rem" />`
+    : '';
+
+  const body = `<main>
+      ${renderSeal(brand.public?.badge_enabled === true)}
+      ${stepBar(1)}
+      ${image}
+      <h1>${escapeHtml(paylink.title)}</h1>
+      ${paylink.description ? `<p>${escapeHtml(paylink.description)}</p>` : ''}
+      <div class="amount">${money(paylink.currency, paylink.payable_amount)}</div>
+      <form id="sa-form" novalidate>
+        ${fields.map(renderField).join('')}
+        <input type="hidden" name="ref" value="${escapeHtml(ref || '')}" />
+        <button id="sa-submit" class="primary" type="submit">Checkout</button>
+      </form>
+      <p id="sa-error" class="error" hidden></p>
+      <footer>Secured by Social Agent · ${escapeHtml(brand.public?.name || brand.brandUniqueCode || '')}</footer>
+    </main>
+    <script>
+      (function () {
+        var data = JSON.parse(document.getElementById('sa-checkout-data').textContent);
+        var form = document.getElementById('sa-form');
+        var error = document.getElementById('sa-error');
+        var button = document.getElementById('sa-submit');
+        var key = 'sa_ct_' + (data.brand && data.brand.brand_unique_code ? data.brand.brand_unique_code : '');
+        var token = '';
+        if (location.hash && location.hash.indexOf('#ct=') === 0) {
+          token = decodeURIComponent(location.hash.slice(4));
+          try { sessionStorage.setItem(key, token); } catch (e) {}
+          history.replaceState(null, '', location.pathname + location.search);
+        }
+        if (!token) { try { token = sessionStorage.getItem(key) || ''; } catch (e) {} }
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          var values = {};
+          new FormData(form).forEach(function (value, name) { values[name] = String(value); });
+          button.disabled = true;
+          error.hidden = true;
+          fetch(data.submit_url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              brand_unique_code: data.brand.brand_unique_code,
+              link_id: data.paylink.link_id,
+              sig: data.signature.sig,
+              ts: data.signature.ts,
+              ref: data.ref,
+              customer_token: token,
+              fields: values
+            })
+          }).then(function (response) {
+            return response.json().then(function (json) { return { ok: response.ok, json: json }; });
+          }).then(function (result) {
+            if (!result.ok || !result.json.ok) throw new Error(result.json.message || 'Unable to create the invoice.');
+            window.location.href = result.json.web_url;
+          }).catch(function (err) {
+            button.disabled = false;
+            error.textContent = err && err.message ? err.message : 'Something went wrong. Please try again.';
+            error.hidden = false;
+          });
+        });
+      })();
+    </script>`;
+
+  return pageShell({ title: `${paylink.title} — Social Agent`, body, data });
+}
+
+// Login gate — rendered when paylink.require_login === true and no customer session
+// was found. The JS redirects to the No-Code login and the Client Worker brings the
+// customer back to this exact pay URL with a `#ct=` session token.
+export function renderLoginRequiredPage({ paylink, brand, loginUrl }) {
+  const data = {
+    step: 1,
+    initial_step: 'login',
+    brand: brand.public,
+    login_url: loginUrl,
+    require_login: true,
+  };
+  const body = `<main>
+      ${renderSeal(brand.public?.badge_enabled === true)}
+      ${stepBar(1)}
+      <h1>Login required</h1>
+      <p>This payment link belongs to a No-Code account. Please sign in to continue.</p>
+      <a href="${escapeHtml(loginUrl)}"><button class="primary" type="button">Continue to login</button></a>
+      <footer>Secured by Social Agent</footer>
+    </main>
+    <script>
+      (function () {
+        var data = JSON.parse(document.getElementById('sa-checkout-data').textContent);
+        if (data.login_url) window.location.replace(data.login_url);
+      })();
+    </script>`;
+  return pageShell({ title: 'Login required — Social Agent', body, data });
+}
+
+function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase }) {
+  const groups = ['personal_mfs', 'local_merchant', 'international'];
+  return groups.map((category) => {
+    const items = (gateways || []).filter((item) => item.category === category);
+    if (!items.length) return '';
+    const offline = category === 'personal_mfs' && personalMfsOnline !== true;
+    const pill = category === 'personal_mfs'
+      ? `<span class="pill ${offline ? 'off' : ''}" data-mfs-pill>${offline ? 'Offline' : 'Online'}</span>`
+      : '';
+    const buttons = items.map((item) => {
+      const logo = assetUrl(assetsBase, item.logo || item.logo_url);
+      const img = logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />` : '';
+      return `<button class="gw" type="button" data-gw="${escapeHtml(item.id)}" data-category="${escapeHtml(category)}" data-offline="${offline ? '1' : '0'}"${offline ? ' disabled' : ''}>${img}<span>${escapeHtml(item.name)}</span></button>`;
+    }).join('');
+    return `<div class="gw-group">
+          <h3>${escapeHtml(GATEWAY_CATEGORY_LABELS[category] || category)} ${pill}</h3>
+          <div class="gw-grid">${buttons}</div>
+        </div>`;
+  }).join('');
+}
+
+// Step 2 — /web/:brand/:invoice_no and /social/:brand/:order_id (no login required).
+// Everything needed by Step 3 is embedded on the first load: invoice, brand badge,
+// active gateways and the Personal MFS status. "Continue" performs ZERO API/KV calls
+// and only flips ?step=gateways. The single `GET /api/mfs/status` call happens the
+// first time the customer selects a Personal MFS gateway.
+export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initialStep, assetsBase, action = {} }) {
+  const publicData = invoice.public;
+  const gateways = brand.public?.active_gateways || [];
+  const personalMfsOnline = mfs?.online === true;
+  const initial = initialStep === 'gateways' ? 'gateways' : 'summary';
+  const deliveryFees = invoice.delivery_fees && typeof invoice.delivery_fees === 'object'
+    ? invoice.delivery_fees
+    : DEFAULT_DELIVERY_FEES;
+  const actionChannel = action.channel === 'social' ? 'social' : 'web';
+  const quoteUrl = publicData.brand_unique_code && publicData.invoice_no
+    ? `/api/invoices/${encodeURIComponent(publicData.brand_unique_code)}/${encodeURIComponent(publicData.invoice_no)}/quote`
+    : '';
+  const cancelUrl = publicData.brand_unique_code && publicData.invoice_no
+    ? `/api/invoices/${encodeURIComponent(publicData.brand_unique_code)}/${encodeURIComponent(publicData.invoice_no)}/cancel`
+    : '';
+  const zoneOptions = DELIVERY_ZONES.map((zone) => ({
+    id: zone,
+    label: `${DELIVERY_ZONE_LABELS[zone]} (${Number(deliveryFees[zone] ?? DEFAULT_DELIVERY_FEES[zone])})`,
+    fee: Number(deliveryFees[zone] ?? DEFAULT_DELIVERY_FEES[zone]),
+  }));
+
+  const clientId = String(mfs?.client_id || brand.clientId || '').trim();
+  const brandId = String(publicData.brand_unique_code || '').trim();
+  const mfsNumbers = (Array.isArray(mfs?.devices) ? mfs.devices : [])
+    .flatMap((device) => (Array.isArray(device?.numbers) ? device.numbers : []))
+    .map((number) => ({ number: String(number.number || ''), provider: String(number.provider || '') }))
+    .filter((number) => number.number)
+    .slice(0, 4);
+  const statusUrl = clientId && brandId
+    ? `/api/mfs/status?client_id=${encodeURIComponent(clientId)}&brand_id=${encodeURIComponent(brandId)}`
+    : '';
+  const checkoutWsUrl = brandId
+    ? `/ws/checkout/${encodeURIComponent(publicData.invoice_no)}?brand_id=${encodeURIComponent(brandId)}${clientId ? `&client_id=${encodeURIComponent(clientId)}` : ''}`
+    : '';
+
+  const data = {
+    step: 2,
+    initial_step: initial,
+    brand: brand.public,
+    invoice: publicData,
+    delivery: {
+      hidden: publicData.delivery_hidden === true,
+      zone: publicData.delivery_zone || '',
+      zones: zoneOptions,
+      fee: publicData.delivery_fee || 0,
+    },
+    coupon: {
+      enabled: invoice.coupon_enabled !== false,
+      code: publicData.coupon_code || '',
+      discount: publicData.coupon_discount || 0,
+    },
+    actions: {
+      quote_url: quoteUrl,
+      cancel_url: cancelUrl,
+      channel: actionChannel,
+      sig: action.sig || '',
+      ts: action.ts || '',
+    },
+    active_gateways: gateways,
+    personal_mfs: {
+      online: personalMfsOnline,
+      last_heartbeat_at: mfs?.last_heartbeat_at || 0,
+      client_id: clientId,
+      brand_id: brandId,
+      numbers: mfsNumbers,
+      status_url: statusUrl,
+      verify_phone: typeof invoice.verify_phone === 'boolean' ? invoice.verify_phone : brand.verifyPhone === true,
+      verify_trx_id: typeof invoice.verify_trx_id === 'boolean' ? invoice.verify_trx_id : brand.verifyTrxId === true,
+    },
+    checkout_ws_url: checkoutWsUrl,
+    web_url: webUrl || '',
+    social_url: socialUrl || '',
+    zero_extra_call: true,
+  };
+
+  const zoneSelectHtml = publicData.delivery_hidden
+    ? ''
+    : `<div class="zone-box"><label for="sa-zone" style="margin:0;flex:1 0 100%">Delivery zone</label><select id="sa-zone">${zoneOptions
+      .map((option) => `<option value="${escapeHtml(option.id)}"${publicData.delivery_zone === option.id ? ' selected' : ''}>${escapeHtml(option.label)}</option>`)
+      .join('')}</select></div>`;
+  const couponHtml = invoice.coupon_enabled === false
+    ? ''
+    : `<div class="coupon-box"><input id="sa-coupon" placeholder="Coupon code" value="${escapeHtml(publicData.coupon_code || '')}" /><button id="sa-apply-coupon" type="button">Apply</button></div>`;
+  const cancelDeadlineMs = Date.parse(String(publicData.cancel_deadline || ''));
+  const cancelHtml = publicData.status === 'pending' && Number.isFinite(cancelDeadlineMs) && cancelDeadlineMs > Date.now()
+    ? `<div class="cancel-line" id="sa-cancel-box">You can cancel this invoice within 15 minutes. <span id="sa-cancel-timer"></span> <button id="sa-cancel" type="button">Cancel invoice</button></div>`
+    : '';
+
+  const body = `<main>
+      ${renderSeal(brand.public?.badge_enabled === true)}
+      ${stepBar(initial === 'gateways' ? 3 : 2)}
+      <h1>${escapeHtml(publicData.product_name || 'Secure checkout')}</h1>
+      ${publicData.description ? `<p>${escapeHtml(publicData.description)}</p>` : ''}
+      <div class="amount" id="sa-payable">${money(publicData.currency, publicData.payable_amount)}</div>
+      <p>${escapeHtml(PRODUCT_CATEGORY_LABELS[publicData.product_category] || '')} · ${escapeHtml(PRODUCT_TYPE_LABELS[publicData.product_type] || publicData.product_type || '')}</p>
+      ${renderBreakdown(publicData)}
+      <dl>
+        <dt>Invoice</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
+        <dt>Brand</dt><dd>${escapeHtml(publicData.brand_unique_code)}</dd>
+        <dt>Status</dt><dd>${escapeHtml(publicData.status || 'pending')}</dd>
+      </dl>
+      ${zoneSelectHtml}
+      ${couponHtml}
+      <p id="sa-quote-error" class="error" hidden></p>
+      ${cancelHtml}
+      <div class="actions">
+        <button id="sa-report" type="button">Report</button>
+        <button id="sa-continue" class="primary" type="button" style="margin-top:0">Continue</button>
+      </div>
+      <div id="sa-report-panel" class="report-panel" hidden>
+        <p>Something looks wrong with this payment? Report invoice
+          <strong>${escapeHtml(publicData.invoice_no)}</strong> to
+          <a href="mailto:support@socialagent.site?subject=${encodeURIComponent(`Report invoice ${publicData.invoice_no}`)}">support@socialagent.site</a>.
+        </p>
+      </div>
+      <section id="sa-gateways"${initial === 'gateways' ? '' : ' hidden'}>
+        <h2>Choose a payment method</h2>
+        ${renderGatewayGroups(gateways, { personalMfsOnline, assetsBase })}
+        <div id="sa-mfs-warning" class="report-panel" hidden></div>
+        <div id="sa-mfs-modes" class="report-panel" hidden>
+          <p><strong>How should this payment be verified?</strong></p>
+          <div class="actions" style="margin-top:.6rem">
+            <button type="button" class="primary" data-mfs-mode="verify_phone" style="margin-top:0">Phone Number (10 minutes)</button>
+            <button type="button" data-mfs-mode="verify_trx_id" style="margin-top:0">TrxID (24 hours)</button>
+          </div>
+        </div>
+        <div id="sa-mfs-panel" class="report-panel" hidden></div>
+      </section>
+      <p class="links">
+        <a href="${escapeHtml(webUrl || '#')}">Web checkout</a> ·
+        <a href="${escapeHtml(socialUrl || '#')}">Social checkout</a>
+      </p>
+      <footer>Secured by Social Agent · this page never stores card data.</footer>
+    </main>
+    <script>
+      (function () {
+        var data = JSON.parse(document.getElementById('sa-checkout-data').textContent);
+        var gateways = document.getElementById('sa-gateways');
+        var report = document.getElementById('sa-report-panel');
+        var warning = document.getElementById('sa-mfs-warning');
+        var modesBox = document.getElementById('sa-mfs-modes');
+        var mfsPanel = document.getElementById('sa-mfs-panel');
+        var mfs = { fetched: false, online: data.personal_mfs.online === true };
+
+        function warn(text) {
+          warning.textContent = text;
+          warning.hidden = false;
+        }
+        function clearWarn() {
+          warning.hidden = true;
+          warning.textContent = '';
+        }
+        function markOffline(text) {
+          mfs.online = false;
+          warn(text);
+          var buttons = document.querySelectorAll('[data-gw][data-category="personal_mfs"]');
+          for (var i = 0; i < buttons.length; i += 1) {
+            buttons[i].setAttribute('data-offline', '1');
+            buttons[i].disabled = true;
+          }
+          var pill = document.querySelector('[data-mfs-pill]');
+          if (pill) { pill.textContent = 'Offline'; pill.className = 'pill off'; }
+        }
+        function numberFor(provider) {
+          var list = data.personal_mfs.numbers || [];
+          for (var i = 0; i < list.length; i += 1) {
+            if (!provider || list[i].provider === provider) return list[i].number;
+          }
+          return list.length ? list[0].number : '';
+        }
+        function showGateways(remember) {
+          gateways.hidden = false;
+          document.body.setAttribute('data-step', 'gateways');
+          if (remember) {
+            var url = new URL(window.location.href);
+            url.searchParams.set('step', 'gateways');
+            history.replaceState(null, '', url.toString());
+          }
+        }
+        function openCheckoutSocket() {
+          if (!data.checkout_ws_url || !window.WebSocket) return;
+          var scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+          try {
+            var socket = new WebSocket(scheme + location.host + data.checkout_ws_url);
+            socket.onmessage = function (event) {
+              var message = null;
+              try { message = JSON.parse(event.data); } catch (error) { return; }
+              if (message && (message.type === 'paid' || message.message === 'Paid!')) window.location.reload();
+            };
+          } catch (error) {
+            // realtime is optional: refreshing the page still shows the paid state
+          }
+        }
+        function selectMode(mode, provider) {
+          modesBox.hidden = true;
+          var amount = data.invoice.payable_amount + ' ' + (data.invoice.currency || '');
+          var number = numberFor(provider);
+          var target = number ? (' to ' + number) : '';
+          var text = mode === 'verify_phone'
+            ? 'Phone Number verification (10 minutes): send ' + amount + target + ' from the Personal MFS number. Keep this page open — it confirms automatically the moment the SMS arrives.'
+            : 'TrxID verification (24 hours): send ' + amount + target + ' and keep the TrxID. This page confirms automatically as soon as the SMS arrives.';
+          mfsPanel.textContent = text;
+          mfsPanel.hidden = false;
+          openCheckoutSocket();
+        }
+        function chooseMode(provider) {
+          var modes = [];
+          if (data.personal_mfs.verify_phone) modes.push('verify_phone');
+          if (data.personal_mfs.verify_trx_id) modes.push('verify_trx_id');
+          if (!modes.length) {
+            warn('Personal MFS is not configured for this invoice. Choose another payment method.');
+            return;
+          }
+          if (modes.length === 1) {
+            selectMode(modes[0], provider);
+            return;
+          }
+          mfsPanel.hidden = true;
+          modesBox.setAttribute('data-provider', provider || '');
+          modesBox.hidden = false;
+        }
+        function refreshStatus() {
+          if (mfs.fetched || !data.personal_mfs.status_url) return Promise.resolve();
+          mfs.fetched = true;
+          return fetch(data.personal_mfs.status_url, { headers: { accept: 'application/json' } })
+            .then(function (response) { return response.json(); })
+            .then(function (status) {
+              mfs.online = status && status.online === true;
+              if (status && Array.isArray(status.devices)) {
+                var numbers = [];
+                for (var i = 0; i < status.devices.length; i += 1) {
+                  var deviceNumbers = status.devices[i].numbers || [];
+                  for (var j = 0; j < deviceNumbers.length; j += 1) {
+                    numbers.push({ number: deviceNumbers[j].number, provider: deviceNumbers[j].provider });
+                  }
+                }
+                if (numbers.length) data.personal_mfs.numbers = numbers.slice(0, 4);
+              }
+            })
+            .catch(function () { /* keep the embedded status */ });
+        }
+        function onGateway(button) {
+          clearWarn();
+          if (button.getAttribute('data-category') !== 'personal_mfs') return;
+          var provider = button.getAttribute('data-gw') || '';
+          var proceed = function () {
+            if (!mfs.online) {
+              markOffline('Personal MFS is offline right now. Choose another payment method.');
+              return;
+            }
+            chooseMode(provider);
+          };
+          if (!mfs.fetched) refreshStatus().then(proceed);
+          else proceed();
+        }
+
+        var quoteError = document.getElementById('sa-quote-error');
+        function showQuoteError(text) {
+          if (!quoteError) return;
+          quoteError.textContent = text;
+          quoteError.hidden = false;
+        }
+        function postJson(url, payload) {
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload || {})
+          }).then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (json) {
+              return { ok: response.ok, data: json || {} };
+            });
+          });
+        }
+        // Zone / coupon changes are re-priced on the SERVER and the page moves to the
+        // freshly signed URL (the old signature is bound to the old payable amount).
+        function applyQuote() {
+          if (!data.actions || !data.actions.quote_url) return;
+          if (quoteError) quoteError.hidden = true;
+          var zoneEl = document.getElementById('sa-zone');
+          var couponEl = document.getElementById('sa-coupon');
+          postJson(data.actions.quote_url, {
+            channel: data.actions.channel,
+            sig: data.actions.sig,
+            ts: data.actions.ts,
+            delivery_zone: zoneEl ? zoneEl.value : '',
+            coupon_code: couponEl ? couponEl.value : ''
+          }).then(function (result) {
+            if (!result.ok || !result.data.ok) throw new Error(result.data.message || 'Unable to update the invoice.');
+            var target = result.data.web_url;
+            if (data.initial_step === 'gateways') {
+              target += (target.indexOf('?') === -1 ? '?' : '&') + 'step=gateways';
+            }
+            window.location.replace(target);
+          }).catch(function (error) {
+            showQuoteError(error && error.message ? error.message : 'Unable to update the invoice.');
+          });
+        }
+        var zoneSelect = document.getElementById('sa-zone');
+        if (zoneSelect) zoneSelect.addEventListener('change', applyQuote);
+        var couponButton = document.getElementById('sa-apply-coupon');
+        if (couponButton) couponButton.addEventListener('click', applyQuote);
+        var cancelButton = document.getElementById('sa-cancel');
+        if (cancelButton) cancelButton.addEventListener('click', function () {
+          if (!data.actions || !data.actions.cancel_url) return;
+          if (!window.confirm('Cancel this invoice?')) return;
+          postJson(data.actions.cancel_url, {
+            channel: data.actions.channel,
+            sig: data.actions.sig,
+            ts: data.actions.ts
+          }).then(function (result) {
+            if (!result.ok) throw new Error(result.data.message || 'Unable to cancel this invoice.');
+            window.location.reload();
+          }).catch(function (error) {
+            showQuoteError(error && error.message ? error.message : 'Unable to cancel this invoice.');
+          });
+        });
+        var cancelTimer = document.getElementById('sa-cancel-timer');
+        if (cancelTimer && data.invoice && data.invoice.cancel_deadline) {
+          var cancelDeadline = Date.parse(data.invoice.cancel_deadline);
+          var tickCancel = function () {
+            var left = cancelDeadline - Date.now();
+            if (!(left > 0)) {
+              var box = document.getElementById('sa-cancel-box');
+              if (box) box.hidden = true;
+              return;
+            }
+            var mins = Math.floor(left / 60000);
+            var secs = Math.floor((left % 60000) / 1000);
+            cancelTimer.textContent = '(' + mins + 'm ' + (secs < 10 ? '0' : '') + secs + 's left)';
+            setTimeout(tickCancel, 1000);
+          };
+          tickCancel();
+        }
+
+        document.getElementById('sa-continue').addEventListener('click', function () { showGateways(true); });
+        document.getElementById('sa-report').addEventListener('click', function () { report.hidden = !report.hidden; });
+
+        var gatewayButtons = document.querySelectorAll('[data-gw]');
+        for (var g = 0; g < gatewayButtons.length; g += 1) {
+          gatewayButtons[g].addEventListener('click', function (event) { onGateway(event.currentTarget); });
+        }
+        var modeButtons = document.querySelectorAll('[data-mfs-mode]');
+        for (var m = 0; m < modeButtons.length; m += 1) {
+          modeButtons[m].addEventListener('click', function (event) {
+            selectMode(event.currentTarget.getAttribute('data-mfs-mode'), modesBox.getAttribute('data-provider') || '');
+          });
+        }
+
+        var requested = new URL(window.location.href).searchParams.get('step');
+        if (data.initial_step === 'gateways' || requested === 'gateways') showGateways(false);
+      })();
+    </script>`;
+  return pageShell({ title: `Checkout ${publicData.invoice_no} — Social Agent`, body, data });
+}
+
+
+// Paid / Complete view: green Complete badge, clean breakdown, invoice ID + a
+// client-side PDF download, then the right post-payment destination:
+//   - No-Code EdTech -> /account/course/:course_id on the brand hostname
+//   - external       -> the client's success/drive URL or the 1-time Telegram invite
+export function renderPaidPage({ invoice, brand }) {
+  const publicData = invoice.public;
+  const delivery = invoice.delivery || {};
+  const invite = String(delivery.telegram_invite_link || '').trim();
+  const drive = String(delivery.drive_url || publicData.links?.google_drive_link || '').trim();
+  const courseUrl = String(invoice.course_url || '').trim();
+  const redirectUrl = String(invoice.redirect_url || courseUrl || '').trim();
+  const successUrl = String(publicData.success_url || '').trim();
+  const data = {
+    step: 3,
+    initial_step: 'paid',
+    brand: brand.public,
+    invoice: publicData,
+    delivery: { telegram_invite_link: invite, drive_url: drive },
+    course_url: courseUrl,
+    redirect_url: redirectUrl,
+    zero_extra_call: true,
+  };
+  const deliveryHtml = [
+    invite ? `<p>Telegram one-time invite: <a href="${escapeHtml(invite)}">Join now</a></p>` : '',
+    drive ? `<p>Digital delivery: <a href="${escapeHtml(drive)}">Open your files</a></p>` : '',
+    courseUrl ? `<p><a class="btn-primary" style="display:inline-block;margin-top:.6rem;padding:.6rem 1rem;border-radius:.6rem;background:${SEAL_GREEN};color:#04140c;text-decoration:none;font-weight:700" href="${escapeHtml(courseUrl)}">Open your course</a></p>` : '',
+    successUrl ? `<p><a href="${escapeHtml(successUrl)}">Return to the merchant site</a></p>` : '',
+  ].filter(Boolean).join('');
+
+  // EdTech / course delivery goes straight to the gated page. An external merchant
+  // link is auto-opened only when there is nothing else to show on this page.
+  const autoRedirect = redirectUrl
+    ? `<script>setTimeout(function () { window.location.replace(${JSON.stringify(redirectUrl)}); }, 1600);</script>`
+    : (successUrl && !invite && !drive
+      ? `<script>setTimeout(function () { window.location.replace(${JSON.stringify(successUrl)}); }, 1800);</script>`
+      : '');
+
+  const body = `<main>
+      ${renderSeal(brand.public?.badge_enabled === true)}
+      ${stepBar(3)}
+      <h1>${escapeHtml(publicData.product_name || 'Payment complete')}</h1>
+      <div class="paid-badge"><span aria-hidden="true">✓</span> Paid! <span class="complete-badge">Complete</span></div>
+      ${renderBreakdown(publicData)}
+      <dl>
+        <dt>Invoice ID</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
+        <dt>Amount paid</dt><dd>${money(publicData.currency, publicData.payable_amount)}</dd>
+        <dt>Paid at</dt><dd>${escapeHtml(publicData.paid_at || '')}</dd>
+      </dl>
+      <button id="sa-pdf" type="button" class="primary">Download Invoice PDF</button>
+      ${deliveryHtml}
+      <footer>Thank you — Secured by Social Agent.</footer>
+    </main>
+    <script>${INVOICE_PDF_SCRIPT}</script>
+    <script>
+      (function () {
+        var button = document.getElementById('sa-pdf');
+        if (!button) return;
+        button.addEventListener('click', function () {
+          window.saDownloadInvoicePdf(${serializeJsonForScript(publicData)});
+        });
+      })();
+    </script>${autoRedirect}`;
+  return pageShell({ title: `Paid ${publicData.invoice_no} — Social Agent`, body, data });
+}
+
+// Cancelled / expired invoice view (the 15-minute cancel button or the DO alarm).
+export function renderClosedPage({ invoice, brand }) {
+  const publicData = invoice.public;
+  const cancelled = publicData.status === 'cancelled';
+  const data = {
+    step: 2,
+    initial_step: 'closed',
+    brand: brand.public,
+    invoice: publicData,
+    zero_extra_call: true,
+  };
+  const body = `<main>
+      ${renderSeal(brand.public?.badge_enabled === true)}
+      <h1>${cancelled ? 'Invoice cancelled' : 'Invoice expired'}</h1>
+      <p>${cancelled
+        ? 'This invoice was cancelled. No payment was taken.'
+        : 'This invoice expired before the payment was completed. No payment was taken.'}</p>
+      <dl>
+        <dt>Invoice</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
+        <dt>Amount</dt><dd>${money(publicData.currency, publicData.payable_amount)}</dd>
+        <dt>Status</dt><dd>${escapeHtml(publicData.status)}</dd>
+      </dl>
+      <p>You can close this page or ask the merchant for a new payment link.</p>
+      <footer>Secured by Social Agent.</footer>
+    </main>`;
+  return pageShell({ title: `${cancelled ? 'Cancelled' : 'Expired'} ${publicData.invoice_no} — Social Agent`, body, data });
+}
+

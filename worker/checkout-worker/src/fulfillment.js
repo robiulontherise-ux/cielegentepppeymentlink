@@ -1,0 +1,144 @@
+// Paid-order fulfillment for checkoutworker.
+//
+// Runs exactly once per invoice (guarded by `fulfilled_at`):
+//   1. No-Code hook  — require_login === true: forward the customer's own JWT to
+//      authworker POST /api/auth/nc/orders/record so `orders_list` / `access_list`
+//      in NoCodeAuthObject are updated. No INTERNAL_AUTH_SECRET is introduced.
+//   2. Signed webhook — HMAC-SHA256 JSON POST to the paylink's `webhook_url`.
+//   3. Digital delivery — Telegram one-time invite (`member_limit: 1`) and/or Drive URL.
+//   4. Auto courier — partial_cod / prepaid orders are booked when the per-type switch is
+//      ON; otherwise the invoice is marked `pending_courier` for the 1-click button.
+//
+// A fulfillment failure never rolls back a confirmed payment.
+
+import { currentTimestamp, hmacSha256Hex } from '../../shared/checkoutSignature.js';
+import { readBrandRecord } from '../../shared/brandStore.js';
+import { saveInvoice } from './invoice.js';
+import { pushCustomerOrder } from './customer-order.js';
+import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
+
+export function buildWebhookPayload(invoice) {
+  return {
+    invoice_no: invoice.invoice_no,
+    status: 'paid',
+    amount: Number(invoice.paid_amount ?? invoice.payable_amount ?? 0),
+    ref: invoice.ref || '',
+    customer_email: invoice.customer_email || '',
+    customer_phone: invoice.customer_phone || '',
+    product_name: invoice.product_name || '',
+    brand_unique_code: invoice.brand_unique_code,
+    order_id: invoice.order_id || invoice.invoice_no,
+    currency: invoice.currency || '',
+    paid_at: invoice.paid_at || new Date().toISOString(),
+  };
+}
+
+export function webhookSigningText({ invoice_no, status, amount, ref, ts }) {
+  return `${invoice_no}|${status}|${amount}|${ref}|${ts}`;
+}
+
+async function postJson(url, body, headers = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    return { ok: response.ok, status: response.status };
+  } catch (error) {
+    return { ok: false, status: 0, error: String(error?.message || error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function sendSignedWebhook(env, invoice) {
+  if (!invoice?.webhook_url) return { skipped: true, reason: 'no_webhook_url' };
+  const brand = await readBrandRecord(env, invoice.brand_unique_code);
+  const secret = brand.webhookSecret || env?.HMAC_SECRET || '';
+  if (!secret) return { skipped: true, reason: 'no_webhook_secret' };
+
+  const payload = buildWebhookPayload(invoice);
+  const ts = currentTimestamp();
+  const signature = await hmacSha256Hex(
+    secret,
+    webhookSigningText({
+      invoice_no: payload.invoice_no,
+      status: payload.status,
+      amount: payload.amount,
+      ref: payload.ref,
+      ts,
+    }),
+  );
+  const result = await postJson(
+    invoice.webhook_url,
+    { ...payload, signature, timestamp: ts },
+    { 'x-sa-signature': signature, 'x-sa-timestamp': ts, 'x-sa-event': 'checkout.paid' },
+  );
+  return { ...result, signature, timestamp: ts };
+}
+
+export async function runNoCodeHook(env, invoice) {
+  return pushCustomerOrder(env, invoice, invoice?.customer_token || '');
+}
+
+export async function deliverDigital(env, invoice) {
+  const delivery = {
+    drive_url: invoice.drive_url || invoice?.links?.google_drive_link || '',
+    telegram_invite_link: '',
+  };
+  const chatId = String(invoice.telegram_chat_id || '').trim();
+  // The EdTech group bot is a DIFFERENT secret from authworker's TELEGRAM_AUTH_BOT_TOKEN.
+  const botToken = String(env?.TELEGRAM_GROUP_BOT_TOKEN || env?.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!chatId) return { skipped: true, reason: 'no_telegram_chat_id', ...delivery };
+  if (!botToken) return { skipped: true, reason: 'telegram_group_bot_token_missing', ...delivery };
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${botToken}/createChatInviteLink`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        member_limit: 1,
+        name: `order-${String(invoice.invoice_no || '').slice(0, 24)}`,
+      }),
+    });
+    const json = await response.json().catch(() => null);
+    if (!response.ok || !json?.ok) return { ...delivery, ok: false, status: response.status };
+    return { ...delivery, ok: true, telegram_invite_link: json.result?.invite_link || '' };
+  } catch (error) {
+    return { ...delivery, ok: false, error: String(error?.message || error) };
+  }
+}
+
+export async function runFulfillment(env, invoice) {
+  if (!invoice?.invoice_no) return { skipped: true, reason: 'missing_invoice' };
+  if (invoice.fulfilled_at) return { skipped: true, reason: 'already_fulfilled' };
+
+  const [noCode, webhook, delivery, courier] = await Promise.all([
+    runNoCodeHook(env, invoice),
+    sendSignedWebhook(env, invoice),
+    deliverDigital(env, invoice),
+    maybeAutoBookCourier(env, invoice),
+  ]);
+
+  const updated = {
+    ...invoice,
+    fulfillment: { no_code: noCode, webhook, delivery },
+    delivery,
+    courier,
+    courier_status: courier?.status || PENDING_COURIER_FALLBACK,
+    fulfilled_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+  try {
+    await saveInvoice(env, updated);
+  } catch {
+    // KV hiccup: the webhook/No-Code calls already happened, do not throw.
+  }
+  return updated.fulfillment;
+}
+

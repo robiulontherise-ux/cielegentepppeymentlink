@@ -1,6 +1,26 @@
 import { DurableObject } from 'cloudflare:workers';
-import { Client } from 'pg';
 import { handleBrandRoutes } from './brand.js';
+import { handleNoCodeAuthRoute } from './nocode-auth/routes.js';
+import { handleTelegramAuthRoute } from './telegram-login/routes.js';
+import { handleAlertRoute } from './alerts/routes.js';
+import {
+  isTelegramChatId,
+  motherEmailKey,
+  motherKeyForPayload,
+  motherLegacyEmailKey,
+  motherTelegramKey,
+} from './account-keys.js';
+import { isHmacSecret } from './mother-client/secret.js';
+import { clientEndpoints } from './mother-client/endpoints.js';
+import { ensureMotherIdentity, regenerateMotherHmacSecret } from './mother-client/identity.js';
+import { mirrorClientIdentity } from './mother-client/kv-sync.js';
+import { rotateProfileSecret, upsertProfileIdentity } from './mother-client/neon.js';
+
+// No-Code customer accounts live in their own SQLite Durable Object. It is re-exported
+// from the entry module (required for the `NOCODE_AUTH_OBJECT` binding) and shares
+// nothing with `AuthVerifyObject`, so the mother-site `/api/auth/*` flow is untouched.
+export { NoCodeAuthObject } from './nocode-auth/object.js';
+
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -284,40 +304,38 @@ function extractToken(request) {
   return { token: null, fromCookie: false };
 }
 
-async function getOrCreateProfileId(env, email) {
-  const hyperdrive = env['worker to neon'];
-  if (!hyperdrive?.connectionString) {
-    throw new Error('Neon Hyperdrive binding is not configured.');
+async function getMotherRecord(env, { email = '', telegramChatId = '' } = {}) {
+  const binding = env.AUTH_VERIFY_OBJECT;
+  if (!binding) throw new Error('AUTH_VERIFY_OBJECT binding is not configured.');
+
+  const chatId = String(telegramChatId ?? '').trim();
+  if (isTelegramChatId(chatId)) {
+    return binding.get(binding.idFromName(motherTelegramKey(chatId)));
   }
 
-  const client = new Client({ connectionString: hyperdrive.connectionString });
-  await client.connect();
+  const normalized = normalizeEmail(email);
+  const canonical = binding.get(binding.idFromName(motherEmailKey(normalized)));
+  const legacyKey = motherLegacyEmailKey(normalized);
+  if (!legacyKey) return canonical;
+
+  // Accounts created before the `email:<email>` key format keep their legacy
+  // object (so no session, OTP or password is lost). New accounts always land on
+  // the canonical key.
   try {
-    const inserted = await client.query(
-      'INSERT INTO public.profiles (email) VALUES ($1) ON CONFLICT (email) DO NOTHING RETURNING id',
-      [email],
-    );
-    if (inserted.rows[0]?.id) return String(inserted.rows[0].id);
-
-    const existing = await client.query('SELECT id FROM public.profiles WHERE email = $1', [email]);
-    if (!existing.rows[0]?.id) {
-      throw new Error('Unable to resolve the profile ID for this email.');
-    }
-    return String(existing.rows[0].id);
-  } finally {
-    await client.end();
+    if (await canonical.getUser()) return canonical;
+    const legacy = binding.get(binding.idFromName(legacyKey));
+    if (await legacy.getUser()) return legacy;
+  } catch (error) {
+    console.warn('mother account key lookup failed', error?.message || 'unknown');
   }
+  return canonical;
 }
 
-async function getOrCreateClientId(record, email, env) {
-  const user = await record.getUser();
-  if (user?.profileId) return String(user.profileId);
-  const profileId = await getOrCreateProfileId(env, email);
-  await record.saveProfileId(profileId);
-  return profileId;
+function syncMotherProfile(env) {
+  return (payload) => upsertProfileIdentity(env, payload);
 }
 
-async function issueJwtSession(record, email, clientId, env) {
+async function issueJwtSession(record, email, clientId, env, extraClaims = {}) {
   const nowSec = Math.floor(Date.now() / 1000);
   const jti = crypto.randomUUID();
   const exp = nowSec + SESSION_TTL_SECONDS;
@@ -330,11 +348,50 @@ async function issueJwtSession(record, email, clientId, env) {
       iat: nowSec,
       exp,
       jti,
+      ...extraClaims,
     },
     env.JWT_Secret,
   );
   await record.storeSession(await hashText(jti), exp * 1000);
   return { token, cookie: buildSessionCookie(token) };
+}
+
+// First login only: generates/stores the client `hmac_secret` in the Durable
+// Object and mirrors it (plus `telegram_chat_id` for Telegram logins) to Neon.
+// Every later login is served from the Durable Object without touching Neon.
+async function issueMotherSession(record, env, {
+  email,
+  telegramChatId = '',
+  telegramUserId = '',
+  telegramName = '',
+}) {
+  const chatId = String(telegramChatId ?? '').trim();
+  const identity = await ensureMotherIdentity({
+    record,
+    email,
+    telegramChatId: chatId,
+    syncProfile: syncMotherProfile(env),
+    onSyncError: (error) => console.error('mother identity sync failed', error?.message || 'unknown'),
+  });
+
+  const extraClaims = {};
+  if (chatId) {
+    extraClaims.telegram_chat_id = chatId;
+    extraClaims.auth_provider = 'telegram';
+    if (telegramUserId) extraClaims.telegram_user_id = String(telegramUserId);
+    if (telegramName) extraClaims.telegram_name = String(telegramName).slice(0, 120);
+  }
+
+  const { token, cookie } = await issueJwtSession(record, email, identity.profileId, env, extraClaims);
+  // Mirror the client's own signing key so ClientMfsObject can seed itself before the
+  // Android app's first request (first login + every Telegram chat-id change).
+  await mirrorClientIdentity(env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV, {
+    clientId: identity.profileId,
+    email,
+    hmacSecret: identity.hmacSecret,
+    telegramChatId: chatId,
+  }).catch(() => false);
+  return { token, cookie, profileId: identity.profileId, hmacSecret: identity.hmacSecret };
 }
 
 async function sendCode(env, email, code, intent) {
@@ -382,8 +439,7 @@ async function requestCode(request, env) {
   const intent = normalizeIntent(body.intent);
   if (!EMAIL_RE.test(email)) return json({ message: 'Enter a valid email address.' }, 400);
 
-  const id = env.AUTH_VERIFY_OBJECT.idFromName(email);
-  const record = env.AUTH_VERIFY_OBJECT.get(id);
+  const record = await getMotherRecord(env, { email });
   const user = await record.getUser();
 
   if (intent === 'signup' && user?.passwordHash) {
@@ -437,7 +493,7 @@ async function verifyCode(request, env) {
     return json({ message: 'The email or verification code is invalid.' }, 400);
   }
 
-  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
+  const record = await getMotherRecord(env, { email });
   const otp = await record.getOtp();
   if (!otp || otp.expiresAt < Date.now() || otp.intent !== intent) {
     await record.clearOtp();
@@ -492,8 +548,7 @@ async function verifyCode(request, env) {
   const user = await record.getUser();
   if (!user?.passwordHash) return json({ message: 'Complete sign up before signing in.' }, 409);
   await importJwtKey(env.JWT_Secret);
-  const clientId = await getOrCreateClientId(record, email, env);
-  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
+  const { token, cookie } = await issueMotherSession(record, env, { email });
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -505,7 +560,7 @@ async function loginWithPassword(request, env) {
     return json({ message: 'Enter your email address and password.' }, 400);
   }
 
-  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
+  const record = await getMotherRecord(env, { email });
   const loginState = await record.getLoginState();
   if (loginState?.lockedUntil && loginState.lockedUntil > Date.now()) {
     return json({ message: 'Too many failed attempts. Please try again later or reset your password.' }, 429);
@@ -522,8 +577,7 @@ async function loginWithPassword(request, env) {
 
   await importJwtKey(env.JWT_Secret);
   await record.clearLoginState();
-  const clientId = await getOrCreateClientId(record, email, env);
-  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
+  const { token, cookie } = await issueMotherSession(record, env, { email });
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -545,7 +599,7 @@ async function setPassword(request, env) {
     return json({ message: 'Verify your email before setting a password.' }, 403);
   }
 
-  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(email));
+  const record = await getMotherRecord(env, { email });
   const user = await record.getUser();
 
   if (intent === 'signup') {
@@ -600,8 +654,7 @@ async function setPassword(request, env) {
   }
   // Persist the password before resolving the external Neon profile. A temporary
   // Hyperdrive/Neon failure must not turn a successful signup into a lost account.
-  const clientId = await getOrCreateClientId(record, email, env);
-  const { token, cookie } = await issueJwtSession(record, email, clientId, env);
+  const { token, cookie } = await issueMotherSession(record, env, { email });
   return json({ ok: true, user: { email }, token }, 200, { 'set-cookie': cookie });
 }
 
@@ -610,10 +663,73 @@ async function getAuthenticatedSession(request, env) {
   if (!token) return null;
   const payload = await verifyJwt(token, env.JWT_Secret);
   if (!payload) return null;
-  const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(payload.sub));
+  const record = await getMotherRecord(env, {
+    email: payload.sub,
+    telegramChatId: payload.telegram_chat_id,
+  });
   const session = await record.getSession(await hashText(payload.jti));
   if (!session || session.expiresAt < Date.now()) return null;
   return { payload, record };
+}
+
+// ---------- client `hmac_secret` (dashboard / Android app) ----------
+// Only the client's OWN per-account secret is returned. `JWT_Secret` and the
+// global `HMAC_SECRET` are never exposed to a browser, Neon or a No-Code Worker.
+
+async function getClientSecret(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  const user = await auth.record.getUser();
+  const hmacSecret = isHmacSecret(user?.hmacSecret) ? user.hmacSecret : '';
+  // `ws_url` + `webhook_url` are public endpoints (no secrets) returned together with the
+  // caller's own hmac_secret, so the dashboard / Android app need one call only.
+  const endpoints = clientEndpoints(env);
+  return json({
+    ok: true,
+    hmac_secret: hmacSecret,
+    ws_url: endpoints.ws_url,
+    webhook_url: endpoints.webhook_url,
+    has_secret: Boolean(hmacSecret),
+    updated_at: user?.hmacSecretUpdatedAt || null,
+    client_id: typeof auth.payload.client_id === 'string' ? auth.payload.client_id : (user?.profileId ? String(user.profileId) : ''),
+    telegram_chat_id: user?.telegramChatId || '',
+  });
+}
+
+async function regenerateClientSecret(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return json({ message: 'Not authenticated.' }, 401);
+  const { fromCookie } = extractToken(request);
+  if (fromCookie && !isSameOriginOrCustomHeader(request, env)) {
+    return json({ message: 'Forbidden.' }, 403);
+  }
+  const email = auth.payload.sub;
+  try {
+    const rotated = await regenerateMotherHmacSecret({
+      record: auth.record,
+      email,
+      rotateProfileSecret: (payload) => rotateProfileSecret(env, payload),
+    });
+    // Keep the KV mirror + ClientMfsObject in sync after a rotation.
+    await mirrorClientIdentity(env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV, {
+      clientId: rotated.profileId || auth.payload.client_id,
+      email,
+      hmacSecret: rotated.hmacSecret,
+      telegramChatId: auth.payload.telegram_chat_id,
+    }).catch(() => false);
+    return json({
+      ok: true,
+      hmac_secret: rotated.hmacSecret,
+      updated_at: Date.now(),
+      client_id: rotated.profileId || auth.payload.client_id || '',
+    });
+  } catch (error) {
+    console.error('hmac secret regenerate failed', error?.message || 'unknown');
+    return json({
+      message: 'Unable to regenerate the HMAC secret. Please try again.',
+      code: 'HMAC_REGENERATE_FAILED',
+    }, 503);
+  }
 }
 
 function profileResponse(profile = {}) {
@@ -722,7 +838,14 @@ async function getProfileAvatar(request, env) {
 async function getCurrentUser(request, env) {
   const auth = await getAuthenticatedSession(request, env);
   if (!auth) return json({ message: 'Not authenticated.' }, 401);
-  return json({ ok: true, user: { email: auth.payload.sub } });
+  return json({
+    ok: true,
+    user: {
+      email: auth.payload.sub,
+      client_id: typeof auth.payload.client_id === 'string' ? auth.payload.client_id : '',
+      telegram_chat_id: typeof auth.payload.telegram_chat_id === 'string' ? auth.payload.telegram_chat_id : '',
+    },
+  });
 }
 
 async function logout(request, env) {
@@ -733,7 +856,10 @@ async function logout(request, env) {
   if (token) {
     const payload = await verifyJwt(token, env.JWT_Secret).catch(() => null);
     if (payload) {
-      const record = env.AUTH_VERIFY_OBJECT.get(env.AUTH_VERIFY_OBJECT.idFromName(payload.sub));
+      const record = await getMotherRecord(env, {
+        email: payload.sub,
+        telegramChatId: payload.telegram_chat_id,
+      });
       await record.deleteSession(await hashText(payload.jti));
     }
   }
@@ -784,6 +910,110 @@ export class AuthVerifyObject extends DurableObject {
     const keys = [...entries.keys()];
     if (keys.length > 0) await this.ctx.storage.delete(keys);
   }
+
+  // ---------- mother-client identity (`hmac_secret` / `telegram_chat_id`) ----------
+
+  async saveHmacSecret(hmacSecret) {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', { ...user, hmacSecret, hmacSecretUpdatedAt: Date.now() });
+  }
+
+  async saveTelegramChatId(telegramChatId) {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', {
+      ...user,
+      telegramChatId: String(telegramChatId || ''),
+      telegramChatIdUpdatedAt: Date.now(),
+    });
+  }
+
+  async markIdentitySynced(telegramChatId = '') {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', {
+      ...user,
+      identitySyncedAt: Date.now(),
+      identitySyncedTelegramChatId: String(telegramChatId || ''),
+    });
+  }
+
+  // ---------- Service-alert Telegram (Alert Bot deep link) ----------
+  // The client explicitly connected THIS Telegram account from Profile -> Brand,
+  // so it is tier 1 of the alert priority (see worker/shared/alertTarget.js).
+
+  async saveAlertTelegramChatId(alertTelegramChatId, alertTelegramUsername = '') {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', {
+      ...user,
+      alertTelegramChatId: String(alertTelegramChatId || ''),
+      alertTelegramUsername: String(alertTelegramUsername || ''),
+      alertTelegramChatIdUpdatedAt: Date.now(),
+    });
+  }
+
+  async clearAlertTelegramChatId() {
+    const user = (await this.getUser()) || {};
+    await this.ctx.storage.put('user', {
+      ...user,
+      alertTelegramChatId: '',
+      alertTelegramUsername: '',
+      alertTelegramChatIdUpdatedAt: Date.now(),
+    });
+  }
+
+  // ---------- short-lived Telegram login flow storage ----------
+  // Challenges (5 minutes), the one-time start-token index and the per-cookie /
+  // per-IP rate-limit counters share the dedicated `telegram-login-flow` object.
+
+  async kvGet(key) {
+    return (await this.ctx.storage.get(String(key))) ?? null;
+  }
+
+  async kvPut(key, value) {
+    await this.ctx.storage.put(String(key), value);
+    return true;
+  }
+
+  async kvDelete(key) {
+    await this.ctx.storage.delete(String(key));
+    return true;
+  }
+
+  // Atomic read-and-delete: a replayed start token / verify challenge sees null.
+  async kvTake(key) {
+    return this.ctx.storage.transactionSync(() => {
+      const storageKey = String(key);
+      const value = this.ctx.storage.get(storageKey);
+      if (value === undefined || value === null) return null;
+      this.ctx.storage.delete(storageKey);
+      return value;
+    });
+  }
+
+  // Fixed-window counter used for the 2/cookie and 10/IP Telegram limits.
+  async consumeRateLimit(key, max, windowMs) {
+    return this.ctx.storage.transactionSync(() => {
+      const storageKey = String(key);
+      const limit = Number(max) > 0 ? Number(max) : 1;
+      const window = Number(windowMs) > 0 ? Number(windowMs) : 60_000;
+      const now = Date.now();
+      const current = this.ctx.storage.get(storageKey);
+      let count = 0;
+      let resetAt = now + window;
+      if (current && typeof current === 'object' && Number(current.resetAt) > now) {
+        count = Number(current.count) || 0;
+        resetAt = Number(current.resetAt);
+      }
+      const allowed = count < limit;
+      const nextCount = allowed ? count + 1 : count;
+      this.ctx.storage.put(storageKey, { count: nextCount, resetAt });
+      return {
+        allowed,
+        count: nextCount,
+        remaining: Math.max(0, limit - nextCount),
+        retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+      };
+    });
+  }
 }
 
 export class BrandAllocatorObject extends DurableObject {
@@ -809,8 +1039,107 @@ export default {
     const url = new URL(request.url);
     const isAuthPath = url.pathname.startsWith('/api/auth/');
     const isBrandPath = url.pathname === '/api/brands' || url.pathname.startsWith('/api/brands/');
-    if (!isAuthPath && !isBrandPath) {
+    const isBillingPath = url.pathname === '/api/billing' || url.pathname.startsWith('/api/billing/');
+    // "Connect Telegram for Service Alert" + the Alert Bot webhook.
+    const isAlertPath = url.pathname.startsWith('/api/alerts/');
+    if (!isAuthPath && !isBrandPath && !isBillingPath && !isAlertPath) {
       return new Response('Not found', { status: 404 });
+    }
+
+    // Same-origin dashboard proxy to billingworker (billing.socialagent.site).
+    // The HttpOnly session cookie is forwarded; billingworker verifies JWT_Secret.
+    if (isBillingPath) {
+      const base = String(env?.BILLING_URL || 'https://billing.socialagent.site').replace(/\/+$/, '');
+      const target = `${base}${url.pathname.replace(/^\/api\/billing/, '/api')}${url.search}`;
+      const headers = new Headers();
+      const authorization = request.headers.get('authorization');
+      if (authorization) headers.set('authorization', authorization);
+      const cookie = request.headers.get('cookie');
+      if (cookie) headers.set('cookie', cookie);
+      headers.set('x-requested-with', request.headers.get('x-requested-with') || 'sa-billing');
+      const method = request.method.toUpperCase();
+      const body = method === 'GET' || method === 'HEAD' ? undefined : await request.text();
+      try {
+        const upstream = await fetch(target, { method, headers, body });
+        return new Response(await upstream.text(), {
+          status: upstream.status,
+          headers: {
+            'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        });
+      } catch {
+        return json({ message: 'The billing service is unreachable right now.' }, 503);
+      }
+    }
+
+    // No-Code login routes are mounted before the global origin gate:
+    // GET /api/auth/nc/login is a top-level navigation and POST /api/auth/nc/exchange is a
+    // server-to-server call from Client Workers — neither carries an Origin header, and the
+    // routes module applies its own (relaxed) origin policy for the hosted login form.
+    if (url.pathname.startsWith('/api/auth/nc/')) {
+      try {
+        return await handleNoCodeAuthRoute(request, env, {
+          json,
+          readJson,
+          normalizeEmail,
+          hashText,
+          randomCode,
+          randomToken,
+          signJwt,
+          verifyJwt,
+          isOriginAllowed,
+          hashPassword,
+          verifyPassword,
+        });
+      } catch (error) {
+        console.error('no-code auth request failed', error);
+        return json({ message: 'Unable to complete the no-code login request.' }, 503);
+      }
+    }
+
+    // Telegram login routes are mounted before the global origin gate as well:
+    // POST /api/auth/telegram/webhook is a server-to-server call from Telegram with no
+    // Origin header. The module applies its own origin policy to the two browser routes
+    // (request-link / verify) and verifies the webhook secret header.
+    if (url.pathname.startsWith('/api/auth/telegram/')) {
+      try {
+        return await handleTelegramAuthRoute(request, env, {
+          json,
+          readJson,
+          hashText,
+          randomToken,
+          timingSafeEqualText,
+          isOriginAllowed,
+          getMotherRecord,
+          issueMotherSession,
+        });
+      } catch (error) {
+        console.error('telegram login request failed', error);
+        return json({ message: 'Unable to complete the Telegram login request.' }, 503);
+      }
+    }
+
+    // Service-alert Telegram connect flow. Mounted before the global origin gate
+    // because the Alert Bot webhook is a server-to-server POST without an Origin
+    // header; the module verifies the webhook secret and applies its own origin
+    // policy to the two browser routes.
+    if (url.pathname.startsWith('/api/alerts/')) {
+      try {
+        return await handleAlertRoute(request, env, {
+          json,
+          readJson,
+          hashText,
+          randomToken,
+          timingSafeEqualText,
+          isOriginAllowed,
+          getAuthenticatedSession,
+          getMotherRecord,
+        });
+      } catch (error) {
+        console.error('alert request failed', error);
+        return json({ message: 'Unable to process the alert request.' }, 503);
+      }
     }
 
     // Reject cross-domain browser requests outside the configured allowed origins.
@@ -855,6 +1184,12 @@ export default {
     }
     if (request.method === 'GET' && url.pathname === '/api/auth/me') {
       try { return await getCurrentUser(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to verify session.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/client/secret') {
+      try { return await getClientSecret(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to read the HMAC secret.' }, 503); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/auth/client/secret/regenerate') {
+      try { return await regenerateClientSecret(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to regenerate the HMAC secret.' }, 503); }
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
       try { return await logout(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign out.' }, 503); }

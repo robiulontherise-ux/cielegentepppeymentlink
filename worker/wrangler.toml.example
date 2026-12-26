@@ -8,6 +8,11 @@ EMAIL_FROM = "auth@socialagent.site"
 # Set JWT_Secret securely with Wrangler or in Cloudflare Dashboard -> Settings -> Variables and Secrets (Type: Secret):
 #   npx wrangler secret put JWT_Secret
 # Use a cryptographically random string of at least 32 characters.
+#
+# Telegram Login secrets (mother site) — set the same way, never in this file:
+#   npx wrangler secret put TELEGRAM_AUTH_BOT_TOKEN
+#   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+# and add TELEGRAM_AUTH_BOT_USERNAME as a variable (username without the leading @).
 
 [[durable_objects.bindings]]
 name = "AUTH_VERIFY_OBJECT"

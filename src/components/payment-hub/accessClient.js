@@ -1,0 +1,120 @@
+// Browser client for accessmaintainworker (same-origin `socialagent.site/api/access`).
+//
+// The dashboard never sends a role: every request carries the authworker session
+// JWT and the Worker re-reads the role from the existing Neon tables
+// (`profiles.is_super_admin` / `is_sub_admin` + `permissions`,
+// `brand_memberships` for teachers, `influencer_profiles`) on the server.
+
+import { getBillingSessionToken } from '../my-section/billingClient';
+
+const ACCESS_BASE = String(import.meta?.env?.VITE_ACCESS_WORKER_URL || '/api/access').replace(/\/+$/, '');
+
+function accessUrl(path) {
+  const clean = String(path || '');
+  if (/^https?:\/\//i.test(clean)) return clean;
+  return `${ACCESS_BASE}${clean.startsWith('/') ? '' : '/'}${clean}`;
+}
+
+async function accessRequest(path, options = {}) {
+  const headers = { 'x-requested-with': 'sa-access' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+  const response = await fetch(accessUrl(path), {
+    method: options.method || 'GET',
+    headers,
+    credentials: 'include',
+    body,
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchAccessMe = () => accessRequest('/me');
+
+// TeleSales (email only)
+export const fetchTeleSalesMembers = (brandId) => accessRequest(`/telesales?brand_id=${encodeURIComponent(brandId)}`);
+export const grantTeleSalesAccess = (payload) => accessRequest('/telesales', { method: 'POST', body: payload });
+export const revokeTeleSalesAccess = (payload) => accessRequest('/telesales/revoke', { method: 'POST', body: payload });
+export const fetchMyTeleSalesAccess = (brandId) => accessRequest(`/telesales/access?brand_id=${encodeURIComponent(brandId)}`);
+export const fetchTeleSalesInvoices = (brandId, limit = 100) => accessRequest(
+  `/telesales/invoices?brand_id=${encodeURIComponent(brandId)}&limit=${Number(limit) || 100}`,
+);
+export const runTeleSalesAction = (payload) => accessRequest('/telesales/actions', { method: 'POST', body: payload });
+export const fetchTeleSalesCallLogs = (brandId, invoiceNo) => accessRequest(
+  `/telesales/call-logs?brand_id=${encodeURIComponent(brandId)}&invoice_no=${encodeURIComponent(invoiceNo)}`,
+);
+export const saveTeleSalesCallLog = (payload) => accessRequest('/telesales/call-logs', { method: 'POST', body: payload });
+
+// Influencer
+export const fetchInfluencerDashboard = () => accessRequest('/influencer/me');
+export const updateInfluencerCoupon = (code) => accessRequest('/influencer/coupon', { method: 'PATCH', body: { code } });
+
+// Super Admin / Sub-Admin
+export const fetchPlatformRoles = () => accessRequest('/roles');
+export const upsertPlatformRole = (payload) => accessRequest('/roles', { method: 'POST', body: payload });
+export const revokePlatformRole = (email) => accessRequest('/roles/revoke', { method: 'POST', body: { email } });
+export const fetchPlatformPricing = () => accessRequest('/pricing');
+export const updateServicePrice = (serviceId, price) => accessRequest('/pricing', {
+  method: 'PUT',
+  body: { service_id: serviceId, price },
+});
+export const updateServiceVisibility = (serviceId, visible) => accessRequest('/pricing/visibility', {
+  method: 'PUT',
+  body: { service_id: serviceId, visible },
+});
+export const fetchPayMethodConfig = () => accessRequest('/pay-methods');
+export const updatePayMethodConfig = (payload) => accessRequest('/pay-methods', { method: 'PUT', body: payload });
+export const uploadPayMethodQr = (payload) => accessRequest('/pay-methods/qr', { method: 'POST', body: payload });
+export const fetchInfluencers = () => accessRequest('/influencers');
+export const upsertInfluencer = (payload) => accessRequest('/influencers', { method: 'POST', body: payload });
+export const updateCouponQuota = (code, maxUses) => accessRequest('/influencers/quota', {
+  method: 'POST',
+  body: { code, max_uses: maxUses },
+});
+export const fetchSubAdmins = () => accessRequest('/subadmins');
+export const upsertSubAdmin = (payload) => accessRequest('/subadmins', { method: 'POST', body: payload });
+
+// Teachers (email only: live class + syllabus, never payments/invoices/orders)
+export const fetchTeachers = (brandId) => accessRequest(`/teachers?brand_id=${encodeURIComponent(brandId)}`);
+export const grantTeacher = (payload) => accessRequest('/teachers', { method: 'POST', body: payload });
+export const revokeTeacher = (payload) => accessRequest('/teachers/revoke', { method: 'POST', body: payload });
+export const fetchTeacherMe = () => accessRequest('/teacher/me');
+export const createTeacherJoinLink = (payload) => accessRequest('/teacher/join-link', { method: 'POST', body: payload });
+
+export default {
+  fetchAccessMe,
+  fetchTeleSalesMembers,
+  grantTeleSalesAccess,
+  revokeTeleSalesAccess,
+  fetchMyTeleSalesAccess,
+  fetchTeleSalesInvoices,
+  runTeleSalesAction,
+  fetchTeleSalesCallLogs,
+  saveTeleSalesCallLog,
+  fetchInfluencerDashboard,
+  updateInfluencerCoupon,
+  fetchPlatformRoles,
+  upsertPlatformRole,
+  revokePlatformRole,
+  fetchPlatformPricing,
+  updateServicePrice,
+  updateServiceVisibility,
+  fetchPayMethodConfig,
+  updatePayMethodConfig,
+  uploadPayMethodQr,
+  fetchInfluencers,
+  upsertInfluencer,
+  updateCouponQuota,
+  fetchSubAdmins,
+  upsertSubAdmin,
+  fetchTeachers,
+  grantTeacher,
+  revokeTeacher,
+  fetchTeacherMe,
+  createTeacherJoinLink,
+};

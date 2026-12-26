@@ -1,0 +1,9 @@
+{
+  "name": "socialagent-gateway-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/jwt.js && node --check src/registry.js && node --check src/tracker.js && node --check src/capi.js && node --check src/sync-cache.js",
+    "test": "node --test test/*.test.js"
+  }
+}

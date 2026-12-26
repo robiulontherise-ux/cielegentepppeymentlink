@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
+import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 export default function FullCodService({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [fullCodActive, setFullCodActive] = useState(false);
@@ -107,9 +108,10 @@ export default function FullCodService({ brands = [], user, sharedContext }) {
         currentBrand.full_cod_active = nextVal;
       }
       if (!sharedContext) {
-        supabase.functions.invoke("cloudflare-custom-hostname", {
-          body: { action: "sync_brand", brand_id: selectedBrandId }
-        }).catch((err) => console.warn("Edge KV sync error:", err));
+        invokeCustomHostname({
+          action: "sync_brand",
+          brand_unique_code: brandCodeOf(currentBrand, selectedBrandId)
+        }).catch((err) => console.warn("Worker KV sync error:", err));
       }
       showToast(
         nextVal ? "Full COD Service activated!" : "Full COD Service deactivated.",

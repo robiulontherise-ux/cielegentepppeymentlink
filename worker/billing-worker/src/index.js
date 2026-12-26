@@ -1,0 +1,1011 @@
+// billingworker — billing.socialagent.site
+//
+// The ONLY place a client buys the 30-day service subscription:
+//   GET  /api/pricing                     -> real prices from KV `platform:pricing`
+//   GET  /api/services?client_id=         -> ON/OFF + per-service expires_at
+//   GET  /api/invoices                    -> every invoice (30 days retained)
+//   POST /api/invoices                    -> server-priced pending invoice + signed page
+//   POST /api/invoices/:no/cancel         -> 15-minute Cancel button
+//   POST /api/invoices/:no/pay            -> signed payment confirmation
+//   GET  /invoice/:no?sig=&ts=            -> invoice page (Cancel + Pay + PDF)
+//   POST /api/topup/invoices              -> EdTech video/live top-up (HMAC, Middle Worker)
+//   POST /internal/services/expire        -> DO alarm -> ONLY that service OFF
+//
+// Prices are NEVER accepted from the browser. HMAC_SECRET signs the invoice page and
+// the internal calls; JWT_Secret verifies the dashboard session. Neither secret is
+// ever embedded in HTML or returned in JSON.
+
+import {
+  PRICING_KV_KEY,
+  TOPUP_KV_KEY,
+  SERVICE_PERIOD_DAYS,
+  activeServiceIds,
+  applyServiceStateToKvs,
+  buildPendingInvoice,
+  checkServiceRequirements,
+  computeInvoiceTotals,
+  findTopupPackage,
+  normalizePricing,
+  normalizeTopupPackages,
+  publicServiceList,
+  roundMoney,
+  signBillingLink,
+  signPricing,
+  verifyBillingLink,
+} from './pricing-core.js';
+import {
+  EMAIL_METHODS,
+  buildPaymentSession,
+  buildQrPayload,
+  emailSignatureText,
+  isAllowedEmailSender,
+  matchEmailToSession,
+  matchSmsToSession,
+  normalizePaymentMethod,
+  parseEmailAuthResults,
+  paymentSessionView,
+  signPaymentSessionRequest,
+  signPaymentWebhook,
+  smsSignatureText,
+} from './payment-core.js';
+import {
+  findPaymentSessionByAmount,
+  findPaymentSessionByPhone,
+  getPaymentSession,
+  markPaymentSessionPaid,
+  matchEmailPayment,
+  matchSmsPayment,
+  releasePaymentSession,
+  savePaymentSession,
+  startPaymentSession,
+} from './payment-store.js';
+import { extractToken, verifyJwt, clientIdFromPayload } from './jwt.js';
+import { invoicePage, errorPage } from './pages.js';
+import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
+import { withSecretCompat } from '../../shared/secretCompat.js';
+import { couponRedeemText, couponValidateText, signCouponRequest } from '../../shared/couponSignature.js';
+import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
+
+const HTML_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-robots-tag': 'noindex, nofollow',
+};
+
+function jsonResponse(body, status = 200, extra = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra },
+  });
+}
+
+function htmlResponse(body, status = 200) {
+  return new Response(body, { status, headers: HTML_HEADERS });
+}
+
+function jsonError(status, error, message, extra = {}) {
+  return jsonResponse({ ok: false, error, message, ...extra }, status);
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('origin') || '';
+  if (!origin) return {};
+  const allowed = String(env?.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (!allowed.includes(origin)) return {};
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-headers': 'authorization,content-type,x-requested-with',
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    vary: 'Origin',
+  };
+}
+
+function withCors(response, request, env) {
+  const headers = corsHeaders(request, env);
+  if (!Object.keys(headers).length) return response;
+  const merged = new Headers(response.headers);
+  for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+  return new Response(response.body, { status: response.status, headers: merged });
+}
+
+async function readJsonBody(request) {
+  try {
+    const value = await request.json();
+    return value && typeof value === 'object' && !Array.isArray(value) ? { ok: true, value } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function readPricing(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let raw = null;
+  try {
+    const value = await kv?.get(PRICING_KV_KEY);
+    if (value) raw = JSON.parse(value);
+  } catch {
+    raw = null;
+  }
+  const pricing = normalizePricing(raw);
+  return { pricing, raw: raw || null, source: raw ? 'kv' : 'fallback' };
+}
+
+async function readTopupPackages(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let raw = null;
+  try {
+    const value = await kv?.get(TOPUP_KV_KEY);
+    if (value) raw = JSON.parse(value);
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    try {
+      const pricingRaw = await kv?.get(PRICING_KV_KEY);
+      if (pricingRaw) {
+        const parsed = JSON.parse(pricingRaw);
+        if (parsed?.edtech_topup) raw = parsed.edtech_topup;
+      }
+    } catch {
+      raw = null;
+    }
+  }
+  return normalizeTopupPackages(raw);
+}
+
+function billingStub(env, clientId) {
+  const namespace = env?.CLIENT_BILLING_OBJECT;
+  if (!namespace || typeof namespace.idFromName !== 'function') return null;
+  return namespace.get(namespace.idFromName(clientId));
+}
+
+// ---------- platform:pay-methods (real QR image + address config) ----------
+
+async function readPayMethods(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let raw = null;
+  try {
+    const value = await kv?.get(PAY_METHODS_KV_KEY);
+    if (value) raw = JSON.parse(value);
+  } catch {
+    raw = null;
+  }
+  return normalizePayMethods(raw);
+}
+
+// ---------- accessmaintainworker (influencer coupons) ----------
+
+async function postAccessWorker(env, path, payload) {
+  const target = env?.ACCESS_WORKER;
+  if (!target || typeof target.fetch !== 'function') {
+    return { ok: false, error: 'access_worker_unavailable', status: 503, data: {} };
+  }
+  try {
+    const response = await target.fetch(new Request(`https://accessmaintainworker${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }));
+    const data = await response.json().catch(() => ({}));
+    return { ok: response.ok, error: data?.error || '', status: response.status, data: data || {} };
+  } catch {
+    return { ok: false, error: 'access_worker_unavailable', status: 502, data: {} };
+  }
+}
+
+async function validateCoupon(env, { code, clientId, amount, currency }) {
+  const secret = env?.HMAC_SECRET;
+  if (!secret) return { ok: false, valid: false, error: 'hmac_secret_not_configured', data: {} };
+  const payload = {
+    code: String(code || '').trim().toUpperCase(),
+    client_id: clientId,
+    amount: roundMoney(amount),
+    currency: String(currency || 'BDT').toUpperCase(),
+    ts: currentTimestamp(),
+  };
+  payload.signature = await signCouponRequest(secret, couponValidateText(payload));
+  const result = await postAccessWorker(env, '/internal/coupons/validate', payload);
+  return {
+    ok: result.ok,
+    valid: result.ok && result.data?.valid === true,
+    error: result.data?.error || result.error || 'coupon_invalid',
+    data: result.data || {},
+  };
+}
+
+// Idempotent on the accessmaintainworker side (unique invoice_no): a retried
+// payment callback never double-counts the used quota or the commission.
+async function redeemCoupon(env, invoice, buyerEmail = '') {
+  const coupon = invoice?.meta?.coupon;
+  if (!coupon?.code) return null;
+  const secret = env?.HMAC_SECRET;
+  if (!secret) return { ok: false, error: 'hmac_secret_not_configured' };
+  const payload = {
+    code: coupon.code,
+    invoice_no: invoice.invoice_no,
+    buyer_email: buyerEmail || '',
+    gross_amount: roundMoney(coupon.gross_amount ?? invoice.amount),
+    net_paid_amount: roundMoney(invoice.amount),
+    discount_amount: roundMoney(coupon.discount_amount || 0),
+    currency: invoice.currency || 'BDT',
+    ts: currentTimestamp(),
+  };
+  payload.signature = await signCouponRequest(secret, couponRedeemText(payload));
+  const result = await postAccessWorker(env, '/internal/coupons/redeem', payload);
+  return { ...result.data, ok: result.ok && result.data?.ok === true };
+}
+
+async function requireDashboardSession(request, env) {
+  const token = extractToken(request);
+  if (!token) return { error: jsonError(401, 'unauthorized', 'Sign in first.') };
+  const payload = await verifyJwt(token, env?.JWT_Secret);
+  if (!payload) return { error: jsonError(401, 'unauthorized', 'Your session is not valid.') };
+  const clientId = clientIdFromPayload(payload);
+  if (!clientId) return { error: jsonError(400, 'missing_client_id', 'This session has no client id.') };
+  return { clientId, email: payload.sub, payload };
+}
+
+
+// ---------- GET /api/pricing ----------
+
+async function handlePricing(request, env) {
+  const [{ pricing, raw, source }, topup] = await Promise.all([readPricing(env), readTopupPackages(env)]);
+  const pricingSignature = await signPricing(pricing, env?.HMAC_SECRET);
+  return jsonResponse({
+    ok: true,
+    source,
+    currency: pricing.currency,
+    days: SERVICE_PERIOD_DAYS,
+    // Hidden services (Frontend Show OFF) never reach the client catalogue.
+    services: pricing.services.filter((service) => service.visible !== false),
+    combos: Array.isArray(raw?.combos) ? raw.combos : [],
+    topup,
+    pricing_signature: pricingSignature,
+    signed: Boolean(pricingSignature),
+  });
+}
+
+// ---------- dashboard: services + invoices ----------
+
+async function handleServices(request, env) {
+  const session = await requireDashboardSession(request, env);
+  if (session.error) return session.error;
+  const url = new URL(request.url);
+  const requested = String(url.searchParams.get('client_id') || '').trim();
+  if (requested && requested !== session.clientId) {
+    return jsonError(403, 'forbidden', 'This client id does not belong to your session.');
+  }
+  const { pricing } = await readPricing(env);
+  const stub = billingStub(env, session.clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+  const state = await stub.getServices();
+  return jsonResponse({
+    ok: true,
+    client_id: session.clientId,
+    currency: pricing.currency,
+    services: publicServiceList(state, pricing),
+  });
+}
+
+async function handleListInvoices(request, env) {
+  const session = await requireDashboardSession(request, env);
+  if (session.error) return session.error;
+  const stub = billingStub(env, session.clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+  const url = new URL(request.url);
+  const result = await stub.listInvoices({
+    status: String(url.searchParams.get('status') || '').slice(0, 16),
+    limit: Number(url.searchParams.get('limit') || 100),
+  });
+  const ts = currentTimestamp();
+  const invoices = await Promise.all((result.invoices || []).map(async (invoice) => {
+    const canCancel = invoice.status === 'pending'
+      && Date.parse(invoice.cancel_deadline || invoice.expires_at || '') > Date.now();
+    let payUrl = '';
+    if (invoice.status === 'pending' && env?.HMAC_SECRET) {
+      const sig = await signBillingLink({
+        clientId: invoice.client_id || session.clientId,
+        invoiceNo: invoice.invoice_no,
+        amount: invoice.amount,
+        ts,
+      }, env.HMAC_SECRET);
+      payUrl = `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`;
+    }
+    return {
+      ...invoice,
+      cancel_deadline: invoice.cancel_deadline || invoice.expires_at || '',
+      can_cancel: canCancel,
+      pay_url: payUrl,
+    };
+  }));
+  return jsonResponse({ ok: true, client_id: session.clientId, invoices });
+}
+
+// ---------- POST /api/invoices ----------
+
+async function handleCreateInvoice(request, env) {
+  const session = await requireDashboardSession(request, env);
+  if (session.error) return session.error;
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const stub = billingStub(env, session.clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+
+  const { pricing } = await readPricing(env);
+  const serviceIds = Array.isArray(body.value.service_ids)
+    ? body.value.service_ids
+    : (Array.isArray(body.value.services) ? body.value.services : []);
+  const totals = computeInvoiceTotals({ serviceIds, pricing });
+  if (!totals.ok) return jsonError(400, totals.error, 'Select at least one available service.');
+
+  // PDF rule, server-side (the browser cannot bypass it): buying/enabling `site_capi`
+  // requires `cname_edge_cache` — either on this invoice or already active for the
+  // client. `social_capi` has NO CNAME requirement.
+  const currentServices = await stub.getServices();
+  const requirement = checkServiceRequirements(
+    totals.items.map((item) => item.service_id),
+    activeServiceIds(currentServices?.services),
+  );
+  if (!requirement.ok) {
+    return jsonError(
+      400,
+      requirement.error,
+      'Site CAPI requires the CNAME Edge Cache service. Add it to the same invoice or activate it first.',
+      { service_id: requirement.service_id, missing: requirement.missing },
+    );
+  }
+
+  // Influencer coupon (10% default, admin-configured): validated server-side by
+  // accessmaintainworker through a service binding. The browser never supplies
+  // the discount or the total.
+  const couponCode = String(body.value.coupon_code || body.value.coupon || '').trim();
+  let coupon = null;
+  let amount = totals.total;
+  if (couponCode) {
+    const validation = await validateCoupon(env, {
+      code: couponCode,
+      clientId: session.clientId,
+      amount: totals.total,
+      currency: totals.currency,
+    });
+    if (!validation.valid) {
+      return jsonError(400, validation.error || 'coupon_invalid', 'This coupon cannot be used for this invoice.');
+    }
+    coupon = {
+      code: validation.data.code,
+      discount_pct: validation.data.discount_pct,
+      commission_pct: validation.data.commission_pct,
+      discount_amount: roundMoney(validation.data.discount_amount),
+      gross_amount: totals.total,
+      net_paid_amount: roundMoney(validation.data.payable_amount),
+      remaining_uses: validation.data.remaining_uses,
+    };
+    amount = roundMoney(validation.data.payable_amount);
+  }
+
+  const invoice = buildPendingInvoice({
+    clientId: session.clientId,
+    kind: 'services',
+    items: totals.items,
+    amount,
+    currency: totals.currency,
+    meta: coupon ? { coupon } : {},
+  });
+  const created = await stub.createInvoice(invoice);
+  if (!created.ok) return jsonError(503, created.error, 'The invoice could not be stored.');
+  await rememberInvoice(env, created.invoice || invoice);
+  const ts = currentTimestamp();
+  const sig = await signBillingLink({
+    clientId: session.clientId,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts,
+  }, env.HMAC_SECRET);
+  return jsonResponse({
+    ok: true,
+    invoice: created.invoice,
+    coupon,
+    pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
+    cancel_url: `/api/invoices/${encodeURIComponent(invoice.invoice_no)}/cancel?sig=${sig}&ts=${ts}`,
+    sig,
+    ts,
+  }, 201);
+}
+
+// ---------- invoice lookup + signed page ----------
+
+function invoiceIndexKey(invoiceNo) {
+  return `billing_invoice:${String(invoiceNo || '').trim()}`;
+}
+
+async function rememberInvoice(env, invoice) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || !invoice?.invoice_no) return;
+  await kv.put(invoiceIndexKey(invoice.invoice_no), JSON.stringify({
+    client_id: invoice.client_id,
+    amount: invoice.amount,
+    kind: invoice.kind || 'services',
+    created_at: invoice.created_at,
+  }), { expirationTtl: 30 * 24 * 60 * 60 }).catch(() => {});
+}
+
+async function resolveInvoice(env, invoiceNo) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let index = null;
+  try {
+    const raw = await kv?.get(invoiceIndexKey(invoiceNo));
+    if (raw) index = JSON.parse(raw);
+  } catch {
+    index = null;
+  }
+  if (!index?.client_id) return { error: jsonError(404, 'invoice_not_found', 'This invoice does not exist.') };
+  const stub = billingStub(env, index.client_id);
+  if (!stub) return { error: jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.') };
+  const found = await stub.getInvoice({ invoice_no: invoiceNo });
+  if (!found.ok) return { error: jsonError(404, 'invoice_not_found', 'This invoice does not exist.') };
+  return { invoice: found.invoice, clientId: index.client_id };
+}
+
+function signedQuery(request) {
+  const url = new URL(request.url);
+  return {
+    sig: String(url.searchParams.get('sig') || '').toLowerCase(),
+    ts: String(url.searchParams.get('ts') || ''),
+  };
+}
+
+async function verifyInvoiceSignature(request, env, invoice) {
+  if (!env?.HMAC_SECRET) return false;
+  const { sig, ts } = signedQuery(request);
+  return verifyBillingLink({
+    clientId: invoice.client_id,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts,
+    sig,
+  }, env.HMAC_SECRET);
+}
+
+async function handleInvoicePage(request, env, invoiceNo) {
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return htmlResponse(errorPage('Invoice not found', 'This invoice does not exist.'), 404);
+  if (!(await verifyInvoiceSignature(request, env, resolved.invoice))) {
+    return htmlResponse(errorPage('Invalid link', 'This invoice link signature is not valid.'), 403);
+  }
+  const { sig, ts } = signedQuery(request);
+  const payMethods = publicPayMethods(await readPayMethods(env));
+  return htmlResponse(invoicePage({
+    invoice: resolved.invoice,
+    payMethods,
+    payUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/pay?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+    cancelUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/cancel?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+    sig,
+    ts,
+  }));
+}
+
+// GET /api/pay-methods — public QR image + address configuration for the invoice page.
+async function handlePayMethods(request, env) {
+  const config = await readPayMethods(env);
+  return jsonResponse({ ok: true, methods: publicPayMethods(config) });
+}
+
+async function handleCancelInvoice(request, env, invoiceNo) {
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return resolved.error;
+  const { invoice, clientId } = resolved;
+  // Dashboard cancel (JWT) or the signed invoice page (HMAC) are both accepted.
+  const token = extractToken(request);
+  let authorised = false;
+  if (token) {
+    const payload = await verifyJwt(token, env?.JWT_Secret);
+    authorised = Boolean(payload) && clientIdFromPayload(payload) === clientId;
+  }
+  if (!authorised) authorised = await verifyInvoiceSignature(request, env, invoice);
+  if (!authorised) return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+
+  if (invoice.status === 'paid') return jsonError(409, 'already_paid', 'A paid invoice cannot be cancelled.');
+  if (invoice.status !== 'pending') return jsonResponse({ ok: true, already: true, status: invoice.status });
+  const deadline = Date.parse(invoice.cancel_deadline || invoice.expires_at || '');
+  if (Number.isFinite(deadline) && deadline <= Date.now()) {
+    return jsonError(409, 'cancel_window_closed', 'The 15-minute cancel window has closed.');
+  }
+  const stub = billingStub(env, clientId);
+  const closed = await stub.cancelInvoice({ invoice_no: invoiceNo });
+  if (!closed.ok) return jsonError(400, closed.error, 'The invoice could not be cancelled.');
+  return jsonResponse({ ok: true, status: closed.invoice?.status || 'cancelled' });
+}
+
+async function handlePayInvoice(request, env, invoiceNo) {
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return resolved.error;
+  const { invoice, clientId } = resolved;
+  if (!(await verifyInvoiceSignature(request, env, invoice))) {
+    return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+  }
+  if (invoice.status === 'paid') return jsonResponse({ ok: true, already: true, invoice });
+  if (invoice.status !== 'pending') return jsonError(409, 'invoice_closed', 'This invoice is closed.');
+  const deadline = Date.parse(invoice.expires_at || '');
+  if (Number.isFinite(deadline) && deadline <= Date.now()) {
+    return jsonError(409, 'invoice_expired', 'This invoice has expired.');
+  }
+  const stub = billingStub(env, clientId);
+
+  // Same PDF rule on the enable step: an invoice that turns `site_capi` ON can only be
+  // paid while `cname_edge_cache` is active or part of that same invoice. `social_capi`
+  // is never blocked. This also covers invoices created before the rule existed.
+  const beforePay = await stub.getServices();
+  const payRequirement = checkServiceRequirements(
+    (Array.isArray(invoice.items) ? invoice.items : []).map((item) => item.service_id || item.id),
+    activeServiceIds(beforePay?.services),
+  );
+  if (!payRequirement.ok) {
+    return jsonError(
+      400,
+      payRequirement.error,
+      'Site CAPI requires the CNAME Edge Cache service. Activate CNAME Edge Cache, then pay this invoice.',
+      { service_id: payRequirement.service_id, missing: payRequirement.missing },
+    );
+  }
+
+  const paid = await stub.markPaid({ invoice_no: invoiceNo });
+  if (!paid.ok) return jsonError(400, paid.error, 'The payment could not be confirmed.');
+
+  // EdTech top-up invoices credit the quota wallet through the Middle Worker.
+  let credit = null;
+  if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
+    credit = await creditEdtechTopup(env, paid.invoice);
+  }
+  // Influencer coupon: idempotent conversion + 40% commission on PAID.
+  const coupon = await redeemCoupon(env, paid.invoice, '');
+  return jsonResponse({ ok: true, invoice: paid.invoice, enabled: paid.enabled, kv: paid.kv, credit, coupon });
+}
+
+async function creditEdtechTopup(env, invoice) {
+  const meta = invoice?.meta || {};
+  const brand = String(meta.brand_unique_code || '').trim();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!brand || !secret) return { ok: false, error: 'missing_credit_config' };
+  const ts = currentTimestamp();
+  const signature = await hmacSha256Hex(
+    secret,
+    `topup-credit|${brand}|${meta.kind || ''}|${meta.minutes || 0}|${invoice.invoice_no}|${ts}`,
+  );
+  const body = JSON.stringify({
+    brand_unique_code: brand,
+    kind: meta.kind || '',
+    minutes: Number(meta.minutes) || 0,
+    invoice_no: invoice.invoice_no,
+    ts,
+    signature,
+  });
+  const target = env?.EDTECH_WORKER;
+  try {
+    const response = target && typeof target.fetch === 'function'
+      ? await target.fetch(new Request('https://nocode-middle-worker/api/nc/v1/internal/edtech/topup/credit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }))
+      : await fetch('https://nc-middle.socialagent.site/api/nc/v1/internal/edtech/topup/credit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+    const json = await response.json().catch(() => ({}));
+    return { ok: response.ok && json.ok === true, status: response.status, result: json };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
+  }
+}
+
+// ---------- POST /api/topup/invoices (EdTech page -> Middle Worker -> here) ----------
+
+async function handleTopupInvoice(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const brand = String(body.value.brand_unique_code || '').trim();
+  let clientId = String(body.value.client_id || brand).trim();
+  // When the dashboard session is forwarded, the DO key is the JWT's client id so the
+  // top-up invoice also appears in that client's "My Invoices".
+  const sessionToken = extractToken(request);
+  if (sessionToken) {
+    const payload = await verifyJwt(sessionToken, env?.JWT_Secret);
+    const jwtClient = clientIdFromPayload(payload);
+    if (jwtClient) clientId = jwtClient;
+  }
+  const kind = body.value.kind === 'live' ? 'live' : 'video';
+  const packageId = String(body.value.package_id || '').trim().toLowerCase();
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || '');
+  if (!brand || !clientId || !packageId || !signature) {
+    return jsonError(400, 'missing_fields', 'brand_unique_code, client_id, package_id and signature are required.');
+  }
+  const expected = await hmacSha256Hex(secret, `topup|${brand}|${clientId}|${kind}|${packageId}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The top-up request signature is not valid.');
+  }
+  const stampSec = Number(ts);
+  if (!Number.isInteger(stampSec) || Math.abs(Math.floor(Date.now() / 1000) - stampSec) > 900) {
+    return jsonError(401, 'expired_signature', 'The top-up request signature has expired.');
+  }
+  // The price comes from KV, never from the request body.
+  const [packages, { pricing }] = await Promise.all([readTopupPackages(env), readPricing(env)]);
+  const pack = findTopupPackage(packages, kind, packageId);
+  if (!pack) return jsonError(400, 'unknown_package', 'This top-up package does not exist.');
+  const stub = billingStub(env, clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+
+  const invoice = buildPendingInvoice({
+    clientId,
+    kind: 'edtech_topup',
+    items: [{ service_id: `edtech-${kind}-topup`, name: pack.name, price: pack.price, days: 0 }],
+    amount: pack.price,
+    currency: pricing.currency,
+    meta: {
+      brand_unique_code: brand,
+      kind,
+      minutes: pack.minutes,
+      package_id: pack.id,
+      package_name: pack.name,
+    },
+  });
+  const created = await stub.createInvoice(invoice);
+  if (!created.ok) return jsonError(503, created.error, 'The top-up invoice could not be stored.');
+  await rememberInvoice(env, created.invoice || invoice);
+  const stamp = currentTimestamp();
+  const sig = await signBillingLink({
+    clientId,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts: stamp,
+  }, secret);
+  return jsonResponse({
+    ok: true,
+    invoice_no: invoice.invoice_no,
+    amount: invoice.amount,
+    currency: invoice.currency,
+    minutes: pack.minutes,
+    pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${stamp}`,
+    sig,
+    ts: stamp,
+  }, 201);
+}
+
+// ---------- POST /internal/services/expire (DO alarm -> only that service OFF) ----------
+
+async function handleInternalExpire(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const clientId = String(body.value.client_id || '').trim();
+  const serviceId = String(body.value.service_id || '').trim().toLowerCase();
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || '');
+  if (!clientId || !serviceId || !signature) {
+    return jsonError(400, 'missing_fields', 'client_id, service_id and signature are required.');
+  }
+  const expected = await hmacSha256Hex(secret, `service-expire|${clientId}|${serviceId}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The expiry signature is not valid.');
+  }
+  const result = await applyServiceStateToKvs(env, clientId, [{
+    service_id: serviceId,
+    status: 'off',
+  }]);
+  return jsonResponse({ ok: result.ok === true, service_id: serviceId, kv: result.results || {} });
+}
+
+// ---------- direct payment sessions (Nagad QR / Rizon / RedotPay) ----------
+
+function paymentKv(env) {
+  return env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || null;
+}
+
+function qrImageUrl(env, payload) {
+  if (!payload) return '';
+  const base = String(env?.QR_IMAGE_BASE || 'https://api.qrserver.com/v1/create-qr-code/').replace(/\/?$/, '/');
+  return `${base}?size=260x260&margin=10&data=${encodeURIComponent(payload)}`;
+}
+
+async function authorizeInvoiceAccess(request, env, invoice, body = {}) {
+  const token = extractToken(request);
+  if (token) {
+    const payload = await verifyJwt(token, env?.JWT_Secret);
+    if (payload && clientIdFromPayload(payload) === invoice.client_id) return true;
+  }
+  if (!env?.HMAC_SECRET) return false;
+  const url = new URL(request.url);
+  const sig = String(body?.sig || url.searchParams.get('sig') || '').toLowerCase();
+  const ts = String(body?.ts || url.searchParams.get('ts') || '');
+  return verifyBillingLink({
+    clientId: invoice.client_id,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts,
+    sig,
+  }, env.HMAC_SECRET);
+}
+
+async function handleStartPaymentSession(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const invoiceNo = String(body.value.invoice_no || '').trim();
+  if (!invoiceNo) return jsonError(400, 'missing_invoice', 'invoice_no is required.');
+  const kv = paymentKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
+
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return resolved.error;
+  const { invoice } = resolved;
+  if (!(await authorizeInvoiceAccess(request, env, invoice, body.value))) {
+    return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+  }
+  if (invoice.status === 'paid') return jsonResponse({ ok: true, already: true, paid: true });
+  if (invoice.status !== 'pending') return jsonError(409, 'invoice_closed', 'This invoice is closed.');
+  const deadline = Date.parse(invoice.expires_at || '');
+  if (Number.isFinite(deadline) && deadline <= Date.now()) {
+    return jsonError(409, 'invoice_expired', 'This invoice has expired.');
+  }
+
+  const method = normalizePaymentMethod(body.value.method);
+  if (!method) return jsonError(400, 'invalid_method', 'Use nagad, rizon or redotpay.');
+
+  const now = Date.now();
+  let result = { ok: false, error: 'session_failed' };
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const built = buildPaymentSession({
+      invoice,
+      method,
+      senderPhone: body.value.sender_phone || body.value.senderPhone || '',
+      now,
+    });
+    if (!built.ok) {
+      return jsonError(400, built.error, 'The payment session could not be created.');
+    }
+    result = await startPaymentSession(kv, built.session, now);
+    if (result.ok || result.error !== 'amount_collision') break;
+  }
+  if (!result.ok) {
+    const status = result.error === 'phone_locked' || result.error === 'invoice_locked' ? 409 : 400;
+    return jsonResponse({
+      ok: false,
+      error: result.error,
+      message: result.error === 'phone_locked'
+        ? 'This Nagad number already has an active 10-minute session. Wait for it to finish or use another number.'
+        : (result.error === 'invoice_locked'
+          ? 'This invoice already has an active payment session.'
+          : 'The payment session could not be created.'),
+      existing: result.existing || null,
+    }, status);
+  }
+
+  const view = paymentSessionView(result.session, now);
+  const config = await readPayMethods(env);
+  const methodConfig = config.methods[method] || {};
+  const qrImage = methodConfig.qr_image_url || (method === 'nagad' ? qrImageUrl(env, view.qr_payload) : '');
+  return jsonResponse({
+    ok: true,
+    session: view,
+    qr_image_url: qrImage,
+    address: methodConfig.address || '',
+    account_id: methodConfig.account_id || '',
+    copy_address: Boolean(methodConfig.address || methodConfig.account_id),
+    copy_amount: true,
+    method_label: methodConfig.label || method,
+  }, 201);
+}
+
+async function handlePaymentSessionStatus(request, env, sessionId) {
+  const kv = paymentKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
+  const session = await getPaymentSession(kv, sessionId);
+  if (!session) return jsonError(404, 'session_not_found', 'This payment session does not exist.');
+  const view = paymentSessionView(session);
+  const config = await readPayMethods(env);
+  const methodConfig = config.methods[session.method] || {};
+  return jsonResponse({
+    ok: true,
+    session: view,
+    qr_image_url: methodConfig.qr_image_url || (session.method === 'nagad' ? qrImageUrl(env, view.qr_payload) : ''),
+    address: methodConfig.address || '',
+    account_id: methodConfig.account_id || '',
+    copy_address: Boolean(methodConfig.address || methodConfig.account_id),
+    copy_amount: true,
+    method_label: methodConfig.label || session.method,
+  });
+}
+
+// Shared settlement for the SMS + email webhooks. The invoice amount stays the server
+// price; the received unique-cent amount is recorded in `paid_amount`.
+async function settleSessionPayment(env, session, { trxId = '', amount = 0, method = '', now = Date.now() } = {}) {
+  const kv = paymentKv(env);
+  const resolved = await resolveInvoice(env, session.invoice_no);
+  if (resolved.error) return { ok: false, error: 'invoice_not_found' };
+  const { invoice, clientId } = resolved;
+  let paid = null;
+  if (invoice.status === 'paid') {
+    paid = { ok: true, already: true, invoice };
+  } else {
+    const stub = billingStub(env, clientId);
+    if (!stub) return { ok: false, error: 'billing_object_unavailable' };
+    paid = await stub.markPaid({
+      invoice_no: invoice.invoice_no,
+      patch: {
+        paid_via: method || session.method,
+        paid_via_mode: 'direct_session',
+        paid_amount: Number(amount) || session.amount,
+        trx_id: String(trxId || '').slice(0, 80),
+        sender_number: String(session.sender_phone || '').slice(0, 32),
+      },
+    });
+    if (!paid?.ok) return { ok: false, error: paid?.error || 'payment_failed' };
+  }
+  let credit = null;
+  if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
+    credit = await creditEdtechTopup(env, paid.invoice);
+  }
+  const coupon = await redeemCoupon(env, paid.invoice, paid.invoice?.meta?.buyer_email || '');
+  await markPaymentSessionPaid(kv, session, { trxId, amount, now });
+  return {
+    ok: true,
+    paid: true,
+    invoice_no: invoice.invoice_no,
+    amount: Number(amount) || session.amount,
+    enabled: paid.enabled || [],
+    kv: paid.kv || null,
+    credit,
+    coupon,
+  };
+}
+
+function freshWebhookTimestamp(ts, maxAgeSeconds = 900) {
+  const stamp = Number(ts);
+  if (!Number.isInteger(stamp) || stamp <= 0) return false;
+  return Math.abs(Math.floor(Date.now() / 1000) - stamp) <= maxAgeSeconds;
+}
+
+async function handleSmsWebhook(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.PAYMENT_WEBHOOK_SECRET || env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'webhook_secret_not_configured', 'PAYMENT_WEBHOOK_SECRET / HMAC_SECRET is not configured.');
+  const kv = paymentKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
+
+  const provider = String(body.value.provider || 'nagad').trim().toLowerCase();
+  const senderPhone = String(body.value.sender_phone || body.value.sender || '').trim();
+  const amount = Number(body.value.amount);
+  const trxId = String(body.value.trx_id || body.value.trxId || '').trim().slice(0, 80);
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || body.value.sig || '').trim().toLowerCase();
+  if (provider !== 'nagad') return jsonError(400, 'unsupported_provider', 'Only Nagad SMS is accepted here.');
+  if (!freshWebhookTimestamp(ts)) return jsonError(401, 'expired_signature', 'The SMS webhook signature has expired.');
+  const expected = await signPaymentWebhook(secret, smsSignatureText({ provider, senderPhone, amount, trxId, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The SMS webhook signature is not valid.');
+  }
+
+  const match = await matchSmsPayment(kv, { senderPhone, amount });
+  if (!match.matched) {
+    return jsonResponse({ ok: true, matched: false, reason: match.reason, trx_id: trxId });
+  }
+  const settled = await settleSessionPayment(env, match.session, { trxId, amount, method: 'nagad' });
+  if (!settled.ok) return jsonError(502, settled.error, 'The payment could not be confirmed.');
+  return jsonResponse({ ok: true, matched: true, ...settled });
+}
+
+async function handleEmailWebhook(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.PAYMENT_WEBHOOK_SECRET || env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'webhook_secret_not_configured', 'PAYMENT_WEBHOOK_SECRET / HMAC_SECRET is not configured.');
+  const kv = paymentKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
+
+  const method = normalizePaymentMethod(body.value.method);
+  const from = String(body.value.from || '').trim().toLowerCase().slice(0, 200);
+  const amount = Number(body.value.amount);
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || body.value.sig || '').trim().toLowerCase();
+  if (!EMAIL_METHODS.includes(method)) return jsonError(400, 'invalid_method', 'Use rizon or redotpay.');
+  if (!isAllowedEmailSender(from)) {
+    return jsonError(403, 'sender_domain_blocked', 'Only rizon.com / *.rizon.com and redotpay.com / *.redotpay.com senders are accepted.');
+  }
+  if (!freshWebhookTimestamp(ts)) return jsonError(401, 'expired_signature', 'The email webhook signature has expired.');
+  const expected = await signPaymentWebhook(secret, emailSignatureText({ method, from, amount, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The email webhook signature is not valid.');
+  }
+  if (String(env?.REQUIRE_EMAIL_AUTH || '').toLowerCase() === 'true') {
+    const auth = parseEmailAuthResults(body.value.authentication_results || body.value.auth_results || '');
+    if (!auth.pass) {
+      return jsonError(403, 'email_auth_failed', 'SPF and DKIM must both pass for Rizon / RedotPay emails.');
+    }
+  }
+
+  const match = await matchEmailPayment(kv, { method, from, amount });
+  if (!match.matched) {
+    return jsonResponse({ ok: true, matched: false, reason: match.reason, from });
+  }
+  const settled = await settleSessionPayment(env, match.session, { trxId: `EMAIL-${Date.now()}`, amount, method });
+  if (!settled.ok) return jsonError(502, settled.error, 'The payment could not be confirmed.');
+  return jsonResponse({ ok: true, matched: true, ...settled });
+}
+
+// ---------- Router ----------
+
+export async function handleRequest(request, env = {}) {
+  // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`,
+  // but a deployment may have stored it as `hmac_secret` (lowercase). Worker secret
+  // names are case-sensitive, so both spellings are accepted (same shim as
+  // checkoutworker / apiworker).
+  env = withSecretCompat(env);
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders(request, env) });
+  }
+
+  let response;
+  if (method === 'GET' && path === '/health') {
+    response = jsonResponse({ ok: true, service: 'billingworker', host: String(env.BILLING_HOST || 'billing.socialagent.site') });
+  } else if (method === 'GET' && path === '/api/pricing') {
+    response = await handlePricing(request, env);
+  } else if (method === 'GET' && path === '/api/pay-methods') {
+    response = await handlePayMethods(request, env);
+  } else if (method === 'GET' && path === '/api/services') {
+    response = await handleServices(request, env);
+  } else if (method === 'GET' && path === '/api/invoices') {
+    response = await handleListInvoices(request, env);
+  } else if (method === 'POST' && path === '/api/invoices') {
+    response = await handleCreateInvoice(request, env);
+  } else if (method === 'POST' && path === '/api/topup/invoices') {
+    response = await handleTopupInvoice(request, env);
+  } else if (method === 'POST' && path === '/api/pay/sessions') {
+    response = await handleStartPaymentSession(request, env);
+  } else if (method === 'GET' && path.startsWith('/api/pay/sessions/')) {
+    response = await handlePaymentSessionStatus(request, env, decodeURIComponent(path.slice('/api/pay/sessions/'.length)));
+  } else if (method === 'POST' && path === '/internal/pay/sms') {
+    response = await handleSmsWebhook(request, env);
+  } else if (method === 'POST' && path === '/internal/pay/email') {
+    response = await handleEmailWebhook(request, env);
+  } else if (method === 'POST' && path === '/internal/services/expire') {
+    response = await handleInternalExpire(request, env);
+  } else {
+    const invoiceMatch = path.match(/^\/api\/invoices\/([^/]+)\/(cancel|pay)$/);
+    if (invoiceMatch && method === 'POST') {
+      const invoiceNo = decodeURIComponent(invoiceMatch[1]);
+      response = invoiceMatch[2] === 'cancel'
+        ? await handleCancelInvoice(request, env, invoiceNo)
+        : await handlePayInvoice(request, env, invoiceNo);
+    } else if (path.startsWith('/invoice/') && method === 'GET') {
+      response = await handleInvoicePage(request, env, decodeURIComponent(path.slice('/invoice/'.length)));
+    } else {
+      response = jsonError(404, 'not_found', 'This endpoint does not exist.');
+    }
+  }
+  return path.startsWith('/api/') || path.startsWith('/internal/') ? withCors(response, request, env) : response;
+}
+
+export default {
+  fetch(request, env, ctx) {
+    return handleRequest(request, env, ctx);
+  },
+};
+
+
+
+

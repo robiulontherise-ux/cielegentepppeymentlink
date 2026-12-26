@@ -1,0 +1,1199 @@
+// checkoutworker — checkout.socialagent.site
+//
+// The FIRST URL segment decides the flow (never the hostname):
+//   GET  /pay/:brand_unique_code/:link_id       -> Step 1 info form (paylink)
+//   GET  /web/:brand_unique_code/:invoice_no    -> Step 2 summary (no login)
+//   GET  /social/:brand_unique_code/:order_id   -> Step 2 summary (no login)
+//   POST /api/paylinks/create                   -> JWT_Secret verified paylink create
+//   POST /api/invoices                          -> Step 1 -> Step 2 (invoice + HMAC)
+//   GET  /api/invoice/:brand/:invoice_no        -> signed status JSON
+//   GET  /api/session                           -> customer JWT probe
+//   GET  /api/mfs/status?brand=                 -> Personal MFS online/offline
+//   GET  /api/mfs/ws?brand=&token=              -> BrandMfsObject WebSocket (hibernation)
+//   POST /api/mfs/token                         -> rotate the Android forwarder token
+//   POST /api/sms-forwarder                     -> signed HTTP SMS backup
+//
+// Iframe embedding: X-Frame-Options is NEVER set and
+// `Content-Security-Policy: frame-ancestors *` allows any merchant site to embed it.
+
+import { parseCheckoutPath, parseQueryParams, readSignatureParams } from './routes.js';
+import { maybeAutoBookCourier } from './courier-auto.js';
+import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
+import { readBrandRecord, publicBrand, normalizeBrandCode } from '../../shared/brandStore.js';
+import { verifyJwt, extractToken } from './jwt.js';
+import {
+  buildPayUrl,
+  buildSocialUrl,
+  buildWebUrl,
+  currentTimestamp,
+  verifyCheckoutSignature,
+  verifySignedLink,
+} from './signature.js';
+import { hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
+import {
+  DEFAULT_FIELDS,
+  publicPaylink,
+  readPaylink,
+  savePaylink,
+  validatePaylinkPayload,
+} from './paylink.js';
+import {
+  createInvoiceNo,
+  publicInvoice,
+  readInvoice,
+  readInvoiceByOrder,
+  readMfsStatus,
+  registerPendingInvoice,
+  saveInvoice,
+  applyBreakdown,
+  cancelDeadline,
+  closeInvoice,
+} from './invoice.js';
+import { clientMfsStub, readBrandInvoices, syncBrandInvoice } from './brand-invoices.js';
+import {
+  broadcastLive,
+  liveStub,
+  readShardRecords,
+  shardStub,
+  writeShardRecord,
+} from './shard-registry.js';
+import { normalizeKind } from './shard-store-core.js';
+import {
+  invoiceLiveRecord,
+  pushInvoiceLive,
+  pushLive,
+  pushStoreRecord,
+  storeSignatureText,
+} from './live-sync.js';
+import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown } from './product.js';
+import { readAndValidateCoupon } from '../../shared/coupons.js';
+import {
+  renderClosedPage,
+  renderErrorPage,
+  renderLoginRequiredPage,
+  renderPaidPage,
+  renderStep1Page,
+  renderStep2Page,
+} from './pages.js';
+
+const HTML_HEADERS = {
+  'content-type': 'text/html; charset=utf-8',
+  'cache-control': 'no-store',
+  'content-security-policy': 'frame-ancestors *',
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'x-robots-tag': 'noindex, nofollow',
+};
+
+export function htmlResponse(body, status = 200, headers = {}) {
+  return new Response(body, { status, headers: { ...HTML_HEADERS, ...headers } });
+}
+
+function assetsBase(env) {
+  return String(env?.ASSETS_BASE_URL || 'https://socialagent.site').replace(/\/+$/, '');
+}
+
+async function resolveCustomer(request, env, brandCode, ctParam = '') {
+  const token = String(ctParam || '').trim() || extractToken(request);
+  if (!token || !env?.JWT_Secret) return { verified: false, email: '', token: '' };
+  const payload = await verifyJwt(token, env.JWT_Secret);
+  if (!payload) return { verified: false, email: '', token: '' };
+  const tokenBrand = String(payload.brand_unique_code || '').trim();
+  if (tokenBrand && tokenBrand !== brandCode) return { verified: false, email: '', token: '' };
+  return { verified: true, email: payload.sub, token };
+}
+
+// Login round-trip: authworker login page -> brand host /auth/callback -> back to the
+// checkout page with `#ct=<token>` (the Client Worker adds the fragment).
+export function buildLoginUrl(env, { brand, payUrl }) {
+  const base = String(env?.AUTH_LOGIN_URL || 'https://socialagent.site/api/auth/nc/login').trim();
+  const host = String(brand?.hostname || '').trim();
+  if (!base || !host) return '';
+  try {
+    const url = new URL(base);
+    url.searchParams.set('brand', brand.brandUniqueCode);
+    url.searchParams.set('return_to', `https://${host}/auth/callback?next=${encodeURIComponent(payUrl)}`);
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
+function firstValue(value) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function validateCustomerFields(paylink, rawFields) {
+  const definitions = Array.isArray(paylink.fields) && paylink.fields.length ? paylink.fields : DEFAULT_FIELDS;
+  const source = rawFields && typeof rawFields === 'object' ? rawFields : {};
+  const values = {};
+  for (const field of definitions) {
+    const value = sanitizeText(String(firstValue(source[field.name]) ?? ''), 500);
+    if (field.required && !value) {
+      return { ok: false, error: { status: 400, code: 'missing_field', message: `${field.label} is required.` } };
+    }
+    if (value) values[field.name] = value;
+  }
+  const email = sanitizeText(values.customer_email || '', 160);
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return { ok: false, error: { status: 400, code: 'invalid_customer_email', message: 'customer_email is not valid.' } };
+  }
+  return { ok: true, values };
+}
+
+function couponErrorMessage(code) {
+  switch (String(code || '')) {
+    case 'coupon_not_found':
+    case 'invalid_coupon_code':
+      return 'This coupon code does not exist.';
+    case 'coupon_inactive':
+      return 'This coupon is not active.';
+    case 'coupon_expired':
+      return 'This coupon has expired.';
+    case 'coupon_exhausted':
+      return 'This coupon has reached its usage limit.';
+    case 'min_total_not_met':
+      return 'This coupon needs a higher order total.';
+    default:
+      return 'This coupon cannot be applied to this order.';
+  }
+}
+
+// ---------- POST /api/paylinks/create ----------
+
+async function handlePaylinkCreate(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+
+  const token = readBearer(request) || extractToken(request);
+  const payload = await verifyJwt(token, env?.JWT_Secret);
+  if (!payload) return jsonError(401, 'unauthorized', 'Sign in first.');
+
+  const tokenBrand = normalizeBrandCode(payload.brand_unique_code || '');
+  const bodyBrand = normalizeBrandCode(body.value.brand_unique_code || '');
+  const brandCode = tokenBrand || bodyBrand;
+  if (!brandCode) return jsonError(400, 'missing_brand_unique_code', 'brand_unique_code is required.');
+  if (bodyBrand && tokenBrand && bodyBrand !== tokenBrand) {
+    return jsonError(403, 'brand_mismatch', 'The JWT does not belong to this brand.');
+  }
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+  if (brand.status === 'off') return jsonError(403, 'service_suspended', 'This brand is not accepting payments right now.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const validated = validatePaylinkPayload(body.value, brand, env);
+  if (!validated.ok) return jsonError(validated.error.status, validated.error.code, validated.error.message);
+
+  const saved = await savePaylink(env, validated.paylink);
+  if (!saved.ok) return jsonError(503, saved.error, 'Paylink storage is not configured.');
+
+  const signed = await buildPayUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: brandCode,
+    linkId: validated.paylink.link_id,
+    payableAmount: validated.paylink.payable_amount,
+    ts: currentTimestamp(),
+  });
+
+  return jsonResponse({
+    ok: true,
+    link_id: validated.paylink.link_id,
+    pay_url: signed.url,
+    sig: signed.sig,
+    ts: signed.ts,
+    require_login: validated.paylink.require_login,
+    product_type: validated.paylink.product_type,
+    payable_amount: validated.paylink.payable_amount,
+    currency: validated.paylink.currency,
+  }, 201);
+}
+
+
+// ---------- POST /api/invoices (Step 1 -> Step 2) ----------
+
+async function handleInvoiceCreate(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+
+  const brandCode = normalizeBrandCode(body.value.brand_unique_code || '');
+  const linkId = sanitizeText(body.value.link_id, 64);
+  if (!brandCode || !linkId) return jsonError(400, 'missing_fields', 'brand_unique_code and link_id are required.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+  if (brand.status === 'off') return jsonError(403, 'service_suspended', 'This brand is not accepting payments right now.');
+
+  const paylink = await readPaylink(env, brandCode, linkId);
+  if (!paylink) return jsonError(404, 'paylink_not_found', 'This payment link is not active.');
+
+  const sig = sanitizeText(body.value.sig, 128).toLowerCase();
+  const ts = sanitizeText(body.value.ts, 20);
+  const valid = await verifySignedLink(env.HMAC_SECRET, {
+    channel: 'pay',
+    brandUniqueCode: brandCode,
+    recordId: linkId,
+    payableAmount: paylink.payable_amount,
+    sig,
+    ts,
+    maxAgeSeconds: 0,
+  });
+  if (!valid) return jsonError(403, 'invalid_signature', 'This payment link signature is not valid.');
+
+  const fields = validateCustomerFields(paylink, body.value.fields);
+  if (!fields.ok) return jsonError(fields.error.status, fields.error.code, fields.error.message);
+
+  const customer = await resolveCustomer(request, env, brandCode, body.value.customer_token || '');
+  if (paylink.require_login === true && !customer.verified) {
+    return jsonError(401, 'login_required', 'Please sign in to continue with this payment link.');
+  }
+
+  const invoiceNo = createInvoiceNo();
+  const stamp = currentTimestamp();
+  const couponCode = sanitizeText(body.value.coupon_code, 32).toUpperCase();
+  const deliveryZone = normalizeDeliveryZone(body.value.delivery_zone);
+  // Server-side quote: the browser price is never trusted. A coupon is re-read from
+  // KV and validated against the freshly computed subtotal.
+  const baseQuote = quotePaylink({ paylink, deliveryZone, brand });
+  let couponResult = { ok: false, coupon: null, error: '' };
+  if (couponCode && paylink.coupon_enabled !== false) {
+    couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
+      subtotal: roundMoney(baseQuote.product_price + baseQuote.delivery_fee),
+    });
+    if (!couponResult.ok) {
+      return jsonError(400, couponResult.error || 'invalid_coupon', couponErrorMessage(couponResult.error));
+    }
+  }
+  const pricing = quotePaylink({
+    paylink,
+    deliveryZone,
+    coupon: couponResult.ok ? couponResult.coupon : null,
+    brand,
+  });
+  const now = new Date().toISOString();
+
+  const web = await buildWebUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: brandCode,
+    invoiceNo,
+    payableAmount: pricing.payable_amount,
+    ts: stamp,
+  });
+  const social = await buildSocialUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: brandCode,
+    orderId: invoiceNo,
+    payableAmount: pricing.payable_amount,
+    ts: stamp,
+  });
+
+  const invoice = applyBreakdown({
+    invoice_no: invoiceNo,
+    order_id: invoiceNo,
+    brand_unique_code: brandCode,
+    channel: 'web',
+    link_id: linkId,
+    status: pricing.requires_payment ? 'pending' : 'confirmed',
+    product_type: pricing.product_type,
+    product_name: paylink.title,
+    description: paylink.description || '',
+    currency: paylink.currency,
+    delivery_fees: paylink.delivery_fees,
+    advance_amount: pricing.product_type === 'physical_advance' ? pricing.payable_amount : 0,
+    coupon_enabled: paylink.coupon_enabled !== false,
+    customer_name: fields.values.customer_name || '',
+    customer_phone: fields.values.customer_phone || '',
+    customer_email: fields.values.customer_email || customer.email || '',
+    fields: fields.values,
+    ref: sanitizeText(body.value.ref, 200),
+    require_login: paylink.require_login === true,
+    // Personal MFS verification modes: the paylink wins, then the brand defaults.
+    verify_phone: paylink.verify_phone === true || brand.verifyPhone === true,
+    verify_trx_id: paylink.verify_trx_id === true || brand.verifyTrxId === true,
+    provider: paylink.provider || (Array.isArray(brand.mfs?.providers) ? brand.mfs.providers[0] : '') || '',
+    sender_phone: paylink.sender_phone || '',
+    item_type: paylink.item_type || '',
+    item_id: paylink.item_id || '',
+    course_id: paylink.course_id || '',
+    customer_token: paylink.require_login === true ? customer.token : '',
+    webhook_url: paylink.webhook_url || '',
+    success_url: paylink.success_url || '',
+    telegram_chat_id: paylink.telegram_chat_id || '',
+    drive_url: paylink.drive_url || '',
+    links: { telegram_link: '', facebook_group_link: '', google_drive_link: paylink.drive_url || '' },
+    web_ts: web.ts,
+    social_ts: social.ts,
+    created_at: now,
+    updated_at: now,
+  }, pricing);
+
+  const saved = await saveInvoice(env, invoice);
+  if (!saved.ok) return jsonError(503, saved.error, 'Invoice storage is not configured.');
+  await registerPendingInvoice(env, invoice);
+  // Live sync: the client's invoice_store_<n> + every open dashboard/checkout screen.
+  try {
+    await pushInvoiceLive(env, {
+      clientId: brand.clientId || brand.brandUniqueCode,
+      invoice,
+      type: invoice.status === 'confirmed' ? 'cod_confirmed' : 'created',
+    });
+  } catch {
+    // A store hiccup must never fail invoice creation.
+  }
+
+  // Full COD orders are created already confirmed: the courier is booked right now when
+  // the per-product-type switch is ON, otherwise the order stays `pending_courier` and the
+  // dashboard shows the 1-click "Send to Courier" button. Never blocks the order.
+  let courier = null;
+  if (invoice.status === 'confirmed') {
+    courier = await maybeAutoBookCourier(env, invoice);
+    try {
+      await saveInvoice(env, {
+        ...invoice,
+        courier,
+        courier_status: courier?.status || 'pending_courier',
+        updated_at: new Date().toISOString(),
+      });
+    } catch {
+      // KV hiccup: the order itself is already stored.
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    invoice_no: invoiceNo,
+    order_id: invoiceNo,
+    status: invoice.status,
+    requires_payment: invoice.requires_payment,
+    courier_status: courier?.status || '',
+    courier_tracking_code: courier?.tracking_code || '',
+    product_category: invoice.product_category,
+    product_type: invoice.product_type,
+    delivery_zone: invoice.delivery_zone,
+    delivery_fee: invoice.delivery_fee,
+    coupon_code: invoice.coupon_code,
+    coupon_discount: invoice.coupon_discount,
+    product_price: invoice.product_price,
+    total_amount: invoice.total_amount,
+    payable_amount: invoice.payable_amount,
+    cod_due: invoice.cod_due,
+    web_url: web.url,
+    social_url: social.url,
+  }, 201);
+}
+
+// ---------- POST /api/invoices/:brand/:invoice_no/quote | /cancel ----------
+// Both endpoints are protected by the same HMAC signature that opens the checkout
+// page, so a customer can only edit/cancel the invoice they already hold.
+
+async function loadSignedInvoice(request, env, segments) {
+  const brandCode = normalizeBrandCode(decodeURIComponent(segments[2] || ''));
+  const invoiceNo = sanitizeText(decodeURIComponent(segments[3] || ''), 128);
+  if (!brandCode || !invoiceNo) {
+    return { error: jsonError(400, 'missing_fields', 'brand_unique_code and invoice_no are required.') };
+  }
+  if (!env?.HMAC_SECRET) {
+    return { error: jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.') };
+  }
+  const invoice = await readInvoice(env, brandCode, invoiceNo);
+  if (!invoice) return { error: jsonError(404, 'invoice_not_found', 'This invoice does not exist.') };
+
+  const body = await readJsonBody(request);
+  if (!body.ok) return { error: jsonError(400, body.error, 'Send a valid JSON object body.') };
+  const channel = body.value.channel === 'social' ? 'social' : 'web';
+  const recordId = channel === 'web' ? invoice.invoice_no : (invoice.order_id || invoice.invoice_no);
+  const valid = await verifySignedLink(env.HMAC_SECRET, {
+    channel,
+    brandUniqueCode: brandCode,
+    recordId,
+    payableAmount: invoice.payable_amount,
+    sig: sanitizeText(body.value.sig, 128).toLowerCase(),
+    ts: sanitizeText(body.value.ts, 20),
+    maxAgeSeconds: 0,
+  });
+  if (!valid) return { error: jsonError(403, 'invalid_signature', 'This checkout link signature is not valid.') };
+  return { invoice, brandCode, value: body.value };
+}
+
+async function handleInvoiceQuote(request, env) {
+  const segments = new URL(request.url).pathname.replace(/^\/+/, '').split('/');
+  const loaded = await loadSignedInvoice(request, env, segments);
+  if (loaded.error) return loaded.error;
+  const { invoice, brandCode, value } = loaded;
+  if (invoice.status === 'paid') return jsonError(409, 'already_paid', 'This invoice is already paid.');
+  if (invoice.status !== 'pending' && invoice.status !== 'confirmed') {
+    return jsonError(409, 'invoice_closed', 'This invoice is closed.');
+  }
+  if (Date.now() > cancelDeadline(invoice)) {
+    return jsonError(409, 'invoice_expired', 'This invoice is no longer editable.');
+  }
+
+  const deliveryZone = normalizeDeliveryZone(value.delivery_zone);
+  const couponCode = sanitizeText(value.coupon_code, 32).toUpperCase();
+  const baseQuote = computeOrderBreakdown({
+    productCategory: invoice.product_category,
+    productType: invoice.product_type,
+    productPrice: invoice.product_price,
+    deliveryZone,
+    deliveryFees: invoice.delivery_fees,
+    advanceAmount: invoice.advance_amount,
+    directAmount: invoice.product_price,
+    coupon: null,
+  });
+  let couponResult = { ok: false, coupon: null, error: '' };
+  if (couponCode && invoice.coupon_enabled !== false) {
+    couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
+      subtotal: roundMoney(baseQuote.product_price + baseQuote.delivery_fee),
+    });
+    if (!couponResult.ok) {
+      return jsonError(400, couponResult.error || 'invalid_coupon', couponErrorMessage(couponResult.error));
+    }
+  }
+  const pricing = computeOrderBreakdown({
+    productCategory: invoice.product_category,
+    productType: invoice.product_type,
+    productPrice: invoice.product_price,
+    deliveryZone,
+    deliveryFees: invoice.delivery_fees,
+    advanceAmount: invoice.advance_amount,
+    directAmount: invoice.product_price,
+    coupon: couponResult.ok ? couponResult.coupon : null,
+  });
+
+  const stamp = currentTimestamp();
+  const web = await buildWebUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: brandCode,
+    invoiceNo: invoice.invoice_no,
+    payableAmount: pricing.payable_amount,
+    ts: stamp,
+  });
+  const social = await buildSocialUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: brandCode,
+    orderId: invoice.order_id || invoice.invoice_no,
+    payableAmount: pricing.payable_amount,
+    ts: stamp,
+  });
+  const updated = applyBreakdown({
+    ...invoice,
+    web_ts: web.ts,
+    social_ts: social.ts,
+    coupon_enabled: invoice.coupon_enabled !== false,
+  }, pricing);
+  await saveInvoice(env, updated);
+
+  return jsonResponse({
+    ok: true,
+    invoice_no: invoice.invoice_no,
+    status: updated.status,
+    breakdown: {
+      product_category: pricing.product_category,
+      product_type: pricing.product_type,
+      product_price: pricing.product_price,
+      delivery_zone: pricing.delivery_zone,
+      delivery_zone_label: pricing.delivery_zone_label,
+      delivery_hidden: pricing.delivery_hidden,
+      delivery_fee: pricing.delivery_fee,
+      coupon_code: pricing.coupon_code,
+      coupon_discount: pricing.coupon_discount,
+      total_amount: pricing.total_amount,
+      payable_amount: pricing.payable_amount,
+      cod_due: pricing.cod_due,
+      requires_payment: pricing.requires_payment,
+      lines: pricing.lines,
+    },
+    web_url: web.url,
+    social_url: social.url,
+    sig: web.sig,
+    ts: web.ts,
+  });
+}
+
+async function handleInvoiceCancel(request, env) {
+  const segments = new URL(request.url).pathname.replace(/^\/+/, '').split('/');
+  const loaded = await loadSignedInvoice(request, env, segments);
+  if (loaded.error) return loaded.error;
+  const { invoice, brandCode } = loaded;
+  if (invoice.status === 'paid') return jsonError(409, 'already_paid', 'A paid invoice cannot be cancelled.');
+  if (invoice.status !== 'pending') {
+    return jsonResponse({ ok: true, already: true, status: invoice.status });
+  }
+  if (Date.now() > cancelDeadline(invoice)) {
+    return jsonError(409, 'cancel_window_closed', 'The 15-minute cancel window has closed.');
+  }
+  const closed = await closeInvoice(env, brandCode, invoice.invoice_no, 'cancelled');
+  try {
+    const brand = await readBrandRecord(env, brandCode);
+    await pushInvoiceLive(env, {
+      clientId: brand.clientId || brand.brandUniqueCode,
+      invoice: closed.invoice || { ...invoice, status: 'cancelled' },
+      type: 'cancelled',
+    });
+  } catch {
+    // A store hiccup must never fail the cancellation.
+  }
+  return jsonResponse({ ok: closed.ok, status: closed.invoice?.status || 'cancelled' });
+}
+
+// ---------- GET /pay, /web, /social ----------
+
+async function handleCheckoutPage(request, env, parsed) {
+  const url = new URL(request.url);
+  const { params } = parseQueryParams(url.search);
+  const signature = readSignatureParams(params);
+
+  const brand = await readBrandRecord(env, parsed.brandUniqueCode);
+  const brandStatus = brand.registered ? brand.status : 'unregistered';
+  if (brand.status === 'off') {
+    return htmlResponse(
+      renderErrorPage(403, 'Service Suspended', 'This brand is not accepting payments right now.'),
+      403,
+      { 'x-brand-status': 'off' },
+    );
+  }
+  if (!env?.HMAC_SECRET) {
+    return htmlResponse(
+      renderErrorPage(503, 'Checkout Unavailable', 'Signing is not configured on this checkout host.'),
+      503,
+      { 'x-brand-status': brandStatus },
+    );
+  }
+
+  const brandCtx = {
+    ...brand,
+    public: publicBrand(brand, { assetsBaseUrl: assetsBase(env) }),
+  };
+
+  if (parsed.channel === 'pay') {
+    const paylink = await readPaylink(env, brand.brandUniqueCode, parsed.recordId);
+    if (!paylink) {
+      return htmlResponse(
+        renderErrorPage(404, 'Payment Link Not Found', 'This payment link does not exist or was removed.'),
+        404,
+        { 'x-checkout-mode': 'pay', 'x-brand-status': brandStatus },
+      );
+    }
+
+    const valid = await verifySignedLink(env.HMAC_SECRET, {
+      channel: 'pay',
+      brandUniqueCode: brand.brandUniqueCode,
+      recordId: parsed.recordId,
+      payableAmount: paylink.payable_amount,
+      sig: signature.sig,
+      ts: signature.ts,
+      maxAgeSeconds: 0,
+    });
+    if (!valid) {
+      return htmlResponse(
+        renderErrorPage(403, 'Invalid Signature', 'This payment link signature is not valid.'),
+        403,
+        { 'x-checkout-mode': 'pay', 'x-brand-status': brandStatus, 'x-checkout-error': 'invalid_signature' },
+      );
+    }
+
+    const customer = await resolveCustomer(request, env, brand.brandUniqueCode, signature.ct);
+    const loginUrl = paylink.require_login === true
+      ? buildLoginUrl(env, { brand, payUrl: url.toString() })
+      : '';
+
+    if (paylink.require_login === true && !customer.verified) {
+      if (!loginUrl) {
+        return htmlResponse(
+          renderErrorPage(400, 'Login Not Configured', 'This payment link requires login, but the brand has no registered No-Code hostname.'),
+          400,
+          { 'x-checkout-mode': 'pay', 'x-brand-status': brandStatus },
+        );
+      }
+      return htmlResponse(
+        renderLoginRequiredPage({ paylink: publicPaylink(paylink), brand: brandCtx, loginUrl }),
+        200,
+        { 'x-checkout-mode': 'pay', 'x-brand-status': brandStatus, 'x-login-required': '1' },
+      );
+    }
+
+    const body = renderStep1Page({
+      paylink: publicPaylink(paylink),
+      brand: brandCtx,
+      signature: { sig: signature.sig, ts: signature.ts },
+      ref: signature.ref,
+      login: { required: paylink.require_login === true, url: loginUrl },
+      customer: { email: customer.email },
+    });
+    return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
+      'x-checkout-mode': 'pay',
+      'x-brand-status': brandStatus,
+    });
+  }
+
+  const invoice = parsed.channel === 'web'
+    ? await readInvoice(env, brand.brandUniqueCode, parsed.recordId)
+    : await readInvoiceByOrder(env, brand.brandUniqueCode, parsed.recordId);
+  if (!invoice) {
+    return htmlResponse(
+      renderErrorPage(404, 'Checkout Not Found', 'This invoice does not exist or has expired.'),
+      404,
+      { 'x-checkout-mode': parsed.channel, 'x-brand-status': brandStatus },
+    );
+  }
+
+  const socialRecordId = invoice.order_id || invoice.invoice_no;
+  const recordId = parsed.channel === 'web' ? invoice.invoice_no : socialRecordId;
+  const valid = await verifySignedLink(env.HMAC_SECRET, {
+    channel: parsed.channel,
+    brandUniqueCode: brand.brandUniqueCode,
+    recordId,
+    payableAmount: invoice.payable_amount,
+    sig: signature.sig,
+    ts: signature.ts,
+    maxAgeSeconds: 0,
+  });
+  if (!valid) {
+    return htmlResponse(
+      renderErrorPage(403, 'Invalid Signature', 'This checkout link signature is not valid.'),
+      403,
+      { 'x-checkout-mode': parsed.channel, 'x-brand-status': brandStatus, 'x-checkout-error': 'invalid_signature' },
+    );
+  }
+
+  if (invoice.status === 'paid') {
+    const hostname = String(brand.hostname || '').trim();
+    const courseUrl = invoice.course_id && hostname
+      ? `https://${hostname}/account/course/${encodeURIComponent(invoice.course_id)}`
+      : '';
+    const delivery = invoice.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {};
+    const externalUrl = String(
+      delivery.telegram_invite_link
+      || delivery.drive_url
+      || invoice.drive_url
+      || invoice.success_url
+      || '',
+    ).trim();
+    // No-Code EdTech -> straight into the gated course page; external delivery -> the
+    // client's own link / one-time Telegram invite.
+    const redirectUrl = courseUrl || externalUrl;
+    const body = renderPaidPage({
+      invoice: {
+        ...invoice,
+        public: publicInvoice(invoice),
+        course_url: courseUrl,
+        redirect_url: redirectUrl,
+      },
+      brand: brandCtx,
+    });
+    return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
+      'x-checkout-mode': parsed.channel,
+      'x-brand-status': brandStatus,
+      'x-invoice-status': 'paid',
+    });
+  }
+
+  if (invoice.status === 'cancelled' || invoice.status === 'expired') {
+    const body = renderClosedPage({
+      invoice: { ...invoice, public: publicInvoice(invoice) },
+      brand: brandCtx,
+    });
+    return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
+      'x-checkout-mode': parsed.channel,
+      'x-brand-status': brandStatus,
+      'x-invoice-status': invoice.status,
+    });
+  }
+
+  const [mfs, web, social] = await Promise.all([
+    readMfsStatus(env, brand.brandUniqueCode, Date.now(), brand.clientId),
+    buildWebUrl(env, env.HMAC_SECRET, {
+      brandUniqueCode: brand.brandUniqueCode,
+      invoiceNo: invoice.invoice_no,
+      payableAmount: invoice.payable_amount,
+      ts: invoice.web_ts || currentTimestamp(),
+    }),
+    buildSocialUrl(env, env.HMAC_SECRET, {
+      brandUniqueCode: brand.brandUniqueCode,
+      orderId: socialRecordId,
+      payableAmount: invoice.payable_amount,
+      ts: invoice.social_ts || currentTimestamp(),
+    }),
+  ]);
+
+  const body = renderStep2Page({
+    invoice: { ...invoice, public: publicInvoice(invoice) },
+    brand: brandCtx,
+    mfs,
+    webUrl: web.url,
+    socialUrl: social.url,
+    initialStep: signature.step,
+    assetsBase: assetsBase(env),
+    action: { channel: parsed.channel, sig: signature.sig, ts: signature.ts },
+  });
+  return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
+    'x-checkout-mode': parsed.channel,
+    'x-brand-status': brandStatus,
+    'x-invoice-status': invoice.status,
+    'x-step': signature.step === 'gateways' ? 'gateways' : 'summary',
+  });
+}
+
+
+
+// ---------- JSON endpoints ----------
+
+async function handleSession(request, env) {
+  const token = readBearer(request) || extractToken(request);
+  const payload = await verifyJwt(token, env?.JWT_Secret);
+  if (!payload) return jsonError(401, 'unauthorized', 'No active customer session.');
+  return jsonResponse({
+    ok: true,
+    email: payload.sub,
+    brand_unique_code: payload.brand_unique_code || '',
+  });
+}
+
+async function handleInvoiceStatus(request, env) {
+  const url = new URL(request.url);
+  const segments = url.pathname.replace(/^\/+/, '').split('/');
+  const brandCode = normalizeBrandCode(decodeURIComponent(segments[2] || ''));
+  const invoiceNo = sanitizeText(decodeURIComponent(segments[3] || ''), 128);
+  if (!brandCode || !invoiceNo) return jsonError(400, 'missing_fields', 'brand_unique_code and invoice_no are required.');
+
+  const invoice = await readInvoice(env, brandCode, invoiceNo);
+  if (!invoice) return jsonError(404, 'invoice_not_found', 'This invoice does not exist.');
+
+  const channel = url.searchParams.get('channel') === 'social' ? 'social' : 'web';
+  const recordId = channel === 'web' ? invoice.invoice_no : (invoice.order_id || invoice.invoice_no);
+  const valid = await verifySignedLink(env?.HMAC_SECRET, {
+    channel,
+    brandUniqueCode: brandCode,
+    recordId,
+    payableAmount: invoice.payable_amount,
+    sig: sanitizeText(url.searchParams.get('sig') || '', 128),
+    ts: sanitizeText(url.searchParams.get('ts') || '', 20),
+    maxAgeSeconds: 0,
+  });
+  if (!valid) return jsonError(403, 'invalid_signature', 'This status link signature is not valid.');
+
+  return jsonResponse({
+    ok: true,
+    invoice_no: invoice.invoice_no,
+    status: invoice.status,
+    requires_payment: invoice.requires_payment !== false,
+    payable_amount: invoice.payable_amount,
+    paid_at: invoice.paid_at || '',
+  });
+}
+
+// POST /api/internal/brand-invoices/sync — called by apiworker through the
+// CHECKOUT_WORKER service binding. Authenticated with the brand's own api_key, so the
+// dashboard list + 15-minute expiry also cover invoices created by the JSON API.
+async function handleInternalInvoiceSync(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+  const invoice = body.value?.invoice && typeof body.value.invoice === 'object' ? body.value.invoice : null;
+  const brandCode = normalizeBrandCode(invoice?.brand_unique_code || '');
+  const invoiceNo = sanitizeText(invoice?.invoice_no || '', 128);
+  if (!brandCode || !invoiceNo) {
+    return jsonError(400, 'missing_fields', 'invoice.brand_unique_code and invoice.invoice_no are required.');
+  }
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+  const token = readBearer(request);
+  if (!brand.apiKey || !token || !timingSafeEqualText(token, brand.apiKey)) {
+    return jsonError(401, 'unauthorized', 'A valid brand api key is required.');
+  }
+
+  const normalized = { ...invoice, brand_unique_code: brandCode, invoice_no: invoiceNo };
+  const [summary, pending] = await Promise.all([
+    syncBrandInvoice(env, normalized),
+    registerPendingInvoice(env, normalized),
+  ]);
+  try {
+    await pushInvoiceLive(env, {
+      clientId: brand.clientId || brand.brandUniqueCode,
+      invoice: normalized,
+      type: 'updated',
+    });
+  } catch {
+    // Live sync is best-effort; the JSON API response stays authoritative.
+  }
+  return jsonResponse({ ok: summary.ok !== false, synced: summary, pending }, summary.ok === false ? 503 : 200);
+}
+
+// GET /api/mfs/status?client_id=...&brand_id=...   (or ?brand=<code>)
+// One call per Step 3 "Personal MFS" selection — never polled.
+async function handleMfsStatus(request, env) {
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand_id') || url.searchParams.get('brand') || '');
+  const clientParam = sanitizeText(url.searchParams.get('client_id') || '', 80);
+  if (!brandCode) return jsonError(400, 'missing_brand_unique_code', 'brand_id is required.');
+  let clientId = clientParam;
+  if (!clientId) {
+    const brand = await readBrandRecord(env, brandCode);
+    clientId = brand.clientId || brandCode;
+  }
+  const status = await readMfsStatus(env, brandCode, Date.now(), clientId);
+  return jsonResponse({
+    ok: true,
+    client_id: clientId,
+    brand_id: brandCode,
+    brand_unique_code: brandCode,
+    ...status,
+  });
+}
+
+// The old per-brand forwarder token is gone: the Android app now authenticates the
+// WebSocket with its dashboard JWT and signs every frame with its own `hmac_secret`.
+async function handleMfsToken() {
+  return jsonError(
+    410,
+    'mfs_token_retired',
+    'Forwarder tokens were replaced by the signed /ws/mfs connection. Connect with your dashboard JWT and sign every frame with your hmac_secret.',
+  );
+}
+
+// Backup path for the Android forwarder: signed HMAC POST.
+//   1. Preferred: per-client HMAC over the canonical sms signing text (`hmac_secret`).
+//   2. Legacy:    global HMAC_SECRET channel "sms" (brand scoped), verified in the Worker.
+// Matching happens in ClientMfsObject, exactly like the WebSocket path.
+async function handleSmsForwarder(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+  const value = body.value;
+
+  const brandCode = normalizeBrandCode(value.brand_unique_code || value.brand_id || value.brand || '');
+  const trxId = sanitizeText(value.trx_id || value.trxId, 64);
+  if (!brandCode || !trxId) return jsonError(400, 'missing_fields', 'brand_unique_code and trx_id are required.');
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+
+  const clientId = sanitizeText(value.client_id, 80) || brand.clientId || brandCode;
+  const deviceId = sanitizeText(value.device_id, 80);
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.handleSms !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+
+  const sms = {
+    provider: sanitizeText(value.provider, 32),
+    sender_phone: sanitizeText(value.sender_phone || value.senderNumber || value.sender_number, 32),
+    amount: value.amount,
+    trx_id: trxId,
+  };
+  const signature = sanitizeText(request.headers.get('x-sa-signature') || value.signature || '', 128);
+  const timestamp = value.timestamp || request.headers.get('x-sa-timestamp') || '';
+  const token = readBearer(request) || sanitizeText(value.token || request.headers.get('x-forwarder-token') || '', 2048);
+
+  if (signature && timestamp) {
+    const result = await stub.handleSms({ clientId, brandId: brandCode, deviceId, sms, signature, timestamp, token });
+    if (result?.ok || (result?.error && result.error !== 'invalid_signature')) {
+      return jsonResponse({ ok: Boolean(result?.ok), ...result });
+    }
+  }
+
+  // Legacy global HMAC_SECRET signature (brand scoped, channel "sms").
+  if (signature && timestamp && env?.HMAC_SECRET) {
+    const legacy = await verifyCheckoutSignature(
+      { channel: 'sms', brandUniqueCode: brandCode, recordId: trxId, payableAmount: value.amount, ts: timestamp },
+      signature,
+      env.HMAC_SECRET,
+      { maxAgeSeconds: 300 },
+    );
+    if (legacy && typeof stub.handleSmsTrusted === 'function') {
+      const result = await stub.handleSmsTrusted({ clientId, brandId: brandCode, deviceId, sms });
+      return jsonResponse({ ok: Boolean(result?.ok), ...result });
+    }
+  }
+
+  return jsonError(401, 'unauthorized', 'Sign the SMS payload with the client hmac_secret.');
+}
+
+// GET /ws/mfs?client_id=...&brand_id=...&device_id=...&token=<dashboard JWT>
+async function handleMfsWebSocket(request, env) {
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand_id') || url.searchParams.get('brand') || '');
+  const clientParam = sanitizeText(url.searchParams.get('client_id') || '', 80);
+  if (!brandCode && !clientParam) {
+    return jsonError(400, 'missing_client_id', 'client_id and brand_id are required.');
+  }
+  let clientId = clientParam;
+  if (!clientId) {
+    const brand = await readBrandRecord(env, brandCode);
+    clientId = brand.clientId || brandCode;
+  }
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.fetch !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  return stub.fetch(request);
+}
+
+// GET /ws/checkout/:invoice_no — the customer's page listens for `{ message: "Paid!" }`.
+async function handleCheckoutWebSocket(request, env) {
+  const url = new URL(request.url);
+  const invoiceNo = sanitizeText(decodeURIComponent(url.pathname.slice('/ws/checkout/'.length)), 128);
+  if (!invoiceNo) return jsonError(400, 'missing_invoice_no', 'invoice_no is required.');
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand_id') || url.searchParams.get('brand') || '');
+  let clientId = sanitizeText(url.searchParams.get('client_id') || '', 80);
+  if (!clientId && brandCode) {
+    const brand = await readBrandRecord(env, brandCode);
+    clientId = brand.clientId || brandCode;
+  }
+  if (!clientId) return jsonError(400, 'missing_client_id', 'client_id or brand_id is required.');
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.fetch !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  return stub.fetch(request);
+}
+
+// GET /api/brand-invoices?brand=<code> — JWT_Secret verified, owner scoped.
+async function handleBrandInvoices(request, env) {
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand') || url.searchParams.get('brand_id') || '');
+  if (!brandCode) return jsonError(400, 'missing_brand_unique_code', 'brand is required.');
+
+  const token = readBearer(request) || extractToken(request);
+  const payload = await verifyJwt(token, env?.JWT_Secret);
+  if (!payload) return jsonError(401, 'unauthorized', 'Sign in first.');
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+
+  const tokenBrand = normalizeBrandCode(payload.brand_unique_code || '');
+  const tokenClient = sanitizeText(payload.client_id || '', 80);
+  const ownsBrand = Boolean(tokenBrand && tokenBrand === brandCode);
+  const ownsClient = Boolean(tokenClient && brand.clientId && tokenClient === brand.clientId);
+  if (!ownsBrand && !ownsClient) {
+    return jsonError(403, 'forbidden', 'This brand does not belong to this session.');
+  }
+
+  const result = await readBrandInvoices(env, brandCode, {
+    status: sanitizeText(url.searchParams.get('status') || '', 16).toLowerCase(),
+    limit: Number(url.searchParams.get('limit') || 100),
+  });
+  if (!result.ok) return jsonError(503, result.error, 'The brand invoice store is unavailable.');
+  return jsonResponse({ ok: true, brand_unique_code: brandCode, invoices: result.invoices });
+}
+
+
+// POST/GET /internal/telesales/call-logs — HMAC-signed accessmaintainworker proxy.
+// Call history stays inside ClientMfsObject (the client's permanent DO); this
+// Worker never reads Neon and never exposes the DO to the browser.
+async function handleInternalTelesalesCallLogs(request, env) {
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url);
+  let body = null;
+  if (method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonError(400, parsed.error || 'invalid_json', 'Send a valid JSON object body.');
+    body = parsed.value;
+  }
+  const clientId = sanitizeText(body?.client_id || url.searchParams.get('client_id') || '', 120);
+  const brandId = sanitizeText(body?.brand_id || url.searchParams.get('brand_id') || '', 64);
+  const invoiceNo = sanitizeText(body?.invoice_no || url.searchParams.get('invoice_no') || '', 128);
+  const ts = sanitizeText(request.headers.get('x-access-ts') || body?.ts || '', 20);
+  const signature = sanitizeText(request.headers.get('x-access-signature') || body?.signature || '', 128).toLowerCase();
+  if (!clientId || !brandId || !invoiceNo) {
+    return jsonError(400, 'missing_fields', 'client_id, brand_id and invoice_no are required.');
+  }
+  const expected = await hmacSha256Hex(secret, `telesales-calls|${method}|${clientId}|${brandId}|${invoiceNo}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The call-log signature is not valid.');
+  }
+  const stamp = Number(ts);
+  if (!Number.isInteger(stamp) || Math.abs(Math.floor(Date.now() / 1000) - stamp) > 900) {
+    return jsonError(401, 'expired_signature', 'The call-log signature has expired.');
+  }
+  const namespace = env?.CLIENT_MFS_OBJECT;
+  if (!namespace || typeof namespace.idFromName !== 'function') {
+    return jsonError(503, 'object_unavailable', 'The client call-log store is not configured.');
+  }
+  const stub = namespace.get(namespace.idFromName(clientId));
+  if (method === 'GET') {
+    const result = await stub.listCallLogs({ invoiceNo, brandId });
+    if (!result?.ok) return jsonError(400, result?.error || 'call_log_failed', 'The call history could not be loaded.');
+    return jsonResponse({ ok: true, logs: result.logs });
+  }
+  const result = await stub.addCallLog({
+    brandId,
+    invoiceNo,
+    memberEmail: body.member_email,
+    memberName: body.member_name,
+    callStatus: body.call_status,
+    calledPhone: body.called_phone,
+    callNote: body.call_note,
+    followUpAt: body.follow_up_at,
+    calledAt: body.called_at,
+  });
+  if (!result?.ok) return jsonError(400, result?.error || 'call_log_failed', 'The call history could not be saved.');
+  // Live sync: every open TeleSales panel sees the new call log immediately.
+  try {
+    await pushLive(env, {
+      clientId,
+      kind: 'invoice',
+      event: {
+        type: 'invoice.call_log',
+        invoice_no: invoiceNo,
+        brand_id: brandId,
+        call_log: result.log,
+      },
+    });
+  } catch {
+    // A live-push failure must never fail the saved call log.
+  }
+  return jsonResponse({ ok: true, log: result.log }, 201);
+}
+
+// ---------- auto-sharded invoice / inventory stores + live WebSocket ----------
+
+// POST/GET /internal/store/:kind — HMAC-signed accessmaintainworker bridge.
+// The TeleSales panel reads invoices from the client's Durable Objects here
+// instead of Neon; the HMAC text is `store|<METHOD>|<client_id>|<kind>|<ts>`.
+async function handleInternalStore(request, env) {
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url);
+  const kind = normalizeKind(url.pathname.split('/').pop());
+  if (!kind) return jsonError(400, 'invalid_kind', 'kind must be invoice or inventory.');
+  let body = null;
+  if (method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonError(400, parsed.error || 'invalid_json', 'Send a valid JSON object body.');
+    body = parsed.value;
+  }
+  const clientId = sanitizeText(body?.client_id || url.searchParams.get('client_id') || '', 120);
+  if (!clientId) return jsonError(400, 'missing_client_id', 'client_id is required.');
+  const ts = sanitizeText(request.headers.get('x-access-ts') || body?.ts || '', 20);
+  const signature = sanitizeText(request.headers.get('x-access-signature') || body?.signature || '', 128).toLowerCase();
+  const expected = await hmacSha256Hex(secret, storeSignatureText(method, clientId, kind, ts));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The store signature is not valid.');
+  }
+  const stamp = Number(ts);
+  if (!Number.isInteger(stamp) || Math.abs(Math.floor(Date.now() / 1000) - stamp) > 900) {
+    return jsonError(401, 'expired_signature', 'The store signature has expired.');
+  }
+
+  if (method === 'GET') {
+    const result = await readShardRecords(env, {
+      kind,
+      clientId,
+      brandId: sanitizeText(url.searchParams.get('brand_id') || '', 120),
+      limit: Number(url.searchParams.get('limit') || 100),
+    });
+    if (!result.ok) return jsonError(503, result.error || 'store_unavailable', 'The store is unavailable.');
+    return jsonResponse({ ok: true, kind, records: result.rows, manifest: result.manifest });
+  }
+
+  const record = body?.record && typeof body.record === 'object' ? body.record : null;
+  if (!record) return jsonError(400, 'missing_record', 'record is required.');
+  const result = await writeShardRecord(env, { kind, clientId, record });
+  if (!result.ok) return jsonError(503, result.error || 'store_write_failed', 'The record could not be stored.');
+  await pushLive(env, { clientId, kind, event: { type: `${kind}.updated`, record } });
+  return jsonResponse({ ok: true, kind, ...result }, 201);
+}
+
+// GET /ws/live?client_id=&token=&scope=invoice|inventory — Hibernatable WebSocket.
+// The socket is opened on `<kind>_store_1`, which is never deleted, so a shard
+// rollover never disconnects an open dashboard or checkout page.
+async function handleLiveWebSocket(request, env) {
+  const url = new URL(request.url);
+  const kind = normalizeKind(url.searchParams.get('scope') || url.searchParams.get('kind')) || 'invoice';
+  const clientId = sanitizeText(url.searchParams.get('client_id') || '', 120);
+  if (!clientId) return jsonError(400, 'missing_client_id', 'client_id is required.');
+  const token = readBearer(request)
+    || sanitizeText(url.searchParams.get('token') || '', 4096)
+    || extractToken(request);
+  const payload = await verifyJwt(token, env?.JWT_Secret);
+  if (!payload) return jsonError(401, 'unauthorized', 'Sign in first.');
+  const tokenClient = sanitizeText(payload.client_id || payload.profile_id || '', 120);
+  if (!tokenClient || tokenClient !== clientId) {
+    return jsonError(403, 'client_mismatch', 'This live channel belongs to another client.');
+  }
+  const stub = liveStub(env, kind, clientId);
+  if (!stub || typeof stub.fetch !== 'function') {
+    return jsonError(503, 'live_store_unavailable', 'The live store is not configured.');
+  }
+  return stub.fetch(request);
+}
+
+// ---------- Router ----------
+
+export async function handleRequest(request, env = {}) {
+  // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`, but a
+  // deployment may have stored it as `hmac_secret` (lowercase). Worker secret names are
+  // case-sensitive, so both spellings are accepted — a case difference must never turn into
+  // a 503 `hmac_secret_not_configured` on live checkout traffic.
+  if (!env.HMAC_SECRET && env.hmac_secret) env = { ...env, HMAC_SECRET: env.hmac_secret };
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const path = url.pathname;
+
+  // accessmaintainworker -> ClientMfsObject call history (HMAC-signed, no Neon).
+  if ((method === 'GET' || method === 'POST') && path === '/internal/telesales/call-logs') {
+    return handleInternalTelesalesCallLogs(request, env);
+  }
+
+  // accessmaintainworker -> sharded invoice / inventory store (HMAC-signed, no Neon).
+  if ((method === 'GET' || method === 'POST') && (path === '/internal/store/invoice' || path === '/internal/store/inventory')) {
+    return handleInternalStore(request, env);
+  }
+
+  if (method === 'GET' || method === 'HEAD') {
+    if (path === '/health') {
+      return jsonResponse({ ok: true, service: 'checkoutworker', host: String(env.CHECKOUT_HOST || 'checkout.socialagent.site') });
+    }
+    if (path === '/api/session') return handleSession(request, env);
+    if (path.startsWith('/api/invoice/')) return handleInvoiceStatus(request, env);
+    if (path === '/api/brand-invoices') return handleBrandInvoices(request, env);
+    if (path === '/api/mfs/status') return handleMfsStatus(request, env);
+    if (path === '/ws/mfs' || path === '/api/mfs/ws') return handleMfsWebSocket(request, env);
+    if (path.startsWith('/ws/checkout/')) return handleCheckoutWebSocket(request, env);
+    if (path === '/ws/live') return handleLiveWebSocket(request, env);
+
+    const parsed = parseCheckoutPath(path);
+    if (!parsed.ok) {
+      if (path.startsWith('/api/')) return jsonError(404, 'not_found', 'This API endpoint does not exist.');
+      return htmlResponse(
+        renderErrorPage(
+          parsed.status,
+          parsed.status === 404 ? 'Checkout Not Found' : 'Invalid Checkout Link',
+          parsed.message,
+        ),
+        parsed.status,
+        { 'x-checkout-error': parsed.error },
+      );
+    }
+    return handleCheckoutPage(request, env, parsed);
+  }
+
+  if (method === 'POST') {
+    if (path === '/api/paylinks/create') return handlePaylinkCreate(request, env);
+    if (path === '/api/invoices') return handleInvoiceCreate(request, env);
+    if (path.startsWith('/api/invoices/') && path.endsWith('/quote')) return handleInvoiceQuote(request, env);
+    if (path.startsWith('/api/invoices/') && path.endsWith('/cancel')) return handleInvoiceCancel(request, env);
+    if (path === '/api/internal/brand-invoices/sync') return handleInternalInvoiceSync(request, env);
+    if (path === '/api/mfs/token') return handleMfsToken();
+    if (path === '/api/sms-forwarder') return handleSmsForwarder(request, env);
+    if (path.startsWith('/api/')) return jsonError(404, 'not_found', 'This API endpoint does not exist.');
+    return htmlResponse(
+      renderErrorPage(405, 'Method Not Allowed', 'Checkout pages only accept GET requests.'),
+      405,
+      { allow: 'GET, HEAD' },
+    );
+  }
+
+  if (path.startsWith('/api/')) return jsonError(405, 'method_not_allowed', 'Unsupported HTTP method.');
+  return htmlResponse(
+    renderErrorPage(405, 'Method Not Allowed', 'Checkout pages only accept GET requests.'),
+    405,
+    { allow: 'GET, HEAD' },
+  );
+}
+
+export default {
+  fetch(request, env, ctx) {
+    return handleRequest(request, env, ctx);
+  },
+};
+

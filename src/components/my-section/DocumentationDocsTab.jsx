@@ -933,7 +933,7 @@ export default function DocumentationDocsTab({ showToast }) {
                 ধাপ ১: API Endpoint ও Headers
               </h4>
               <pre className="bg-slate-950 p-4 rounded-2xl border border-slate-800 text-xs font-mono text-emerald-300">
-{`ENDPOINT: POST https://api.mecopay.space/v1/create-checkout
+{`ENDPOINT: POST https://api.socialagent.site/v1/create-checkout
 HEADERS:
   Authorization: Bearer <YOUR_BRAND_API_KEY>
   Content-Type: application/json`}
@@ -992,7 +992,7 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>কাস্টমার যখন চেকআউট বাটনে চাপ দেয়, কোড রিকোয়েস্টটি ধরে।</li>
                   <li>বাধ্যতামূলক <code>order_id</code>; response-এর <code>invoice_no</code> নিজের order row-তে সংরক্ষণ করুন; এবং ঐচ্ছিক display field <code>product_name</code> ও <code>courier_charge</code> সহ পে-লোড বানায়।</li>
-                  <li>MecoPay Worker-এর <code>https://api.mecopay.space/v1/create-checkout</code> এ পাঠায়।</li>
+                  <li>MecoPay Worker-এর <code>https://api.socialagent.site/v1/create-checkout</code> এ পাঠায়।</li>
                   <li>MecoPay সাথে সাথে একটি সিকিউর <code>checkout_url</code> রিটার্ন করে এবং কাস্টমার রিডাইরেক্ট হয় (অথবা ফুল COD-তে অর্ডার কনফার্ম করে)।</li>
                   <li>MecoPay সাথে সাথে <code>invoice_no</code> এবং payment-required হলে <code>checkout_url</code> রিটার্ন করে; controller-কে <code>invoice_no</code> নিজের order table-এ সংরক্ষণ করতে হবে।</li>
                 </ol>
@@ -1001,7 +1001,7 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                   <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{`{
   "success": true,
   "invoice_no": "MecoPay-invoice-no",
-  "checkout_url": "https://www.mecopay.space/pay?...",
+  "checkout_url": "https://checkout.socialagent.site/web/...",
   "requires_payment": true,
   "product_type": "physical_full_payment",
   "product_price": 1250,
@@ -1292,9 +1292,9 @@ Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
             <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-3">
               <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block">Production Base URL</span>
               <div className="font-mono text-sm sm:text-base font-bold text-emerald-400 bg-slate-900/90 p-4 rounded-xl border border-emerald-500/30 select-all flex items-center justify-between">
-                <span>https://api.mecopay.space/v1/create-checkout</span>
+                <span>https://api.socialagent.site/v1/create-checkout</span>
                 <button
-                  onClick={() => handleCopy('https://api.mecopay.space/v1/create-checkout', 99)}
+                  onClick={() => handleCopy('https://api.socialagent.site/v1/create-checkout', 99)}
                   className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 font-sans transition-all border border-slate-700"
                 >
                   {copiedIndex === 99 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy URL
@@ -1703,7 +1703,7 @@ class PaymentController extends Controller
         $response = Http::withHeaders([
             'Authorization' => 'Bearer ' . env('MECOPAY_API_KEY'),
             'Content-Type'  => 'application/json',
-        ])->post('https://api.mecopay.space/v1/create-checkout', $payload);
+        ])->post('https://api.socialagent.site/v1/create-checkout', $payload);
 
         if ($response->successful()) {
             $data = $response->json();
@@ -1731,7 +1731,7 @@ const rawPhpController = `<?php
  */
 
 $apiKey = "YOUR_MECOPAY_API_KEY_HERE";
-$endpoint = "https://api.mecopay.space/v1/create-checkout";
+$endpoint = "https://api.socialagent.site/v1/create-checkout";
 
 // -------------------------------------------------------------------------
 // গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
@@ -1863,7 +1863,7 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 const MECOPAY_API_KEY = process.env.MECOPAY_API_KEY || 'your_api_key_here';
-const MECOPAY_ENDPOINT = 'https://api.mecopay.space/v1/create-checkout';
+const MECOPAY_ENDPOINT = 'https://api.socialagent.site/v1/create-checkout';
 
 app.post('/api/checkout', async (req, res) => {
   try {
@@ -1984,7 +1984,7 @@ from django.db.models import Q
 from orders.models import Order
 
 MECOPAY_API_KEY = "your_brand_api_key_here"
-MECOPAY_ENDPOINT = "https://api.mecopay.space/v1/create-checkout"
+MECOPAY_ENDPOINT = "https://api.socialagent.site/v1/create-checkout"
 
     # -------------------------------------------------------------------------
     # গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)

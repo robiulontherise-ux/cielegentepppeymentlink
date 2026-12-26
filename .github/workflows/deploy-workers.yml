@@ -64,8 +64,15 @@ jobs:
       - name: Install Worker dependencies
         shell: bash
         run: |
-          if [ -f "package.json" ]; then
-            npm ci
+          if [ ! -f "package.json" ]; then
+            echo "No package.json in $PWD; nothing to install."
+            exit 0
+          fi
+          if [ -f "package-lock.json" ] || [ -f "npm-shrinkwrap.json" ]; then
+            npm ci --no-audit --no-fund
+          else
+            echo "No lockfile found in $PWD; falling back to npm install."
+            npm install --no-audit --no-fund --no-package-lock
           fi
 
       - name: Syntax check Worker entry

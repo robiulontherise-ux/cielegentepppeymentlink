@@ -35,7 +35,18 @@ export interface Post {
   show_full_post?: boolean;
   show_as_landing?: boolean;
   is_custom_page?: boolean;
-  product_type?: 'physical' | 'digital' | 'just_form';
+  product_type?: 'physical' | 'digital' | 'just_form' | 'gadget';
+  // Inventory (3 ON/OFF controls) — kept separate from the courier settings.
+  stock?: number;
+  stock_auto_decrement?: boolean;
+  stock_block_when_zero?: boolean;
+  low_stock_alert?: boolean;
+  low_stock_threshold?: number;
+  stock_blocked?: boolean;
+  // Gadget authenticity badge (mandatory for product_type "gadget").
+  authenticity_type?: 'original' | 'master_copy' | 'copy' | '';
+  // Auto courier per product-type switches (OFF unless explicitly enabled).
+  courier_auto?: { full_cod?: boolean; partial_cod?: boolean; prepaid?: boolean };
   digital_settings?: {
     buttons?: Array<{
       label: string;
@@ -45,6 +56,15 @@ export interface Post {
   };
   summary?: string;
   tags?: string[];
+  // No-Code Middle Worker KV fields
+  price?: number;
+  serial?: number;
+  course_id?: string;
+  is_hidden?: boolean;
+  seo_title?: string;
+  seo_description?: string;
+  seo_keywords?: string[];
+  category_slug?: string;
 }
 
 export interface Purchase {
@@ -89,6 +109,9 @@ export interface CAPITrackingEvent {
 export interface SiteSettings {
   client_id?: string;
   brand_id?: string | null;
+  // No-Code Middle Worker fields (used by the Admin Panel bridge + site type dashboard).
+  brand_unique_code?: string | null;
+  site_type?: 'ecommerce' | 'edtech' | null;
   domain?: string;
   subdomain?: string;
   owner_email?: string;

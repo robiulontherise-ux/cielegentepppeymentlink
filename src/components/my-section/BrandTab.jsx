@@ -1,19 +1,26 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BellRing,
   CheckCircle2,
   ChevronDown,
   Clock,
   Copy,
   Edit,
   Info,
+  Loader2,
   MoreVertical,
   Plus,
   Save,
+  Send,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { copyToClipboard, EMPTY_BRAND_FORM } from './shared';
+
+const ALERT_NOTE = 'এমন Telegram অ্যাকাউন্ট কানেক্ট করুন যেটা সবসময় আপনার সাথে থাকে।';
+const ALERT_POLL_INTERVAL_MS = 3000;
+const ALERT_POLL_MAX_MS = 5 * 60 * 1000;
 
 export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, showToast }) {
   const logoInputRef = useRef(null);
@@ -23,8 +30,80 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [alertStatus, setAlertStatus] = useState(null);
+  const [alertLoading, setAlertLoading] = useState(false);
+  const [alertConnecting, setAlertConnecting] = useState(false);
+  const alertPollRef = useRef(null);
 
   const hasBrandOperation = brands.some((brand) => brand.status === 'processing');
+
+  // Service-alert Telegram status (tier 1 of the alert priority).
+  const loadAlertStatus = useCallback(async (quiet = true) => {
+    if (!quiet) setAlertLoading(true);
+    try {
+      const response = await fetch('/api/alerts/telegram/status', {
+        credentials: 'same-origin',
+        headers: { 'x-requested-with': 'sa-alerts' },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data?.ok) {
+        setAlertStatus(data);
+        return data;
+      }
+      if (!quiet) showToast(data?.message || 'Could not read the Telegram alert status.', 'error');
+      return null;
+    } catch {
+      if (!quiet) showToast('Could not read the Telegram alert status.', 'error');
+      return null;
+    } finally {
+      if (!quiet) setAlertLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    void loadAlertStatus();
+    return () => {
+      if (alertPollRef.current) window.clearInterval(alertPollRef.current);
+    };
+  }, [loadAlertStatus]);
+
+  // One-click deep link: open t.me/<AlertBot>?start=link_<token>, then poll the status
+  // for at most five minutes so the card flips to `Connected: @username` by itself.
+  async function connectAlertTelegram() {
+    setAlertConnecting(true);
+    try {
+      const response = await fetch('/api/alerts/telegram/connect-link', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-alerts' },
+        body: JSON.stringify({}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.ok || !data?.connect_url) {
+        showToast(data?.message || 'Could not create the Telegram connect link.', 'error');
+        return;
+      }
+      window.open(data.connect_url, '_blank', 'noopener,noreferrer');
+      showToast('Press Start in Telegram to finish connecting.', 'success');
+
+      if (alertPollRef.current) window.clearInterval(alertPollRef.current);
+      const startedAt = Date.now();
+      alertPollRef.current = window.setInterval(async () => {
+        const status = await loadAlertStatus();
+        if (status?.connected || Date.now() - startedAt > ALERT_POLL_MAX_MS) {
+          window.clearInterval(alertPollRef.current);
+          alertPollRef.current = null;
+          if (status?.connected) {
+            showToast('Telegram connected for service alerts.', 'success');
+          }
+        }
+      }, ALERT_POLL_INTERVAL_MS);
+    } catch {
+      showToast('Could not create the Telegram connect link.', 'error');
+    } finally {
+      setAlertConnecting(false);
+    }
+  }
 
   function openCreate() {
     setEditingId(null);
@@ -193,6 +272,36 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
             </ul>
           </div>
         </details>
+      </div>
+
+      <div className="ms-note-amber" role="note">
+        <h3>
+          <BellRing size={18} /> Service Alert Telegram
+        </h3>
+        <p>
+          Status:{' '}
+          <strong>
+            {alertStatus
+              ? (alertStatus.connected ? alertStatus.status_text : 'Not connected')
+              : (alertLoading ? 'Checking…' : 'Not connected')}
+          </strong>
+        </p>
+        <p>{ALERT_NOTE}</p>
+        <p>
+          Service expiry (7 / 3 / 1 day), low-stock and order alerts are delivered in this order:
+          this connected Telegram account, then your Telegram login account, then your email address.
+        </p>
+        <button
+          type="button"
+          className="ms-btn ms-btn-blue"
+          onClick={connectAlertTelegram}
+          disabled={alertConnecting}
+        >
+          {alertConnecting
+            ? <Loader2 size={16} className="ms-spin" />
+            : (alertStatus?.connected ? <Send size={16} /> : <BellRing size={16} />)}
+          {alertStatus?.connected ? 'Change Telegram' : 'Connect Telegram for Service Alert'}
+        </button>
       </div>
 
       <div className="ms-card-table">

@@ -1,0 +1,20 @@
+name = "seoworker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# No public route on purpose: gatewayworker calls this Worker through the `SEO_WORKER`
+# service binding, and only for mother-site bots (socialagent.site / www.socialagent.site).
+# Custom Website hosts are NEVER sent here — they get their origin server's own SEO output.
+
+[vars]
+MOTHER_HOST = "socialagent.site"
+MOTHER_WWW_HOST = "www.socialagent.site"
+# Mother site content source (production Pages project, no dev subdomain).
+MOTHER_SITE_ORIGIN = "https://mainbdsed.pages.dev"
+SITE_NAME = "Social Agent"
+SEO_OG_IMAGE = "https://socialagent.site/og-image.png"
+# Optional: set to "https://socialagent.site/sitemap.xml" once a sitemap exists.
+SEO_SITEMAP_URL = ""

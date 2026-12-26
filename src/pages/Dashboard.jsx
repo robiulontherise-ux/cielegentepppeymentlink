@@ -20,16 +20,19 @@ const PAYMENT_SECTION_TABS = new Set([
   'Payment Links',
   'Invoices',
   'Tele Sales Access',
+  'Teacher Access',
+  'Influencer Dashboard',
+  'Platform Admin',
   'Digital Service',
   'Full COD Service',
   'Courier Service',
-  'SMS + WhatsApp Service',
+  'Notifications',
   'Transactions',
   'Transaction Analysis',
   'Analytics',
 ]);
 
-// Email Service and Marketplace are intentionally kept as untouched placeholders.
+// My Site no longer exposes the Email Service / Marketplace placeholders.
 const MY_SITE_SECTION_TABS = new Set([
   'Website Builder',
   'Custom Domain Buy',
@@ -222,13 +225,13 @@ export default function Dashboard() {
       id: 'payment',
       label: 'Pay',
       fullLabel: 'Payment section',
-      items: ['Gateway Settings', 'Payment Links', 'Invoices', 'Tele Sales Access', 'Digital Service', 'Full COD Service', 'Courier Service', 'SMS + WhatsApp Service', 'Transactions', 'Transaction Analysis', 'Analytics'],
+      items: ['Gateway Settings', 'Payment Links', 'Invoices', 'Tele Sales Access', 'Teacher Access', 'Influencer Dashboard', 'Platform Admin', 'Digital Service', 'Full COD Service', 'Courier Service', 'Notifications', 'Transactions', 'Transaction Analysis', 'Analytics'],
     },
     {
       id: 'site',
       label: 'Site',
       fullLabel: 'My site section',
-      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Email Service', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Marketplace'],
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent'],
     },
   ];
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];

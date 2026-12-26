@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { Category, Post, SiteSettings } from '../types';
 import { ADMIN_EMAIL, supabase } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
+import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -41,6 +42,9 @@ interface AdminPanelProps {
   onDeleteCategory: (categoryId: string) => Promise<void>;
   onSavePost: (post: Post) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
+  // Called after a successful No-Code Middle Worker publish so the parent can refresh local state
+  // without writing to Supabase.
+  onPostPublished?: (post: Post) => void;
   onBackToSite: () => void;
   onNavigateUpload?: () => void;
   userEmail: string;
@@ -56,6 +60,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteCategory,
   onSavePost,
   onDeletePost,
+  onPostPublished,
   onBackToSite,
   onNavigateUpload,
   userEmail,
@@ -133,8 +138,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showFullPost, setShowFullPost] = useState(false);
   const [showAsLanding, setShowAsLanding] = useState(false);
   const [isCustomPage, setIsCustomPage] = useState(false);
-  const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form'>('physical');
+  const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form' | 'gadget'>('physical');
   const [digitalSettings, setDigitalSettings] = useState<any>({ buttons: [] });
+  // Inventory (3 ON/OFF controls) — completely separate from the courier settings.
+  const [productStock, setProductStock] = useState<number>(-1);
+  const [stockAutoDecrement, setStockAutoDecrement] = useState(true);
+  const [stockBlockWhenZero, setStockBlockWhenZero] = useState(true);
+  const [lowStockAlert, setLowStockAlert] = useState(true);
+  const [lowStockThreshold, setLowStockThreshold] = useState<number>(5);
+  // Gadget authenticity (mandatory for product_type "gadget").
+  const [authenticityType, setAuthenticityType] = useState<'original' | 'master_copy' | 'copy' | ''>('');
+  // KV post serial (1..n inside the category) + optional EdTech course_id link.
+  const [postSerial, setPostSerial] = useState<number | ''>('');
+  const [courseId, setCourseId] = useState('');
+  const [postPrice, setPostPrice] = useState<number>(0);
   const [isUploading, setIsUploading] = useState(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
 
@@ -316,6 +333,30 @@ ${defaultHomeContent}`
 
     try {
       setIsUploading(true);
+      // No-Code sites store media in the Middle Worker R2 bucket (no Supabase Storage).
+      const ncSite = siteSettings as any;
+      if (ncIsSiteConfigured(ncSite)) {
+        const result = await ncUploadFile(ncSite, file);
+        const uploadedUrl = result.data?.url || '';
+        if (result.ok && uploadedUrl) {
+          if (isContentImage) {
+            const imageMarkdown = `
+<img src="${uploadedUrl}" alt="Uploaded Image" style="max-width: 100%; border-radius: 8px;" />
+`;
+            setPostContent(prev => prev + '<br/>' + imageMarkdown + '<br/>');
+            showNotice('Image uploaded to R2 and added to content!');
+          } else {
+            setPostThumbnail(uploadedUrl);
+            showNotice('Thumbnail uploaded to R2!');
+          }
+          return;
+        }
+        // 404/503 -> this brand has no No-Code site yet; fall back to Supabase Storage.
+        if (result.status !== 404 && result.status !== 503) {
+          showNotice(result.data?.message || 'R2 upload failed.');
+          return;
+        }
+      }
       const fileExt = file.name.split('.').pop();
       const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${fileExt}`;
       const filePath = `${fileName}`;
@@ -407,6 +448,15 @@ ${defaultHomeContent}`
     setSeoKeywords('');
     setProductType('physical');
     setDigitalSettings({ buttons: [] });
+    setProductStock(-1);
+    setStockAutoDecrement(true);
+    setStockBlockWhenZero(true);
+    setLowStockAlert(true);
+    setLowStockThreshold(5);
+    setAuthenticityType('');
+    setPostSerial('');
+    setCourseId('');
+    setPostPrice(0);
     setPostContent(`# New Admission Module
 
 Write comprehensive lecture notes, problem sets, and key insights here.
@@ -440,6 +490,15 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setShowAsLanding(p.show_as_landing ?? false);
     setProductType(p.product_type || 'physical');
     setDigitalSettings(p.digital_settings || { buttons: [] });
+    setProductStock(typeof p.stock === 'number' ? p.stock : -1);
+    setStockAutoDecrement(p.stock_auto_decrement !== false);
+    setStockBlockWhenZero(p.stock_block_when_zero !== false);
+    setLowStockAlert(p.low_stock_alert !== false);
+    setLowStockThreshold(typeof p.low_stock_threshold === 'number' && p.low_stock_threshold > 0 ? p.low_stock_threshold : 5);
+    setAuthenticityType(p.authenticity_type === 'original' || p.authenticity_type === 'master_copy' || p.authenticity_type === 'copy' ? p.authenticity_type : '');
+    setPostSerial(typeof p.serial === 'number' ? p.serial : '');
+    setCourseId(p.course_id || '');
+    setPostPrice(typeof p.price === 'number' ? p.price : 0);
     setActiveTab('edit-post');
   };
 
@@ -455,6 +514,18 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     e.preventDefault();
     if (!postContent.trim()) {
       showNotice('Please provide content before publishing.');
+      return;
+    }
+
+    // Gadget products must always declare Original / Master Copy / Copy before publishing.
+    if (productType === 'gadget' && !authenticityType) {
+      showNotice('Gadget প্রোডাক্টে Original / Master Copy / Copy অবশ্যই নির্বাচন করতে হবে।');
+      return;
+    }
+    // E-commerce physical/gadget products must carry a stock number (0 = out of stock,
+    // -1 = unlimited). EdTech digital/course posts use the same field as a seat count.
+    if ((productType === 'physical' || productType === 'gadget') && (productStock === '' || Number.isNaN(Number(productStock)))) {
+      showNotice('স্টক (Stock) সংখ্যা দিন — ০ মানে স্টক শেষ, -১ মানে আনলিমিটেড।');
       return;
     }
 
@@ -491,6 +562,14 @@ ${postContent}`
       is_custom_page: isCustomPage,
       product_type: productType,
       digital_settings: digitalSettings,
+      // Inventory (3 ON/OFF controls) — kept apart from the courier settings.
+      stock: Number(productStock),
+      stock_auto_decrement: stockAutoDecrement,
+      stock_block_when_zero: stockBlockWhenZero,
+      low_stock_alert: lowStockAlert,
+      low_stock_threshold: Math.max(1, Number(lowStockThreshold) || 5),
+      // Gadget authenticity badge (mandatory for product_type "gadget").
+      authenticity_type: productType === 'gadget' ? authenticityType : undefined,
       show_details_btn: showDetailsBtn,
       show_share_btn: showShareBtn,
       show_thumbnail: showThumbnail,
@@ -498,7 +577,77 @@ ${postContent}`
       show_as_landing: showAsLanding,
       summary: effectiveSummary,
       tags: tagsArray,
+      // No-Code KV fields (serial / course link / price / explicit SEO columns)
+      serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
+      course_id: courseId.trim() || undefined,
+      price: Number(postPrice) || 0,
+      seo_title: seoTitle.trim(),
+      seo_description: effectiveSummary,
+      seo_keywords: tagsArray,
+      is_hidden: isCustomPage,
     };
+
+    // ---- No-Code Middle Worker publish (JWT + R2 thumbnail + serial), Supabase is the fallback ----
+    const ncSite = siteSettings as any;
+    if (ncIsSiteConfigured(ncSite)) {
+      const categorySlug = categories.find((c) => c.id === postCategory)?.slug || 'general';
+      try {
+        const result = await ncPublishPost(
+          ncSite,
+          {
+            slug: newOrUpdatedPost.slug,
+            title: cleanTitle || newOrUpdatedPost.slug,
+            body: finalContent,
+            category: categorySlug,
+            price: Number(postPrice) || 0,
+            thumb_url: newOrUpdatedPost.thumbnail,
+            product_type: productType,
+            stock: Number(productStock),
+            stock_auto_decrement: stockAutoDecrement,
+            stock_block_when_zero: stockBlockWhenZero,
+            low_stock_alert: lowStockAlert,
+            low_stock_threshold: Math.max(1, Number(lowStockThreshold) || 5),
+            authenticity_type: productType === 'gadget' ? authenticityType : '',
+            seoTitle: seoTitle.trim(),
+            seoDescription: effectiveSummary,
+            seoKeywords: tagsArray,
+            og_image: newOrUpdatedPost.thumbnail,
+            isHidden: isCustomPage,
+            serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
+            course_id: courseId.trim() || undefined,
+          },
+          editingPost
+            ? { category: (editingPost as any).category_slug || categorySlug, slug: editingPost.slug }
+            : null,
+        );
+        if (!result.ok) {
+          if (result.status === 404) {
+            // No No-Code site exists for this brand yet -> keep the Supabase path working.
+            await onSavePost(newOrUpdatedPost);
+            showNotice('Saved (Supabase) — no No-Code site was found for this brand yet.');
+            setActiveTab(isCustomPage ? 'pages' : 'posts');
+            return;
+          }
+          showNotice(result.data?.message || 'No-Code publish failed.');
+          return;
+        }
+        const savedPost: Post = {
+          ...newOrUpdatedPost,
+          serial: typeof result.data?.serial === 'number' ? result.data.serial : newOrUpdatedPost.serial,
+          course_id: result.data?.post?.course_id || newOrUpdatedPost.course_id,
+        };
+        onPostPublished?.(savedPost);
+        showNotice(isCustomPage
+          ? (editingPost ? 'Hidden page updated on your No-Code site!' : 'Hidden page published to your No-Code site!')
+          : (editingPost ? 'Post updated on your No-Code site!' : 'Post published to your No-Code site!')
+        );
+        setActiveTab(isCustomPage ? 'pages' : 'posts');
+        return;
+      } catch (error: any) {
+        showNotice('No-Code publish failed: ' + (error?.message || 'unknown error'));
+        return;
+      }
+    }
 
     await onSavePost(newOrUpdatedPost);
     showNotice(isCustomPage 
@@ -1325,7 +1474,9 @@ ${postContent}`
                 <h2 className="text-xl font-bold text-white">
                   {activeTab === 'new-post' ? 'Create New Post / Module' : `Edit: ${editingPost?.title}`}
                 </h2>
-                <p className="text-xs text-slate-400">Rich Markdown, thumbnails, pricing & Telegram links sync to Supabase.</p>
+                <p className="text-xs text-slate-400">
+                  Rich Markdown, thumbnails, pricing & SEO sync to your No-Code site (KV + R2) — Supabase is only the fallback.
+                </p>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1334,7 +1485,7 @@ ${postContent}`
                   className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white text-xs font-bold shadow-md shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>Publish to Supabase</span>
+                  <span>{ncIsSiteConfigured(siteSettings as any) ? 'Publish to No-Code Site' : 'Publish to Supabase'}</span>
                 </button>
               </div>
             </div>
@@ -1363,6 +1514,42 @@ ${postContent}`
                   placeholder="e.g. buet-math-master-volume-1"
                   value={postSlug}
                   onChange={(e) => setPostSlug(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm font-mono focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            </div>
+
+            {/* Category & Thumbnail */}
+            <div className="grid md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Price (0 = Free)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={postPrice}
+                  onChange={(e) => setPostPrice(Number(e.target.value) || 0)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Serial (KV order — empty = auto max+1)</label>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder="auto"
+                  value={postSerial}
+                  onChange={(e) => setPostSerial(e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Course ID (EdTech — auto-creates /account/course/:id)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. math-101"
+                  value={courseId}
+                  onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm font-mono focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
@@ -1839,13 +2026,21 @@ ${postContent}`
                   Product Delivery & Checkout Logic
                 </h3>
                 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
                   <button
                     type="button"
                     onClick={() => setProductType('physical')}
                     className={`p-4 rounded-xl border text-left transition-all ${productType === 'physical' ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
                   >
                     <h4 className="font-semibold text-slate-200 text-sm">Physical Product</h4>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProductType('gadget')}
+                    className={`p-4 rounded-xl border text-left transition-all ${productType === 'gadget' ? 'border-amber-500 bg-amber-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
+                  >
+                    <h4 className="font-semibold text-slate-200 text-sm">Gadget (Electronics)</h4>
+                    <p className="text-[11px] text-slate-500 mt-1">Authenticity declaration required</p>
                   </button>
                   <button
                     type="button"
@@ -1862,6 +2057,119 @@ ${postContent}`
                     <h4 className="font-semibold text-slate-200 text-sm">Digital / Course</h4>
                   </button>
                 </div>
+
+                {/* Gadget authenticity — mandatory declaration + warning note */}
+                {productType === 'gadget' && (
+                  <div className="border-t border-slate-800 pt-6 space-y-4">
+                    <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                      <p className="text-xs font-bold text-amber-300">⚠️ Gadget Authenticity Declaration</p>
+                      <p className="text-[11px] text-amber-200/90 mt-1 leading-relaxed">
+                        Gadget প্রোডাক্টে Original / Master Copy / Copy পরিষ্কারভাবে উল্লেখ করা বাধ্যতামূলক। উল্লেখ ছাড়া কপি বিক্রি করে কাস্টমার রিপোর্ট করলে সার্ভিস বন্ধ (suspend) করা হতে পারে।
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Authenticity <span className="text-rose-400">*</span>
+                      </label>
+                      <select
+                        value={authenticityType}
+                        onChange={(e) => setAuthenticityType(e.target.value as any)}
+                        className="w-full md:w-72 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
+                      >
+                        <option value="">— Select Original / Master Copy / Copy —</option>
+                        <option value="original">Original</option>
+                        <option value="master_copy">Master Copy</option>
+                        <option value="copy">Copy</option>
+                      </select>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        This badge is shown on the product card and the checkout summary, so buyers always see it before ordering.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inventory (3 ON/OFF controls) — separate from Courier settings */}
+                {productType !== 'digital' && (
+                  <div className="border-t border-slate-800 pt-6 space-y-4">
+                    <div>
+                      <h4 className="font-semibold text-slate-200 text-sm flex items-center gap-2">
+                        Inventory
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                          Separate from Courier
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        স্টক ও ইনভেন্টরি সেটিংস কুরিয়ার সেটিংস থেকে সম্পূর্ণ আলাদা।
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Stock (-1 = unlimited, 0 = out of stock) <span className="text-rose-400">*</span>
+                        </label>
+                        <input
+                          type="number"
+                          min="-1"
+                          value={productStock}
+                          onChange={(e) => setProductStock(e.target.value === '' ? ('' as any) : Math.trunc(Number(e.target.value)))}
+                          className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Low-stock threshold (units)
+                        </label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={lowStockThreshold}
+                          onChange={(e) => setLowStockThreshold(Math.max(1, Number(e.target.value) || 1))}
+                          className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-2.5">
+                      <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
+                        <div>
+                          <p className="text-xs font-semibold text-white">1. Auto-reduce stock on order confirm / markPaid</p>
+                          <p className="text-[11px] text-slate-500">stock_auto_decrement</p>
+                        </div>
+                        <input type="checkbox" checked={stockAutoDecrement} onChange={(e) => setStockAutoDecrement(e.target.checked)} className="w-4 h-4 accent-cyan-500" />
+                      </label>
+                      <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
+                        <div>
+                          <p className="text-xs font-semibold text-white">2. Block checkout / mark Out of Stock at 0</p>
+                          <p className="text-[11px] text-slate-500">stock_block_when_zero</p>
+                        </div>
+                        <input type="checkbox" checked={stockBlockWhenZero} onChange={(e) => setStockBlockWhenZero(e.target.checked)} className="w-4 h-4 accent-cyan-500" />
+                      </label>
+                      <label className="flex items-center justify-between p-3 bg-slate-950 border border-slate-800 rounded-xl cursor-pointer">
+                        <div>
+                          <p className="text-xs font-semibold text-white">3. Low-stock alert (dashboard + Telegram)</p>
+                          <p className="text-[11px] text-slate-500">low_stock_alert · fires at ≤ {lowStockThreshold || 5} units</p>
+                        </div>
+                        <input type="checkbox" checked={lowStockAlert} onChange={(e) => setLowStockAlert(e.target.checked)} className="w-4 h-4 accent-cyan-500" />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {/* EdTech seat count — the same stock field, optional for digital/course posts */}
+                {productType === 'digital' && (
+                  <div className="border-t border-slate-800 pt-6 space-y-3">
+                    <h4 className="font-semibold text-slate-200 text-sm">Seat count (optional)</h4>
+                    <p className="text-[11px] text-slate-500">
+                      EdTech কোর্সে সিট সংখ্যা দিন (-1 = unlimited)। স্টক শেষ হলে ভর্তি বন্ধ হবে।
+                    </p>
+                    <input
+                      type="number"
+                      min="-1"
+                      value={productStock}
+                      onChange={(e) => setProductStock(e.target.value === '' ? ('' as any) : Math.trunc(Number(e.target.value)))}
+                      className="w-full md:w-48 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500"
+                    />
+                  </div>
+                )}
 
                 {productType === 'digital' && (
                   <div className="border-t border-slate-800 pt-6">

@@ -1,0 +1,562 @@
+// Pure EdTech helpers for the No-Code Middle Worker (unit testable, no KV/R2 here).
+//
+// Class -> Subject -> Serial Lessons curriculum, per-brand Video & Live Class quota,
+// Cloudflare Stream direct-upload request and RealtimeKit SFU room request builders.
+
+import { hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
+
+export const LESSON_TYPES = Object.freeze(['video', 'live']);
+
+// Signed Teacher Join Link roles. `speaker` is capped at 20 active speakers; listeners
+// join an unlimited FIFO queue.
+export const TEACHER_JOIN_ROLES = Object.freeze(['host', 'speaker', 'listener']);
+export const TEACHER_SPEAKER_MAX = 20;
+export const ROOM_PING_WINDOW_MS = 60 * 1000; // two 30s pings keep a participant active
+export const TEACHER_JOIN_TTL_MINUTES = 120;
+
+export const DEFAULT_EDTECH_QUOTA = Object.freeze({
+  video_total: 60,
+  video_used: 0,
+  live_total: 60,
+  live_used: 0,
+});
+
+export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
+  video: [
+    { id: 'video-300', name: 'Video 300 minutes', minutes: 300, price: 5 },
+    { id: 'video-1000', name: 'Video 1000 minutes', minutes: 1000, price: 12 },
+  ],
+  live: [
+    { id: 'live-120', name: 'Live class 120 minutes', minutes: 120, price: 4 },
+    { id: 'live-600', name: 'Live class 600 minutes', minutes: 600, price: 15 },
+  ],
+});
+
+function text(value, max = 160) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function int(value, fallback = 0, max = 1000000) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return fallback;
+  return Math.min(Math.floor(parsed), max);
+}
+
+function safeUrl(value) {
+  const raw = text(value, 500);
+  if (!raw) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString();
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function normalizeId(value, fallback) {
+  const id = text(value, 64).toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+  return id && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ? id : fallback;
+}
+
+export function normalizeEdtechQuota(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  return {
+    video_total: int(source.video_total, DEFAULT_EDTECH_QUOTA.video_total, 1000000),
+    video_used: int(source.video_used, 0, 1000000),
+    live_total: int(source.live_total, DEFAULT_EDTECH_QUOTA.live_total, 1000000),
+    live_used: int(source.live_used, 0, 1000000),
+  };
+}
+
+export function quotaView(quota, packages) {
+  const safe = normalizeEdtechQuota(quota);
+  const videoLeft = Math.max(safe.video_total - safe.video_used, 0);
+  const liveLeft = Math.max(safe.live_total - safe.live_used, 0);
+  return {
+    ...safe,
+    video_left: videoLeft,
+    live_left: liveLeft,
+    video_percent: safe.video_total > 0 ? Math.min(Math.round((safe.video_used / safe.video_total) * 100), 100) : 100,
+    live_percent: safe.live_total > 0 ? Math.min(Math.round((safe.live_used / safe.live_total) * 100), 100) : 100,
+    video_exhausted: videoLeft <= 0,
+    live_exhausted: liveLeft <= 0,
+    packages: normalizeTopupPackages(packages),
+  };
+}
+
+// usage: { video_minutes, live_minutes }.
+export function addQuotaUsage(quota, { video_minutes = 0, live_minutes = 0 } = {}) {
+  const safe = normalizeEdtechQuota(quota);
+  return {
+    ...safe,
+    video_used: safe.video_used + int(video_minutes, 0, 1000000),
+    live_used: safe.live_used + int(live_minutes, 0, 1000000),
+  };
+}
+
+export function creditQuota(quota, { kind, minutes }) {
+  const safe = normalizeEdtechQuota(quota);
+  const add = int(minutes, 0, 1000000);
+  if (!add) return safe;
+  if (kind === 'live') return { ...safe, live_total: safe.live_total + add };
+  return { ...safe, video_total: safe.video_total + add };
+}
+
+function normalizePackage(entry, kind) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = text(entry.id || entry.package_id, 64).toLowerCase();
+  const minutes = int(entry.minutes, 0, 100000);
+  if (!id || !minutes) return null;
+  return {
+    id,
+    kind,
+    name: text(entry.name || entry.title, 120) || id,
+    minutes,
+    price: Math.round((Number(entry.price) || 0) * 100) / 100,
+  };
+}
+
+export function normalizeTopupPackages(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const video = (Array.isArray(source.video) ? source.video : [])
+    .map((entry) => normalizePackage(entry, 'video')).filter(Boolean);
+  const live = (Array.isArray(source.live) ? source.live : [])
+    .map((entry) => normalizePackage(entry, 'live')).filter(Boolean);
+  return {
+    video: video.length ? video : DEFAULT_TOPUP_PACKAGES.video.map((entry) => normalizePackage(entry, 'video')),
+    live: live.length ? live : DEFAULT_TOPUP_PACKAGES.live.map((entry) => normalizePackage(entry, 'live')),
+  };
+}
+
+export function normalizeLesson(entry, index = 0, subjectId = '') {
+  if (!entry || typeof entry !== 'object') return null;
+  const fallbackId = `${subjectId || 'lesson'}-${index + 1}`;
+  const id = normalizeId(entry.id || entry.lesson_id, fallbackId);
+  const type = LESSON_TYPES.includes(String(entry.type || '').toLowerCase())
+    ? String(entry.type).toLowerCase()
+    : (safeUrl(entry.live?.join_url) || entry.live ? 'live' : 'video');
+  const liveInput = entry.live && typeof entry.live === 'object' ? entry.live : {};
+  return {
+    id,
+    title: text(entry.title, 160) || `Lesson ${index + 1}`,
+    serial: int(entry.serial, index + 1, 10000) || index + 1,
+    type,
+    duration_mins: int(entry.duration_mins, 0, 10000),
+    video_uid: text(entry.video_uid, 120),
+    video_url: safeUrl(entry.video_url),
+    thumb_url: safeUrl(entry.thumb_url),
+    notes_url: safeUrl(entry.notes_url),
+    notes_key: text(entry.notes_key, 300),
+    live: {
+      title: text(liveInput.title || entry.title, 160),
+      schedule_at: text(liveInput.schedule_at, 40),
+      join_url: safeUrl(liveInput.join_url),
+      room_id: text(liveInput.room_id, 120),
+    },
+  };
+}
+
+export function normalizeSubject(entry, index = 0) {
+  if (!entry || typeof entry !== 'object') return null;
+  const fallbackId = `subject-${index + 1}`;
+  const id = normalizeId(entry.id || entry.subject_id, fallbackId);
+  const lessons = (Array.isArray(entry.lessons) ? entry.lessons : [])
+    .map((lesson, lessonIndex) => normalizeLesson(lesson, lessonIndex, id))
+    .filter(Boolean)
+    .sort((a, b) => a.serial - b.serial)
+    .map((lesson, lessonIndex) => ({ ...lesson, serial: lessonIndex + 1 }));
+  return {
+    id,
+    name: text(entry.name || entry.title, 120) || `Subject ${index + 1}`,
+    serial: int(entry.serial, index + 1, 10000) || index + 1,
+    lessons,
+  };
+}
+
+// Class -> Subject -> Serial Lessons, plus the "items per page/section" setting.
+export function normalizeCurriculum(body = {}, base = {}) {
+  const subjectsInput = body.subjects !== undefined
+    ? body.subjects
+    : (Array.isArray(base.subjects) ? base.subjects : []);
+  const subjects = (Array.isArray(subjectsInput) ? subjectsInput : [])
+    .slice(0, 60)
+    .map((subject, index) => normalizeSubject(subject, index))
+    .filter(Boolean)
+    .sort((a, b) => a.serial - b.serial)
+    .map((subject, index) => ({ ...subject, serial: index + 1 }));
+  const displayInput = body.display && typeof body.display === 'object' ? body.display : {};
+  const displayBase = base.display && typeof base.display === 'object' ? base.display : {};
+  return {
+    class_name: text(body.class_name !== undefined ? body.class_name : base.class_name, 120),
+    subject: text(body.subject !== undefined ? body.subject : base.subject, 120),
+    subjects,
+    display: {
+      lessons_per_page: Math.min(Math.max(int(
+        displayInput.lessons_per_page !== undefined ? displayInput.lessons_per_page : displayBase.lessons_per_page,
+        10,
+        100,
+      ), 1), 100),
+      subjects_per_page: Math.min(Math.max(int(
+        displayInput.subjects_per_page !== undefined ? displayInput.subjects_per_page : displayBase.subjects_per_page,
+        10,
+        100,
+      ), 1), 100),
+    },
+  };
+}
+
+// Drag-and-drop save: `{ subjects: [id...] }` reorders subjects, or
+// `{ subject_id, lessons: [id...] }` reorders the lessons of one subject.
+export function reorderCurriculum(record, body = {}) {
+  const curriculum = normalizeCurriculum({}, record);
+  const order = Array.isArray(body.subjects) ? body.subjects.map((id) => text(id, 64)) : null;
+  if (order && order.length) {
+    const map = new Map(curriculum.subjects.map((subject) => [subject.id, subject]));
+    const next = [];
+    for (const id of order) {
+      const subject = map.get(id);
+      if (subject && !next.includes(subject)) next.push(subject);
+    }
+    for (const subject of curriculum.subjects) {
+      if (!next.includes(subject)) next.push(subject);
+    }
+    curriculum.subjects = next.map((subject, index) => ({ ...subject, serial: index + 1 }));
+    return curriculum;
+  }
+  const subjectId = text(body.subject_id, 64);
+  const lessonOrder = Array.isArray(body.lessons) ? body.lessons.map((id) => text(id, 64)) : [];
+  if (subjectId && lessonOrder.length) {
+    curriculum.subjects = curriculum.subjects.map((subject) => {
+      if (subject.id !== subjectId) return subject;
+      const byId = new Map(subject.lessons.map((lesson) => [lesson.id, lesson]));
+      const ordered = [];
+      for (const id of lessonOrder) {
+        const lesson = byId.get(id);
+        if (lesson && !ordered.includes(lesson)) ordered.push(lesson);
+      }
+      for (const lesson of subject.lessons) {
+        if (!ordered.includes(lesson)) ordered.push(lesson);
+      }
+      return { ...subject, lessons: ordered.map((lesson, index) => ({ ...lesson, serial: index + 1 })) };
+    });
+  }
+  return curriculum;
+}
+
+// Cloudflare Stream direct creator upload: POST /accounts/{id}/stream/direct_upload
+export function buildStreamDirectUploadRequest({ accountId, token, maxDurationSeconds = 3600, name = '' }) {
+  if (!accountId || !token) return { ok: false, error: 'stream_not_configured' };
+  return {
+    ok: true,
+    url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/stream/direct_upload`,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: {
+      maxDurationSeconds: Math.min(Math.max(int(maxDurationSeconds, 3600, 86400), 60), 86400),
+      meta: { name: text(name, 120) || 'Course video' },
+      requireSignedURLs: false,
+    },
+  };
+}
+
+// ---------- Signed Teacher Join Link (host / speaker max 20 / listener queue) ----------
+
+function base64UrlEncode(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlDecode(value) {
+  const input = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(input)) return '';
+  try {
+    const binary = atob(input.padEnd(Math.ceil(input.length / 4) * 4, '='));
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeTeacherJoinRole(value) {
+  const role = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return TEACHER_JOIN_ROLES.includes(role) ? role : '';
+}
+
+export function buildTeacherJoinClaims({
+  brand,
+  courseId,
+  role = 'listener',
+  name = '',
+  email = '',
+  now = Date.now(),
+  ttlMinutes = TEACHER_JOIN_TTL_MINUTES,
+  participantId = '',
+} = {}) {
+  const safeRole = normalizeTeacherJoinRole(role);
+  const safeBrand = text(brand, 80);
+  const safeCourse = normalizeId(courseId, '');
+  if (!safeRole || !safeBrand || !safeCourse) return { ok: false, error: 'invalid_join_claims' };
+  const ttl = Math.min(Math.max(Math.trunc(Number(ttlMinutes) || TEACHER_JOIN_TTL_MINUTES), 5), 720);
+  return {
+    ok: true,
+    claims: {
+      v: 1,
+      brand: safeBrand,
+      course_id: safeCourse,
+      role: safeRole,
+      name: text(name, 120),
+      email: text(email, 200),
+      participant_id: text(participantId, 80) || `p-${Math.floor(now / 1000)}-${Math.random().toString(16).slice(2, 10)}`,
+      iat: Math.floor(now / 1000),
+      exp: Math.floor(now / 1000) + ttl * 60,
+    },
+  };
+}
+
+export function teacherJoinSigningText(payloadSegment) {
+  return `teacher-join|${payloadSegment}`;
+}
+
+export async function signTeacherJoinToken(claims, secret) {
+  if (!secret || !claims || typeof claims !== 'object') return '';
+  const payloadSegment = base64UrlEncode(JSON.stringify(claims));
+  const signature = await hmacSha256Hex(secret, teacherJoinSigningText(payloadSegment));
+  return `${payloadSegment}.${signature}`;
+}
+
+export async function verifyTeacherJoinToken(token, secret, now = Date.now()) {
+  if (!secret || typeof token !== 'string' || !token.includes('.')) return { ok: false, error: 'invalid_token' };
+  const [payloadSegment, signature] = token.split('.');
+  if (!payloadSegment || !signature) return { ok: false, error: 'invalid_token' };
+  const expected = await hmacSha256Hex(secret, teacherJoinSigningText(payloadSegment));
+  if (!timingSafeEqualHex(expected, signature)) return { ok: false, error: 'invalid_signature' };
+  let claims;
+  try {
+    claims = JSON.parse(base64UrlDecode(payloadSegment));
+  } catch {
+    return { ok: false, error: 'invalid_payload' };
+  }
+  if (!claims || claims.v !== 1 || !normalizeTeacherJoinRole(claims.role)) {
+    return { ok: false, error: 'invalid_payload' };
+  }
+  const expires = Number(claims.exp) * 1000;
+  if (!Number.isFinite(expires) || expires <= now) return { ok: false, error: 'expired' };
+  return { ok: true, claims };
+}
+
+export function teacherJoinUrl(baseUrl, token) {
+  const base = String(baseUrl || '').replace(/\/+$/, '');
+  return `${base}/api/nc/v1/live/join?token=${encodeURIComponent(token)}`;
+}
+
+// ---------- RealtimeKit room presence (30s ping / joined / left) ----------
+
+export function emptyRoomState() {
+  return { participants: [] };
+}
+
+function roomParticipants(state) {
+  return Array.isArray(state?.participants) ? state.participants.filter((item) => item && item.participant_id) : [];
+}
+
+export function participantIsActive(participant, now = Date.now()) {
+  if (!participant || participant.left_at) return false;
+  const seen = Date.parse(participant.last_seen_at || participant.joined_at || '');
+  return Number.isFinite(seen) && now - seen <= ROOM_PING_WINDOW_MS;
+}
+
+export function roomPresenceView(state, now = Date.now()) {
+  const participants = roomParticipants(state);
+  const active = participants.filter((item) => participantIsActive(item, now));
+  const speakers = active.filter((item) => item.role === 'speaker');
+  const listeners = active
+    .filter((item) => item.role === 'listener')
+    .sort((a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0));
+  return {
+    host: active.some((item) => item.role === 'host'),
+    speakers: speakers.length,
+    speaker_max: TEACHER_SPEAKER_MAX,
+    speaker_full: speakers.length >= TEACHER_SPEAKER_MAX,
+    listeners: listeners.length,
+    queue: listeners.map((item, index) => ({
+      position: index + 1,
+      participant_id: item.participant_id,
+      name: item.name || '',
+      joined_at: item.joined_at || '',
+    })),
+    active: active.length,
+    ping_window_seconds: Math.round(ROOM_PING_WINDOW_MS / 1000),
+  };
+}
+
+export function listenerQueuePosition(state, participantId, now = Date.now()) {
+  const view = roomPresenceView(state, now);
+  const entry = view.queue.find((item) => item.participant_id === participantId);
+  return entry ? entry.position : 0;
+}
+
+// joined -> add (speaker is downgraded to a queued listener once 20 speakers are live)
+// ping   -> refresh `last_seen_at` (the client sends this every 30 seconds)
+// left   -> mark `left_at` so the queue moves up
+export function applyRoomEvent(state, { type = 'ping', participantId = '', role = 'listener', name = '', now = Date.now() } = {}) {
+  const event = String(type || '').toLowerCase();
+  if (!['joined', 'ping', 'left'].includes(event)) return { ok: false, error: 'invalid_event' };
+  const id = text(participantId, 80);
+  if (!id) return { ok: false, error: 'missing_participant' };
+  const participants = roomParticipants(state).slice();
+  const index = participants.findIndex((item) => item.participant_id === id);
+  const stamp = new Date(now).toISOString();
+
+  if (event === 'joined') {
+    const wanted = normalizeTeacherJoinRole(role) || 'listener';
+    const presence = roomPresenceView({ participants }, now);
+    const assigned = wanted === 'speaker' && presence.speaker_full ? 'listener' : wanted;
+    const record = {
+      participant_id: id,
+      role: assigned,
+      requested_role: wanted,
+      name: text(name, 120),
+      joined_at: stamp,
+      last_seen_at: stamp,
+      left_at: '',
+      queued: assigned === 'listener',
+    };
+    if (index >= 0) participants[index] = { ...participants[index], ...record, joined_at: participants[index].joined_at || stamp };
+    else participants.push(record);
+    return {
+      ok: true,
+      state: { participants },
+      participant: participants.find((item) => item.participant_id === id),
+      presence: roomPresenceView({ participants }, now),
+    };
+  }
+
+  if (index < 0) return { ok: false, error: 'unknown_participant' };
+  if (event === 'left') {
+    participants[index] = { ...participants[index], left_at: stamp, last_seen_at: stamp };
+  } else {
+    participants[index] = { ...participants[index], last_seen_at: stamp, left_at: '' };
+  }
+  return {
+    ok: true,
+    state: { participants },
+    participant: participants[index],
+    presence: roomPresenceView({ participants }, now),
+  };
+}
+
+export function roomEventSignatureText({ brand = '', courseId = '', event = '', participantId = '', role = '', ts = '' } = {}) {
+  return `edtech-room|${text(brand, 80)}|${normalizeId(courseId, '')}|${String(event || '').toLowerCase()}|${text(participantId, 80)}|${String(role || '').toLowerCase()}|${text(ts, 20)}`;
+}
+
+// ---------- Auto-Record: recording.statusUpdate -> lesson ----------
+
+export function recordingSignatureText({ brand = '', courseId = '', status = '', recordingUrl = '', ts = '' } = {}) {
+  return `edtech-recording|${text(brand, 80)}|${normalizeId(courseId, '')}|${String(status || '').toLowerCase()}|${text(recordingUrl, 500)}|${text(ts, 20)}`;
+}
+
+// `finished` and `ready` are the RealtimeKit / Stream terminal states that mean the
+// recording is available in R2 and should appear as a serial lesson.
+export function recordingIsReady(status) {
+  return ['finished', 'ready', 'completed', 'done'].includes(String(status || '').toLowerCase());
+}
+
+export function applyRecordingToCourse(course, {
+  recordingUrl = '',
+  title = '',
+  durationMins = 0,
+  lessonId = '',
+  subjectId = '',
+  now = Date.now(),
+} = {}) {
+  const url = safeUrl(recordingUrl);
+  if (!url) return { ok: false, error: 'missing_recording_url' };
+  const base = course && typeof course === 'object' ? course : {};
+  const subjects = (Array.isArray(base.subjects) ? base.subjects : []).map((subject) => ({
+    ...subject,
+    lessons: (Array.isArray(subject.lessons) ? subject.lessons : []).map((lesson) => ({ ...lesson })),
+  }));
+  const stamp = new Date(now).toISOString();
+  const wantedLesson = normalizeId(lessonId, '');
+
+  for (const subject of subjects) {
+    const index = subject.lessons.findIndex((lesson) => lesson.id === wantedLesson);
+    if (index >= 0) {
+      const updated = {
+        ...subject.lessons[index],
+        type: 'video',
+        video_url: url,
+        duration_mins: int(durationMins, subject.lessons[index].duration_mins || 0, 10000),
+        auto_recorded: true,
+        recorded_at: stamp,
+      };
+      subject.lessons[index] = updated;
+      return { ok: true, course: { ...base, subjects }, lesson: updated, updated: true };
+    }
+  }
+
+  let target = subjects.find((subject) => subject.id === normalizeId(subjectId, '')) || subjects[0] || null;
+  if (!target) {
+    target = { id: 'recorded', name: 'Recorded classes', serial: 1, lessons: [] };
+    subjects.push(target);
+  }
+  const lesson = {
+    id: `auto-recording-${now}`,
+    title: text(title, 160) || `Recorded class ${new Date(now).toLocaleDateString('en-GB')}`,
+    serial: target.lessons.length + 1,
+    type: 'video',
+    duration_mins: int(durationMins, 0, 10000),
+    video_uid: '',
+    video_url: url,
+    thumb_url: '',
+    notes_url: '',
+    notes_key: '',
+    live: { title: '', schedule_at: '', join_url: '', room_id: '' },
+    auto_recorded: true,
+    recorded_at: stamp,
+  };
+  target.lessons.push(lesson);
+  return { ok: true, course: { ...base, subjects }, lesson, updated: false };
+}
+
+
+export function buildRealtimeKitRoomRequest({ accountId, appId, token, title = '' }) {
+  if (!accountId || !appId || !token) return { ok: false, error: 'realtimekit_not_configured' };
+  return {
+    ok: true,
+    url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/realtime/kit/${encodeURIComponent(appId)}/meetings`,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: { title: text(title, 120) || 'Live class' },
+  };
+}
+
+// Clean setup state used when Stream / RealtimeKit env vars are absent.
+export function integrationState(env = {}) {
+  const streamAccount = text(env.STREAM_ACCOUNT_ID, 64);
+  const streamToken = text(env.STREAM_API_TOKEN, 200);
+  const rtkAccount = text(env.REALTIMEKIT_ACCOUNT_ID || env.STREAM_ACCOUNT_ID, 64);
+  const rtkApp = text(env.REALTIMEKIT_APP_ID, 64);
+  const rtkToken = text(env.REALTIMEKIT_API_TOKEN, 200);
+  return {
+    stream: {
+      configured: Boolean(streamAccount && streamToken),
+      state: streamAccount && streamToken ? 'ready' : 'clean_setup',
+      required_env: ['STREAM_ACCOUNT_ID', 'STREAM_API_TOKEN'],
+    },
+    realtimekit: {
+      configured: Boolean(rtkAccount && rtkApp && rtkToken),
+      state: rtkAccount && rtkApp && rtkToken ? 'ready' : 'clean_setup',
+      required_env: ['REALTIMEKIT_ACCOUNT_ID', 'REALTIMEKIT_APP_ID', 'REALTIMEKIT_API_TOKEN'],
+    },
+    r2: {
+      configured: true,
+      path: '{brand_unique_code}/{course_id}/thumbnails/... and {brand_unique_code}/{course_id}/notes/...',
+    },
+  };
+}
+

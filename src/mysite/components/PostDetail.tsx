@@ -108,6 +108,23 @@ const PostDetail: React.FC<PostDetailProps> = ({
                       {post.title}
                     </h1>
                   ) : null}
+
+                  {/* Gadget authenticity badge — buyers always see it before ordering. */}
+                  {post.product_type === 'gadget' && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                        {post.authenticity_type === 'original' ? 'Original'
+                          : post.authenticity_type === 'master_copy' ? 'Master Copy'
+                          : post.authenticity_type === 'copy' ? 'Copy'
+                          : 'Authenticity not declared'}
+                      </span>
+                      {typeof post.stock === 'number' && post.stock === 0 && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                          Out of Stock
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })()}

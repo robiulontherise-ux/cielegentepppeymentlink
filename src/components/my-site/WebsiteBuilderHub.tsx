@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, FileText, Server, AlertCircle, X } from 'lucide-react';
+import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, FileText, Server, AlertCircle, X, ShoppingCart, GraduationCap, Lock } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase, showToast } from "./siteBridge";
 import type { SharedDashboardPageContext } from "./types";
@@ -25,6 +25,8 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
   // New state for brand logic
   const [brandSiteExists, setBrandSiteExists] = useState(false);
   const [subdomain, setSubdomain] = useState('');
+  // Site type must be picked before Create/Initialize unlocks (ecommerce | edtech).
+  const [siteType, setSiteType] = useState<'' | 'ecommerce' | 'edtech'>('');
 
   const showToast = (message: string, type: 'success' | 'error') => {
     setToast({ message, type });
@@ -139,6 +141,10 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
       return;
     }
     if (!selectedBrand || (!user?.email && !isSharedMode)) return;
+    if (!siteType) {
+      showToast('Please select a site type (Ecommerce or EdTech) first.', 'error');
+      return;
+    }
     if (!subdomain.trim()) {
       showToast("Please enter a subdomain", "error");
       return;
@@ -157,6 +163,7 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
         owner_email: user?.email || null,
         subdomain: `${subdomain.trim().toLowerCase()}.mecopay.space`,
         project_type: 'create',
+        site_type: siteType,
         site_name: brands.find((b: any) => b.id === selectedBrand)?.name || 'My No-Code Site',
         site_logo: '',
         primary_color: '#3b82f6',
@@ -243,6 +250,52 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
 
               {selectedBrand && !brandSiteExists && (
                 <div className="mb-4">
+                  <label className="block text-sm font-medium text-slate-300 mb-2">Site Type</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setSiteType('ecommerce')}
+                      aria-pressed={siteType === 'ecommerce'}
+                      className={`text-left p-4 rounded-xl border transition-all ${siteType === 'ecommerce'
+                        ? 'border-cyan-500 bg-cyan-500/10 shadow-md shadow-cyan-500/10'
+                        : 'border-slate-700 bg-slate-950 hover:border-slate-500'}`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <ShoppingCart className={`w-4 h-4 ${siteType === 'ecommerce' ? 'text-cyan-400' : 'text-slate-400'}`} />
+                        <span className="text-sm font-bold text-white">Ecommerce</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Dashboard buttons: <strong className="text-slate-300">Orders</strong>, <strong className="text-slate-300">Access</strong>.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSiteType('edtech')}
+                      aria-pressed={siteType === 'edtech'}
+                      className={`text-left p-4 rounded-xl border transition-all ${siteType === 'edtech'
+                        ? 'border-indigo-500 bg-indigo-500/10 shadow-md shadow-indigo-500/10'
+                        : 'border-slate-700 bg-slate-950 hover:border-slate-500'}`}
+                    >
+                      <div className="flex items-center gap-2 mb-1">
+                        <GraduationCap className={`w-4 h-4 ${siteType === 'edtech' ? 'text-indigo-400' : 'text-slate-400'}`} />
+                        <span className="text-sm font-bold text-white">EdTech</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">
+                        Orders, Access, Classes, Live Class, Exams, Results + a public Products/Shop button.
+                      </p>
+                    </button>
+                  </div>
+                  {!siteType && (
+                    <p className="text-[11px] text-amber-400 mt-2 flex items-center gap-1">
+                      <Lock className="w-3 h-3" /> Select a site type to unlock the Create button.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {selectedBrand && !brandSiteExists && (
+                <div className="mb-4">
                   <label className="block text-sm font-medium text-slate-300 mb-2">Subdomain</label>
                   <div className="flex items-center">
                     <input
@@ -268,10 +321,12 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
                 </button>
               ) : (
                 <button
-                  disabled={!selectedBrand || !subdomain || isLoading}
+                  disabled={!selectedBrand || !siteType || !subdomain || isLoading}
                   onClick={handleConfirmCreate}
-                  className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:hover:bg-blue-600 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
+                  title={!siteType ? 'Select a site type first' : undefined}
+                  className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
                 >
+                  {!siteType ? <Lock className="w-4 h-4" /> : null}
                   Create & Open Builder
                 </button>
               )}

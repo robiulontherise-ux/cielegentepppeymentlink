@@ -3,38 +3,75 @@ main = "src/index.js"
 compatibility_date = "2026-12-22"
 keep_vars = true
 
+# Public host of this Worker: the dashboard No-Code panel and every generated Client
+# Worker call it through MIDDLE_WORKER_URL. The route only answers when the proxied
+# DNS record (AAAA 100::, orange cloud) exists in the zone — keep both in sync.
+routes = [
+  { pattern = "nc-middle.socialagent.site/*", zone_name = "socialagent.site" },
+]
+
 [vars]
-# Root domain used for free subdomains (e.g. myshop.socialagent.site)
+# Root domain used for free subdomains on Account 1 (e.g. myshop.socialagent.site)
 SITE_ROOT_DOMAIN = "socialagent.site"
-# Main Cloudflare Zone ID for free subdomain direct Worker routes
-MAIN_ZONE_ID = "REPLACE_WITH_MAIN_ZONE_ID"
+# Main Cloudflare Zone ID of socialagent.site (free-subdomain Worker routes for Account 1)
+MAIN_ZONE_ID = "320a3e17086ccd0099413c1b943f63d7"
 # Public URL of this Middle Worker (embedded into every Client Worker)
 MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
-# Main authworker public login endpoint URL (footer login button links here)
+# Main authworker No-Code login endpoint (every Client Worker Login button links here)
 AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
 # Public base URL for uploaded R2 media assets
 SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
-# Comma-separated dashboard origins allowed to call Middle Worker with credentials
+# Comma-separated dashboard origins allowed to call this Worker with credentials
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
-# Comma-separated super-admin emails permitted to inspect account counters/sites
-ADMIN_EMAILS = ""
+# billingworker URL used for EdTech Video / Live Class top-up invoices
+BILLING_URL = "https://billing.socialagent.site"
+# Cloudflare for SaaS fallback origin. Custom hostnames are provisioned by
+# POST /api/nc/custom-hostname (no Supabase edge function).
+CUSTOM_HOSTNAME_ORIGIN = "cname.socialagent.site"
+# Optional: defaults to MAIN_ZONE_ID when empty.
+CF_CUSTOM_HOSTNAME_ZONE_ID = ""
 
-# Multi-account rollover threshold (switches to next account when reached, max 500)
-ACCOUNT_WORKER_LIMIT = "400"
+# Serial cap per Cloudflare account. Account 1 keeps 50 Workers reserved, so No-Code site
+# serials run 51..500, then roll over to Account 2 (501..1000), Account 3 (1001..1500), ...
+ACCOUNT_WORKER_LIMIT = "500"
 
-# Configure Account IDs here (non-secret). Add CF_ACCOUNT_3_ID, etc. as you grow.
-CF_ACCOUNT_1_ID = "REPLACE_WITH_ACCOUNT_1_ID"
+# Non-secret account IDs. Add CF_ACCOUNT_3_ID, CF_ACCOUNT_3_ZONE_ID, ... as you grow.
+CF_ACCOUNT_1_ID = "fb351b8bac2c238f7705938e9ca75f71"
 CF_ACCOUNT_2_ID = ""
+# Optional per-account zone (routes can only be created inside the account that owns the zone).
+CF_ACCOUNT_2_ZONE_ID = ""
+CF_ACCOUNT_2_ROOT_DOMAIN = ""
 
-# Required encrypted Secrets (set via Cloudflare Dashboard or `wrangler secret put`):
-# - JWT_Secret          (must match authworker JWT_Secret, >= 32 chars)
-# - CF_ACCOUNT_1_TOKEN  (Scoped API Token for Account 1: Workers Scripts Edit + Zone Routes Edit)
-# - CF_ACCOUNT_2_TOKEN  (Optional: Scoped API Token for Account 2, used once Account 1 hits 400)
-# - INTERNAL_AUTH_SECRET (Random 32+ char secret used to derive per-worker purge secrets)
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret          (must equal authworker's JWT_Secret; >= 32 chars)
+# - CF_ACCOUNT_1_TOKEN  (Workers Scripts Edit + Zone Routes Edit on Account 1)
+# - CF_ACCOUNT_2_TOKEN  (used automatically once Account 1 reaches serial 500)
+# - CF_CUSTOM_HOSTNAME_TOKEN (Zone: SSL and Certificates Edit + Custom Hostnames Edit;
+#                        falls back to CF_ACCOUNT_1_TOKEN when absent)
+# - HMAC_SECRET         (byte-identical to billingworker / checkoutworker / apiworker;
+#                        signs EdTech top-up requests and verifies top-up credit callbacks)
+# Optional EdTech integrations (clean setup state is shown when absent):
+# - STREAM_ACCOUNT_ID, STREAM_API_TOKEN                  Cloudflare Stream direct upload + HLS
+# - REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID, REALTIMEKIT_API_TOKEN   RealtimeKit SFU rooms
+
+# billingworker service binding (EdTech top-up invoice creation).
+[[services]]
+binding = "BILLING_WORKER"
+service = "billingworker"
 
 [[kv_namespaces]]
 binding = "BRAND_KV"
 id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Site records, per-account serials/counters and site lists live ONLY here.
+[[kv_namespaces]]
+binding = "NC_POOL_STATE_KV"
+id = "97b15f92bfac45a781d832996403289a"
+
+# Shared hostname registry (same namespace as authworker): hostname -> brand_unique_code + status.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
 
 [[r2_buckets]]
 binding = "SITE_ASSETS"

@@ -26,14 +26,20 @@ interface SocialCustomAgentProps {
 
 export default function SocialCustomAgent({ user, brands = [], sharedContext }: SocialCustomAgentProps) {
   const [selectedBrandId, setSelectedBrandId] = useState('');
-  const [channel, setChannel] = useState<'messenger' | 'instagram' | 'whatsapp' | 'telegram'>('messenger');
+  const [channel, setChannel] = useState<'messenger' | 'instagram' | 'whatsapp' | 'telegram' | 'tiktok'>('messenger');
 
   // Credentials
   const [metaPageToken, setMetaPageToken] = useState('');
   const [metaVerifyToken, setMetaVerifyToken] = useState('mecopay_verify_token_2026');
   const [whatsappPhoneId, setWhatsappPhoneId] = useState('');
+  const [whatsappWabaId, setWhatsappWabaId] = useState('');
   const [whatsappAccessToken, setWhatsappAccessToken] = useState('');
+  // 3 clear WhatsApp connection options. Only the BYOK Cloud API is live today.
+  const [whatsappMode, setWhatsappMode] = useState<'byok' | 'embedded' | 'qr'>('byok');
   const [telegramBotToken, setTelegramBotToken] = useState('');
+  const [tiktokAppId, setTiktokAppId] = useState('');
+  const [tiktokAccessToken, setTiktokAccessToken] = useState('');
+  const [tiktokWebhookSecret, setTiktokWebhookSecret] = useState('');
 
   // Bot Behaviors
   const [autoSendPaymentLink, setAutoSendPaymentLink] = useState(true);
@@ -47,7 +53,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   const [testMessages, setTestMessages] = useState<Array<{ sender: 'bot' | 'user'; text: string; link?: string }>>([
     {
       sender: 'bot',
-      text: 'হ্যালো! MecoPay Social Sales Agent-এ স্বাগতম। আপনি Facebook, Instagram বা WhatsApp এ যেকোনো প্রডাক্ট অর্ডার করতে পারেন।'
+      text: 'হ্যালো! MecoPay Social Sales Agent-এ স্বাগতম। আপনি Facebook, Instagram, WhatsApp বা TikTok এ যেকোনো প্রডাক্ট অর্ডার করতে পারেন।'
     }
   ]);
   const [testInput, setTestInput] = useState('');
@@ -92,8 +98,13 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
         if (p.metaPageToken) setMetaPageToken(p.metaPageToken);
         if (p.metaVerifyToken) setMetaVerifyToken(p.metaVerifyToken);
         if (p.whatsappPhoneId) setWhatsappPhoneId(p.whatsappPhoneId);
+        if (p.whatsappWabaId) setWhatsappWabaId(p.whatsappWabaId);
         if (p.whatsappAccessToken) setWhatsappAccessToken(p.whatsappAccessToken);
+        if (p.whatsappMode === 'byok' || p.whatsappMode === 'embedded' || p.whatsappMode === 'qr') setWhatsappMode(p.whatsappMode);
         if (p.telegramBotToken) setTelegramBotToken(p.telegramBotToken);
+        if (p.tiktokAppId) setTiktokAppId(p.tiktokAppId);
+        if (p.tiktokAccessToken) setTiktokAccessToken(p.tiktokAccessToken);
+        if (p.tiktokWebhookSecret) setTiktokWebhookSecret(p.tiktokWebhookSecret);
         if (p.autoSendPaymentLink !== undefined) setAutoSendPaymentLink(p.autoSendPaymentLink);
         if (p.autoAdvancePaymentRequest !== undefined) setAutoAdvancePaymentRequest(p.autoAdvancePaymentRequest);
         if (p.advanceAmount) setAdvanceAmount(p.advanceAmount);
@@ -142,8 +153,13 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
           metaPageToken,
           metaVerifyToken,
           whatsappPhoneId,
+          whatsappWabaId,
           whatsappAccessToken,
+          whatsappMode,
           telegramBotToken,
+          tiktokAppId,
+          tiktokAccessToken,
+          tiktokWebhookSecret,
           autoSendPaymentLink,
           autoAdvancePaymentRequest,
           advanceAmount,
@@ -215,7 +231,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             Social Custom Agent
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            Automate sales conversations on Facebook Messenger, Instagram DMs, and WhatsApp Business with an AI bot that collects orders & dispatches MecoPay checkout links 24/7.
+            Automate sales conversations on Facebook Messenger, Instagram DMs, WhatsApp Business and TikTok with an AI bot that collects orders & dispatches MecoPay checkout links 24/7.
           </p>
         </div>
         {brands && brands.length > 1 && (
@@ -242,7 +258,8 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
           { id: 'messenger', name: 'Facebook Messenger', icon: '💬' },
           { id: 'instagram', name: 'Instagram Direct (DM)', icon: '📸' },
           { id: 'whatsapp', name: 'WhatsApp Business API', icon: '🟢' },
-          { id: 'telegram', name: 'Telegram Bot', icon: '✈️' }
+          { id: 'telegram', name: 'Telegram Bot', icon: '✈️' },
+          { id: 'tiktok', name: 'TikTok Business Messaging', icon: '🎵' }
         ].map((c) => (
           <button
             key={c.id}
@@ -272,6 +289,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                 {channel === 'instagram' && 'Instagram Direct API Connection'}
                 {channel === 'whatsapp' && 'WhatsApp Cloud API Setup'}
                 {channel === 'telegram' && 'Telegram Bot Token Configuration'}
+                {channel === 'tiktok' && 'TikTok Business Messaging Setup'}
               </h3>
 
               {/* Webhook Info for Meta */}
@@ -325,31 +343,113 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
               )}
 
               {channel === 'whatsapp' && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Phone Number ID
-                    </label>
-                    <input
-                      type="text"
-                      value={whatsappPhoneId}
-                      onChange={(e) => setWhatsappPhoneId(e.target.value)}
-                      placeholder="e.g. 105649XXXXXXXX"
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      WhatsApp Permanent Access Token
-                    </label>
-                    <input
-                      type="password"
-                      value={whatsappAccessToken}
-                      onChange={(e) => setWhatsappAccessToken(e.target.value)}
-                      placeholder="EAAG..."
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                    />
-                  </div>
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-400">
+                    Choose how this brand connects to WhatsApp. Only the first option is live today —
+                    it works with your own Meta app and needs no Meta Business Verification.
+                  </p>
+
+                  {[
+                    {
+                      id: 'byok' as const,
+                      title: 'Official Cloud API (Your Own API Key / BYOK)',
+                      badge: 'Active now',
+                      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+                      description: 'Paste your Meta app credentials below. Works without Meta Business Verification.',
+                      disabled: false,
+                    },
+                    {
+                      id: 'embedded' as const,
+                      title: 'Official Cloud API (1-Click Embedded Signup)',
+                      badge: 'Coming Soon',
+                      badgeClass: 'bg-slate-700/60 text-slate-300 border-slate-600',
+                      description: 'One-click connect from the dashboard. Pending Meta Business Verification.',
+                      disabled: true,
+                    },
+                    {
+                      id: 'qr' as const,
+                      title: 'Unofficial QR (Baileys)',
+                      badge: 'Coming Soon',
+                      badgeClass: 'bg-slate-700/60 text-slate-300 border-slate-600',
+                      description: 'Link a normal WhatsApp number by scanning a QR code. Not available yet.',
+                      disabled: true,
+                    },
+                  ].map((option) => {
+                    const selected = whatsappMode === option.id;
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={option.disabled}
+                        onClick={() => {
+                          if (option.disabled) return;
+                          setWhatsappMode(option.id);
+                        }}
+                        className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
+                          option.disabled
+                            ? 'bg-slate-950/60 border-slate-800/70 opacity-70 cursor-not-allowed'
+                            : selected
+                              ? 'bg-emerald-500/10 border-emerald-500/40'
+                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-white">{option.title}</p>
+                            <p className="text-[11px] text-slate-400 mt-0.5">{option.description}</p>
+                          </div>
+                          <span className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${option.badgeClass}`}>
+                            {option.badge}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {whatsappMode === 'byok' && (
+                    <div className="space-y-4 pt-1">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Phone Number ID
+                        </label>
+                        <input
+                          type="text"
+                          value={whatsappPhoneId}
+                          onChange={(e) => setWhatsappPhoneId(e.target.value)}
+                          placeholder="e.g. 105649XXXXXXXX"
+                          className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          WABA ID (WhatsApp Business Account ID)
+                        </label>
+                        <input
+                          type="text"
+                          value={whatsappWabaId}
+                          onChange={(e) => setWhatsappWabaId(e.target.value)}
+                          placeholder="e.g. 102290129340398"
+                          className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Permanent Access Token
+                        </label>
+                        <input
+                          type="password"
+                          value={whatsappAccessToken}
+                          onChange={(e) => setWhatsappAccessToken(e.target.value)}
+                          placeholder="EAAG..."
+                          className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                        />
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Stored with the brand config. The webhook to paste in the Meta dashboard is the
+                          Meta Callback Webhook URL shown for Messenger/Instagram.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -365,6 +465,47 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                     placeholder="123456789:ABCDefgh..."
                     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
                   />
+                </div>
+              )}
+
+              {channel === 'tiktok' && (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      TikTok App ID
+                    </label>
+                    <input
+                      type="text"
+                      value={tiktokAppId}
+                      onChange={(e) => setTiktokAppId(e.target.value)}
+                      placeholder="e.g. 7123456789012345678"
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      TikTok Business Access Token
+                    </label>
+                    <input
+                      type="password"
+                      value={tiktokAccessToken}
+                      onChange={(e) => setTiktokAccessToken(e.target.value)}
+                      placeholder="act...."
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Webhook Verify Secret
+                    </label>
+                    <input
+                      type="password"
+                      value={tiktokWebhookSecret}
+                      onChange={(e) => setTiktokWebhookSecret(e.target.value)}
+                      placeholder="TikTok webhook secret"
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -469,6 +610,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                   {channel === 'instagram' && '📸'}
                   {channel === 'whatsapp' && '🟢'}
                   {channel === 'telegram' && '✈️'}
+                  {channel === 'tiktok' && '🎵'}
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-white leading-tight">MecoPay Social Sales Bot</h4>

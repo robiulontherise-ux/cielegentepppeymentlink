@@ -253,3 +253,78 @@ export function calculateEdTechCosts({
     marginPct,
   };
 }
+
+// ---------------------------------------------------------------------------
+// BDT platform catalogue (Super Admin mirror). The Worker always re-reads
+// `platform:pricing` from KV; this list is the browser-side reference only.
+// ---------------------------------------------------------------------------
+
+export const PRICING_CURRENCY = 'BDT';
+export const PRICING_PERIOD_DAYS = 30;
+
+export const PLATFORM_SERVICES = [
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, category: 'ecommerce', visible: true },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, category: 'ecommerce', visible: true },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, category: 'ecommerce', visible: true },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, category: 'ecommerce', visible: true },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, category: 'ecommerce', visible: true },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, category: 'ecommerce', visible: true },
+  { id: 'site_payment', name: 'Site Payment', price: 499, category: 'ecommerce', visible: true },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, category: 'ecommerce', visible: true },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, category: 'ecommerce', visible: true },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, category: 'ecommerce', visible: true },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, category: 'ecommerce', visible: true },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, category: 'edtech', visible: true },
+];
+
+// 4 recommended combos (no lock-in).
+export const PLATFORM_COMBOS = [
+  {
+    id: 'ecom_recommended',
+    name: 'E-Com Recommended',
+    price: 2595,
+    includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
+  },
+  {
+    id: 'ecom_autopilot_pro',
+    name: 'E-Com Auto-Pilot Pro',
+    price: 2894,
+    includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
+  },
+  {
+    id: 'digital_recommended',
+    name: 'Digital Recommended',
+    price: 2496,
+    includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
+  },
+  {
+    id: 'digital_autopilot_pro',
+    name: 'Digital Auto-Pilot Pro',
+    price: 2795,
+    includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
+  },
+];
+
+// PDF rule: Site CAPI needs the CNAME Edge Cache; Social CAPI never does.
+export const SERVICE_REQUIREMENTS = {
+  site_capi: ['cname_edge_cache'],
+};
+
+export function visibleServices(services = PLATFORM_SERVICES) {
+  return (Array.isArray(services) ? services : PLATFORM_SERVICES).filter((service) => service.visible !== false);
+}
+
+export function findService(serviceId, services = PLATFORM_SERVICES) {
+  const id = String(serviceId || '').trim().toLowerCase();
+  return (Array.isArray(services) ? services : PLATFORM_SERVICES).find((service) => service.id === id) || null;
+}
+
+export default {
+  PRICING_CURRENCY,
+  PRICING_PERIOD_DAYS,
+  PLATFORM_SERVICES,
+  PLATFORM_COMBOS,
+  SERVICE_REQUIREMENTS,
+  visibleServices,
+  findService,
+};

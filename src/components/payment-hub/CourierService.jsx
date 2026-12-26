@@ -15,6 +15,8 @@ import {
 import { showToast } from "./uiBridge";
 import { localDataClient as supabase } from "./uiBridge";
 import { notifyMerchantWebhook } from "./uiBridge";
+import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
 export default function CourierService({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [activeTab, setActiveTab] = useState("parcels");
@@ -239,9 +241,10 @@ export default function CourierService({ brands = [], user, sharedContext }) {
           personal_api_active: currentBrand?.personal_api ?? true,
           merchant_api_active: currentBrand?.merchant_api ?? false
         });
-        supabase.functions.invoke("cloudflare-custom-hostname", {
-          body: { action: "sync_brand", brand_id: selectedBrandId }
-        }).catch((err) => console.warn("Edge KV sync error:", err));
+        invokeCustomHostname({
+          action: "sync_brand",
+          brand_unique_code: brandCodeOf(currentBrand, selectedBrandId)
+        }).catch((err) => console.warn("Worker KV sync error:", err));
         showToast("Courier automation settings saved & real-time webhook dispatched!", "success");
       } else {
         showToast("Courier automation settings saved. External webhook and Edge KV sync are disabled in shared mode.", "success");
@@ -268,20 +271,46 @@ export default function CourierService({ brands = [], user, sharedContext }) {
       await verifySharedAccess("edit");
       const ownerId = sharedContext?.clientId || user?.id;
       const brandId = sharedContext?.brandId || selectedBrandId;
-      const newConsignment = courierProvider === "pathao" ? `PTH-${Math.floor(1e6 + Math.random() * 9e6)}` : courierProvider === "redx" ? `RED-${Math.floor(1e6 + Math.random() * 9e6)}` : `SF-${Math.floor(1e6 + Math.random() * 9e6)}`;
-      const trackingUrl = courierProvider === "pathao" ? `https://merchant.pathao.com/tracking?consignment_id=${newConsignment}` : courierProvider === "redx" ? `https://redx.com.bd/track-parcel/?trackingId=${newConsignment}` : `https://steadfast.com.bd/t/${newConsignment}`;
-      const courierName = courierProvider === "pathao" ? "Pathao" : courierProvider === "redx" ? "RedX" : "Steadfast";
+      const currentBrand = brands.find((b) => b.id === brandId);
+
+      // Real courier API only: the No-Code Middle Worker holds the provider credentials and
+      // returns the provider's own tracking code. No fake SF-/PTH-/RED- ids are generated.
+      const booking = await ncSendToCourier(
+        {
+          brand_unique_code: brandCodeOf(currentBrand, brandId),
+          subdomain: currentBrand?.subdomain || null,
+          domain: currentBrand?.domain || null,
+          site_type: currentBrand?.site_type || null,
+        },
+        {
+          order_id: `manual-${Date.now()}`,
+          recipient_name: recipientName,
+          recipient_phone: recipientPhone,
+          recipient_address: recipientAddress,
+          cod_amount: parseFloat(codAmount) || 0,
+          weight: parseFloat(parcelWeight) || 0.5,
+        },
+      );
+      if (!booking.ok) {
+        const missing = Array.isArray(booking.data?.missing) && booking.data.missing.length
+          ? ` Missing: ${booking.data.missing.join(", ")}.`
+          : "";
+        throw new Error(
+          (booking.data?.message || booking.data?.error || "The courier API rejected this parcel.") + missing,
+        );
+      }
+      const courierName = booking.data.provider === "pathao" ? "Pathao" : booking.data.provider === "redx" ? "RedX" : "Steadfast";
       const newBookingRecord = {
         brand_id: brandId,
         provider: courierName,
-        consignment_id: newConsignment,
+        consignment_id: booking.data.tracking_code || "",
         recipient_name: recipientName,
         recipient_phone: recipientPhone,
         recipient_address: recipientAddress,
         cod_amount: parseFloat(codAmount) || 0,
         advance_paid: 0,
         status: "in_transit",
-        tracking_url: trackingUrl
+        tracking_url: booking.data.tracking_url || ""
       };
       const { data, error } = await supabase.from("courier_bookings").insert([newBookingRecord]).select().maybeSingle();
       if (error) throw error;
@@ -292,7 +321,7 @@ export default function CourierService({ brands = [], user, sharedContext }) {
       setRecipientPhone("");
       setRecipientAddress("");
       setCodAmount("");
-      showToast(`Parcel booked successfully! Consignment: ${newConsignment}`, "success");
+      showToast(`Parcel booked successfully! Consignment: ${booking.data.tracking_code}`, "success");
     } catch (err) {
       console.error(err);
       showToast("Error booking parcel: " + err.message, "error");

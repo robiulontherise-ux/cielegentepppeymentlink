@@ -1,0 +1,81 @@
+# .clinerules — Cloudflare ডিপ্লয় ও রিসোর্স ম্যানেজমেন্টের স্থায়ী নিয়ম
+
+এই ফাইলের নিয়মগুলো এই repository-তে (`cielegentepppeymentlink`) Cloudflare সংক্রান্ত
+যেকোনো কাজে **বাধ্যতামূলক**। প্রতিটি নতুন চ্যাটে এই নিয়মগুলো মেনে চলতে হবে।
+
+---
+
+## ১) একমাত্র অনুমোদিত Cloudflare অ্যাকাউন্ট
+
+আমাদের সব Worker (`authworker`, `nocode-middle-worker`,
+`nocode-client-worker-template`, `mecopay-brand-consumer`), R2, KV এবং
+Durable Objects ডিপ্লয় করার **একমাত্র আসল অ্যাকাউন্ট ID** হলো:
+
+```
+fb351b8bac2c238f7705938e9ca75f71
+```
+
+- এই ID ছাড়া অন্য কোনো অ্যাকাউন্টে ডিপ্লয় করা যাবে না।
+- `CLOUDFLARE_ACCOUNT_ID`-এর মান এই ID-এর সাথে না মিললে ডিপ্লয় করা যাবে না —
+  বরং ব্যবহারকারীকে জানাতে হবে।
+
+## ২) ডিপ্লয়ের জন্য নির্ধারিত কমান্ড
+
+ডিপ্লয় বা রিসোর্স ম্যানেজ করার জন্য **সরাসরি টার্মিনালে আগে থেকে export করা**
+`CLOUDFLARE_API_TOKEN` এবং `CLOUDFLARE_ACCOUNT_ID` ভেরিয়েবল ব্যবহার করে
+নিচের কমান্ড চালাতে হবে:
+
+```bash
+npx wrangler deploy --keep-vars
+```
+
+Worker অনুযায়ী সঠিক ডিরেক্টরি (প্রতিটির নিজস্ব `wrangler.toml` আছে):
+
+| ডিরেক্টরি | Worker নাম |
+|---|---|
+| `worker` | `authworker` |
+| `worker/middle-worker` | `nocode-middle-worker` |
+| `worker/nocode-client-worker` | `nocode-client-worker-template` |
+| `worker/brand-consumer` | `mecopay-brand-consumer` |
+
+উদাহরণ:
+
+```bash
+cd worker && npx wrangler deploy --keep-vars
+```
+
+## ৩) নিষিদ্ধ কাজ (কখনোই করবে না)
+
+- টার্মিনালে export করা ভেরিয়েবল ছাড়া **অন্য কোনো অ্যাকাউন্ট ID বা টোকেন ব্যবহার করা।**
+- **GitHub Actions-এর সিক্রেট** ব্যবহার করা বা সেগুলোর উপর নির্ভর করা।
+- কোনো ফাইলে (যেমন `wrangler.toml`, `wrangler.toml.example`, `.env`,
+  `.env.example`, `.dev.vars`, কোনো সোর্স ফাইল বা স্ক্রিপ্ট) **টোকেন হার্ডকোড করা।**
+- টোকেন/সিক্রেট commit করা বা লগে প্রিন্ট করা।
+
+## ৪) টোকেন সেট না থাকলে
+
+যদি কোনো কারণে টার্মিনালে `CLOUDFLARE_API_TOKEN` সেট করা না থাকে
+(`npx wrangler whoami` ফেইল করে), তবে:
+
+- **নিজে থেকে অনুমান করবে না**, কোনো বিকল্প টোকেন/অ্যাকাউন্ট বানাবে না।
+- ব্যবহারকারীকে জানাবে এবং টার্মিনালে নিচের export কমান্ড পেস্ট করতে বলবে:
+
+```bash
+export CLOUDFLARE_API_TOKEN="<এখানে আপনার টোকেন পেস্ট করুন>"
+export CLOUDFLARE_ACCOUNT_ID="fb351b8bac2c238f7705938e9ca75f71"
+npx wrangler whoami   # যাচাই
+```
+
+`wrangler whoami` সফল হয়ে সঠিক অ্যাকাউন্ট দেখানোর পরেই কেবল ডিপ্লয় চালাবে।
+
+---
+
+## প্রসঙ্গ (এই repo-র যাচাই করা তথ্য)
+
+- Cloudflare Pages প্রজেক্ট: `mainbdsed` — `main`-এ প্রতিটি push-এ অটো-বিল্ড হয়
+  (কোনো path filter নেই), প্রোডাকশন URL `https://mainbdsed.pages.dev`,
+  কাস্টম ডোমেইন `https://socialagent.site`।
+- `mecopay.pages.dev` এই repo-র নয় (301 → `https://mecopay.space/`)।
+- `.github/workflows/deploy-workers.yml` শুধু `worker/**` পরিবর্তনে চলে এবং
+  secret না থাকলে ডিপ্লয় **skip** করে — তাই Worker ডিপ্লয়ের জন্য
+  উপরের ২ নম্বর নিয়ম (টার্মিনালের export করা ভেরিয়েবল + `npx wrangler deploy`)।

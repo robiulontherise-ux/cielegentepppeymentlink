@@ -1,0 +1,105 @@
+name = "checkoutworker"
+main = "src/worker-entry.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Single, explicit route. No dev subdomains and no extra wildcards.
+routes = [
+  { pattern = "checkout.socialagent.site/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+CHECKOUT_HOST = "checkout.socialagent.site"
+# No-Code customer login (authworker). Step 1 sends logged-out customers here and the
+# Client Worker /auth/callback brings them back with a `#ct=` session token.
+AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
+# Gateway logos live on the mother site (`/assets/mfs/*`, `/assets/international/*`).
+ASSETS_BASE_URL = "https://socialagent.site"
+DEFAULT_CURRENCY = "BDT"
+INVOICE_TTL_SECONDS = "2592000"
+PAYLINK_TTL_SECONDS = "31536000"
+# A Personal MFS Android forwarder is ONLINE while its heartbeat is younger than this.
+MFS_ONLINE_WINDOW_SECONDS = "90"
+# Auto-sharding: roll to invoice_store_<n+1> / inventory_store_<n+1> after this many
+# rows, or at 80% of DO_SQLITE_LIMIT_BYTES (SQLite `databaseSize`).
+MAX_ROWS_PER_SHARD = "5000"
+DO_SQLITE_LIMIT_BYTES = "1073741824"
+# Optional Telegram bot used for one-time digital delivery links (member_limit: 1).
+# TELEGRAM_BOT_TOKEN is a Secret in the dashboard, never in this file.
+
+# Canonical brand records (`brand:{brand_unique_code}`) + paylinks/invoices.
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Hostname registry + optional brand records (status "off" -> 403 Service Suspended).
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# BrandInvoiceObject — one Durable Object per brand_unique_code.
+# Mirrors every invoice summary for the merchant dashboard and runs the
+# 15-minute (24-hour for verify_trx_id) expiry alarm.
+[[durable_objects.bindings]]
+name = "BRAND_INVOICE_OBJECT"
+class_name = "BrandInvoiceObject"
+
+# ClientMfsObject — one Durable Object per client_id (mother-client profile id).
+# Android SMS forwarder (WebSocket Hibernation), device/number limits, heartbeat
+# (90s ONLINE), verify_phone (10m) and verify_trx_id (24h) matching.
+# Replaces the old per-brand BrandMfsObject.
+[[durable_objects.bindings]]
+name = "CLIENT_MFS_OBJECT"
+class_name = "ClientMfsObject"
+
+# Auto-sharded invoice + inventory stores. One Durable Object per
+# `<kind>_store_<n>:<client_id>` (e.g. invoice_store_1:<uuid>, invoice_store_2:...).
+# `invoice_store_1` / `inventory_store_1` are created first; when a shard reaches
+# MAX_ROWS_PER_SHARD rows (or 80% of the DO SQLite size) the next shard is created
+# automatically and the old one stays readable (read-only, never deleted).
+[[durable_objects.bindings]]
+name = "INVOICE_STORE"
+class_name = "InvoiceStoreObject"
+
+[[durable_objects.bindings]]
+name = "INVENTORY_STORE"
+class_name = "InventoryStoreObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BrandMfsObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["BrandInvoiceObject", "ClientMfsObject"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["InvoiceStoreObject", "InventoryStoreObject"]
+
+# Customer order/access hook (authworker NoCodeAuthObject). The customer's own JWT is
+# forwarded — no INTERNAL_AUTH_SECRET and no new shared secret.
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+# Auto courier hand-off: checkoutworker never stores provider credentials, it only forwards
+# a HMAC-signed booking request (`/api/nc/v1/internal/courier/auto-book`). When the binding
+# is unavailable the order is simply marked `pending_courier`.
+[[services]]
+binding = "NC_MIDDLE_WORKER"
+service = "nocode-middle-worker"
+
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret   (>= 32 chars, byte-identical to authworker; verifies /api/paylinks/create
+#                 and customer session tokens. Never given to a No-Code Client Worker.)
+# - HMAC_SECRET  (>= 32 chars, byte-identical to apiworker; signs pay/web/social links,
+#                 webhooks and the legacy signed SMS forwarder fallback.)
+# - TELEGRAM_GROUP_BOT_TOKEN (EdTech order delivery bot; SEPARATE from authworker's
+#                 TELEGRAM_AUTH_BOT_TOKEN. Used for member_limit:1 one-time invite links.)
+#
+# The per-client Personal MFS signing key is NOT a Worker secret: each client has its own
+# `hmac_secret` (`whsec_<hex>`) issued by authworker and cached inside ClientMfsObject.

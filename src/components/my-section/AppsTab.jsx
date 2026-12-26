@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -10,7 +10,12 @@ import {
   Video,
 } from 'lucide-react';
 import { AFRICA_COUNTRIES, ASIA_COUNTRIES } from '../../lib/countries';
-import { copyToClipboard, generateSecureToken } from './shared';
+import { copyToClipboard } from './shared';
+
+// Personal MFS limits enforced by ClientMfsObject (checkoutworker):
+// max 2 Android devices per brand, max 2 numbers per device.
+const MAX_DEVICES_PER_BRAND = 2;
+const CHECKOUT_WS_ORIGIN = 'wss://checkout.socialagent.site';
 
 export default function AppsTab({
   user,
@@ -28,11 +33,28 @@ export default function AppsTab({
   const [newDeviceCountry, setNewDeviceCountry] = useState('Bangladesh');
   const [deviceToDelete, setDeviceToDelete] = useState(null);
   const [deleteDeviceInput, setDeleteDeviceInput] = useState('');
+  const [secret, setSecret] = useState(hmacSecret || '');
+  const [secretBusy, setSecretBusy] = useState(false);
 
-  const userId = user?.id || user?.email || 'USER_ID';
-  const displayHmac = hmacSecret || 'HMAC_SECRET';
+  const userId = user?.client_id || user?.id || user?.email || 'USER_ID';
+  const displayHmac = secret || hmacSecret || 'HMAC_SECRET';
   const apkDownloadUrl = 'https://github.com/robiulontherise-ux/mecopay.apk/raw/refs/heads/main/app-release.apk';
   const videoGuideUrl = '#';
+
+  // The client `hmac_secret` lives in authworker (Durable Object + Neon mirror).
+  // Reading it here keeps the dashboard, the Android app and ClientMfsObject in sync.
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/client/secret', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data.hmac_secret !== 'string' || !data.hmac_secret) return;
+        setSecret(data.hmac_secret);
+        if (typeof setHmacSecret === 'function') setHmacSecret(data.hmac_secret);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [setHmacSecret]);
 
   async function handleCopy(text, fieldKey) {
     const ok = await copyToClipboard(text);
@@ -45,9 +67,29 @@ export default function AppsTab({
     }
   }
 
-  function handleRegenerateHmac() {
-    setHmacSecret(generateSecureToken('whsec_', 16));
-    showToast('HMAC Secret regenerated!', 'success');
+  // Regenerate hits authworker, which rotates Neon first and the Durable Object second.
+  async function handleRegenerateHmac() {
+    if (secretBusy) return;
+    setSecretBusy(true);
+    try {
+      const res = await fetch('/api/auth/client/secret/regenerate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
+        body: '{}',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || typeof data.hmac_secret !== 'string' || !data.hmac_secret) {
+        throw new Error(data.message || 'Unable to regenerate the HMAC secret.');
+      }
+      setSecret(data.hmac_secret);
+      if (typeof setHmacSecret === 'function') setHmacSecret(data.hmac_secret);
+      showToast('HMAC Secret regenerated! Update the Android app with the new value.', 'success');
+    } catch (error) {
+      showToast(error.message || 'Unable to regenerate the HMAC secret.', 'error');
+    } finally {
+      setSecretBusy(false);
+    }
   }
 
   function handleAddDevice() {
@@ -67,7 +109,7 @@ export default function AppsTab({
     const brandDeviceCount = devices.filter(
       (d) => typeof d === 'object' && String(d.brand_id) === String(targetBrandId),
     ).length;
-    if (brandDeviceCount >= 2) {
+    if (brandDeviceCount >= MAX_DEVICES_PER_BRAND) {
       showToast('Maximum 2 devices allowed per brand.', 'error');
       return;
     }
@@ -282,8 +324,14 @@ export default function AppsTab({
           <div className="ms-copy-block">
             <div className="ms-copy-label-row">
               <span>HMAC Secret (Box)</span>
-              <button type="button" className="ms-regen-btn" onClick={handleRegenerateHmac}>
-                <RefreshCw size={12} /> Regenerate
+              <button
+                type="button"
+                className="ms-regen-btn"
+                onClick={handleRegenerateHmac}
+                disabled={secretBusy}
+                title="Rotate in authworker (Neon + Durable Object)"
+              >
+                <RefreshCw size={12} /> {secretBusy ? 'Regenerating…' : 'Regenerate'}
               </button>
             </div>
             <div className="ms-copy-box">
@@ -300,12 +348,16 @@ export default function AppsTab({
                 )}
               </button>
             </div>
+            <p className="ms-muted-xs">
+              This per-client <code>whsec_…</code> key signs every SMS / heartbeat frame sent to{' '}
+              <code>{CHECKOUT_WS_ORIGIN}/ws/mfs</code>. Regenerate only when you can update the Android app too.
+            </p>
           </div>
 
           <div className="ms-copy-block">
             <div className="ms-copy-label-row">
               <span>WebSocket Realtime URL (Direct Realtime Connection)</span>
-              <em className="ms-text-emerald">channel={forwarderSettings.ws_channel}</em>
+              <em className="ms-text-emerald">ClientMfsObject · {userId}</em>
             </div>
 
             <div className="ms-stack-sm ms-mb-sm">
@@ -317,7 +369,7 @@ export default function AppsTab({
                 devices.map((dev, idx) => {
                   const deviceName = typeof dev === 'string' ? dev : dev.device_id;
                   const brandId = (typeof dev === 'object' && dev.brand_id) || brands[0]?.id || 'default';
-                  const wsRealtimeUrl = `wss://${forwarderSettings.project_url}/realtime/v1/websocket?vsn=1.0.0&channel=${encodeURIComponent(forwarderSettings.ws_channel)}&user_id=${encodeURIComponent(userId)}&brand_id=${encodeURIComponent(brandId)}&device_id=${encodeURIComponent(deviceName)}`;
+                  const wsRealtimeUrl = `${CHECKOUT_WS_ORIGIN}/ws/mfs?client_id=${encodeURIComponent(userId)}&brand_id=${encodeURIComponent(brandId)}&device_id=${encodeURIComponent(deviceName)}`;
 
                   return (
                     <div key={deviceName || idx} className="ms-ws-device-card">

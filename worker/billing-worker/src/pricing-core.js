@@ -1,0 +1,693 @@
+// Pure billing state machine for billingworker (no `cloudflare:workers` import, so it
+// is unit-testable with plain `node --test`).
+//
+// Platform prices are ALWAYS read from SOCIAL_AGENT_WEBSITE_SERVICE_KV
+// `platform:pricing` on the server. The browser never sends a price.
+//
+// A service subscription is bought for 30 days. Each purchased service keeps its own
+// `expires_at`, so when one expires only that service is switched OFF in the service
+// KV — every other active service stays untouched.
+//
+// Invoices: pending -> (paid | cancelled | expired). A pending invoice can be
+// cancelled by the customer for 15 minutes; afterwards the DO alarm expires it.
+// Paid / cancelled / expired invoices are retained for 30 days.
+
+import { hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
+
+export const SERVICE_PERIOD_DAYS = 30;
+export const SERVICE_PERIOD_MS = SERVICE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+export const PENDING_INVOICE_TTL_MS = 15 * 60 * 1000;
+export const INVOICE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAX_INVOICES = 500;
+
+// 4-step alarm: 7-day, 3-day and 1-day reminders, then the 30-day OFF switch.
+export const REMINDER_STAGES = Object.freeze([7, 3, 1]);
+export const REMINDER_STAGE_KEYS = Object.freeze({ 7: 'd7', 3: 'd3', 1: 'd1' });
+
+// Which KV namespace holds each service's ON/OFF flag.
+//   `service` -> SOCIAL_AGENT_WEBSITE_SERVICE_KV (website + CAPI + custom domain)
+//   `brand`   -> BRAND_KV (payments, notifications, courier, inventory)
+export const SERVICE_KV_TARGETS = Object.freeze({
+  'no-code-website': 'service',
+  'custom-domain': 'service',
+  capi: 'service',
+  'business-email': 'service',
+  'personal-mfs': 'brand',
+  'local-gateway': 'brand',
+  'international-gateway': 'brand',
+  notifications: 'brand',
+  courier: 'brand',
+  inventory: 'brand',
+  // Split CAPI + the CNAME edge cache (dashboard feature names). Kept here so the KV
+  // ON/OFF map routes them correctly as soon as `platform:pricing` lists them.
+  site_capi: 'service',
+  cname_edge_cache: 'service',
+  social_capi: 'brand',
+});
+
+// PDF rule (enforced server-side, never in the browser):
+//   `site_capi`  -> server-side events for the client's OWN website, which is served
+//                   through the CNAME edge cache -> requires `cname_edge_cache`.
+//   `social_capi` -> Social section tracking -> NO CNAME requirement (absent below).
+export const SERVICE_REQUIREMENTS = Object.freeze({
+  site_capi: Object.freeze(['cname_edge_cache']),
+});
+
+// The dashboard still sells these under their short catalogue ids, so a requirement is
+// satisfied by either spelling: `capi` == Site CAPI, `custom-domain` == CNAME edge cache.
+export const SERVICE_REQUIREMENT_ALIASES = Object.freeze({
+  site_capi: Object.freeze(['site_capi', 'capi']),
+  cname_edge_cache: Object.freeze(['cname_edge_cache', 'custom-domain']),
+  social_capi: Object.freeze(['social_capi']),
+});
+
+function requirementAliases(serviceId) {
+  const list = SERVICE_REQUIREMENT_ALIASES[serviceId];
+  return Array.isArray(list) && list.length ? list : [serviceId];
+}
+
+function idSet(ids) {
+  const out = new Set();
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const normalized = text(id, 64).toLowerCase();
+    if (normalized) out.add(normalized);
+  }
+  return out;
+}
+
+// `requestedIds` = services on the invoice being bought/paid, `activeIds` = services the
+// client already has ON and unexpired. Returns `{ ok:false, error:'cname_required' }`
+// when Site CAPI is requested without the CNAME edge cache.
+export function checkServiceRequirements(requestedIds = [], activeIds = []) {
+  const requested = idSet(requestedIds);
+  const active = idSet(activeIds);
+  for (const [serviceId, required] of Object.entries(SERVICE_REQUIREMENTS)) {
+    if (!requirementAliases(serviceId).some((id) => requested.has(id))) continue;
+    const missing = required.filter((requiredId) => !requirementAliases(requiredId)
+      .some((id) => requested.has(id) || active.has(id)));
+    if (missing.length) {
+      return { ok: false, error: 'cname_required', service_id: serviceId, missing };
+    }
+  }
+  return { ok: true, error: '', service_id: '', missing: [] };
+}
+
+// Services the client currently has ON and not yet expired (input for the CNAME rule).
+export function activeServiceIds(services, now = Date.now()) {
+  const source = services && typeof services === 'object' ? services : {};
+  const out = [];
+  for (const [serviceId, entry] of Object.entries(source)) {
+    if (!entry || typeof entry !== 'object' || entry.status !== 'on') continue;
+    const expires = Date.parse(entry.expires_at || '');
+    if (Number.isFinite(expires) && expires <= now) continue;
+    out.push(serviceId);
+  }
+  return out;
+}
+
+export const PRICING_KV_KEY = 'platform:pricing';
+export const TOPUP_KV_KEY = 'platform:edtech-topup';
+
+// Fallback catalogue used only when `platform:pricing` is missing. Mirrors the
+// dashboard's No-Code tier-3 list so the UI never shows an empty page.
+export const DEFAULT_PLATFORM_PRICING = Object.freeze({
+  currency: 'USD',
+  services: [
+    { id: 'no-code-website', name: 'No-Code Website Builder', price: 5, available: true },
+    { id: 'custom-domain', name: 'Custom Domain (2x Speed)', price: 0, available: true },
+    { id: 'capi', name: 'Server-Side Tracking (CAPI)', price: 2, available: true },
+    { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, available: true },
+    { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, available: true },
+    { id: 'international-gateway', name: 'International Gateway', price: 3, available: true },
+    { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, available: true },
+    { id: 'courier', name: 'Courier Auto-Book', price: 2, available: true },
+    { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, available: true },
+    { id: 'business-email', name: 'Business Email (Custom Domain)', price: 1, available: true },
+  ],
+});
+
+export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
+  video: [
+    { id: 'video-300', name: 'Video 300 minutes', minutes: 300, price: 5 },
+    { id: 'video-1000', name: 'Video 1000 minutes', minutes: 1000, price: 12 },
+  ],
+  live: [
+    { id: 'live-120', name: 'Live class 120 minutes', minutes: 120, price: 4 },
+    { id: 'live-600', name: 'Live class 600 minutes', minutes: 600, price: 15 },
+  ],
+});
+
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+const STATUSES = new Set(['pending', 'paid', 'cancelled', 'expired']);
+
+export function roundMoney(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric * 100) / 100 : 0;
+}
+
+function text(value, max = 160) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function stamp(value, fallback = '') {
+  const parsed = Date.parse(String(value || ''));
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : fallback;
+}
+
+function normalizeServiceEntry(entry, index = 0) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = text(entry.id || entry.service_id || entry.key, 64).toLowerCase();
+  if (!SERVICE_ID_RE.test(id)) return null;
+  // `visible:false` is the Super Admin Frontend Show OFF switch: a hidden
+  // service never appears in the client catalogue and cannot be bought.
+  const visible = entry.visible === false ? false : true;
+  return {
+    id,
+    name: text(entry.name || entry.title, 120) || id,
+    price: roundMoney(entry.price ?? entry.amount ?? 0),
+    available: entry.available === false || !visible ? false : true,
+    visible,
+    days: Math.min(Math.max(Math.trunc(Number(entry.days) || SERVICE_PERIOD_DAYS), 1), 365),
+    serial: Number.isFinite(Number(entry.serial)) ? Number(entry.serial) : index + 1,
+  };
+}
+
+function extractServiceList(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (!raw || typeof raw !== 'object') return [];
+  if (Array.isArray(raw.services)) return raw.services;
+  if (raw.nocode) {
+    if (Array.isArray(raw.nocode)) return raw.nocode;
+    if (Array.isArray(raw.nocode.tier3)) return raw.nocode.tier3;
+    if (Array.isArray(raw.nocode.tier1)) return raw.nocode.tier1;
+  }
+  const out = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (['currency', 'topup', 'edtech_topup', 'services', 'nocode', 'custom'].includes(key)) continue;
+    if (!SERVICE_ID_RE.test(key)) continue;
+    if (typeof value === 'number') out.push({ id: key, price: value });
+    else if (value && typeof value === 'object') out.push({ id: key, ...value });
+  }
+  return out;
+}
+
+export function normalizePricing(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const services = extractServiceList(source)
+    .map((entry, index) => normalizeServiceEntry(entry, index))
+    .filter(Boolean);
+  return {
+    currency: text(source.currency, 8).toUpperCase() || DEFAULT_PLATFORM_PRICING.currency,
+    services: services.length
+      ? services
+      : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index)),
+    updated_at: text(source.updated_at, 40),
+  };
+}
+
+
+function normalizePackage(entry, kind) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = text(entry.id || entry.package_id, 64).toLowerCase();
+  const minutes = Math.trunc(Number(entry.minutes));
+  if (!id || !Number.isFinite(minutes) || minutes <= 0) return null;
+  return {
+    id,
+    kind,
+    name: text(entry.name || entry.title, 120) || id,
+    minutes: Math.min(minutes, 100000),
+    price: roundMoney(entry.price ?? 0),
+  };
+}
+
+export function normalizeTopupPackages(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const video = (Array.isArray(source.video) ? source.video : [])
+    .map((entry) => normalizePackage(entry, 'video')).filter(Boolean);
+  const live = (Array.isArray(source.live) ? source.live : [])
+    .map((entry) => normalizePackage(entry, 'live')).filter(Boolean);
+  return {
+    video: video.length ? video : DEFAULT_TOPUP_PACKAGES.video.map((entry) => normalizePackage(entry, 'video')),
+    live: live.length ? live : DEFAULT_TOPUP_PACKAGES.live.map((entry) => normalizePackage(entry, 'live')),
+  };
+}
+
+export function findTopupPackage(packages, kind, packageId) {
+  const list = packages && Array.isArray(packages[kind]) ? packages[kind] : [];
+  return list.find((entry) => entry.id === text(packageId, 64).toLowerCase()) || null;
+}
+
+// Server-side price calculation for a subscription invoice.
+export function computeInvoiceTotals({ serviceIds = [], pricing } = {}) {
+  const catalogue = normalizePricing(pricing);
+  const wanted = Array.isArray(serviceIds)
+    ? [...new Set(serviceIds.map((id) => text(id, 64).toLowerCase()))]
+    : [];
+  if (!wanted.length) {
+    return { ok: false, error: 'no_services_selected', items: [], total: 0, currency: catalogue.currency };
+  }
+  const items = [];
+  for (const id of wanted) {
+    const service = catalogue.services.find((entry) => entry.id === id);
+    if (!service) return { ok: false, error: 'unknown_service', items: [], total: 0, currency: catalogue.currency };
+    if (!service.available || service.visible === false) {
+      return { ok: false, error: 'service_unavailable', items: [], total: 0, currency: catalogue.currency };
+    }
+    items.push({ service_id: service.id, name: service.name, price: service.price, days: service.days });
+  }
+  const total = roundMoney(items.reduce((sum, item) => sum + item.price, 0));
+  return { ok: true, error: '', items, total, currency: catalogue.currency, days: SERVICE_PERIOD_DAYS };
+}
+
+export function createBillingState() {
+  return { client_id: '', invoices: {}, services: {}, reminders: {} };
+}
+
+export function sanitizeBillingState(raw) {
+  const base = createBillingState();
+  if (!raw || typeof raw !== 'object') return base;
+  const invoices = {};
+  if (raw.invoices && typeof raw.invoices === 'object') {
+    for (const [invoiceNo, invoice] of Object.entries(raw.invoices)) {
+      if (!invoice || typeof invoice !== 'object') continue;
+      const status = STATUSES.has(String(invoice.status || '').toLowerCase())
+        ? String(invoice.status).toLowerCase()
+        : 'pending';
+      invoices[invoiceNo] = {
+        ...invoice,
+        invoice_no: invoiceNo,
+        status,
+        amount: roundMoney(invoice.amount),
+        items: Array.isArray(invoice.items) ? invoice.items : [],
+      };
+    }
+  }
+  const services = {};
+  if (raw.services && typeof raw.services === 'object') {
+    for (const [serviceId, entry] of Object.entries(raw.services)) {
+      if (!entry || typeof entry !== 'object' || !SERVICE_ID_RE.test(serviceId)) continue;
+      services[serviceId] = {
+        status: entry.status === 'on' ? 'on' : 'off',
+        expires_at: stamp(entry.expires_at, ''),
+        invoice_no: text(entry.invoice_no, 128),
+        updated_at: stamp(entry.updated_at, ''),
+      };
+    }
+  }
+  const reminders = {};
+  if (raw.reminders && typeof raw.reminders === 'object') {
+    for (const [serviceId, entry] of Object.entries(raw.reminders)) {
+      if (!SERVICE_ID_RE.test(serviceId) || !entry || typeof entry !== 'object') continue;
+      reminders[serviceId] = {
+        d7: entry.d7 === true,
+        d3: entry.d3 === true,
+        d1: entry.d1 === true,
+      };
+    }
+  }
+  return { client_id: text(raw.client_id, 120), invoices, services, reminders };
+}
+
+// Pending invoice created by the dashboard / EdTech top-up page. The amount is
+// always the server-computed total; `items` carries the exact services purchased.
+export function buildPendingInvoice({
+  clientId,
+  kind = 'services',
+  items = [],
+  amount = 0,
+  currency = 'USD',
+  meta = {},
+  now = Date.now(),
+} = {}) {
+  const invoiceNo = createInvoiceNo(now);
+  return {
+    invoice_no: invoiceNo,
+    client_id: text(clientId, 120),
+    kind: kind === 'edtech_topup' ? 'edtech_topup' : 'services',
+    status: 'pending',
+    currency: text(currency, 8).toUpperCase() || 'USD',
+    amount: roundMoney(amount),
+    items: Array.isArray(items) ? items : [],
+    meta: meta && typeof meta === 'object' ? meta : {},
+    created_at: new Date(now).toISOString(),
+    updated_at: new Date(now).toISOString(),
+    expires_at: new Date(now + PENDING_INVOICE_TTL_MS).toISOString(),
+    cancel_deadline: new Date(now + PENDING_INVOICE_TTL_MS).toISOString(),
+    paid_at: '',
+    cancelled_at: '',
+  };
+}
+
+export function createInvoiceNo(now = Date.now()) {
+  const date = new Date(now);
+  const day = `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, '0')}${String(date.getUTCDate()).padStart(2, '0')}`;
+  const bytes = crypto.getRandomValues(new Uint8Array(4));
+  let code = '';
+  for (const byte of bytes) code += byte.toString(16).padStart(2, '0');
+  return `BIL-${day}-${code.toUpperCase()}`;
+}
+
+// ---------- invoice state transitions ----------
+
+function trimInvoices(invoices, now = Date.now()) {
+  const cutoff = now - INVOICE_RETENTION_MS;
+  const entries = Object.entries(invoices)
+    .filter(([, invoice]) => {
+      // Paid / cancelled / expired invoices are kept for 30 days.
+      if (invoice.status === 'pending') return true;
+      const at = Date.parse(invoice.paid_at || invoice.cancelled_at || invoice.updated_at || invoice.created_at || '');
+      return !Number.isFinite(at) || at >= cutoff;
+    })
+    .sort((a, b) => Date.parse(b[1].created_at || 0) - Date.parse(a[1].created_at || 0))
+    .slice(0, MAX_INVOICES);
+  return Object.fromEntries(entries);
+}
+
+export function upsertBillingInvoice(state, invoice, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  if (!invoice || !text(invoice.invoice_no, 128)) {
+    return { ok: false, error: 'invalid_invoice', state: current, invoice: null };
+  }
+  const existing = current.invoices[invoice.invoice_no] || null;
+  const merged = {
+    ...(existing || {}),
+    ...invoice,
+    // A paid invoice can never be downgraded by a late stale write.
+    status: existing?.status === 'paid' ? 'paid' : invoice.status,
+    created_at: existing?.created_at || invoice.created_at || new Date(now).toISOString(),
+    updated_at: new Date(now).toISOString(),
+  };
+  return {
+    ok: true,
+    error: '',
+    state: { ...current, invoices: trimInvoices({ ...current.invoices, [merged.invoice_no]: merged }, now) },
+    invoice: merged,
+  };
+}
+
+// Paid -> every purchased service gets its own 30-day `expires_at`. Existing active
+// services are extended from their current expiry (never shortened).
+export function enablePurchasedServices(state, invoice, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  const services = { ...current.services };
+  const enabled = [];
+  for (const item of Array.isArray(invoice?.items) ? invoice.items : []) {
+    const serviceId = text(item.service_id || item.id, 64).toLowerCase();
+    if (!SERVICE_ID_RE.test(serviceId)) continue;
+    const days = Math.min(Math.max(Math.trunc(Number(item.days) || SERVICE_PERIOD_DAYS), 1), 365);
+    const existingExpiry = Date.parse(services[serviceId]?.expires_at || '');
+    const base = services[serviceId]?.status === 'on' && Number.isFinite(existingExpiry) && existingExpiry > now
+      ? existingExpiry
+      : now;
+    const expiresAt = new Date(base + days * 24 * 60 * 60 * 1000).toISOString();
+    services[serviceId] = {
+      status: 'on',
+      expires_at: expiresAt,
+      invoice_no: text(invoice.invoice_no, 128),
+      updated_at: new Date(now).toISOString(),
+    };
+    enabled.push({ service_id: serviceId, expires_at: expiresAt });
+  }
+  return { state: { ...current, services }, enabled };
+}
+
+export function markBillingInvoicePaid(state, invoiceNo, { now = Date.now(), patch = {} } = {}) {
+  const current = sanitizeBillingState(state);
+  const key = text(invoiceNo, 128);
+  const existing = key ? current.invoices[key] : null;
+  if (!existing) return { ok: false, error: 'invoice_not_found', state: current, invoice: null, enabled: [] };
+  if (existing.status === 'paid') {
+    return { ok: true, error: '', state: current, invoice: existing, enabled: [], already: true };
+  }
+  const paid = {
+    ...existing,
+    ...patch,
+    status: 'paid',
+    paid_at: patch.paid_at || new Date(now).toISOString(),
+    updated_at: new Date(now).toISOString(),
+  };
+  const next = { ...current, invoices: { ...current.invoices, [key]: paid } };
+  const enabled = paid.kind === 'edtech_topup' ? { state: next, enabled: [] } : enablePurchasedServices(next, paid, now);
+  return {
+    ok: true,
+    error: '',
+    state: enabled.state,
+    invoice: paid,
+    enabled: enabled.enabled || [],
+    already: false,
+  };
+}
+
+export function cancelBillingInvoice(state, invoiceNo, { now = Date.now(), status = 'cancelled' } = {}) {
+  const current = sanitizeBillingState(state);
+  const key = text(invoiceNo, 128);
+  const existing = key ? current.invoices[key] : null;
+  if (!existing) return { ok: false, error: 'invoice_not_found', state: current, invoice: null };
+  if (existing.status === 'paid') return { ok: false, error: 'already_paid', state: current, invoice: existing };
+  if (existing.status !== 'pending') return { ok: true, error: '', state: current, invoice: existing, already: true };
+  const closed = {
+    ...existing,
+    status: status === 'expired' ? 'expired' : 'cancelled',
+    cancelled_at: status === 'expired' ? '' : new Date(now).toISOString(),
+    updated_at: new Date(now).toISOString(),
+  };
+  return {
+    ok: true,
+    error: '',
+    state: { ...current, invoices: { ...current.invoices, [key]: closed } },
+    invoice: closed,
+    already: false,
+  };
+}
+
+export function expirePendingInvoices(state, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  const expired = [];
+  const invoices = { ...current.invoices };
+  for (const [invoiceNo, invoice] of Object.entries(invoices)) {
+    if (invoice.status !== 'pending') continue;
+    const due = Date.parse(invoice.expires_at || '');
+    if (!Number.isFinite(due) || due > now) continue;
+    invoices[invoiceNo] = { ...invoice, status: 'expired', updated_at: new Date(now).toISOString() };
+    expired.push(invoiceNo);
+  }
+  return { state: { ...current, invoices: trimInvoices(invoices, now) }, expired };
+}
+
+// Only the service whose own 30 days elapsed is switched off.
+export function expireDueServices(state, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  const services = { ...current.services };
+  const expired = [];
+  for (const [serviceId, entry] of Object.entries(services)) {
+    if (entry.status !== 'on') continue;
+    const due = Date.parse(entry.expires_at || '');
+    if (!Number.isFinite(due) || due > now) continue;
+    services[serviceId] = { ...entry, status: 'off', updated_at: new Date(now).toISOString() };
+    expired.push({ service_id: serviceId, expires_at: entry.expires_at, invoice_no: entry.invoice_no });
+  }
+  return { state: { ...current, services }, expired };
+}
+
+// 7 / 3 / 1 day reminders. Each stage fires once per service subscription. The
+// dashboard warning banner (`publicServiceList.warning`) is the always-on fallback.
+export function dueServiceReminders(state, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  const reminders = { ...current.reminders };
+  const due = [];
+  for (const [serviceId, entry] of Object.entries(current.services)) {
+    if (entry.status !== 'on') continue;
+    const expires = Date.parse(entry.expires_at || '');
+    if (!Number.isFinite(expires) || expires <= now) continue;
+    const daysLeft = Math.ceil((expires - now) / (24 * 60 * 60 * 1000));
+    const sent = reminders[serviceId] || {};
+    for (const stage of REMINDER_STAGES) {
+      if (daysLeft > stage) continue;
+      const key = REMINDER_STAGE_KEYS[stage];
+      if (sent[key]) continue;
+      due.push({
+        service_id: serviceId,
+        stage,
+        days_left: daysLeft,
+        expires_at: entry.expires_at,
+        invoice_no: entry.invoice_no,
+      });
+      reminders[serviceId] = { ...sent, [key]: true };
+      break; // only the most urgent stage at a time
+    }
+  }
+  return { state: { ...current, reminders }, due };
+}
+
+export function nextBillingAlarmAt(state) {
+  const current = sanitizeBillingState(state);
+  let earliest = 0;
+  const consider = (value) => {
+    if (Number.isFinite(value) && value > 0 && (!earliest || value < earliest)) earliest = value;
+  };
+  for (const invoice of Object.values(current.invoices)) {
+    if (invoice.status !== 'pending') continue;
+    consider(Date.parse(invoice.expires_at || ''));
+  }
+  for (const [serviceId, entry] of Object.entries(current.services)) {
+    if (entry.status !== 'on') continue;
+    const expires = Date.parse(entry.expires_at || '');
+    if (!Number.isFinite(expires)) continue;
+    consider(expires);
+    const sent = current.reminders[serviceId] || {};
+    for (const stage of REMINDER_STAGES) {
+      const key = REMINDER_STAGE_KEYS[stage];
+      if (sent[key]) continue;
+      const at = expires - stage * 24 * 60 * 60 * 1000;
+      if (at > Date.now()) consider(at);
+      break;
+    }
+  }
+  return earliest;
+}
+
+export function listBillingInvoices(state, { status = '', limit = 100 } = {}) {
+  const current = sanitizeBillingState(state);
+  const wanted = text(status, 16).toLowerCase();
+  const max = Number.isFinite(Number(limit)) ? Math.min(Math.max(Number(limit), 1), MAX_INVOICES) : 100;
+  return Object.values(current.invoices)
+    .filter((invoice) => !wanted || invoice.status === wanted)
+    .sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0))
+    .slice(0, max);
+}
+
+// Dashboard view: which services are ON/OFF and when each one expires.
+export function publicServiceList(state, pricing, now = Date.now()) {
+  const current = sanitizeBillingState(state);
+  const catalogue = normalizePricing(pricing);
+  return catalogue.services.filter((service) => service.visible !== false).map((service) => {
+    const entry = current.services[service.id] || null;
+    const expiresAt = entry?.expires_at || '';
+    const expiresMs = Date.parse(expiresAt);
+    const active = entry?.status === 'on' && Number.isFinite(expiresMs) && expiresMs > now;
+    const daysLeft = active ? Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000)) : 0;
+    return {
+      service_id: service.id,
+      name: service.name,
+      price: service.price,
+      status: active ? 'on' : 'off',
+      expires_at: active ? expiresAt : '',
+      days_left: daysLeft,
+      // The dashboard shows a warning banner near expiry / after expiry.
+      warning: Boolean(entry) && (!active || daysLeft <= 3),
+      invoice_no: entry?.invoice_no || '',
+    };
+  });
+}
+
+// ---------- signed links (invoice page / top-up page) ----------
+
+export async function signBillingLink({ clientId, invoiceNo, amount, ts }, secret) {
+  return hmacSha256Hex(secret, `billing|${clientId}|${invoiceNo}|${roundMoney(amount)}|${ts}`);
+}
+
+export async function verifyBillingLink(
+  { clientId, invoiceNo, amount, ts, sig },
+  secret,
+  { maxAgeSeconds = 0, now = Date.now() } = {},
+) {
+  try {
+    if (!secret || typeof sig !== 'string' || !/^[0-9a-f]+$/.test(sig.trim().toLowerCase())) return false;
+    const expected = await signBillingLink({ clientId, invoiceNo, amount, ts }, secret);
+    if (!timingSafeEqualHex(expected, sig)) return false;
+    const stampSec = Number(ts);
+    if (!Number.isInteger(stampSec) || stampSec <= 0) return false;
+    const nowSec = Math.floor(now / 1000);
+    if (stampSec - nowSec > 60) return false;
+    if (maxAgeSeconds > 0 && nowSec - stampSec > maxAgeSeconds) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- service KV map (SOCIAL_AGENT_WEBSITE_SERVICE_KV) ----------
+// `client:{client_id}:services` -> { client_id, services: { id: { status, expires_at,
+// invoice_no, updated_at } }, updated_at }. Only the given entries are touched.
+
+export function serviceStateKey(clientId) {
+  return `client:${String(clientId || '').trim()}:services`;
+}
+
+export async function applyServiceState(kv, clientId, entries = []) {
+  if (!kv || !clientId || !Array.isArray(entries) || !entries.length) {
+    return { ok: false, error: 'invalid_input' };
+  }
+  const key = serviceStateKey(clientId);
+  let state = { services: {} };
+  try {
+    const raw = await kv.get(key);
+    if (raw) {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && typeof parsed === 'object' && parsed.services && typeof parsed.services === 'object') {
+        state = { services: { ...parsed.services } };
+      }
+    }
+  } catch {
+    state = { services: {} };
+  }
+  const now = new Date().toISOString();
+  for (const entry of entries) {
+    const serviceId = String(entry?.service_id || entry?.id || '').trim().toLowerCase();
+    if (!serviceId) continue;
+    const status = entry.status === 'on' ? 'on' : 'off';
+    state.services[serviceId] = {
+      status,
+      expires_at: status === 'on' ? String(entry.expires_at || '') : '',
+      invoice_no: String(entry.invoice_no || ''),
+      updated_at: now,
+    };
+  }
+  await kv.put(key, JSON.stringify({ client_id: clientId, services: state.services, updated_at: now }));
+  return { ok: true, services: state.services };
+}
+
+// Paid / expiry transitions are written to BOTH KVs. `SERVICE_KV_TARGETS` decides which
+// namespace owns each service; a service that is not listed defaults to the website KV.
+export async function applyServiceStateToKvs(env, clientId, entries = []) {
+  const groups = { service: [], brand: [] };
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const serviceId = String(entry?.service_id || entry?.id || '').trim().toLowerCase();
+    if (!serviceId) continue;
+    const target = SERVICE_KV_TARGETS[serviceId] || 'service';
+    groups[target].push({ ...entry, service_id: serviceId });
+  }
+  const results = {};
+  let ok = true;
+  if (groups.service.length) {
+    if (env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV) {
+      results.service = await applyServiceState(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, clientId, groups.service);
+    } else {
+      results.service = { ok: false, error: 'service_kv_not_configured' };
+    }
+    ok = ok && results.service.ok === true;
+  }
+  if (groups.brand.length) {
+    if (env?.BRAND_KV) {
+      results.brand = await applyServiceState(env.BRAND_KV, clientId, groups.brand);
+    } else {
+      results.brand = { ok: false, error: 'brand_kv_not_configured' };
+    }
+    ok = ok && results.brand.ok === true;
+  }
+  return { ok, results, groups: Object.keys(groups).filter((key) => groups[key].length) };
+}
+
+// HMAC signature over the server pricing catalogue. The browser cannot verify it
+// (it never sees HMAC_SECRET); it is for server-to-server trust and audit.
+export async function signPricing(pricing, secret) {
+  if (!secret) return '';
+  const catalogue = normalizePricing(pricing);
+  const canonical = catalogue.services
+    .map((service) => `${service.id}:${service.price}:${service.available ? 1 : 0}:${service.visible ? 1 : 0}:${service.days}`)
+    .join(',');
+  return hmacSha256Hex(secret, `pricing|${catalogue.currency}|${canonical}`);
+}
+
+
+

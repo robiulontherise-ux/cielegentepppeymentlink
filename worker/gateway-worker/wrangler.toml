@@ -1,0 +1,51 @@
+name = "gatewayworker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Public routes: ONLY the mother site. No dev subdomains, no extra wildcards.
+# Custom Website (`custom` / `wordpress`) traffic never has its own route here: every
+# customer hostname resolves through the Cloudflare for SaaS fallback origin
+# `cname.socialagent.site` (Custom Domain + Fallback Origin, configured in the dashboard),
+# which lands on this Worker as a request whose URL hostname is the customer hostname.
+routes = [
+  { pattern = "socialagent.site/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+MOTHER_HOST = "socialagent.site"
+MOTHER_WWW_HOST = "www.socialagent.site"
+# Mother site content is served from the production Pages project (no dev subdomain).
+MOTHER_SITE_ORIGIN = "https://mainbdsed.pages.dev"
+# Seconds an injected HTML page may be reused by the custom-site reverse proxy cache.
+GATEWAY_HTML_CACHE_TTL = "30"
+# Server-side CAPI fan-out timeout per channel (milliseconds).
+CAPI_TIMEOUT_MS = "5000"
+
+# Shared hostname registry (same namespace as authworker / middle-worker):
+# key = hostname, value = JSON { hostname, brand_unique_code, status, origin_url, site_url, capi }
+#   status: "on" | "off"  -> "off" answers 403 Service Suspended
+#   origin_url: the customer origin server that the reverse proxy fetches from
+#   capi: per-brand server-side tracking config (Meta, GA4, TikTok, X, LinkedIn, Pinterest)
+# Never store customer passwords, sessions or account counters here.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# Service bindings. Kept in wrangler.toml on purpose: a `wrangler deploy` replaces the
+# Worker's binding list, so dashboard-only service bindings would disappear on the next deploy.
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+[[services]]
+binding = "SEO_WORKER"
+service = "seoworker"
+
+# Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets, Type: Secret):
+# - JWT_Secret  (MUST be byte-identical to authworker's JWT_Secret; used to verify
+#                /api/internal/sync-cache callers. Never commit it.)

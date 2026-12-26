@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
   Globe,
   Layers,
   Mail,
+  ReceiptText,
   ShieldCheck,
   Smartphone,
   TrendingUp,
@@ -18,6 +19,13 @@ import {
 } from './shared';
 import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
 import { USD_TO_BDT_RATE, formatBdt, usdToBdt } from '../../lib/pricingCatalog.js';
+import {
+  billingUrl,
+  cancelBillingInvoice,
+  createServiceInvoice,
+  fetchBillingInvoices,
+  fetchBillingServices,
+} from './billingClient';
 
 const FEATURE_ICONS = {
   'no-code-website': <Layers size={19} className="ms-text-indigo" />,
@@ -46,7 +54,101 @@ export default function ServiceBillingTab({
   const [fundAmount, setFundAmount] = useState('');
   const [selectedCountryCode, setSelectedCountryCode] = useState('BD');
   const [language, setLanguage] = useState('en');
+  // EdTech media (Stream + RealtimeKit) estimate added to the plan total.
   const [edTechEstimate, setEdTechEstimate] = useState(null);
+  // My Invoices tab: real billingworker invoices + per-service expiry warnings.
+  const [billingView, setBillingView] = useState('plans');
+  const [invoices, setInvoices] = useState([]);
+  const [serviceStates, setServiceStates] = useState([]);
+  const [billingLoading, setBillingLoading] = useState(false);
+  const [billingError, setBillingError] = useState('');
+  const [cancellingInvoice, setCancellingInvoice] = useState('');
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
+
+  const loadBilling = useCallback(async () => {
+    setBillingLoading(true);
+    setBillingError('');
+    try {
+      const [invoiceResult, serviceResult] = await Promise.all([
+        fetchBillingInvoices(100),
+        fetchBillingServices(),
+      ]);
+      if (invoiceResult.ok && invoiceResult.data?.ok) {
+        setInvoices(Array.isArray(invoiceResult.data.invoices) ? invoiceResult.data.invoices : []);
+      } else if (invoiceResult.status === 401) {
+        setBillingError('Sign in again to see your invoices.');
+      } else {
+        setBillingError(invoiceResult.data?.message || 'Invoices are unavailable right now.');
+      }
+      if (serviceResult.ok && serviceResult.data?.ok) {
+        setServiceStates(Array.isArray(serviceResult.data.services) ? serviceResult.data.services : []);
+      }
+    } catch {
+      setBillingError('The billing service is unreachable right now.');
+    } finally {
+      setBillingLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadBilling();
+  }, [loadBilling]);
+
+  async function handleCancelInvoice(invoiceNo) {
+    setCancellingInvoice(invoiceNo);
+    try {
+      const result = await cancelBillingInvoice(invoiceNo);
+      if (!result.ok || !result.data?.ok) {
+        throw new Error(result.data?.message || 'Unable to cancel this invoice.');
+      }
+      showToast(`Invoice ${invoiceNo} cancelled.`, 'success');
+      await loadBilling();
+    } catch (error) {
+      showToast(error?.message || 'Unable to cancel this invoice.', 'error');
+    } finally {
+      setCancellingInvoice('');
+    }
+  }
+
+  async function handleRequestPlan() {
+    if (!selectedFeatures.length && !edTechEstimate) {
+      showToast('Please select at least one service first.', 'error');
+      return;
+    }
+    // EdTech media minutes are bought as a top-up from the EdTech panel, so an
+    // estimate alone only produces a quote — it never creates a service invoice.
+    if (!selectedFeatures.length) {
+      showToast(
+        `EdTech media quote prepared: ${formatBdt(combinedBdt)} ($${combinedUsd.toFixed(2)}). Buy the minutes from the EdTech top-up panel.`,
+        'success',
+      );
+      return;
+    }
+    setCreatingInvoice(true);
+    try {
+      const result = await createServiceInvoice(selectedFeatures.map((feature) => feature.id));
+      if (!result.ok || !result.data?.ok) {
+        throw new Error(result.data?.message || 'Unable to create the invoice.');
+      }
+      const payUrl = billingUrl(result.data.pay_url);
+      showToast(
+        edTechEstimate
+          ? `Invoice created (${formatBdt(combinedBdt)} incl. EdTech media). Opening the payment page…`
+          : 'Invoice created. Opening the payment page…',
+        'success',
+      );
+      setBillingView('invoices');
+      await loadBilling();
+      window.open(payUrl, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      showToast(error?.message || 'Unable to create the invoice.', 'error');
+    } finally {
+      setCreatingInvoice(false);
+    }
+  }
+
+  const expiringServices = serviceStates.filter((service) => service.warning === true);
+
 
   const countryObj = SERVICE_BILLING_COUNTRIES.find((c) => c.code === selectedCountryCode);
   const pricingTier = countryObj?.tier === 'tier1' ? 'tier1' : 'tier3';
@@ -85,8 +187,59 @@ export default function ServiceBillingTab({
 
   return (
     <div className="ms-container ms-wide">
-      <h2 className="ms-heading-lg">Service &amp; Billing</h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <h2 className="ms-heading-lg">Service &amp; Billing</h2>
+        <div className="ms-mode-pills" role="tablist" aria-label="Billing views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={billingView === 'plans'}
+            className={`ms-mode-btn indigo ${billingView === 'plans' ? 'active' : ''}`}
+            onClick={() => setBillingView('plans')}
+          >
+            Plans
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={billingView === 'invoices'}
+            className={`ms-mode-btn amber ${billingView === 'invoices' ? 'active' : ''}`}
+            onClick={() => {
+              setBillingView('invoices');
+              loadBilling();
+            }}
+          >
+            <ReceiptText size={15} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+            My Invoices
+          </button>
+        </div>
+      </div>
 
+      {expiringServices.length > 0 && (
+        <div
+          role="alert"
+          style={{
+            margin: '10px 0 16px',
+            padding: '10px 14px',
+            borderRadius: 12,
+            border: '1px solid #f59e0b',
+            background: 'rgba(245,158,11,0.12)',
+            color: '#fbbf24',
+            fontSize: 13,
+          }}
+        >
+          <strong>Service expiry warning:</strong>{' '}
+          {expiringServices.map((service) => (
+            service.status === 'on'
+              ? `${service.name} expires in ${service.days_left} day(s)`
+              : `${service.name} has expired`
+          )).join(' · ')}
+          {' '}— renew from the Plans tab to keep it ON.
+        </div>
+      )}
+
+      {billingView === 'plans' ? (
+      <>
       <div className="ms-billing-top-card">
         <div className="ms-block-sm">
           <h3 className="ms-subheading">Wallet Balance</h3>
@@ -308,18 +461,10 @@ export default function ServiceBillingTab({
           <button
             type="button"
             className="ms-btn ms-btn-indigo-full"
-            onClick={() => {
-              if (!selectedFeatures.length && !edTechEstimate) {
-                showToast('Please select at least one service first.', 'error');
-                return;
-              }
-              showToast(
-                `Plan request prepared: ${formatBdt(combinedBdt)} ($${combinedUsd.toFixed(2)}).`,
-                'success',
-              );
-            }}
+            onClick={handleRequestPlan}
+            disabled={creatingInvoice}
           >
-            Request this plan
+            {creatingInvoice ? 'Creating invoice…' : 'Request this plan'}
           </button>
           <p className="ms-summary-disclaimer">
             1 USD = ৳{USD_TO_BDT_RATE} (rounded up to whole BDT). Cloudflare Stream &amp; RealtimeKit usage charges apply based on verified consumption.
@@ -337,6 +482,112 @@ export default function ServiceBillingTab({
           );
         }}
       />
+      </>
+      ) : (
+        <div className="ms-billing-top-card" style={{ padding: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <h3 className="ms-subheading" style={{ marginBottom: 2 }}>My Invoices</h3>
+              <p className="ms-muted-sm">
+                Every service invoice is kept for 30 days. Pending invoices can be cancelled within 15 minutes.
+              </p>
+            </div>
+            <button type="button" className="ms-btn ms-btn-slate" onClick={loadBilling} disabled={billingLoading}>
+              {billingLoading ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+
+          {billingError && (
+            <p role="alert" style={{ marginTop: 12, color: '#fca5a5', fontSize: 13 }}>{billingError}</p>
+          )}
+
+          {billingLoading && invoices.length === 0 && (
+            <p className="ms-muted-sm" style={{ marginTop: 14 }}>Loading invoices…</p>
+          )}
+
+          {!billingLoading && invoices.length === 0 && !billingError && (
+            <p className="ms-muted-sm" style={{ marginTop: 14 }}>
+              No invoices yet. Select services in the Plans tab and press “Request this plan”.
+            </p>
+          )}
+
+          <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
+            {invoices.map((invoice) => {
+              const statusColor = invoice.status === 'paid'
+                ? '#34d399'
+                : (invoice.status === 'pending' ? '#fbbf24' : '#94a3b8');
+              const deadline = Date.parse(invoice.cancel_deadline || invoice.expires_at || '');
+              const minutesLeft = Number.isFinite(deadline)
+                ? Math.max(0, Math.ceil((deadline - Date.now()) / 60000))
+                : 0;
+              return (
+                <div
+                  key={invoice.invoice_no}
+                  style={{
+                    border: '1px solid rgba(148,163,184,0.25)',
+                    borderRadius: 12,
+                    padding: '12px 14px',
+                    background: 'rgba(15,23,42,0.55)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                    <div>
+                      <strong style={{ fontSize: 14 }}>{invoice.invoice_no}</strong>
+                      <span
+                        style={{
+                          marginLeft: 8,
+                          fontSize: 11,
+                          textTransform: 'uppercase',
+                          letterSpacing: '.05em',
+                          color: statusColor,
+                          border: `1px solid ${statusColor}`,
+                          borderRadius: 999,
+                          padding: '1px 8px',
+                        }}
+                      >
+                        {invoice.status}
+                      </span>
+                      <p className="ms-muted-sm" style={{ marginTop: 4 }}>
+                        {new Date(invoice.created_at).toLocaleString()} · {invoice.currency} {Number(invoice.amount).toFixed(2)}
+                        {invoice.kind === 'edtech_topup' ? ' · EdTech top-up' : ''}
+                      </p>
+                      {Array.isArray(invoice.items) && invoice.items.length > 0 && (
+                        <p className="ms-muted-sm">
+                          {invoice.items.map((item) => item.name || item.service_id).join(', ')}
+                        </p>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+                      {invoice.status === 'pending' && invoice.pay_url && (
+                        <a
+                          className="ms-btn ms-btn-emerald"
+                          href={billingUrl(invoice.pay_url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Pay / View
+                        </a>
+                      )}
+                      {invoice.can_cancel && (
+                        <button
+                          type="button"
+                          className="ms-btn ms-btn-slate"
+                          onClick={() => handleCancelInvoice(invoice.invoice_no)}
+                          disabled={cancellingInvoice === invoice.invoice_no}
+                        >
+                          {cancellingInvoice === invoice.invoice_no
+                            ? 'Cancelling…'
+                            : `Cancel (${minutesLeft}m)`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

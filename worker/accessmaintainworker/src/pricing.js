@@ -1,0 +1,262 @@
+// Platform pricing catalogue (BDT / month) + KV sync for accessmaintainworker.
+//
+// Source of truth at runtime is SOCIAL_AGENT_WEBSITE_SERVICE_KV `platform:pricing`.
+// This module mirrors the official PDF prices (E-Commerce + Digital & Course) and
+// the 4 recommended combos, and is aligned with:
+//   - worker/docs/platform-pricing.seed.json
+//   - src/lib/pricingCatalog.js
+//   - billingworker's fallback catalogue
+//
+// `visible` is the Frontend Show ON/OFF switch: a hidden service never appears in
+// the client catalogue and cannot be bought (billingworker rejects it).
+
+import { hmacSha256Hex } from '../../shared/checkoutSignature.js';
+
+export const PRICING_KV_KEY = 'platform:pricing';
+export const DEFAULT_CURRENCY = 'BDT';
+export const DEFAULT_PERIOD_DAYS = 30;
+
+export const SERVICE_IDS = Object.freeze([
+  'social_bot_base',
+  'order_mode_full_cod',
+  'order_mode_payment_link',
+  'social_capi',
+  'extra_channel',
+  'extra_ai_credits_3k',
+  'site_payment',
+  'web_ai_agent_widget',
+  'cname_edge_cache',
+  'site_capi',
+  'ai_ad_guard',
+  'digital_social_base',
+]);
+
+export const DEFAULT_SERVICES = Object.freeze([
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, available: true, visible: true, category: 'ecommerce', serial: 1 },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, available: true, visible: true, category: 'ecommerce', serial: 2 },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, available: true, visible: true, category: 'ecommerce', serial: 3 },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, available: true, visible: true, category: 'ecommerce', serial: 4 },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, available: true, visible: true, category: 'ecommerce', serial: 5 },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, available: true, visible: true, category: 'ecommerce', serial: 6 },
+  { id: 'site_payment', name: 'Site Payment', price: 499, available: true, visible: true, category: 'ecommerce', serial: 7 },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, available: true, visible: true, category: 'ecommerce', serial: 8 },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, available: true, visible: true, category: 'ecommerce', serial: 9 },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, available: true, visible: true, category: 'ecommerce', serial: 10 },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, available: true, visible: true, category: 'ecommerce', serial: 11 },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, available: true, visible: true, category: 'edtech', serial: 12 },
+]);
+
+export const DEFAULT_COMBOS = Object.freeze([
+  {
+    id: 'ecom_recommended',
+    name: 'E-Com Recommended',
+    price: 2595,
+    includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
+  },
+  {
+    id: 'ecom_autopilot_pro',
+    name: 'E-Com Auto-Pilot Pro',
+    price: 2894,
+    includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
+  },
+  {
+    id: 'digital_recommended',
+    name: 'Digital Recommended',
+    price: 2496,
+    includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
+  },
+  {
+    id: 'digital_autopilot_pro',
+    name: 'Digital Auto-Pilot Pro',
+    price: 2795,
+    includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
+  },
+]);
+
+export const DEFAULT_PLATFORM_PRICING = Object.freeze({
+  currency: DEFAULT_CURRENCY,
+  period_days: DEFAULT_PERIOD_DAYS,
+  services: DEFAULT_SERVICES,
+  combos: DEFAULT_COMBOS,
+});
+
+const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
+
+function text(value, max = 160) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+export function roundMoney(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric * 100) / 100 : 0;
+}
+
+function normalizeService(entry, index) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = text(entry.id || entry.service_id || entry.key, 64).toLowerCase();
+  if (!SERVICE_ID_RE.test(id)) return null;
+  return {
+    id,
+    name: text(entry.name || entry.title, 120) || id,
+    price: roundMoney(entry.price ?? entry.amount ?? 0),
+    available: entry.available === false ? false : true,
+    // Hidden services are never shown in the client catalogue / checkout.
+    visible: entry.visible === false ? false : true,
+    category: text(entry.category, 32).toLowerCase() || 'ecommerce',
+    days: Math.min(Math.max(Math.trunc(Number(entry.days) || DEFAULT_PERIOD_DAYS), 1), 365),
+    serial: Number.isFinite(Number(entry.serial)) ? Number(entry.serial) : index + 1,
+  };
+}
+
+function extractServiceList(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (!raw || typeof raw !== 'object') return [];
+  if (Array.isArray(raw.services)) return raw.services;
+  if (raw.nocode) {
+    if (Array.isArray(raw.nocode)) return raw.nocode;
+    if (Array.isArray(raw.nocode.tier3)) return raw.nocode.tier3;
+    if (Array.isArray(raw.nocode.tier1)) return raw.nocode.tier1;
+  }
+  const out = [];
+  const skip = ['currency', 'period_days', 'services', 'combos', 'nocode', 'custom', 'edtech_media', 'edtech_topup', 'updated_at', 'pricing_signature'];
+  for (const [key, value] of Object.entries(raw)) {
+    if (skip.includes(key)) continue;
+    if (!SERVICE_ID_RE.test(key)) continue;
+    if (typeof value === 'number') out.push({ id: key, price: value });
+    else if (value && typeof value === 'object') out.push({ id: key, ...value });
+  }
+  return out;
+}
+
+function normalizeCombo(entry, index) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = text(entry.id || entry.key, 64).toLowerCase();
+  if (!SERVICE_ID_RE.test(id)) return null;
+  return {
+    id,
+    name: text(entry.name || entry.title, 120) || id,
+    price: roundMoney(entry.price ?? 0),
+    includes: Array.isArray(entry.includes)
+      ? entry.includes.map((value) => text(value, 64).toLowerCase()).filter((value) => SERVICE_ID_RE.test(value))
+      : [],
+    serial: Number.isFinite(Number(entry.serial)) ? Number(entry.serial) : index + 1,
+  };
+}
+
+export function normalizePricing(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const services = extractServiceList(source).map(normalizeService).filter(Boolean);
+  const combos = (Array.isArray(source.combos) ? source.combos : []).map(normalizeCombo).filter(Boolean);
+  return {
+    currency: text(source.currency, 8).toUpperCase() || DEFAULT_CURRENCY,
+    period_days: Math.min(Math.max(Math.trunc(Number(source.period_days) || DEFAULT_PERIOD_DAYS), 1), 365),
+    services: services.length ? services : DEFAULT_SERVICES.map((entry) => normalizeService(entry, 0)),
+    combos: combos.length ? combos : DEFAULT_COMBOS.map((entry) => normalizeCombo(entry, 0)),
+    updated_at: text(source.updated_at, 40),
+  };
+}
+
+export function serviceById(pricing, serviceId) {
+  const catalogue = normalizePricing(pricing);
+  const id = text(serviceId, 64).toLowerCase();
+  return catalogue.services.find((entry) => entry.id === id) || null;
+}
+
+export function publicPricing(pricing) {
+  const catalogue = normalizePricing(pricing);
+  return {
+    currency: catalogue.currency,
+    period_days: catalogue.period_days,
+    // Hidden services are stripped: the client catalogue can never render them.
+    services: catalogue.services.filter((entry) => entry.visible !== false),
+    combos: catalogue.combos,
+    updated_at: catalogue.updated_at,
+  };
+}
+
+// ---------- Super Admin mutations (prices + visibility) ----------
+
+export function setServicePrice(pricing, serviceId, price) {
+  const catalogue = normalizePricing(pricing);
+  const id = text(serviceId, 64).toLowerCase();
+  const next = roundMoney(price);
+  let found = false;
+  const services = catalogue.services.map((entry) => {
+    if (entry.id !== id) return entry;
+    found = true;
+    return { ...entry, price: next };
+  });
+  if (!found) return { ok: false, error: 'unknown_service', pricing: catalogue };
+  return { ok: true, error: '', pricing: { ...catalogue, services } };
+}
+
+export function setServiceVisibility(pricing, serviceId, visible) {
+  const catalogue = normalizePricing(pricing);
+  const id = text(serviceId, 64).toLowerCase();
+  const next = visible !== false;
+  let found = false;
+  const services = catalogue.services.map((entry) => {
+    if (entry.id !== id) return entry;
+    found = true;
+    return { ...entry, visible: next };
+  });
+  if (!found) return { ok: false, error: 'unknown_service', pricing: catalogue };
+  return { ok: true, error: '', pricing: { ...catalogue, services } };
+}
+
+// ---------- signature + KV sync ----------
+
+export function pricingCanonical(pricing) {
+  const catalogue = normalizePricing(pricing);
+  const services = catalogue.services
+    .map((entry) => `${entry.id}:${entry.price}:${entry.visible ? 1 : 0}:${entry.available ? 1 : 0}:${entry.days}`)
+    .join(',');
+  const combos = catalogue.combos.map((entry) => `${entry.id}:${entry.price}`).join(',');
+  return `pricing|${catalogue.currency}|${catalogue.period_days}|${services}|${combos}`;
+}
+
+export async function signPricingCatalog(pricing, secret) {
+  if (!secret) return '';
+  return hmacSha256Hex(secret, pricingCanonical(pricing));
+}
+
+export async function readPricing(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  let raw = null;
+  try {
+    const value = await kv?.get(PRICING_KV_KEY);
+    if (value) raw = JSON.parse(value);
+  } catch {
+    raw = null;
+  }
+  return { pricing: normalizePricing(raw), raw, source: raw ? 'kv' : 'fallback' };
+}
+
+export async function savePricing(env, pricing, secret) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv) return { ok: false, error: 'kv_not_configured', pricing: null };
+  const catalogue = normalizePricing(pricing);
+  const next = { ...catalogue, updated_at: new Date().toISOString() };
+  next.pricing_signature = await signPricingCatalog(next, secret);
+  try {
+    await kv.put(PRICING_KV_KEY, JSON.stringify(next));
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error), pricing: null };
+  }
+  return { ok: true, error: '', pricing: next };
+}
+
+export default {
+  PRICING_KV_KEY,
+  DEFAULT_PLATFORM_PRICING,
+  DEFAULT_SERVICES,
+  DEFAULT_COMBOS,
+  normalizePricing,
+  serviceById,
+  publicPricing,
+  setServicePrice,
+  setServiceVisibility,
+  signPricingCatalog,
+  readPricing,
+  savePricing,
+};

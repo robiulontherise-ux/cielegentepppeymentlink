@@ -1,0 +1,16 @@
+name = "rizon-email-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+keep_vars = true
+workers_dev = true
+
+# Receiving: in the Cloudflare dashboard -> Email Routing -> Routing rules, send
+# `rizon@socialagent.site` to this Worker. No zone route is needed for `email()`.
+# The Worker only forwards a signed JSON webhook to billingworker.
+
+[vars]
+BILLING_URL = "https://billing.socialagent.site"
+
+# Required encrypted Secrets (never in this file):
+#   HMAC_SECRET            (byte-identical to billingworker; signs the email webhook)
+#   PAYMENT_WEBHOOK_SECRET (optional; falls back to HMAC_SECRET when absent)

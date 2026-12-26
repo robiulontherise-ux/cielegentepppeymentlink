@@ -1,0 +1,48 @@
+name = "apiworker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# JSON API only — no HTML pages are served from this hostname.
+routes = [
+  { pattern = "api.socialagent.site/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+API_HOST = "api.socialagent.site"
+CHECKOUT_HOST = "checkout.socialagent.site"
+DEFAULT_CURRENCY = "BDT"
+# 30 days of invoice history inside KV (seconds).
+INVOICE_TTL_SECONDS = "2592000"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+# Fallback URL for the BrandInvoiceObject sync when the CHECKOUT_WORKER service binding
+# is unavailable (the binding is preferred). Empty disables the fallback.
+BRAND_INVOICE_SYNC_URL = "https://checkout.socialagent.site"
+
+# Canonical brand records (`brand:{brand_unique_code}`) + authworker brand records
+# (`brand:{client_id}:{brand_id}`, which hold api_key / webhook_secret).
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Hostname registry (`hostname -> { brand_unique_code, status }`) and optional
+# `brand:{brand_unique_code}` records.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# Invoice summaries are mirrored into checkoutworker's BrandInvoiceObject (one DO per
+# brand_unique_code) through this service binding, so the merchant dashboard sees every
+# API invoice and the 15-minute / 24-hour expiry alarm runs. The internal route is
+# authenticated with the brand's own `api_key` (no new shared secret).
+[[services]]
+binding = "CHECKOUT_WORKER"
+service = "checkoutworker"
+
+# Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets,
+# Type: Secret) — MUST be byte-identical to checkoutworker's HMAC_SECRET:
+#   HMAC_SECRET  (>= 32 characters; signs checkout URLs with the shared helper)
+#
+# Never commit it and never put it in this file.

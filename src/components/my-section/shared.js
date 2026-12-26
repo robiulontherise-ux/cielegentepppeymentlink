@@ -161,8 +161,9 @@ export const PRICING_CATALOG = {
       { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, available: true },
       { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, available: true },
       { id: 'international-gateway', name: 'International Gateway', price: 3, available: true },
-      { id: 'notifications', name: 'Notification (WhatsApp + SMS/Email)', price: 2, available: true },
+      { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, available: true },
       { id: 'courier', name: 'Courier Auto-Book', price: 2, available: true },
+      { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, available: true },
       { id: 'business-email', name: 'Business Email (Custom Domain)', price: 1, available: true },
     ],
     tier1: [
@@ -172,8 +173,9 @@ export const PRICING_CATALOG = {
       { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 0, available: false },
       { id: 'local-gateway', name: 'Local Payment Gateway', price: 10, available: true },
       { id: 'international-gateway', name: 'International Gateway', price: 15, available: true },
-      { id: 'notifications', name: 'Notification (WhatsApp + SMS/Email)', price: 10, available: true },
+      { id: 'notifications', name: 'Notification (Telegram + Email)', price: 10, available: true },
       { id: 'courier', name: 'Courier Auto-Book', price: 15, available: true },
+      { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 15, available: true },
       { id: 'business-email', name: 'Business Email', price: 5, available: true },
     ],
   },
@@ -185,8 +187,9 @@ export const PRICING_CATALOG = {
       { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, available: true },
       { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, available: true },
       { id: 'international-gateway', name: 'International Gateway', price: 3, available: true },
-      { id: 'notifications', name: 'Notification (WhatsApp + SMS/Email)', price: 2, available: true },
+      { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, available: true },
       { id: 'courier', name: 'Courier Auto-Book', price: 2, available: true },
+      { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, available: true },
       { id: 'business-email', name: 'Business Email', price: 1, available: true },
     ],
     tier1: [
@@ -196,8 +199,9 @@ export const PRICING_CATALOG = {
       { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 0, available: false },
       { id: 'local-gateway', name: 'Local Payment Gateway', price: 10, available: true },
       { id: 'international-gateway', name: 'International Gateway', price: 15, available: true },
-      { id: 'notifications', name: 'Notification (WhatsApp + SMS/Email)', price: 10, available: true },
+      { id: 'notifications', name: 'Notification (Telegram + Email)', price: 10, available: true },
       { id: 'courier', name: 'Courier Auto-Book', price: 15, available: true },
+      { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 15, available: true },
       { id: 'business-email', name: 'Business Email', price: 5, available: true },
     ],
   },
@@ -231,7 +235,7 @@ export const EMPTY_BRAND_FORM = {
 export const DEFAULT_FORWARDER_SETTINGS = {
   sender_number: 'bKash,Nagad,16216,upay',
   text_filter: '(?:TrxID|TxnID|TxID)[:\\s]*([A-Z0-9]+)',
-  webhook_edge_url: 'https://socialagent.site/api/sms-forwarder',
+  webhook_edge_url: 'https://checkout.socialagent.site/api/sms-forwarder',
   headers: JSON.stringify(
     {
       'Content-Type': 'application/json',

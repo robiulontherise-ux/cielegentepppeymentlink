@@ -1,0 +1,9 @@
+{
+  "name": "socialagent-checkout-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js && node --check src/routes.js && node --check src/pages.js && node --check src/paylink.js && node --check src/invoice.js && node --check src/invoice-keys.js && node --check src/brand-invoice-core.js && node --check src/brand-invoice-object.js && node --check src/brand-invoices.js && node --check src/client-mfs-core.js && node --check src/client-mfs-object.js && node --check src/mfs-signature.js && node --check src/customer-order.js && node --check src/jwt.js && node --check src/signature.js && node --check src/fulfillment.js && node --check src/courier-auto.js && node --check src/brand-mfs-legacy.js && node --check ../shared/checkoutSignature.js && node --check ../shared/courierAuto.js && node --check ../shared/brandStore.js",
+    "test": "node --test test/*.test.js"
+  }
+}

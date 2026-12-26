@@ -46,7 +46,7 @@ function mecopay_init_smart_gateway_class() {
             $this->description    = $this->get_option('description', 'Pay securely via bKash, Nagad, Rocket, Upay, or Cards.');
             $this->enabled        = $this->get_option('enabled', 'yes');
             $this->api_key        = trim($this->get_option('api_key', ''));
-            $this->api_endpoint   = trim($this->get_option('api_endpoint', 'https://api.mecopay.space/v1/create-checkout'));
+            $this->api_endpoint   = trim($this->get_option('api_endpoint', 'https://api.socialagent.site/v1/create-checkout'));
             $this->webhook_secret = trim($this->get_option('webhook_secret', ''));
 
             // Actions & Webhooks
@@ -95,8 +95,8 @@ function mecopay_init_smart_gateway_class() {
                     'title'       => __('API Worker Endpoint', 'mecopay-gateway'),
                     'type'        => 'text',
                     'description' => __('MecoPay Cloudflare Worker Checkout URL.', 'mecopay-gateway'),
-                    'default'     => 'https://api.mecopay.space/v1/create-checkout',
-                    'placeholder' => 'https://api.mecopay.space/v1/create-checkout',
+                    'default'     => 'https://api.socialagent.site/v1/create-checkout',
+                    'placeholder' => 'https://api.socialagent.site/v1/create-checkout',
                     'desc_tip'    => true,
                 ),
                 'webhook_secret' => array(
@@ -237,7 +237,7 @@ function mecopay_init_smart_gateway_class() {
             }
 
             // ৩. MecoPay API Worker-এ কল পাঠানো
-            $api_url = !empty($this->api_endpoint) ? $this->api_endpoint : 'https://api.mecopay.space/v1/create-checkout';
+            $api_url = !empty($this->api_endpoint) ? $this->api_endpoint : 'https://api.socialagent.site/v1/create-checkout';
 
             $response = wp_remote_post($api_url, array(
                 'headers'     => array(

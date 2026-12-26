@@ -4,13 +4,48 @@ compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
 keep_vars = true
 
+# Routes live here on purpose: a `wrangler deploy` syncs the Worker's triggers, so a
+# dashboard-only route would silently disappear on the next deploy. These four are the
+# live authworker routes (login / signup / brand API on the mother site).
+routes = [
+  { pattern = "socialagent.site/api/auth/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/auth/*", zone_name = "socialagent.site" },
+  { pattern = "socialagent.site/api/brands*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/brands*", zone_name = "socialagent.site" },
+  # "Connect Telegram for Service Alert" (Profile -> Brand) + the Alert Bot webhook.
+  { pattern = "socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
+]
+
 [vars]
 EMAIL_FROM = "auth@socialagent.site"
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 BRAND_LOGO_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
+# Same-origin dashboard proxy for billingworker (service invoices + My Invoices).
+BILLING_URL = "https://billing.socialagent.site"
 
 # JWT_Secret stays encrypted in Cloudflare Dashboard (Settings -> Variables and Secrets -> Type: Secret).
 # Wrangler preserves existing secrets on deploy and never needs them in this file.
+#
+# Telegram Login (mother site) — set these as encrypted Secrets, never in this file:
+#   TELEGRAM_AUTH_BOT_TOKEN     Telegram bot token used for the t.me deep link + sendMessage
+#                               (this is the AUTH bot only; the checkout EdTech group bot is
+#                               a different Worker/secret: TELEGRAM_GROUP_BOT_TOKEN)
+#   TELEGRAM_AUTH_BOT_USERNAME  bot username without the leading @
+#   TELEGRAM_WEBHOOK_SECRET     the `secret_token` registered with setWebhook; must equal
+#                               the `X-Telegram-Bot-Api-Secret-Token` header Telegram sends
+#
+# The Telegram login challenge + rate-limit counters reuse AUTH_VERIFY_OBJECT through a
+# dedicated `telegram-login-flow` instance, so no extra binding/migration is required.
+#
+# Service-alert Telegram (Profile -> Brand -> "Connect Telegram for Service Alert"):
+#   TELEGRAM_ALERT_BOT_TOKEN        Alert Bot token (SEPARATE from the auth bot)
+#   TELEGRAM_ALERT_BOT_USERNAME     Alert Bot username without the leading @
+#   TELEGRAM_ALERT_WEBHOOK_SECRET   the `secret_token` registered with setWebhook for
+#                                   https://socialagent.site/api/alerts/telegram/webhook
+#                                   (falls back to TELEGRAM_WEBHOOK_SECRET when absent)
+# The one-time connect tokens live in AUTH_VERIFY_OBJECT (`telegram-alert-flow`), and the
+# connected chat id is saved in the client's DO + KV `client:{client_id}:contact`.
 
 [[durable_objects.bindings]]
 name = "AUTH_VERIFY_OBJECT"
@@ -25,6 +60,16 @@ name = "BRAND_ALLOCATOR"
 class_name = "BrandAllocatorObject"
 
 [exports.BrandAllocatorObject]
+type = "durable-object"
+storage = "sqlite"
+
+# No-Code customer accounts, keyed `${brand_unique_code}:${email}`.
+# Completely separate from AuthVerifyObject so the mother-site /api/auth/* flow never changes.
+[[durable_objects.bindings]]
+name = "NOCODE_AUTH_OBJECT"
+class_name = "NoCodeAuthObject"
+
+[exports.NoCodeAuthObject]
 type = "durable-object"
 storage = "sqlite"
 
@@ -48,6 +93,14 @@ bucket_name = "mecopay-brand-logos"
 [[kv_namespaces]]
 binding = "BRAND_KV"
 id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Shared website-service registry (also used by the mother site website service).
+# No-Code login only READS it: key = hostname, value = JSON
+#   { "hostname": "...", "brand_unique_code": "...", "status": "on" | "off" }
+# Never store customer passwords, sessions or account counters here.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
 
 [[queues.producers]]
 binding = "BRAND_QUEUE_00"

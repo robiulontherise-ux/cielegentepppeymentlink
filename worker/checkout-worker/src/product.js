@@ -1,0 +1,62 @@
+// Product-type policy shared by paylinks, invoices and the 3-step UI.
+//
+// The category / delivery-zone / coupon policy lives in ../../shared/orderPricing.js
+// so checkoutworker and apiworker always compute the exact same amounts.
+
+export {
+  PRODUCT_CATEGORIES,
+  PRODUCT_CATEGORY_LABELS,
+  PRODUCT_TYPES,
+  PRODUCT_TYPE_LABELS,
+  DELIVERY_ZONES,
+  DELIVERY_ZONE_LABELS,
+  DEFAULT_DELIVERY_FEES,
+  roundMoney,
+  normalizeProductCategory,
+  normalizeProductType,
+  normalizeDeliveryZone,
+  normalizeDeliveryFees,
+  deliveryFeeFor,
+  computeOrderBreakdown,
+} from '../../shared/orderPricing.js';
+
+import {
+  computeOrderBreakdown,
+  normalizeProductType,
+  roundMoney,
+} from '../../shared/orderPricing.js';
+
+// For a paylink the merchant already decided the amount the customer pays now; the
+// product type only changes the explanation shown on Step 2 and what is due later.
+export function describePayable({ productType, payableAmount }) {
+  const amount = roundMoney(payableAmount);
+  if (normalizeProductType(productType) === 'physical_cod' || amount <= 0) {
+    return { payable: 0, cod_due: null, requires_payment: false, note: 'No online payment is required for this order.' };
+  }
+  if (normalizeProductType(productType) === 'physical_advance') {
+    return {
+      payable: amount,
+      cod_due: null,
+      requires_payment: true,
+      note: 'This is the advance payment; the remaining amount is due on delivery (COD).',
+    };
+  }
+  return { payable: amount, cod_due: 0, requires_payment: true, note: '' };
+}
+
+// Paylink quote: the merchant's amount is the product price and, for
+// physical_advance, also the advance the customer pays now.
+export function quotePaylink({ paylink, deliveryZone = '', coupon = null, brand = {} }) {
+  const productType = normalizeProductType(paylink?.product_type);
+  return computeOrderBreakdown({
+    productCategory: paylink?.product_category,
+    productType,
+    productPrice: paylink?.payable_amount,
+    directAmount: paylink?.payable_amount,
+    advanceAmount: paylink?.payable_amount,
+    deliveryZone: deliveryZone || paylink?.delivery_zone || '',
+    deliveryFees: paylink?.delivery_fees || brand?.deliveryFees,
+    coupon,
+  });
+}
+

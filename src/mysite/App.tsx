@@ -9,6 +9,7 @@ import LazyAuthModal from './components/LazyAuthModal';
 import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
+import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
 import type { SharedDashboardPageContext } from "../components/my-site/types";
 
 export default function App(props: { builderUser?: any, activeSiteId?: string, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
@@ -350,6 +351,43 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         });
         setPosts(cleanPosts);
       }
+
+      // No-Code sites keep published posts in KV (serial order + SEO + hidden flags). Prefer that
+      // list when reachable so the builder preview matches the live Client Worker.
+      const ncSite = settingsData as any;
+      if (ncIsSiteConfigured(ncSite)) {
+        try {
+          const ncRes = await ncListPosts(ncSite);
+          const ncPosts = Array.isArray((ncRes.data as any)?.posts) ? (ncRes.data as any).posts : [];
+          if (ncRes.ok && ncPosts.length) {
+            setPosts(ncPosts.map((p: any) => ({
+              id: `nc_${p.category || 'general'}_${p.slug}`,
+              title: p.title || '',
+              slug: p.slug,
+              content: p.body || '',
+              category_id: p.category || 'general',
+              category_slug: p.category || 'general',
+              thumbnail: p.thumb_url || '',
+              created_at: p.created_at || new Date().toISOString(),
+              updated_at: p.updated_at || undefined,
+              product_type: p.product_type || 'digital',
+              price: Number(p.price) || 0,
+              serial: Number(p.serial) || undefined,
+              course_id: p.course_id || undefined,
+              is_hidden: p.isHidden === true,
+              is_custom_page: p.isHidden === true,
+              summary: p.seoDescription || '',
+              tags: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
+              seo_title: p.seoTitle || '',
+              seo_description: p.seoDescription || '',
+              seo_keywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
+              digital_settings: { buttons: Array.isArray(p.buttons) ? p.buttons : [] },
+            })) as Post[]);
+          }
+        } catch (ncError) {
+          console.warn('No-Code KV posts unavailable, keeping Supabase posts', ncError);
+        }
+      }
     } catch (err) {
       console.warn('Error fetching from Supabase', err);
     }
@@ -461,6 +499,29 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       created_at: cat.created_at || new Date().toISOString()
     };
 
+    // No-Code sites keep nav categories in the Middle Worker (embedded in the Client Worker).
+    const ncSite = siteSettings as any;
+    if (ncIsSiteConfigured(ncSite)) {
+      const savedCat: Category = { ...cat, ...sanitizedCat } as Category;
+      try {
+        const nextCategories = [...categories.filter((c) => c.id !== savedCat.id), savedCat]
+          .map((c) => ({ id: String(c.slug || c.id), name: c.name }));
+        const ncRes = await ncSaveCategories(ncSite, nextCategories);
+        if (!ncRes.ok) {
+          setToast({ message: (ncRes.data as any)?.message || 'No-Code category save failed.', type: 'error' });
+          return;
+        }
+        setCategories((prev) => {
+          const idx = prev.findIndex((c) => c.id === savedCat.id);
+          const updated = idx >= 0 ? prev.map((c, i) => (i === idx ? savedCat : c)) : [...prev, savedCat];
+          return [...updated].sort((a, b) => (a.order_index || 0) - (b.order_index || 0));
+        });
+      } catch (err: any) {
+        setToast({ message: `No-Code category save failed: ${err?.message || err}`, type: 'error' });
+      }
+      return;
+    }
+
     try {
       await verifySharedEditWithFeedback();
       const { data, error } = await supabase.from('categories').upsert([sanitizedCat]).select();
@@ -494,6 +555,19 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   const handleDeleteCategory = async (catId: string) => {
     try {
       await verifySharedEditWithFeedback();
+      const ncSite = siteSettings as any;
+      if (ncIsSiteConfigured(ncSite)) {
+        const nextCategories = categories
+          .filter((c) => c.id !== catId)
+          .map((c) => ({ id: String(c.slug || c.id), name: c.name }));
+        const ncRes = await ncSaveCategories(ncSite, nextCategories);
+        if (!ncRes.ok) {
+          setToast({ message: (ncRes.data as any)?.message || 'No-Code category delete failed.', type: 'error' });
+          return;
+        }
+        setCategories((prev) => prev.filter((c) => c.id !== catId));
+        return;
+      }
       let query = supabase.from('categories').delete().eq('id', catId);
       if (dataOwnerId) query = query.eq('client_id', dataOwnerId);
       if (isSharedMode) query = query.eq('brand_id', dataBrandId);
@@ -628,6 +702,19 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     }
   };
 
+  // Local state refresh after a successful No-Code publish (no Supabase write).
+  const handlePostPublished = (post: Post) => {
+    setPosts((prev) => {
+      const idx = prev.findIndex((p) => p.slug === post.slug);
+      if (idx >= 0) {
+        const updated = [...prev];
+        updated[idx] = post;
+        return updated;
+      }
+      return [post, ...prev];
+    });
+  };
+
   const handleSaveSiteSettings = async (settings: SiteSettings) => {
     const effectiveClientId = (user?.id && UUID_REGEX.test(user.id))
       ? user.id
@@ -692,6 +779,22 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   };
 
   const handleDeletePost = async (postId: string) => {
+    const ncSite = siteSettings as any;
+    const targetPost = posts.find((p) => p.id === postId);
+    if (ncIsSiteConfigured(ncSite) && targetPost) {
+      try {
+        const ncRes = await ncDeletePost(ncSite, targetPost.slug, targetPost.category_slug || targetPost.category_id);
+        if (!ncRes.ok) {
+          setToast({ message: (ncRes.data as any)?.message || 'No-Code delete failed.', type: 'error' });
+          return;
+        }
+        setPosts((prev) => prev.filter((p) => p.id !== postId));
+        setToast({ message: 'Post deleted from your No-Code site.', type: 'info' });
+      } catch (err: any) {
+        setToast({ message: `Delete failed: ${err?.message || err}`, type: 'error' });
+      }
+      return;
+    }
     try {
       await verifySharedEditWithFeedback();
       let query = supabase.from('posts').delete().eq('id', postId);
@@ -817,6 +920,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
             onDeleteCategory={handleDeleteCategory}
             onSavePost={handleSavePost}
             onDeletePost={handleDeletePost}
+            onPostPublished={handlePostPublished}
             onBackToSite={handleNavigateHome}
             onNavigateUpload={onNavigateUpload}
             userEmail={user?.email || 'admin@example.com'}

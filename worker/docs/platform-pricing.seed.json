@@ -1,0 +1,46 @@
+{
+  "_comment": "Official platform pricing seed for SOCIAL_AGENT_WEBSITE_SERVICE_KV `platform:pricing`. BDT per month. Aligned with src/lib/pricingCatalog.js, accessmaintainworker/src/pricing.js and billingworker's fallback catalogue. `visible:false` = Frontend Show OFF (hidden from the client catalogue and blocked at checkout). `edtech_media` keeps the 50% margin EdTech media rates. Load with: npx wrangler kv key put --binding=SOCIAL_AGENT_WEBSITE_SERVICE_KV 'platform:pricing' --path worker/docs/platform-pricing.seed.json --remote",
+  "currency": "BDT",
+  "period_days": 30,
+  "services": [
+    { "id": "social_bot_base", "name": "Social Bot Base", "price": 499, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "order_mode_full_cod", "name": "Full COD Order Mode", "price": 0, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "order_mode_payment_link", "name": "Payment Link Order Mode", "price": 399, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "social_capi", "name": "Social CAPI (unlimited, no CNAME)", "price": 599, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "extra_channel", "name": "Extra Channel", "price": 200, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "extra_ai_credits_3k", "name": "Extra 3K AI Credits", "price": 200, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "site_payment", "name": "Site Payment", "price": 499, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "web_ai_agent_widget", "name": "Web AI Agent Widget", "price": 399, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "cname_edge_cache", "name": "CNAME Edge Cache", "price": 299, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "site_capi", "name": "Site CAPI (requires CNAME Edge Cache)", "price": 599, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "ai_ad_guard", "name": "AI Ad Guard (6-hr audit + Telegram alert)", "price": 299, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "digital_social_base", "name": "Digital & Course Social Bot Base", "price": 799, "category": "edtech", "available": true, "visible": true }
+  ],
+  "combos": [
+    { "id": "ecom_recommended", "name": "E-Com Recommended", "price": 2595, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
+    { "id": "ecom_autopilot_pro", "name": "E-Com Auto-Pilot Pro", "price": 2894, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] },
+    { "id": "digital_recommended", "name": "Digital Recommended", "price": 2496, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
+    { "id": "digital_autopilot_pro", "name": "Digital Auto-Pilot Pro", "price": 2795, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] }
+  ],
+  "edtech_media": {
+    "profit_margin": 0.5,
+    "rates_bdt_per_min": {
+      "storage": 1.25,
+      "view": 0.25,
+      "live_av": 0.5,
+      "audio": 0.125,
+      "broadcast": 0.25,
+      "auto_record_av": 2.5
+    }
+  },
+  "edtech_topup": {
+    "video": [
+      { "id": "video-300", "name": "Video 300 minutes", "minutes": 300, "price": 5 },
+      { "id": "video-1000", "name": "Video 1000 minutes", "minutes": 1000, "price": 12 }
+    ],
+    "live": [
+      { "id": "live-120", "name": "Live class 120 minutes", "minutes": 120, "price": 4 },
+      { "id": "live-600", "name": "Live class 600 minutes", "minutes": 600, "price": 15 }
+    ]
+  }
+}

@@ -1,82 +1,186 @@
 // Generates the self-contained JavaScript source for a No-Code Client Worker.
 // Pure HTML + CSS + browser JS — zero React/TS build step required on deploy.
+//
+// Everything the visitor sees lives INSIDE the Client Worker: Login button, Order Access
+// button, categories (add / remove / reorder), footer social links, colour + size settings
+// (validated CSS variables only, never raw CSS) and the smooth CSS animations.
+// Only the posts are stored in KV: `posts_index:{brand}` (serial + position) and
+// `post:{brand}:{slug}` for every single post.
+//
+// `worker/nocode-client-worker/src/index.js` is generated from this module by
+// `node worker/scripts/build-client-template.mjs` so both stay byte-identical.
+
+export const DEFAULT_CATEGORIES = Object.freeze([]);
+
+// Client-side invoice PDF generator (shared with checkoutworker's Complete page).
+import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
 
 export const DEFAULT_DESIGN = Object.freeze({
   siteName: 'My Store',
   tagline: 'Fast digital products & services',
   logoUrl: '',
+  footerNote: 'Powered by your brand',
   primaryColor: '#10b981',
   bgColor: '#050505',
   cardBgColor: '#111113',
   textColor: '#f4f4f5',
   btnTextColor: '#050505',
   btnRadius: '10px',
-  footerNote: 'Powered by your brand',
-  footerButtons: [
-    { label: 'Support', url: '#support' },
-  ],
+  cardRadius: '14px',
+  btnSize: 'md',
+  textSize: 'md',
+  cardSize: 'md',
+  orderAccessLabel: 'Order Access',
+  orderAccessUrl: '',
+  orderAccessEnabled: true,
+  socialLinks: [{ label: 'Support', url: '#support' }],
+  categories: DEFAULT_CATEGORIES,
 });
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const RADIUS_RE = /^\d{1,2}px$/;
+const SIZE_VALUES = new Set(['sm', 'md', 'lg']);
+const CATEGORY_ID_RE = /^[a-z0-9_-]{1,40}$/;
+
+function safeHref(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 500);
+  if (trimmed.startsWith('#')) return trimmed.slice(0, 500);
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 500);
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function sanitizeCategories(input = []) {
+  const list = Array.isArray(input) ? input : [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of list.slice(0, 50)) {
+    const id = String(raw?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+    const name = String(raw?.name || '').trim().slice(0, 60);
+    if (!id || !name || !CATEGORY_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ id, name });
+  }
+  return out;
+}
 
 export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
-  const safeHex = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val.trim()) ? val.trim() : fb);
+  const safeHex = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val.trim()) ? val.trim().toLowerCase() : fb);
   const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val.trim()) ? val.trim() : fb);
+  const safeSize = (val, fb) => (typeof val === 'string' && SIZE_VALUES.has(val) ? val : fb);
   const safeText = (val, fb, max = 120) => {
     if (typeof val !== 'string') return fb;
     const trimmed = val.trim();
     return trimmed ? trimmed.slice(0, max) : fb;
   };
-  const safeHref = (val) => {
-    if (typeof val !== 'string') return '';
-    const trimmed = val.trim();
-    if (!trimmed) return '';
-    if (trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed.slice(0, 500);
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 500);
-    } catch {
-      return '';
-    }
-    return '';
+  const safeLinkList = (rawList, fallbackList, max) => {
+    const source = Array.isArray(rawList) ? rawList : (Array.isArray(fallbackList) ? fallbackList : []);
+    return source
+      .slice(0, max)
+      .map((item) => ({ label: safeText(item?.label, '', 40), url: safeHref(item?.url) }))
+      .filter((item) => item.label && item.url);
   };
 
-  const rawButtons = Array.isArray(input.footerButtons) ? input.footerButtons : fallback.footerButtons;
-  const footerButtons = rawButtons
-    .slice(0, 8)
-    .map((btn) => ({
-      label: safeText(btn?.label, '', 40),
-      url: safeHref(btn?.url),
-    }))
-    .filter((btn) => btn.label && btn.url);
+  const categories = sanitizeCategories(
+    Array.isArray(input.categories) ? input.categories : fallback.categories,
+  );
 
   return {
     siteName: safeText(input.siteName, fallback.siteName, 80),
     tagline: safeText(input.tagline, fallback.tagline, 160),
     logoUrl: safeHref(input.logoUrl ?? fallback.logoUrl),
+    footerNote: safeText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(input.primaryColor, fallback.primaryColor),
     bgColor: safeHex(input.bgColor, fallback.bgColor),
     cardBgColor: safeHex(input.cardBgColor, fallback.cardBgColor),
     textColor: safeHex(input.textColor, fallback.textColor),
     btnTextColor: safeHex(input.btnTextColor, fallback.btnTextColor),
     btnRadius: safeRadius(input.btnRadius, fallback.btnRadius),
-    footerNote: safeText(input.footerNote, fallback.footerNote, 120),
-    footerButtons,
+    cardRadius: safeRadius(input.cardRadius, fallback.cardRadius),
+    btnSize: safeSize(input.btnSize, fallback.btnSize),
+    textSize: safeSize(input.textSize, fallback.textSize),
+    cardSize: safeSize(input.cardSize, fallback.cardSize),
+    orderAccessLabel: safeText(input.orderAccessLabel, fallback.orderAccessLabel, 40),
+    orderAccessUrl: safeHref(input.orderAccessUrl ?? fallback.orderAccessUrl),
+    orderAccessEnabled: input.orderAccessEnabled === undefined
+      ? fallback.orderAccessEnabled !== false
+      : !(input.orderAccessEnabled === false || input.orderAccessEnabled === 'false' || input.orderAccessEnabled === 0 || input.orderAccessEnabled === '0'),
+    socialLinks: safeLinkList(input.socialLinks, fallback.socialLinks, 8),
+    categories,
   };
 }
 
 export function buildClientWorkerSource(embeddedConfig = {}) {
   const design = sanitizeDesign(embeddedConfig.design || {});
-  const configJson = JSON.stringify({ design });
+  const embeddedJson = JSON.stringify({ design });
+  const adminPartsJson = JSON.stringify([RUNTIME_ADMIN_SCRIPT, RUNTIME_ADMIN_SCRIPT_B]);
+  const header = [
+    '// Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).',
+    '// Regenerate with: node worker/scripts/build-client-template.mjs',
+    '',
+  ].join('\n');
+  return header + RUNTIME_SOURCE_ALL
+    .replace('__EMBEDDED_SITE__', () => embeddedJson)
+    .replace('__ADMIN_PARTS__', () => adminPartsJson)
+    .replace('__INVOICE_PDF_JSON__', () => JSON.stringify(INVOICE_PDF_SCRIPT));
+}
 
-  return `// Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = ${configJson};
+const RUNTIME_SOURCE = String.raw`// Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
+const EMBEDDED_SITE = __EMBEDDED_SITE__;
+// Client-side invoice PDF generator (no server dependency, no secrets).
+const INVOICE_PDF_SCRIPT_TEXT = __INVOICE_PDF_JSON__;
 const CACHE_TTL_SECONDS = 300;
 const SESSION_COOKIE = 'nc_session';
+const BUTTON_PADDING = { sm: '6px 12px', md: '9px 16px', lg: '12px 22px' };
+const BUTTON_FONT = { sm: '0.84rem', md: '0.92rem', lg: '1rem' };
+const TEXT_FONT = { sm: '0.94rem', md: '1rem', lg: '1.08rem' };
+const CARD_MIN = { sm: '220px', md: '260px', lg: '320px' };
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+const RADIUS_RE = /^\d{1,2}px$/;
+
+// Fixed dashboard buttons per site_type (deployed as the SITE_TYPE binding by the Middle Worker).
+const ACCOUNT_BUTTONS = {
+  ecommerce: [
+    { id: 'orders', label: 'Orders', href: '/account/orders' },
+    { id: 'access', label: 'Access', href: '/account/access' },
+  ],
+  edtech: [
+    { id: 'orders', label: 'Orders', href: '/account/orders' },
+    { id: 'access', label: 'Access', href: '/account/access' },
+    { id: 'classes', label: 'Classes', href: '/account/classes' },
+    { id: 'live', label: 'Live Class', href: '/account/live-class' },
+    { id: 'exams', label: 'Exams', href: '/account/exams' },
+    { id: 'results', label: 'Results', href: '/account/results' },
+  ],
+};
+
+function getSiteType(env) {
+  const raw = String((env && env.SITE_TYPE) || '').trim().toLowerCase();
+  return raw === 'edtech' ? 'edtech' : 'ecommerce';
+}
+
+function accountButtons(env) {
+  return ACCOUNT_BUTTONS[getSiteType(env)];
+}
+
+function escXml(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
 function escHtml(value) {
-  return String(value ?? '')
+  return String(value === null || value === undefined ? '' : value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -85,14 +189,14 @@ function escHtml(value) {
 }
 
 function safeUrl(value) {
-  const raw = String(value ?? '').trim();
+  const raw = String(value === null || value === undefined ? '' : value).trim();
   if (!raw) return '#';
   if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
   if (raw.startsWith('#')) return raw;
   try {
     const u = new URL(raw);
     if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
-  } catch {}
+  } catch (e) {}
   return '#';
 }
 
@@ -110,37 +214,53 @@ function timingSafeEqualText(a, b) {
 function htmlResponse(html, status = 200, extraHeaders = {}) {
   return new Response(html, {
     status,
-    headers: {
+    headers: Object.assign({
       'content-type': 'text/html; charset=utf-8',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'strict-origin-when-cross-origin',
-      ...extraHeaders,
-    },
+    }, extraHeaders),
   });
 }
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: {
+    headers: Object.assign({
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
-      ...extraHeaders,
-    },
+      'x-content-type-options': 'nosniff',
+    }, extraHeaders),
   });
 }
 
 function readCookie(request, name) {
   const cookieHeader = request.headers.get('cookie') || '';
-  for (const part of cookieHeader.split(';')) {
-    const trimmed = part.trim();
+  const parts = cookieHeader.split(';');
+  for (let i = 0; i < parts.length; i += 1) {
+    const trimmed = parts[i].trim();
     if (trimmed.startsWith(name + '=')) return trimmed.slice(name.length + 1).trim();
   }
   return '';
 }
 
+// Only same-platform https destinations are allowed as post-login redirects. Used by
+// the hosted checkout (checkout.socialagent.site/pay/...) to receive the customer
+// back with a #ct= session token in the fragment (never in a query string).
+function safeNextRedirect(raw) {
+  if (!raw) return '';
+  try {
+    const target = new URL(raw);
+    if (target.protocol !== 'https:') return '';
+    const host = target.hostname.toLowerCase();
+    if (host !== 'checkout.socialagent.site' && host.slice(-17) !== '.socialagent.site') return '';
+    return target.toString();
+  } catch (e) {
+    return '';
+  }
+}
+
 function getMiddleBase(env) {
-  return String(env.MIDDLE_WORKER_URL || '').replace(/\\/+$/, '');
+  return String(env.MIDDLE_WORKER_URL || '').replace(/\/+$/, '');
 }
 
 function getLoginLink(env, requestUrl) {
@@ -151,7 +271,7 @@ function getLoginLink(env, requestUrl) {
     target.searchParams.set('brand', env.BRAND_UNIQUE_CODE || '');
     target.searchParams.set('return_to', requestUrl.origin + '/auth/callback');
     return target.toString();
-  } catch {
+  } catch (e) {
     return '/login';
   }
 }
@@ -164,21 +284,73 @@ function getExchangeUrl(env) {
   if (!base) return '';
   try {
     return new URL(base).origin + '/api/auth/nc/exchange';
-  } catch {
+  } catch (e) {
     return '';
   }
 }
 
+function pick(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value.trim() : fallback;
+}
+
+// Every colour/radius/size is re-validated here, so a bad stored value can never inject CSS.
+function getThemeDesign(env) {
+  const d = EMBEDDED_SITE.design || {};
+  const safeColor = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fb);
+  const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val) ? val : fb);
+  const safeSize = (val, fb) => (val === 'sm' || val === 'md' || val === 'lg' ? val : fb);
+  const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
+  return {
+    siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
+    tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
+    logoUrl: pick(env.LOGO_URL, d.logoUrl || ''),
+    footerNote: d.footerNote || '',
+    primaryColor: safeColor(d.primaryColor, '#10b981'),
+    bgColor: safeColor(d.bgColor, '#050505'),
+    cardBgColor: safeColor(d.cardBgColor, '#111113'),
+    textColor: safeColor(d.textColor, '#f4f4f5'),
+    btnTextColor: safeColor(d.btnTextColor, '#050505'),
+    btnRadius: safeRadius(d.btnRadius, '10px'),
+    cardRadius: safeRadius(d.cardRadius, '14px'),
+    btnSize: safeSize(d.btnSize, 'md'),
+    textSize: safeSize(d.textSize, 'md'),
+    cardSize: safeSize(d.cardSize, 'md'),
+    orderAccessLabel: d.orderAccessLabel || 'Order Access',
+    orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
+    orderAccessEnabled: d.orderAccessEnabled !== false,
+    socialLinks: links
+      .filter((item) => item && item.label && item.url)
+      .map((item) => ({ label: String(item.label).slice(0, 40), url: String(item.url).slice(0, 500) })),
+    categories: Array.isArray(d.categories) ? d.categories : [],
+  };
+}
+
+function themeVars(design) {
+  return ':root{'
+    + '--primary:' + design.primaryColor + ';'
+    + '--bg:' + design.bgColor + ';'
+    + '--card:' + design.cardBgColor + ';'
+    + '--text:' + design.textColor + ';'
+    + '--btn-text:' + design.btnTextColor + ';'
+    + '--radius-btn:' + design.btnRadius + ';'
+    + '--radius-card:' + design.cardRadius + ';'
+    + '--btn-padding:' + BUTTON_PADDING[design.btnSize] + ';'
+    + '--btn-font:' + BUTTON_FONT[design.btnSize] + ';'
+    + '--font-base:' + TEXT_FONT[design.textSize] + ';'
+    + '--card-min:' + CARD_MIN[design.cardSize] + ';'
+    + '}';
+}
+`;
+const RUNTIME_SOURCE_DATA = String.raw`
 async function fetchMiddleData(env, path, ctx) {
   const base = getMiddleBase(env);
-  if (!base || !env.BRAND_UNIQUE_CODE || !env.WORKER_API_KEY) {
-    return null;
-  }
+  if (!base || !env.BRAND_UNIQUE_CODE || !env.WORKER_API_KEY) return null;
+
   const cacheUrl = new URL('/__cache' + path, 'https://cache.internal');
   const cache = caches.default;
   const cached = await cache.match(cacheUrl);
   if (cached) {
-    try { return await cached.json(); } catch {}
+    try { return await cached.json(); } catch (e) {}
   }
 
   const upstream = await fetch(base + path, {
@@ -196,133 +368,1035 @@ async function fetchMiddleData(env, path, ctx) {
       'cache-control': 'public, max-age=' + CACHE_TTL_SECONDS,
     },
   });
-  if (ctx?.waitUntil) ctx.waitUntil(cache.put(cacheUrl, toCache));
+  if (ctx && ctx.waitUntil) ctx.waitUntil(cache.put(cacheUrl, toCache));
   else await cache.put(cacheUrl, toCache);
   return payload;
 }
 
-async function purgeCaches(paths = ['/api/nc/v1/posts', '/api/nc/v1/categories', '/api/nc/v1/brand']) {
+async function purgeCaches(paths) {
+  const list = paths || ['/api/nc/v1/posts', '/api/nc/v1/brand'];
   const cache = caches.default;
-  for (const p of paths) {
+  for (const p of list) {
     await cache.delete(new URL('/__cache' + p, 'https://cache.internal'));
   }
 }
 
-function getThemeDesign(env) {
-  const d = EMBEDDED_SITE.design || {};
-  return {
-    siteName: env.SITE_NAME || d.siteName || 'My Store',
-    tagline: env.SITE_TAGLINE || d.tagline || '',
-    logoUrl: env.LOGO_URL || d.logoUrl || '',
-    primaryColor: d.primaryColor || '#10b981',
-    bgColor: d.bgColor || '#050505',
-    cardBgColor: d.cardBgColor || '#111113',
-    textColor: d.textColor || '#f4f4f5',
-    btnTextColor: d.btnTextColor || '#050505',
-    btnRadius: d.btnRadius || '10px',
-    footerNote: d.footerNote || '',
-    footerButtons: Array.isArray(d.footerButtons) ? d.footerButtons : [],
-  };
+// posts_index rows are serial ordered; hidden posts are never rendered in the public feed.
+function postSerial(post) {
+  const raw = post && post.serial !== undefined && post.serial !== null
+    ? post.serial
+    : (post ? (post.position !== undefined && post.position !== null ? post.position : post.order) : null);
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : Number.MAX_SAFE_INTEGER;
 }
 
-function renderLayout({ title, body, design, loginHref, activeUser }) {
+function sortPosts(posts) {
+  const list = Array.isArray(posts) ? posts.slice() : [];
+  return list.sort((a, b) => {
+    const na = postSerial(a);
+    const nb = postSerial(b);
+    if (na !== nb) return na - nb;
+    return String(a && a.slug ? a.slug : '').localeCompare(String(b && b.slug ? b.slug : ''));
+  });
+}
+
+function publicPosts(posts) {
+  return sortPosts(posts).filter((post) => post && post.isHidden !== true);
+}
+
+function postThumb(post) {
+  return (post && (post.thumb_url || post.thumb || post.og_image)) || '';
+}
+
+function postType(post) {
+  return (post && (post.type || post.product_type)) || 'digital';
+}
+
+// Gadget authenticity badge — shown on the product card and the product/checkout page so a
+// buyer always sees Original / Master Copy / Copy before ordering.
+const AUTHENTICITY_LABELS = { original: 'Original', master_copy: 'Master Copy', copy: 'Copy' };
+
+function authenticityBadge(post) {
+  const type = String((post && (post.type || post.product_type)) || '').trim().toLowerCase();
+  if (type !== 'gadget') return '';
+  const label = AUTHENTICITY_LABELS[String((post && post.authenticity_type) || '').trim().toLowerCase()];
+  if (!label) return '';
+  return '<span class="auth-badge" title="Authenticity declaration">' + escHtml(label) + '</span>';
+}
+
+function stockBadge(post) {
+  const stock = Number(post && post.stock);
+  if (!Number.isFinite(stock) || stock < 0) return '';
+  if (stock === 0) return '<span class="stock-badge out">Out of Stock</span>';
+  if (stock <= 5) return '<span class="stock-badge low">Only ' + escHtml(stock) + ' left</span>';
+  return '';
+}
+
+function postHref(post) {
+  return '/category/' + encodeURIComponent((post && post.category) || 'general')
+    + '/' + encodeURIComponent((post && post.slug) || '');
+}
+
+function renderCards(posts) {
+  const list = publicPosts(posts);
+  if (!list.length) return '<div class="empty">No posts published yet.</div>';
+  return '<div class="grid">' + list.map((post, index) => {
+    const thumb = postThumb(post);
+    return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
+      + '<div class="thumb">' + (thumb
+        ? '<img src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" loading="lazy" />'
+        : '<span class="thumb-fallback">' + escHtml(String(post.title || '?').slice(0, 1)) + '</span>') + '</div>'
+      + '<div class="card-body"><h3>' + escHtml(post.title) + '</h3>'
+      + authenticityBadge(post)
+      + stockBadge(post)
+      + (Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '<div class="muted">Free</div>')
+      + '<span class="btn-primary" style="margin-top:auto">View Details</span></div></a>';
+  }).join('') + '</div>';
+}
+
+// SSR SEO meta tags: hidden posts always get noindex,nofollow.
+function buildMeta(options) {
+  const design = options.design;
+  const post = options.post || null;
+  const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
+  const title = options.title || (post && post.title) || design.siteName;
+  const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
+  const keywords = Array.isArray(options.keywords)
+    ? options.keywords.join(', ')
+    : String(options.keywords || (post && Array.isArray(post.seoKeywords) ? post.seoKeywords.join(', ') : '') || '').slice(0, 240);
+  const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || design.logoUrl || '';
+  return {
+    title: title,
+    description: description,
+    keywords: keywords,
+    ogImage: ogImage,
+    noindex: noindex,
+    canonical: options.canonical || '',
+  };
+}
+`;
+
+
+const RUNTIME_SOURCE_LAYOUT_A = String.raw`
+function renderLayout(options) {
+  const design = options.design;
+  const title = options.title;
+  const body = options.body;
+  const loginHref = options.loginHref;
+  const activeUser = Boolean(options.activeUser);
+  const activeCat = options.activeCat || '';
+  const siteType = options.siteType === 'edtech' ? 'edtech' : 'ecommerce';
+  const meta = buildMeta({
+    design: design,
+    title: title,
+    post: options.post || null,
+    description: options.description,
+    keywords: options.keywords,
+    ogImage: options.ogImage,
+    noindex: options.noindex,
+    canonical: options.canonical,
+  });
+
   const logoHtml = design.logoUrl
     ? '<img src="' + escHtml(safeUrl(design.logoUrl)) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
     : '<span class="brand-dot"></span>';
 
-  const footerBtnsHtml = design.footerButtons
-    .map((b) => '<a class="btn-ghost" href="' + escHtml(safeUrl(b.url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(b.label) + '</a>')
-    .join('');
+  const orderHtml = design.orderAccessEnabled && design.orderAccessUrl
+    ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
+    : '';
 
   const authFooterAction = activeUser
-    ? '<a class="btn-primary" href="/admin">Admin Panel</a><a class="btn-ghost" href="/logout">Logout</a>'
+    ? '<a class="btn-primary" href="/account">My Account</a><a class="btn-ghost" href="/admin">Admin Panel</a><a class="btn-ghost" href="/logout">Logout</a>'
     : '<a class="btn-primary" href="' + escHtml(safeUrl(loginHref)) + '">Login</a>';
+
+  // EdTech sites get a public Products/Shop button so product posts can be published too.
+  const shopHtml = siteType === 'edtech'
+    ? '<a class="btn-ghost" href="/shop">Products</a>'
+    : '';
+
+  const socialHtml = design.socialLinks
+    .map((item) => '<a class="social-link" href="' + escHtml(safeUrl(item.url)) + '" rel="noopener noreferrer">' + escHtml(item.label) + '</a>')
+    .join('');
+
+  const catsHtml = design.categories.length
+    ? '<nav class="cats" aria-label="Categories">'
+      + '<a class="cat' + (activeCat ? '' : ' active') + '" href="/">All</a>'
+      + design.categories.map((cat) => '<a class="cat' + (activeCat === cat.id ? ' active' : '')
+        + '" href="/category/' + encodeURIComponent(cat.id) + '">' + escHtml(cat.name) + '</a>').join('')
+      + '</nav>'
+    : '';
 
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
-    + '<title>' + escHtml(title) + '</title>'
+    + '<title>' + escHtml(meta.title) + '</title>'
+    + '<meta name="description" content="' + escHtml(meta.description) + '" />'
+    + (meta.keywords ? '<meta name="keywords" content="' + escHtml(meta.keywords) + '" />' : '')
+    + (meta.noindex
+      ? '<meta name="robots" content="noindex, nofollow" />'
+      : '<meta name="robots" content="index, follow" />')
+    + '<meta property="og:site_name" content="' + escHtml(design.siteName) + '" />'
+    + '<meta property="og:title" content="' + escHtml(meta.title) + '" />'
+    + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
+    + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
+    + '<meta property="og:type" content="website" />'
+    + '<meta name="twitter:card" content="summary_large_image" />'
+    + '<meta name="twitter:title" content="' + escHtml(meta.title) + '" />'
+    + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
+    + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
+    + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
     + '<style>'
-    + ':root{--primary:' + escHtml(design.primaryColor) + ';--bg:' + escHtml(design.bgColor) + ';--card:' + escHtml(design.cardBgColor) + ';--text:' + escHtml(design.textColor) + ';--btn-text:' + escHtml(design.btnTextColor) + ';--btn-radius:' + escHtml(design.btnRadius) + ';}'
-    + '*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
+    + themeVars(design)
+    + '*{box-sizing:border-box}'
+    + 'body{margin:0;background:var(--bg);color:var(--text);font-size:var(--font-base);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
     + 'a{color:inherit;text-decoration:none}.wrap{width:100%;max-width:1120px;margin:0 auto;padding:0 20px}'
-    + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0}'
+    + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
     + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
-    + '.brand-logo{width:34px;height:34px;border-radius:8px;object-fit:cover}'
+    + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
     + '.brand-dot{width:14px;height:14px;border-radius:50%;background:var(--primary);display:inline-block}'
+    + '.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
     + 'main{flex:1;padding:32px 0}'
-    + '.hero{margin-bottom:28px}.hero h1{margin:0 0 8px;font-size:clamp(1.6rem,3vw,2.4rem)}.hero p{margin:0;opacity:.75}'
+    + '.hero{margin-bottom:26px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
+    + '.hero h1{margin:0 0 8px;font-size:clamp(1.6rem,3vw,2.4rem)}.hero p{margin:0;opacity:.75}'
     + '.cats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}'
-    + '.cat{padding:7px 14px;border-radius:var(--btn-radius);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.85}'
-    + '.cat.active,.cat:hover{border-color:var(--primary);color:var(--primary);opacity:1}'
-    + '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:18px}'
-    + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}'
-    + '.card img{width:100%;height:170px;object-fit:cover;display:block;background:#1a1a1f}'
+    + '.cat{padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.85;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
+    + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
+    + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
+    + '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:18px}'
+    + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
+    + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
+    + 'transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}'
+    + '.card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.28);border-color:var(--primary)}'
+    + '.thumb{width:100%;aspect-ratio:16/10;overflow:hidden;background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center}'
+    + '.thumb img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.thumb-fallback{font-size:2rem;font-weight:700;color:var(--primary);opacity:.6}'
+    + '.card img{width:100%;height:100%;object-fit:cover;display:block}'
     + '.card-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}'
     + '.card h3{margin:0;font-size:1.05rem}.price{color:var(--primary);font-weight:700}'
-    + '.btn-primary{display:inline-flex;align-items:center;justify-content:center;background:var(--primary);color:var(--btn-text);border:0;border-radius:var(--btn-radius);padding:9px 16px;font-weight:600;cursor:pointer;font-size:.92rem}'
-    + '.btn-ghost{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.16);color:var(--text);border-radius:var(--btn-radius);padding:8px 14px;font-size:.9rem;background:transparent;cursor:pointer}'
+    // Gadget authenticity + stock badges (always visible before checkout).
+    + '.auth-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.35)}'
+    + '.stock-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px}'
+    + '.stock-badge.low{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}'
+    + '.stock-badge.out{background:rgba(239,68,68,.14);color:#f87171;border:1px solid rgba(239,68,68,.35)}'
+    // Desktop/mobile responsive grid: fixed aspect ratio thumbnails, 1 column on phones.
+    + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:1fr;gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
+    + '@media (min-width:641px) and (max-width:960px){.grid{grid-template-columns:repeat(2,1fr)}}'
+`;
+
+const RUNTIME_SOURCE_LAYOUT_B = String.raw`
+    + '.btn-primary{display:inline-flex;align-items:center;justify-content:center;background:var(--primary);color:var(--btn-text);border:0;border-radius:var(--radius-btn);padding:var(--btn-padding);font-weight:600;font-size:var(--btn-font);cursor:pointer;transition:transform .2s ease,filter .2s ease}'
+    + '.btn-primary:hover{transform:translateY(-1px);filter:brightness(1.06)}'
+    + '.btn-ghost{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.16);color:var(--text);border-radius:var(--radius-btn);padding:var(--btn-padding);font-size:var(--btn-font);background:transparent;cursor:pointer;transition:border-color .2s ease,transform .2s ease}'
+    + '.btn-ghost:hover{border-color:var(--primary);transform:translateY(-1px)}'
     + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:40px}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.foot-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center}'
-    + '.post-box{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:24px;max-width:780px}'
-    + '.post-cover{width:100%;max-height:380px;object-fit:cover;border-radius:10px;margin-bottom:18px}'
+    + '.social-link{font-size:.9rem;opacity:.8;border-bottom:1px solid transparent;transition:opacity .2s ease,border-color .2s ease}'
+    + '.social-link:hover{opacity:1;border-color:var(--primary)}'
+    + '.post-box{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);padding:24px;max-width:780px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
+    + '.post-cover{width:100%;max-height:380px;object-fit:cover;border-radius:calc(var(--radius-card) / 1.6);margin-bottom:18px}'
     + '.muted{opacity:.7;font-size:.9rem}'
-    + '.empty{padding:40px 20px;border:1px dashed rgba(255,255,255,.16);border-radius:12px;text-align:center;opacity:.75}'
-    + 'input,textarea,select{width:100%;background:#0a0a0c;color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:8px;padding:9px 12px;font:inherit}'
-    + 'label{display:block;font-size:.86rem;opacity:.8;margin-bottom:6px}'
-    + '.field{margin-bottom:14px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
+    + '.empty{padding:40px 20px;border:1px dashed rgba(255,255,255,.16);border-radius:var(--radius-card);text-align:center;opacity:.75;animation:nc-fade-in .4s ease both}'
+    + 'input,textarea,select{width:100%;background:rgba(255,255,255,.04);color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:calc(var(--radius-btn) / 1.4);padding:9px 12px;font:inherit}'
+    + 'label{display:block;font-size:.86rem;opacity:.8;margin-bottom:6px}.field{margin-bottom:14px}'
+    // /account dashboard + course access page
+    + '.acct-nav{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 22px}'
+    + '.acct-btn{padding:10px 16px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.14);font-weight:600;font-size:var(--btn-font)}'
+    + '.acct-btn:hover,.acct-btn.active{border-color:var(--primary);color:var(--primary)}'
+    + '.course-video{width:100%;aspect-ratio:16/9;border:0;border-radius:var(--radius-card);background:#000;display:block;margin-bottom:6px}'
+    + '.panel{background:var(--card);border:1px solid rgba(255,255,255,.1);border-radius:var(--radius-card);padding:18px;margin-bottom:16px}'
+    + '.panel h2{margin:0 0 10px;font-size:1.05rem}'
+    + '.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}'
+    + '.hint{font-size:.8rem;opacity:.65;margin:6px 0 0}'
+    + '.pill{display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(255,255,255,.08);font-size:.75rem}'
+    + '.badge-complete{display:inline-block;font-size:.7rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#052e1b;background:#10b981;border-radius:999px;padding:2px 9px}'
+    + '.invoice-card{border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:14px;margin-bottom:12px;background:var(--card)}'
+    + '.quota-bar{height:10px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin:6px 0}'
+    + '.quota-bar span{display:block;height:100%;background:var(--primary);width:0}'
+    + '.cur-item{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;margin-bottom:10px;background:rgba(255,255,255,.03)}'
+    + '.cur-item[draggable="true"]{cursor:grab}'
+    + '.cur-lesson{border:1px dashed rgba(255,255,255,.18);border-radius:8px;padding:8px;margin-top:8px}'
+    + '.cur-lesson input,.cur-item input{font-size:.82rem}'
+    + '@keyframes nc-fade-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}'
+    + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
+    + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
     + '<header><div class="wrap nav"><a class="brand" href="/">' + logoHtml + '<span>' + escHtml(design.siteName) + '</span></a>'
-    + '<nav class="row"><a class="btn-ghost" href="/">Home</a></nav></div></header>'
-    + '<main><div class="wrap">' + body + '</div></main>'
+    + '<nav class="row"><a class="btn-ghost" href="/">Home</a>' + shopHtml + orderHtml + '</nav></div></header>'
+    + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
-    + '<div class="foot-links">' + footerBtnsHtml + authFooterAction + '</div></div></footer>'
+    + '<div class="foot-links">' + socialHtml + orderHtml + authFooterAction + '</div></div></footer>'
     + '</body></html>';
 }
+`;
 
-function renderAdminHtml(design, posts, categories, loginHref) {
+const RUNTIME_SOURCE_ADMIN_A = String.raw`
+function adminColorRow(name, label, value) {
+  const hex = escHtml(value);
+  return '<div><label>' + escHtml(label) + '</label><div class="color-row">'
+    + '<input type="color" data-pick="' + name + '" value="' + hex + '" />'
+    + '<input type="text" name="' + name + '" data-hex="' + name + '" value="' + hex + '" /></div></div>';
+}
+
+function adminSizeSelect(name, label, value) {
+  const sizes = [['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large']];
+  return '<div><label>' + escHtml(label) + '</label><select name="' + name + '">'
+    + sizes.map((pair) => '<option value="' + pair[0] + '"' + (value === pair[0] ? ' selected' : '') + '>' + pair[1] + '</option>').join('')
+    + '</select></div>';
+}
+
+function renderAdminHtml(options) {
+  const design = options.design;
+  const posts = options.posts || [];
+  const loginHref = options.loginHref;
+
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
+    + '<meta name="robots" content="noindex,nofollow" />'
     + '<title>Admin — ' + escHtml(design.siteName) + '</title>'
-    + '<style>body{margin:0;background:#050505;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px}.wrap{max-width:920px;margin:0 auto}'
-    + '.panel{background:#111113;border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:20px;margin-bottom:20px}'
-    + 'h1,h2{margin:0 0 12px}.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}'
-    + 'label{display:block;font-size:.84rem;opacity:.75;margin-bottom:6px}input,textarea,select{width:100%;box-sizing:border-box;background:#0a0a0c;color:#f4f4f5;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:9px 12px;font:inherit}'
-    + '.color-row{display:flex;gap:8px;align-items:center}.color-row input[type=color]{width:48px;height:40px;padding:2px;cursor:pointer}'
-    + '.btn{background:' + escHtml(design.primaryColor) + ';color:' + escHtml(design.btnTextColor) + ';border:0;border-radius:' + escHtml(design.btnRadius) + ';padding:9px 16px;font-weight:600;cursor:pointer}'
-    + '.btn-ghost{background:transparent;color:#f4f4f5;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:6px 12px;cursor:pointer;text-decoration:none;font-size:.86rem}'
-    + '.post-item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.08)}'
-    + '.msg{margin-top:10px;font-size:.9rem;color:#34d399}</style></head><body><div class="wrap">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px"><h1>Admin Panel</h1><div style="display:flex;gap:8px"><a class="btn-ghost" href="/">View Site</a><a class="btn-ghost" href="' + escHtml(safeUrl(loginHref)) + '">Re-login</a></div></div>'
-    + '<div class="panel"><h2>Design &amp; Theme</h2><form id="designForm"><div class="grid2">'
-    + '<div><label>Site Name</label><input name="siteName" value="' + escHtml(design.siteName) + '" required /></div>'
+    + '<style>'
+    + themeVars(design)
+    + 'body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;font-size:.95rem}'
+    + '.wrap{max-width:960px;margin:0 auto}'
+    + '.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}'
+    + '.panel{background:var(--card);border:1px solid rgba(255,255,255,.1);border-radius:var(--radius-card);padding:20px;margin-bottom:20px}'
+    + 'h1,h2{margin:0 0 12px}h1{font-size:1.3rem}h2{font-size:1.05rem}'
+    + '.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}'
+    + 'label{display:block;font-size:.82rem;opacity:.75;margin-bottom:6px}'
+    + 'input,textarea,select{width:100%;box-sizing:border-box;background:rgba(255,255,255,.05);color:var(--text);border:1px solid rgba(255,255,255,.16);border-radius:calc(var(--radius-btn) / 1.4);padding:9px 12px;font:inherit}'
+    + '.color-row{display:flex;gap:8px;align-items:center}.color-row input[type=color]{width:52px;height:40px;padding:2px;cursor:pointer}'
+    + '.btn{background:var(--primary);color:var(--btn-text);border:0;border-radius:var(--radius-btn);padding:var(--btn-padding);font-weight:600;font-size:var(--btn-font);cursor:pointer}'
+    + '.btn-ghost{background:transparent;color:var(--text);border:1px solid rgba(255,255,255,.18);border-radius:var(--radius-btn);padding:6px 12px;cursor:pointer;text-decoration:none;font-size:.84rem;display:inline-block}'
+    + '.row-item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap}'
+    + '.row-item:last-child{border-bottom:0}'
+    + '.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}'
+    + '.muted{opacity:.6;font-size:.82rem}'
+    + '.item-fields{display:flex;gap:8px;flex:1;min-width:220px}'
+    + '.item-fields input{font-size:.86rem}'
+    + '.msg{margin-top:10px;font-size:.86rem;color:#6ee7b7;min-height:1.1em}'
+    + '.hint{font-size:.78rem;opacity:.6;margin:0 0 10px}'
+    + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}'
+    + '</style></head><body><div class="wrap">'
+    + '<div class="top"><h1>Admin Panel</h1><div class="row"><a class="btn-ghost" href="/">View Site</a>'
+    + '<a class="btn-ghost" href="' + escHtml(safeUrl(loginHref)) + '">Re-login</a>'
+    + '<a class="btn-ghost" href="/logout">Logout</a></div></div>'
+    + '<p class="hint">Saving any panel redeploys this Client Worker with the new settings embedded. Posts stay in KV.</p>'
+`;
+
+const RUNTIME_SOURCE_ADMIN_B = String.raw`
+    + '<div class="panel"><h2>Design, Colours &amp; Sizes</h2><form id="designForm"><div class="grid2">'
+    + '<div><label>Site name</label><input name="siteName" value="' + escHtml(design.siteName) + '" required /></div>'
     + '<div><label>Tagline</label><input name="tagline" value="' + escHtml(design.tagline) + '" /></div>'
     + '<div><label>Logo URL</label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
-    + '<div><label>Button Radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
-    + '<div><label>Primary Color</label><div class="color-row"><input type="color" id="pcPick" value="' + escHtml(design.primaryColor) + '" /><input name="primaryColor" id="pcHex" value="' + escHtml(design.primaryColor) + '" /></div></div>'
-    + '<div><label>Background Color</label><div class="color-row"><input type="color" id="bgPick" value="' + escHtml(design.bgColor) + '" /><input name="bgColor" id="bgHex" value="' + escHtml(design.bgColor) + '" /></div></div>'
-    + '</div><div style="margin-top:14px"><button class="btn" type="submit">Update Site Design</button><div class="msg" id="designMsg"></div></div></form></div>'
-    + '<div class="panel"><h2>Add Post</h2><form id="postForm"><div class="grid2">'
+    + '<div><label>Footer note</label><input name="footerNote" value="' + escHtml(design.footerNote) + '" /></div>'
+    + adminColorRow('primaryColor', 'Primary colour', design.primaryColor)
+    + adminColorRow('bgColor', 'Background colour', design.bgColor)
+    + adminColorRow('cardBgColor', 'Card colour', design.cardBgColor)
+    + adminColorRow('textColor', 'Text colour', design.textColor)
+    + adminColorRow('btnTextColor', 'Button text colour', design.btnTextColor)
+    + '<div><label>Button radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
+    + '<div><label>Card radius</label><input name="cardRadius" value="' + escHtml(design.cardRadius) + '" placeholder="14px" /></div>'
+    + adminSizeSelect('btnSize', 'Button size', design.btnSize)
+    + adminSizeSelect('textSize', 'Text size', design.textSize)
+    + adminSizeSelect('cardSize', 'Card size', design.cardSize)
+    + '<div><label>Order Access label</label><input name="orderAccessLabel" value="' + escHtml(design.orderAccessLabel) + '" /></div>'
+    + '<div><label>Order Access URL</label><input name="orderAccessUrl" value="' + escHtml(design.orderAccessUrl) + '" placeholder="https://..." /></div>'
+    + '<div><label>Order Access button</label><select name="orderAccessEnabled">'
+    + '<option value="true"' + (design.orderAccessEnabled ? ' selected' : '') + '>Shown</option>'
+    + '<option value="false"' + (design.orderAccessEnabled ? '' : ' selected') + '>Hidden</option></select></div>'
+    + '</div><div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
+    + '<div class="msg" id="designMsg"></div></div></form></div>'
+
+    + '<div class="panel"><h2>Categories (add / remove / reorder)</h2>'
+    + '<p class="hint">Categories are embedded in this Worker, so saving redeploys it. Posts stay in KV.</p>'
+    + '<div id="catList"></div>'
+    + '<div class="row" style="margin-top:12px"><button class="btn" type="button" onclick="addCategory()">Add Category</button>'
+    + '<button class="btn-ghost" type="button" onclick="saveCategories()">Save Categories</button></div>'
+    + '<div class="msg" id="catMsg"></div></div>'
+
+    + '<div class="panel"><h2>Footer Social Links (add / remove / reorder)</h2><div id="socialList"></div>'
+    + '<div class="row" style="margin-top:12px"><button class="btn" type="button" onclick="addSocial()">Add Link</button>'
+    + '<button class="btn-ghost" type="button" onclick="saveSocial()">Save Links</button></div>'
+    + '<div class="msg" id="socialMsg"></div></div>'
+
+    + '<div class="panel"><h2>Site Status</h2>'
+    + '<p class="hint">When the site is OFF every No-Code login is blocked at the authworker.</p>'
+    + '<div class="row"><button class="btn" type="button" onclick="setStatus(\'on\')">Turn ON</button>'
+    + '<button class="btn-ghost" type="button" onclick="setStatus(\'off\')">Turn OFF</button></div>'
+    + '<div class="msg" id="statusMsg"></div></div>'
+
+    + '<div class="panel"><h2>Add / Update Post</h2><form id="postForm"><div class="grid2">'
     + '<div><label>Title</label><input name="title" required /></div>'
     + '<div><label>Slug</label><input name="slug" placeholder="my-product" required /></div>'
     + '<div><label>Price</label><input name="price" type="number" step="0.01" value="0" /></div>'
-    + '<div><label>Category</label><select name="category">' + categories.map((c) => '<option value="' + escHtml(c.id) + '">' + escHtml(c.name) + '</option>').join('') + '<option value="general">General</option></select></div>'
+    + '<div><label>Stock (-1 = unlimited)</label><input name="stock" type="number" min="-1" value="-1" /></div>'
+    + '<div><label>1) Auto decrement on paid</label><select name="stock_auto_decrement"><option value="true">ON</option><option value="false">OFF</option></select></div>'
+    + '<div><label>2) Block when stock = 0</label><select name="stock_block_when_zero"><option value="true">ON</option><option value="false">OFF</option></select></div>'
+    + '<div><label>3) Low-stock alert</label><select name="low_stock_alert"><option value="true">ON</option><option value="false">OFF</option></select></div>'
+    + '<div><label>Low-stock threshold (units)</label><input name="low_stock_threshold" type="number" min="1" value="5" /></div>'
+    + '<div><label>Gadget authenticity (gadget products only)</label><select name="authenticity_type">'
+    + '<option value="">— not a gadget —</option><option value="original">Original</option>'
+    + '<option value="master_copy">Master Copy</option><option value="copy">Copy</option></select></div>'
+    + '<div><label>Auto courier: Full COD</label><select name="courier_full_cod"><option value="false">OFF</option><option value="true">ON</option></select></div>'
+    + '<div><label>Auto courier: Partial COD</label><select name="courier_partial_cod"><option value="false">OFF</option><option value="true">ON</option></select></div>'
+    + '<div><label>Auto courier: Prepaid</label><select name="courier_prepaid"><option value="false">OFF</option><option value="true">ON</option></select></div>'
+    + '<div><label>Category</label><select name="category">'
+    + design.categories.map((cat) => '<option value="' + escHtml(cat.id) + '">' + escHtml(cat.name) + '</option>').join('')
+    + '<option value="general">General</option></select></div>'
+    + '<div><label>Thumbnail URL</label><input name="thumb" placeholder="https://..." /></div>'
+    + '<div><label>Serial (KV order — empty = auto max+1)</label><input name="serial" type="number" min="1" placeholder="auto" /></div>'
+    + '<div><label>Visibility</label><select name="isHidden">'
+    + '<option value="false">Public (index, follow)</option>'
+    + '<option value="true">Hidden (noindex, nofollow)</option></select></div>'
+    + '<div><label>Course ID (EdTech — links /account/course/:id)</label><input name="course_id" placeholder="math-101" /></div>'
     + '</div><div style="margin-top:10px"><label>Content</label><textarea name="body" rows="4" required></textarea></div>'
-    + '<div style="margin-top:12px"><button class="btn" type="submit">Save Post</button><div class="msg" id="postMsg"></div></div></form></div>'
-    + '<div class="panel"><h2>Posts Serial Order (' + posts.length + ')</h2><div id="postsList">'
-    + posts.map((p, idx) => '<div class="post-item" data-slug="' + escHtml(p.slug) + '"><span>#' + (idx + 1) + ' — ' + escHtml(p.title) + '</span><span><button class="btn-ghost" type="button" onclick="movePost(' + idx + ',-1)">Up</button> <button class="btn-ghost" type="button" onclick="movePost(' + idx + ',1)">Down</button></span></div>').join('')
-    + '</div></div>'
-    + '<script>'
-    + 'const bind=(p,h)=>{const a=document.getElementById(p),b=document.getElementById(h);a.oninput=()=>b.value=a.value;b.oninput=()=>{if(/^#[0-9a-fA-F]{6}$/.test(b.value))a.value=b.value;}};'
-    + 'bind("pcPick","pcHex");bind("bgPick","bgHex");'
-    + 'const orderSlugs=' + JSON.stringify(posts.map((p) => p.slug)) + ';'
-    + 'document.getElementById("designForm").onsubmit=async(e)=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const r=await fetch("/admin/api/design",{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-admin"},body:JSON.stringify(f)});const d=await r.json();document.getElementById("designMsg").textContent=r.ok?"Updated! Refreshing...":(d.message||"Failed");if(r.ok)setTimeout(()=>location.reload(),900);};'
-    + 'document.getElementById("postForm").onsubmit=async(e)=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const r=await fetch("/admin/api/posts",{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-admin"},body:JSON.stringify(f)});const d=await r.json();document.getElementById("postMsg").textContent=r.ok?"Saved!":(d.message||"Failed");if(r.ok)location.reload();};'
-    + 'async function movePost(i,dir){const j=i+dir;if(j<0||j>=orderSlugs.length)return;[orderSlugs[i],orderSlugs[j]]=[orderSlugs[j],orderSlugs[i]];const r=await fetch("/admin/api/posts/reorder",{method:"PATCH",headers:{"content-type":"application/json","x-requested-with":"nc-admin"},body:JSON.stringify({slugs:orderSlugs})});if(r.ok)location.reload();}'
-    + '</script></div></body></html>';
+    + '<div style="margin-top:12px"><button class="btn" type="submit">Save Post</button>'
+    + '<div class="msg" id="postMsg"></div></div></form></div>'
+
+    + '<div class="panel"><h2>Posts Serial Order (' + posts.length + ')</h2><div id="postList">'
+    + posts.map((post, index) => '<div class="row-item"><span>#' + (index + 1) + ' — ' + escHtml(post.title)
+      + ' <span class="muted">(' + escHtml(post.slug) + ')</span></span><span class="row">'
+      + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',-1)">Up</button>'
+      + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',1)">Down</button>'
+      + '<button class="btn-ghost" type="button" onclick="deletePost(' + index + ')">Delete</button>'
+      + '</span></div>').join('')
+    + '</div><div class="msg" id="orderMsg"></div></div>'
+`;
+const RUNTIME_ADMIN_SCRIPT = String.raw`
+var CATS = __CATEGORIES__;
+var SOCIALS = __SOCIALS__;
+var ORDER_SLUGS = __SLUGS__;
+
+function esc(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
+function adminFetch(path, method, body) {
+  var init = {
+    method: method || 'POST',
+    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },
+    credentials: 'same-origin',
+  };
+  if (body !== undefined && body !== null) init.body = JSON.stringify(body);
+  return fetch('/admin/api/' + path, init).then(function (res) {
+    return res.json().catch(function () { return {}; }).then(function (data) {
+      return { ok: res.ok, data: data || {} };
+    });
+  });
+}
+
+function say(id, text) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function bindColor(pickId, hexId) {
+  var pick = document.querySelector('[data-pick="' + pickId + '"]');
+  var hex = document.querySelector('[data-hex="' + hexId + '"]');
+  if (!pick || !hex) return;
+  pick.addEventListener('input', function () { hex.value = pick.value; });
+  hex.addEventListener('input', function () {
+    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;
+  });
+}
+
+bindColor('primaryColor', 'primaryColor');
+bindColor('bgColor', 'bgColor');
+bindColor('cardBgColor', 'cardBgColor');
+bindColor('textColor', 'textColor');
+bindColor('btnTextColor', 'btnTextColor');
+
+function renderCategories() {
+  var host = document.getElementById('catList');
+  if (!host) return;
+  if (!CATS.length) {
+    host.innerHTML = '<p class="hint">No categories yet — the home page shows every post.</p>';
+    return;
+  }
+  host.innerHTML = CATS.map(function (cat, index) {
+    return '<div class="row-item"><span class="item-fields">'
+      + '<input value="' + esc(cat.id) + '" placeholder="id (a-z0-9-)" data-cat-id="' + index + '" />'
+      + '<input value="' + esc(cat.name) + '" placeholder="Display name" data-cat-name="' + index + '" />'
+      + '</span><span class="row">'
+      + '<button class="btn-ghost" type="button" onclick="moveCategory(' + index + ',-1)">Up</button>'
+      + '<button class="btn-ghost" type="button" onclick="moveCategory(' + index + ',1)">Down</button>'
+      + '<button class="btn-ghost" type="button" onclick="removeCategory(' + index + ')">Remove</button>'
+      + '</span></div>';
+  }).join('');
+  var ids = host.querySelectorAll('[data-cat-id]');
+  for (var i = 0; i < ids.length; i += 1) {
+    ids[i].addEventListener('input', function (event) {
+      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;
+    });
+  }
+  var names = host.querySelectorAll('[data-cat-name]');
+  for (var j = 0; j < names.length; j += 1) {
+    names[j].addEventListener('input', function (event) {
+      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;
+    });
+  }
+}
+
+function addCategory() {
+  CATS.push({ id: '', name: '' });
+  renderCategories();
+}
+function removeCategory(index) {
+  CATS.splice(index, 1);
+  renderCategories();
+}
+function moveCategory(index, direction) {
+  var next = index + direction;
+  if (next < 0 || next >= CATS.length) return;
+  var moved = CATS.splice(index, 1)[0];
+  CATS.splice(next, 0, moved);
+  renderCategories();
+}
+function saveCategories() {
+  say('catMsg', 'Saving...');
+  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {
+    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 1500);
+  });
+}
+
+function renderSocials() {
+  var host = document.getElementById('socialList');
+  if (!host) return;
+  if (!SOCIALS.length) {
+    host.innerHTML = '<p class="hint">No social links yet.</p>';
+    return;
+  }
+  host.innerHTML = SOCIALS.map(function (item, index) {
+    return '<div class="row-item"><span class="item-fields">'
+      + '<input value="' + esc(item.label) + '" placeholder="Label" data-social-label="' + index + '" />'
+      + '<input value="' + esc(item.url) + '" placeholder="https://..." data-social-url="' + index + '" />'
+      + '</span><span class="row">'
+      + '<button class="btn-ghost" type="button" onclick="moveSocial(' + index + ',-1)">Up</button>'
+      + '<button class="btn-ghost" type="button" onclick="moveSocial(' + index + ',1)">Down</button>'
+      + '<button class="btn-ghost" type="button" onclick="removeSocial(' + index + ')">Remove</button>'
+      + '</span></div>';
+  }).join('');
+  var labels = host.querySelectorAll('[data-social-label]');
+  for (var i = 0; i < labels.length; i += 1) {
+    labels[i].addEventListener('input', function (event) {
+      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;
+    });
+  }
+  var urls = host.querySelectorAll('[data-social-url]');
+  for (var j = 0; j < urls.length; j += 1) {
+    urls[j].addEventListener('input', function (event) {
+      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;
+    });
+  }
+}
+
+function addSocial() {
+  SOCIALS.push({ label: '', url: '' });
+  renderSocials();
+}
+function removeSocial(index) {
+  SOCIALS.splice(index, 1);
+  renderSocials();
+}
+function moveSocial(index, direction) {
+  var next = index + direction;
+  if (next < 0 || next >= SOCIALS.length) return;
+  var moved = SOCIALS.splice(index, 1)[0];
+  SOCIALS.splice(next, 0, moved);
+  renderSocials();
+}
+function saveSocial() {
+  say('socialMsg', 'Saving...');
+  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {
+    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 1500);
+  });
+}
+`;
+
+const RUNTIME_ADMIN_SCRIPT_B = String.raw`
+document.getElementById('designForm').addEventListener('submit', function (event) {
+  event.preventDefault();
+  say('designMsg', 'Saving...');
+  var payload = {};
+  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });
+  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';
+  adminFetch('design', 'POST', payload).then(function (result) {
+    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 1500);
+  });
+});
+
+document.getElementById('postForm').addEventListener('submit', function (event) {
+  event.preventDefault();
+  say('postMsg', 'Saving...');
+  var payload = {};
+  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });
+  adminFetch('posts', 'POST', payload).then(function (result) {
+    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 900);
+  });
+});
+
+function movePost(index, direction) {
+  var next = index + direction;
+  if (next < 0 || next >= ORDER_SLUGS.length) return;
+  var moved = ORDER_SLUGS.splice(index, 1)[0];
+  ORDER_SLUGS.splice(next, 0, moved);
+  say('orderMsg', 'Saving order...');
+  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {
+    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 700);
+  });
+}
+
+function deletePost(index) {
+  var slug = ORDER_SLUGS[index];
+  if (!slug || !confirm('Delete post "' + slug + '"?')) return;
+  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {
+    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 700);
+  });
+}
+
+function setStatus(status) {
+  say('statusMsg', 'Saving...');
+  adminFetch('status', 'POST', { status: status }).then(function (result) {
+    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));
+  });
+}
+
+
+renderCategories();
+renderSocials();
+`;
+
+const RUNTIME_SOURCE_ADMIN_C = String.raw`
+    + '<script>' + buildAdminScript(design, posts) + '</script>'
+    + '</div></body></html>';
+}
+
+// The two admin script halves are injected at build time as JSON string literals.
+const ADMIN_PARTS = __ADMIN_PARTS__;
+
+function buildAdminScript(design, posts) {
+  return (ADMIN_PARTS[0] + ADMIN_PARTS[1])
+    .replace('__CATEGORIES__', function () { return JSON.stringify(design.categories || []); })
+    .replace('__SOCIALS__', function () { return JSON.stringify(design.socialLinks || []); })
+    .replace('__SLUGS__', function () {
+      return JSON.stringify((posts || []).map(function (post) { return post.slug; }));
+    });
+}
+`;
+
+
+const RUNTIME_SOURCE_ACCOUNT = String.raw`
+// ---------- /account dashboard (fixed buttons per site_type) ----------
+
+function renderAccountNav(siteType, activePath) {
+  const buttons = ACCOUNT_BUTTONS[siteType === 'edtech' ? 'edtech' : 'ecommerce'];
+  return '<nav class="acct-nav" aria-label="Account dashboard">' + buttons.map((button) => (
+    '<a class="acct-btn' + (activePath === button.href ? ' active' : '') + '" href="' + button.href + '">'
+    + escHtml(button.label) + '</a>'
+  )).join('') + '</nav>';
+}
+
+function renderAccountPage(options) {
+  const design = options.design;
+  return renderLayout({
+    title: (options.title || 'My Account') + ' — ' + design.siteName,
+    design: design,
+    loginHref: options.loginHref,
+    activeUser: true,
+    siteType: options.siteType,
+    noindex: true,
+    body: '<section class="hero"><h1>' + escHtml(options.title || 'My Account') + '</h1></section>'
+      + renderAccountNav(options.siteType, options.activePath || '/account')
+      + options.body,
+  });
+}
+
+const ACCOUNT_PLACEHOLDERS = {
+  '/account/orders': 'Your orders will appear here.',
+  '/account/access': 'Active course / product access will appear here.',
+  '/account/classes': 'Your enrolled classes will appear here.',
+  '/account/live-class': 'Scheduled live classes will appear here.',
+  '/account/exams': 'Exams published by your teacher will appear here.',
+  '/account/results': 'Exam results and AI checked feedback will appear here.',
+};
+
+function renderAccountHome(design, loginHref, siteType) {
+  const cards = ACCOUNT_BUTTONS[siteType].map((button) => (
+    '<a class="panel" href="' + button.href + '"><h2>' + escHtml(button.label) + '</h2>'
+    + '<p class="muted">' + escHtml(ACCOUNT_PLACEHOLDERS[button.href] || 'Open ' + button.label) + '</p></a>'
+  )).join('');
+  return renderAccountPage({
+    design: design,
+    loginHref: loginHref,
+    siteType: siteType,
+    title: 'My Account',
+    activePath: '/account',
+    body: '<div class="grid2">' + cards + '</div>',
+  });
+}
+
+// ---------- /account/course/:course_id (hidden access page) ----------
+
+// ---------- /account/orders (invoice info + Complete badge + PDF) ----------
+
+function orderInvoice(order, brandCode) {
+  const paid = String(order.status || '').toLowerCase() === 'paid';
+  const amount = Number(order.amount) || 0;
+  return {
+    invoice_no: order.invoice_id || order.order_id || '',
+    status: order.status || 'pending',
+    brand_unique_code: brandCode || '',
+    currency: order.currency || '',
+    amount,
+    product_name: order.product_name || order.item_type || 'Order',
+    product_price: amount,
+    delivery_fee: 0,
+    coupon_discount: 0,
+    payable_amount: amount,
+    cod_due: 0,
+    created_at: order.created_at || '',
+    paid_at: paid ? (order.created_at || '') : '',
+  };
+}
+
+function renderOrdersPage(options) {
+  const design = options.design;
+  const orders = Array.isArray(options.orders) ? options.orders.slice().reverse() : [];
+  const cards = orders.map((order) => {
+    const invoice = orderInvoice(order, options.brandCode);
+    const paid = invoice.status === 'paid';
+    return '<div class="invoice-card"><div class="row" style="justify-content:space-between;align-items:flex-start">'
+      + '<div><strong>' + escHtml(invoice.invoice_no) + '</strong> '
+      + (paid ? '<span class="badge-complete">Complete</span>' : '<span class="pill">' + escHtml(invoice.status) + '</span>')
+      + '<p class="muted">' + escHtml(invoice.product_name) + ' · ' + escHtml(String(invoice.amount)) + ' ' + escHtml(invoice.currency)
+      + ' · ' + escHtml(invoice.created_at) + '</p></div>'
+      + '<div class="row">'
+      + (order.course_id ? '<a class="btn-primary" href="/account/course/' + encodeURIComponent(order.course_id) + '">Open course</a>' : '')
+      + '<button class="btn-ghost" type="button" data-invoice-pdf="' + escHtml(encodeURIComponent(JSON.stringify(invoice))) + '">Invoice PDF</button>'
+      + '</div></div></div>';
+  }).join('');
+  const body = '<div class="panel"><h2>Orders &amp; Invoices</h2>'
+    + '<p class="hint">Every order shows its invoice. A paid invoice gets the green Complete badge and a client-side PDF download.</p></div>'
+    + (cards || '<div class="empty">No orders yet.</div>')
+    + '<script>' + INVOICE_PDF_SCRIPT_TEXT + '</script>'
+    + '<script>(function(){var buttons=document.querySelectorAll("[data-invoice-pdf]");'
+    + 'for(var i=0;i<buttons.length;i++){buttons[i].addEventListener("click",function(e){'
+    + 'var raw=e.currentTarget.getAttribute("data-invoice-pdf");'
+    + 'try{window.saDownloadInvoicePdf(JSON.parse(decodeURIComponent(raw)));}catch(err){}'
+    + '});}})();</script>';
+  return renderAccountPage({
+    design: design,
+    loginHref: options.loginHref,
+    siteType: options.siteType,
+    title: 'Orders',
+    activePath: '/account/orders',
+    body: body,
+  });
+}
+
+function renderLockedPage(design, loginHref, siteType, message) {
+  return renderLayout({
+    title: 'Locked — ' + design.siteName,
+    design: design,
+    loginHref: loginHref,
+    activeUser: true,
+    siteType: siteType,
+    noindex: true,
+    body: '<div class="empty"><h1>Locked</h1>'
+      + '<p>' + escHtml(message || 'This course is not active for your account yet.') + '</p>'
+      + '<p class="muted">Please complete your purchase or contact support to unlock this course.</p>'
+      + '<p><a class="btn-ghost" href="/account/access">My Access</a></p></div>',
+  });
+}
+
+function renderCourseVideo(course) {
+  if (course.video_uid) {
+    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(course.video_uid)
+      + '" allow="autoplay; fullscreen; encrypted-media" title="Course video"></iframe>';
+  }
+  if (course.video_url) {
+    return '<video class="course-video" controls preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
+  }
+  return '<div class="empty">Video will be added by the teacher.</div>';
+}
+
+function renderCurriculumEditor(course) {
+  const display = course.display || {};
+  const lessonsPerPage = Number(display.lessons_per_page) > 0 ? Number(display.lessons_per_page) : 10;
+  const subjectsPerPage = Number(display.subjects_per_page) > 0 ? Number(display.subjects_per_page) : 10;
+  return '<div class="panel" id="curriculumPanel"><h2>Curriculum — Class → Subject → Serial Lessons</h2>'
+    + '<p class="hint">Drag a subject or a lesson to reorder it. “Items per page/section” is saved with the course. '
+    + 'Thumbnails go to R2 <code>{brand}/{course_id}/thumbnails/...</code> and notes to <code>{brand}/{course_id}/notes/...</code>.</p>'
+    + '<div class="grid2">'
+    + '<div><label>Class</label><input id="curClass" value="' + escHtml(course.class_name || '') + '" placeholder="Class 9" /></div>'
+    + '<div><label>Subject (main)</label><input id="curSubject" value="' + escHtml(course.subject || '') + '" placeholder="Mathematics" /></div>'
+    + '<div><label>Lessons per page</label><input id="curLessonsPerPage" type="number" min="1" max="100" value="' + lessonsPerPage + '" /></div>'
+    + '<div><label>Subjects per page</label><input id="curSubjectsPerPage" type="number" min="1" max="100" value="' + subjectsPerPage + '" /></div>'
+    + '</div>'
+    + '<div id="curriculumList" style="margin-top:12px"></div>'
+    + '<div class="row" style="margin-top:10px"><button class="btn-ghost" type="button" id="addSubject">Add Subject</button>'
+    + '<button class="btn-primary" type="button" id="saveCurriculum">Save curriculum</button>'
+    + '<span class="hint" id="curriculumMsg"></span></div>'
+    + '<p class="hint">Video uploads use Cloudflare Stream (direct creator upload, auto HLS). Live classes use RealtimeKit SFU rooms. '
+    + 'When those env vars are missing the page shows a clean setup state instead of failing.</p></div>';
+}
+
+function renderQuotaCard() {
+  return '<div class="panel" id="quotaPanel"><h2>Video &amp; Live Class Top-Up</h2>'
+    + '<p class="hint">This wallet is separate from Billing &amp; Services. Prices are loaded from the server (KV), never from this page.</p>'
+    + '<div class="grid2">'
+    + '<div><strong>Video storage / delivery</strong><div class="quota-bar"><span id="videoBar"></span></div><p class="hint" id="videoText">Loading…</p></div>'
+    + '<div><strong>Live class minutes</strong><div class="quota-bar"><span id="liveBar"></span></div><p class="hint" id="liveText">Loading…</p></div>'
+    + '</div>'
+    + '<div class="row" id="topupButtons" style="margin-top:12px"></div>'
+    + '<p class="hint" id="quotaMsg"></p></div>';
+}
+
+function renderCourseAdminPanel(course) {
+  const live = course.live_class || {};
+  const exam = course.exam || {};
+  const telegram = course.telegram || {};
+  const id = escHtml(course.course_id);
+  return '<div class="panel"><h2>Admin — Course connect</h2>'
+    + '<p class="hint">Video (Stream video_uid / R2), live class, exam PDF metadata and the 1-time Telegram invite are stored in KV. MCQ + AI checking is planned only (see worker/docs/EDTECH_EXAM_PLAN.md).</p>'
+    + '<form data-course-form="1" data-course-id="' + id + '"><div class="grid2">'
+    + '<div><label>Video UID (Cloudflare Stream)</label><input name="video_uid" value="' + escHtml(course.video_uid || '') + '" placeholder="stream-video-uid" /></div>'
+    + '<div><label>Video URL (R2 / fallback)</label><input name="video_url" value="' + escHtml(course.video_url || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Thumbnail URL</label><input name="thumb_url" value="' + escHtml(course.thumb_url || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Video serial</label><input name="video_serial" type="number" min="1" value="' + Number(course.video_serial || 1) + '" /></div>'
+    + '<div><label>Live class title</label><input name="live_title" value="' + escHtml(live.title || '') + '" /></div>'
+    + '<div><label>Live schedule</label><input name="live_schedule_at" value="' + escHtml(live.schedule_at || '') + '" placeholder="2026-01-05 20:00" /></div>'
+    + '<div><label>Live join URL</label><input name="live_join_url" value="' + escHtml(live.join_url || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Exam window (hours)</label><input name="exam_window" type="number" min="0" value="' + Number(exam.available_window_hours || 24) + '" /></div>'
+    + '<div><label>Exam duration (mins)</label><input name="exam_duration" type="number" min="0" value="' + Number(exam.duration_mins || 60) + '" /></div>'
+    + '<div><label>Exam grace (mins)</label><input name="exam_grace" type="number" min="0" value="' + Number(exam.grace_mins || 5) + '" /></div>'
+    + '<div><label>Telegram 1-time invite link</label><input name="telegram_invite" value="' + escHtml(telegram.invite_link || '') + '" placeholder="https://t.me/+..." /></div>'
+    + '</div><div class="row" style="margin-top:12px"><button class="btn-primary" type="submit">Save course</button>'
+    + '<span class="hint" id="courseMsg"></span></div></form>'
+    + '<form data-exam-upload="1" data-course-id="' + id + '" style="margin-top:14px">'
+    + '<label>Exam PDF upload (R2, max 10 MB)</label>'
+    + '<div class="row"><input type="file" name="file" accept="application/pdf" />'
+    + '<button class="btn-ghost" type="submit">Upload exam PDF</button></div>'
+    + '<span class="hint" id="examMsg">' + (exam.pdf_url ? 'Current: ' + escHtml(exam.pdf_url) : 'No exam PDF yet.') + '</span>'
+    + '</form></div>'
+    + renderCurriculumEditor(course)
+    + renderQuotaCard();
+}
+
+function lessonVideoHtml(lesson) {
+  if (lesson.video_uid) {
+    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(lesson.video_uid)
+      + '" allow="autoplay; fullscreen; encrypted-media" title="Lesson video"></iframe>';
+  }
+  if (lesson.video_url) {
+    return '<video class="course-video" controls preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
+  }
+  return '';
+}
+
+// Class -> Subject -> Serial Lessons (student view, items-per-page from the course).
+function renderCurriculum(course) {
+  const subjects = Array.isArray(course.subjects) ? course.subjects : [];
+  if (!subjects.length) return '';
+  const display = course.display || {};
+  const perPage = Math.max(Number(display.lessons_per_page) || 10, 1);
+  return '<div class="panel"><h2>' + escHtml(course.class_name || 'Course curriculum') + '</h2>'
+    + subjects.map((subject) => '<div class="cur-item"><h3>#' + Number(subject.serial || 0) + ' · ' + escHtml(subject.name) + '</h3>'
+      + (Array.isArray(subject.lessons) ? subject.lessons : []).slice(0, perPage).map((lesson) => (
+        '<div class="cur-lesson"><p class="row"><span class="pill">#' + Number(lesson.serial || 0) + '</span>'
+        + '<strong>' + escHtml(lesson.title) + '</strong>'
+        + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>') + '</p>'
+        + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
+        + lessonVideoHtml(lesson)
+        + (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '')
+        + (lesson.type === 'live' && lesson.live && lesson.live.join_url
+          ? '<p class="row"><a class="btn-primary" href="' + escHtml(safeUrl(lesson.live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
+            + '<span class="pill">' + escHtml(lesson.live.schedule_at || '') + '</span></p>'
+          : '')
+        + '</div>'
+      )).join('')
+      + '</div>').join('')
+    + '</div>';
+}
+
+function renderCoursePage(options) {
+  const design = options.design;
+  const course = options.course || {};
+  const admin = options.admin === true;
+  const live = course.live_class || {};
+  const exam = course.exam || {};
+  const telegram = course.telegram || {};
+  const schedule = live.schedule_at
+    ? '<span class="pill">' + escHtml(live.schedule_at) + '</span>'
+    : '<span class="pill">Not scheduled</span>';
+  const joinHtml = live.join_url
+    ? '<a class="btn-primary" href="' + escHtml(safeUrl(live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class</a>'
+    : '<button class="btn-ghost" type="button" disabled>Join Live Class (coming soon)</button>';
+  const examHtml = exam.pdf_url
+    ? '<a class="btn-primary" href="' + escHtml(safeUrl(exam.pdf_url)) + '" target="_blank" rel="noopener noreferrer">Open Exam PDF</a>'
+    : '<div class="empty">Exam paper will be uploaded by the teacher.</div>';
+  const telegramHtml = admin
+    ? '<span class="pill">member_limit: ' + Number(telegram.member_limit || 1) + ' · tg_used: ' + (telegram.tg_used === true ? 'true' : 'false') + '</span>'
+    : (telegram.tg_used === true
+      ? '<span class="pill">Invite already used</span>'
+      : '<button class="btn-primary" type="button" id="tgBtn">Get Telegram Invite (1-time)</button><div class="hint" id="tgMsg"></div>');
+
+  const body = '<section class="hero"><h1>' + escHtml(course.title || ('Course ' + (course.course_id || ''))) + '</h1>'
+    + '<p>' + (admin ? 'Admin preview — students only see this after an active access entry.' : 'Your course access is active.') + '</p></section>'
+    + renderAccountNav(options.siteType, '/account/access')
+    + renderCurriculum(course)
+    + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course) + '</div>'
+    + '<div class="panel"><h2>Live Class</h2><p class="row">' + schedule + joinHtml + '</p>'
+    + '<p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p></div>'
+    + '<div class="panel"><h2>Exam</h2><p class="row">'
+    + '<span class="pill">Window: ' + Number(exam.available_window_hours || 0) + 'h</span>'
+    + '<span class="pill">Duration: ' + Number(exam.duration_mins || 0) + 'm</span>'
+    + '<span class="pill">Grace: ' + Number(exam.grace_mins || 0) + 'm</span></p>'
+    + examHtml + '</div>'
+    + '<div class="panel"><h2>Private Telegram</h2><p class="row">' + telegramHtml + '</p></div>'
+    + (admin ? renderCourseAdminPanel(course) : '')
+    + buildCourseScript(course);
+
+  return renderLayout({
+    title: course.title || ('Course ' + (course.course_id || '')),
+    design: design,
+    loginHref: options.loginHref,
+    activeUser: true,
+    siteType: options.siteType,
+    noindex: true,
+    body: body,
+  });
+}
+// Inline browser JS for the course page: 1-time Telegram claim + admin connect forms.
+// Every call goes through this Worker's /admin/api/* or /account/api/* proxy, so the
+// WORKER_API_KEY and the session JWT never reach the browser script.
+function buildCourseScript(course) {
+  const courseId = course && course.course_id ? course.course_id : '';
+  const safeId = String(courseId).replace(/[^a-z0-9_-]/gi, '');
+  const curriculumJson = JSON.stringify({
+    class_name: (course && course.class_name) || '',
+    subject: (course && course.subject) || '',
+    subjects: Array.isArray(course && course.subjects) ? course.subjects : [],
+    display: (course && course.display) || { lessons_per_page: 10, subjects_per_page: 10 },
+  }).replace(/</g, '\\u003c');
+  return '<script>(function(){'
+    + 'var COURSE_ID = ' + JSON.stringify(safeId) + ';'
+    + 'var CURRICULUM = ' + curriculumJson + ';'
+    + 'function say(id, text){var el=document.getElementById(id);if(el)el.textContent=text;}'
+    + 'function postJson(path, payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'var tg=document.getElementById("tgBtn");'
+    + 'if(tg){tg.addEventListener("click",function(){say("tgMsg","Loading invite...");'
+    + 'postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/telegram",{}).then(function(r){'
+    + 'if(r.ok&&r.data.invite_link){say("tgMsg","Opening your 1-time invite...");window.location.href=r.data.invite_link;}'
+    + 'else{say("tgMsg",r.data.message||"Invite unavailable.");}});});}'
+    + 'var form=document.querySelector("[data-course-form]");'
+    + 'if(form){form.addEventListener("submit",function(event){event.preventDefault();'
+    + 'var payload={course_id:COURSE_ID,'
+    + 'video_uid:form.video_uid.value,video_url:form.video_url.value,thumb_url:form.thumb_url.value,'
+    + 'video_serial:form.video_serial.value,'
+    + 'live_class:{title:form.live_title.value,schedule_at:form.live_schedule_at.value,join_url:form.live_join_url.value},'
+    + 'exam:{available_window_hours:form.exam_window.value,duration_mins:form.exam_duration.value,grace_mins:form.exam_grace.value},'
+    + 'telegram:{invite_link:form.telegram_invite.value}};'
+    + 'say("courseMsg","Saving...");'
+    + 'postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),payload).then(function(r){'
+    + 'say("courseMsg",r.ok?"Saved!":"Failed: "+(r.data.message||"unknown"));'
+    + 'if(r.ok)setTimeout(function(){location.reload();},700);});});}'
+    + 'var upload=document.querySelector("[data-exam-upload]");'
+    + 'if(upload){upload.addEventListener("submit",function(event){event.preventDefault();'
+    + 'var file=upload.file.files[0];if(!file){say("examMsg","Choose a PDF first.");return;}'
+    + 'var body=new FormData();body.append("file",file);say("examMsg","Uploading...");'
+    + 'fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body})'
+    + '.then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});})'
+    + '.then(function(r){if(!r.ok){say("examMsg",r.data.message||"Upload failed.");return null;}'
+    + 'return postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),{course_id:COURSE_ID,exam:{pdf_url:r.data.url,pdf_key:r.data.key}});})'
+    + '.then(function(saved){if(!saved)return;say("examMsg",saved.ok?"Exam PDF saved!":"Save failed: "+(saved.data.message||"unknown"));'
+    + 'if(saved.ok)setTimeout(function(){location.reload();},700);});});}'
+    + 'function esc2(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+    + 'function el(id){return document.getElementById(id);}'
+    + 'var dragState=null;'
+    + 'function lessonHtml(subject,sIdx,lesson,lIdx){'
+    + 'return "<div class=\\"cur-lesson\\" draggable=\\"true\\" data-lesson=\\""+sIdx+"-"+lIdx+"\\">"'
+    + '+ "<div class=\\"row\\"><input data-f=\\"title\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.title)+"\\" placeholder=\\"Lesson title\\" />"'
+    + '+ "<select data-f=\\"type\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\"><option value=\\"video\\""+(lesson.type==="live"?"":" selected")+">Video</option><option value=\\"live\\""+(lesson.type==="live"?" selected":"")+">Live</option></select>"'
+    + '+ "<input data-f=\\"duration_mins\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" type=\\"number\\" min=\\"0\\" value=\\""+(Number(lesson.duration_mins)||0)+"\\" style=\\"max-width:90px\\" />"'
+    + '+ "<button class=\\"btn-ghost\\" type=\\"button\\" data-act=\\"remove-lesson\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\">Remove</button></div>"'
+    + '+ "<div class=\\"row\\" style=\\"margin-top:6px\\"><input data-f=\\"video_uid\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.video_uid)+"\\" placeholder=\\"Stream video UID\\" />"'
+    + '+ "<input data-f=\\"video_url\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.video_url)+"\\" placeholder=\\"Video URL (R2)\\" /></div>"'
+    + '+ "<div class=\\"row\\" style=\\"margin-top:6px\\"><input data-f=\\"thumb_url\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.thumb_url)+"\\" placeholder=\\"Thumbnail URL (R2)\\" />"'
+    + '+ "<input data-f=\\"notes_url\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.notes_url)+"\\" placeholder=\\"Notes / PDF URL (R2)\\" /></div>"'
+    + '+ "<div class=\\"row\\" style=\\"margin-top:6px\\"><input data-f=\\"live_join_url\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.live?lesson.live.join_url:"")+"\\" placeholder=\\"Live join URL (RealtimeKit)\\" />"'
+    + '+ "<input data-f=\\"live_schedule_at\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" value=\\""+esc2(lesson.live?lesson.live.schedule_at:"")+"\\" placeholder=\\"Live schedule\\" /></div>"'
+    + '+ "<div class=\\"row\\" style=\\"margin-top:6px\\"><input type=\\"file\\" accept=\\"image/*\\" data-upload=\\"thumb\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" />"'
+    + '+ "<input type=\\"file\\" accept=\\"application/pdf\\" data-upload=\\"notes\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\" />"'
+    + '+ "<button class=\\"btn-ghost\\" type=\\"button\\" data-act=\\"stream\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\">Stream upload</button>"'
+    + '+ "<button class=\\"btn-ghost\\" type=\\"button\\" data-act=\\"live\\" data-s=\\""+sIdx+"\\" data-l=\\""+lIdx+"\\">Create live room</button>"'
+    + '+ "<span class=\\"hint\\" data-msg=\\""+sIdx+"-"+lIdx+"\\"></span></div></div>";'
+    + '}'
+    + 'function subjectHtml(subject,sIdx){'
+    + 'return "<div class=\\"cur-item\\" draggable=\\"true\\" data-subject=\\""+sIdx+"\\"><div class=\\"row\\"><input data-sf=\\"name\\" data-s=\\""+sIdx+"\\" value=\\""+esc2(subject.name)+"\\" placeholder=\\"Subject name\\" />"'
+    + '+ "<span class=\\"pill\\">#"+Number(sIdx+1)+"</span>"'
+    + '+ "<button class=\\"btn-ghost\\" type=\\"button\\" data-act=\\"add-lesson\\" data-s=\\""+sIdx+"\\">Add lesson</button>"'
+    + '+ "<button class=\\"btn-ghost\\" type=\\"button\\" data-act=\\"remove-subject\\" data-s=\\""+sIdx+"\\">Remove</button></div>"'
+    + '+ ((subject.lessons||[]).map(function(lesson,lIdx){return lessonHtml(subject,sIdx,lesson,lIdx);}).join(""))+"</div>";'
+    + '}'
+    + 'function renderCurriculumEditor(){var host=el("curriculumList");if(!host)return;host.innerHTML=(CURRICULUM.subjects||[]).map(subjectHtml).join("")||"<p class=\\"hint\\">No subjects yet. Add one to start the serial curriculum.</p>";bindEditor();}'
+    + 'function bindDrag(){'
+    + 'var subs=document.querySelectorAll("#curriculumList [data-subject]");'
+    + 'for(var i=0;i<subs.length;i++){subs[i].addEventListener("dragstart",function(e){dragState={kind:"subject",s:Number(e.currentTarget.getAttribute("data-subject"))};e.dataTransfer.effectAllowed="move";});'
+    + 'subs[i].addEventListener("dragover",function(e){e.preventDefault();});'
+    + 'subs[i].addEventListener("drop",function(e){e.preventDefault();if(!dragState||dragState.kind!=="subject")return;var target=Number(e.currentTarget.getAttribute("data-subject"));var moved=CURRICULUM.subjects.splice(dragState.s,1)[0];CURRICULUM.subjects.splice(target,0,moved);dragState=null;saveOrder("subjects");renderCurriculumEditor();});}'
+    + 'var lessons=document.querySelectorAll("#curriculumList [data-lesson]");'
+    + 'for(var j=0;j<lessons.length;j++){lessons[j].addEventListener("dragstart",function(e){var parts=e.currentTarget.getAttribute("data-lesson").split("-");dragState={kind:"lesson",s:Number(parts[0]),l:Number(parts[1])};e.dataTransfer.effectAllowed="move";e.stopPropagation();});'
+    + 'lessons[j].addEventListener("dragover",function(e){e.preventDefault();});'
+    + 'lessons[j].addEventListener("drop",function(e){e.preventDefault();e.stopPropagation();if(!dragState||dragState.kind!=="lesson")return;var parts=e.currentTarget.getAttribute("data-lesson").split("-");var targetS=Number(parts[0]);var targetL=Number(parts[1]);if(targetS!==dragState.s)return;var list=CURRICULUM.subjects[targetS].lessons;var moved=list.splice(dragState.l,1)[0];list.splice(targetL,0,moved);var subjectId=CURRICULUM.subjects[targetS].id;dragState=null;saveOrder("lessons",subjectId);renderCurriculumEditor();});}'
+    + '}'
+    + 'function bindEditor(){'
+    + 'var inputs=document.querySelectorAll("#curriculumList [data-f]");'
+    + 'for(var i=0;i<inputs.length;i++){inputs[i].addEventListener("input",function(e){var t=e.target;var s=Number(t.getAttribute("data-s"));var l=Number(t.getAttribute("data-l"));var f=t.getAttribute("data-f");var lesson=CURRICULUM.subjects[s].lessons[l];if(f==="live_join_url"){lesson.live=lesson.live||{};lesson.live.join_url=t.value;}else if(f==="live_schedule_at"){lesson.live=lesson.live||{};lesson.live.schedule_at=t.value;}else if(f==="duration_mins"){lesson.duration_mins=Number(t.value)||0;}else{lesson[f]=t.value;}});}'
+    + 'var names=document.querySelectorAll("#curriculumList [data-sf]");'
+    + 'for(var j=0;j<names.length;j++){names[j].addEventListener("input",function(e){CURRICULUM.subjects[Number(e.target.getAttribute("data-s"))].name=e.target.value;});}'
+    + 'var acts=document.querySelectorAll("#curriculumList [data-act]");'
+    + 'for(var k=0;k<acts.length;k++){acts[k].addEventListener("click",function(e){handleAct(e.currentTarget);});}'
+    + 'var ups=document.querySelectorAll("#curriculumList [data-upload]");'
+    + 'for(var m=0;m<ups.length;m++){ups[m].addEventListener("change",function(e){uploadAsset(e.target);});}'
+    + 'bindDrag();'
+    + '}'
+    + 'function handleAct(button){var act=button.getAttribute("data-act");var s=Number(button.getAttribute("data-s"));var l=Number(button.getAttribute("data-l"));'
+    + 'if(act==="add-lesson"){CURRICULUM.subjects[s].lessons=CURRICULUM.subjects[s].lessons||[];CURRICULUM.subjects[s].lessons.push({id:"lesson-"+(Date.now().toString(36)),title:"New lesson",type:"video",serial:CURRICULUM.subjects[s].lessons.length+1});renderCurriculumEditor();}'
+    + 'else if(act==="remove-lesson"){CURRICULUM.subjects[s].lessons.splice(l,1);renderCurriculumEditor();}'
+    + 'else if(act==="remove-subject"){if(window.confirm("Remove this subject?")){CURRICULUM.subjects.splice(s,1);renderCurriculumEditor();}}'
+    + 'else if(act==="stream"){streamUpload(s,l);}'
+    + 'else if(act==="live"){createLiveRoom(s,l);}'
+    + '}'
+    + 'function msg(s,l,text){var node=document.querySelector("[data-msg=\\""+s+"-"+l+"\\"]");if(node)node.textContent=text;}'
+    + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
+    + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
+    + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var body=new FormData();body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];if(kind==="thumb"){lesson.thumb_url=r.data.url;}else{lesson.notes_url=r.data.url;lesson.notes_key=r.data.key;}renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
+    + 'function saveOrder(kind,subjectId){var payload=kind==="subjects"?{subjects:CURRICULUM.subjects.map(function(s){return s.id;})}:{subject_id:subjectId,lessons:(CURRICULUM.subjects.filter(function(s){return s.id===subjectId;})[0].lessons||[]).map(function(l){return l.id;})};postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID)+"/reorder",payload).then(function(r){say("curriculumMsg",r.ok?"Order saved.":(r.data.message||"Order save failed."));});}'
+    + 'function saveCurriculum(){var payload={course_id:COURSE_ID,class_name:el("curClass").value,subject:el("curSubject").value,subjects:CURRICULUM.subjects,display:{lessons_per_page:el("curLessonsPerPage").value,subjects_per_page:el("curSubjectsPerPage").value}};say("curriculumMsg","Saving...");postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),payload).then(function(r){say("curriculumMsg",r.ok?"Saved!":(r.data.message||"Save failed."));if(r.ok)setTimeout(function(){location.reload();},700);});}'
+    + 'if(el("curriculumList")){el("addSubject").addEventListener("click",function(){CURRICULUM.subjects=CURRICULUM.subjects||[];CURRICULUM.subjects.push({id:"subject-"+(Date.now().toString(36)),name:"New subject",serial:CURRICULUM.subjects.length+1,lessons:[]});renderCurriculumEditor();});el("saveCurriculum").addEventListener("click",saveCurriculum);renderCurriculumEditor();}'
+    + 'function renderQuota(q){if(!q)return;if(el("videoBar"))el("videoBar").style.width=q.video_percent+"%";if(el("liveBar"))el("liveBar").style.width=q.live_percent+"%";if(el("videoText"))el("videoText").textContent=q.video_left+" of "+q.video_total+" minutes left"+(q.video_exhausted?" — Top-Up required":"");if(el("liveText"))el("liveText").textContent=q.live_left+" of "+q.live_total+" minutes left"+(q.live_exhausted?" — Top-Up required":"");var host=el("topupButtons");if(!host)return;host.innerHTML="";var groups=[["video",q.packages.video],["live",q.packages.live]];for(var g=0;g<groups.length;g++){for(var i=0;i<groups[g][1].length;i++){var pack=groups[g][1][i];var button=document.createElement("button");button.type="button";button.className="btn-ghost";button.textContent=pack.name+" — "+pack.price;button.setAttribute("data-topup-kind",groups[g][0]);button.setAttribute("data-topup-id",pack.id);button.addEventListener("click",function(e){topup(e.currentTarget.getAttribute("data-topup-kind"),e.currentTarget.getAttribute("data-topup-id"));});host.appendChild(button);}}}'
+    + 'function refreshQuota(){fetch("/admin/api/edtech/quota",{headers:{"x-requested-with":"nc-course"},credentials:"same-origin"}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok||!r.data.ok){say("quotaMsg",r.data.message||"Quota unavailable.");return;}renderQuota(r.data.quota);});}'
+    + 'function topup(kind,packageId){say("quotaMsg","Creating top-up invoice...");postJson("/admin/api/edtech/topup",{kind:kind,package_id:packageId}).then(function(r){if(r.ok&&r.data.pay_url){var base=r.data.billing_base||"";window.open(base+r.data.pay_url,"_blank","noopener");say("quotaMsg","Top-up invoice "+r.data.invoice_no+" created.");}else{say("quotaMsg",r.data.message||"Top-up unavailable.");}});}'
+    + 'if(el("quotaPanel")){refreshQuota();}'
+    + '})();</script>';
+
+
+
+}
+`;
+
+const RUNTIME_SOURCE_MAIN_A = String.raw`
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -330,12 +1404,10 @@ export default {
     const loginHref = getLoginLink(env, url);
     const sessionToken = readCookie(request, SESSION_COOKIE);
 
+    // Cache purge uses this Worker's own WORKER_API_KEY (no shared/derived secrets).
     if (request.method === 'POST' && url.pathname === '/__purge') {
       const providedKey = request.headers.get('x-worker-key') || '';
-      const providedPurge = request.headers.get('x-worker-purge') || '';
-      const keyOk = env.WORKER_API_KEY && timingSafeEqualText(providedKey, env.WORKER_API_KEY);
-      const purgeOk = env.WORKER_PURGE_SECRET && timingSafeEqualText(providedPurge, env.WORKER_PURGE_SECRET);
-      if (!keyOk && !purgeOk) {
+      if (!env.WORKER_API_KEY || !timingSafeEqualText(providedKey, env.WORKER_API_KEY)) {
         return jsonResponse({ message: 'Unauthorized' }, 401);
       }
       await purgeCaches();
@@ -346,147 +1418,313 @@ export default {
       if (env.AUTH_LOGIN_URL) return Response.redirect(loginHref, 302);
       return htmlResponse(renderLayout({
         title: 'Login — ' + design.siteName,
-        design,
-        loginHref,
+        design: design,
+        loginHref: loginHref,
         activeUser: Boolean(sessionToken),
-        body: '<div class="post-box"><h1>Login</h1><p class="muted">Auth worker URL is not connected yet. Set AUTH_LOGIN_URL in Worker variables.</p></div>',
+        body: '<div class="post-box"><h1>Login</h1><p class="muted">Set AUTH_LOGIN_URL to the main authworker No-Code login route.</p></div>',
       }));
     }
 
     if (url.pathname === '/auth/callback') {
       const code = url.searchParams.get('code') || '';
+      const next = url.searchParams.get('next') || '';
+      const selfReturnTo = url.origin + '/auth/callback' + (next ? '?next=' + encodeURIComponent(next) : '');
       const exchangeUrl = getExchangeUrl(env);
       if (!code || !exchangeUrl || !env.BRAND_UNIQUE_CODE) return Response.redirect(loginHref, 302);
       const res = await fetch(exchangeUrl, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          code,
+          code: code,
           brand_unique_code: env.BRAND_UNIQUE_CODE,
-          return_to: url.origin + '/auth/callback',
+          return_to: selfReturnTo,
         }),
       });
       if (!res.ok) return Response.redirect(loginHref, 302);
       const data = await res.json().catch(() => ({}));
-      if (!data?.token) return Response.redirect(loginHref, 302);
+      if (!data || !data.token) return Response.redirect(loginHref, 302);
       const cookie = SESSION_COOKIE + '=' + encodeURIComponent(data.token) + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000';
-      return new Response(null, {
-        status: 302,
-        headers: { location: '/admin', 'set-cookie': cookie },
-      });
+      const safeNext = safeNextRedirect(next);
+      const location = safeNext ? safeNext + '#ct=' + encodeURIComponent(data.token) : '/admin';
+      return new Response(null, { status: 302, headers: { location: location, 'set-cookie': cookie } });
     }
 
     if (url.pathname === '/logout') {
       const cookie = SESSION_COOKIE + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
-      return new Response(null, {
-        status: 302,
-        headers: { location: '/', 'set-cookie': cookie },
-      });
+      return new Response(null, { status: 302, headers: { location: '/', 'set-cookie': cookie } });
     }
 
-    // Server-side proxy for Admin mutations so WORKER_API_KEY never touches the browser.
+    // Admin mutations are proxied server-side so WORKER_API_KEY never reaches the browser.
     if (url.pathname.startsWith('/admin/api/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       const origin = request.headers.get('origin');
       if (origin && origin !== url.origin) return jsonResponse({ message: 'Origin mismatch.' }, 403);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/');
+      const contentType = request.headers.get('content-type') || 'application/json';
+      const isMultipart = contentType.toLowerCase().indexOf('multipart/form-data') === 0;
       const upstream = await fetch(getMiddleBase(env) + subPath, {
         method: request.method,
         headers: {
-          'content-type': request.headers.get('content-type') || 'application/json',
+          'content-type': contentType,
           authorization: 'Bearer ' + decodeURIComponent(sessionToken),
           'x-brand-code': env.BRAND_UNIQUE_CODE || '',
           'x-worker-key': env.WORKER_API_KEY || '',
         },
-        body: request.method === 'GET' ? undefined : await request.text(),
+        // Multipart (thumbnail / exam PDF) is streamed through untouched; JSON is text.
+        body: request.method === 'GET' ? undefined : (isMultipart ? request.body : await request.text()),
       });
-      const text = await upstream.text();
-      return new Response(text, {
+      return new Response(await upstream.text(), {
         status: upstream.status,
         headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       });
     }
 
-    if (url.pathname === '/admin') {
-      if (!sessionToken) return Response.redirect(loginHref, 302);
-      const [postsRes, catsRes] = await Promise.all([
-        fetchMiddleData(env, '/api/nc/v1/posts', ctx),
-        fetchMiddleData(env, '/api/nc/v1/categories', ctx),
-      ]);
-      return htmlResponse(renderAdminHtml(design, postsRes?.posts || [], catsRes?.categories || [], loginHref), 200, { 'cache-control': 'no-store' });
+    // Customer orders (invoice info + Complete badge + client-side PDF).
+    if (url.pathname === '/account/api/orders') {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/orders', {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          accept: 'application/json',
+        },
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
     }
 
-    // Home page & category filter
-    if (url.pathname === '/' || url.pathname.startsWith('/category/')) {
-      const selectedCat = url.pathname.startsWith('/category/')
-        ? decodeURIComponent(url.pathname.slice('/category/'.length)).trim()
-        : '';
-      const [postsRes, catsRes] = await Promise.all([
-        fetchMiddleData(env, '/api/nc/v1/posts', ctx),
-        fetchMiddleData(env, '/api/nc/v1/categories', ctx),
-      ]);
-      const categories = (catsRes?.categories || []).sort((a, b) => (a.order || 0) - (b.order || 0));
-      const allPosts = (postsRes?.posts || []).sort((a, b) => (a.order || 0) - (b.order || 0));
-      const posts = selectedCat ? allPosts.filter((p) => p.category === selectedCat) : allPosts;
+    // Customer-side account API (1-time Telegram invite) — same JWT, no WORKER_API_KEY exposed.
+    if (url.pathname.startsWith('/account/api/course/')) {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const subPath = url.pathname.replace('/account/api/course/', '/api/nc/v1/account/course/');
+      const upstream = await fetch(getMiddleBase(env) + subPath, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+        },
+        body: await request.text(),
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+`;
+const RUNTIME_SOURCE_MAIN_B = String.raw`
+    const siteType = getSiteType(env);
 
-      const catsHtml = categories.length
-        ? '<div class="cats"><a class="cat ' + (!selectedCat ? 'active' : '') + '" href="/">All</a>'
-          + categories.map((c) => '<a class="cat ' + (selectedCat === c.id ? 'active' : '') + '" href="/category/' + encodeURIComponent(c.id) + '">' + escHtml(c.name) + '</a>').join('')
-          + '</div>'
-        : '';
+    // ---- sitemap.xml / robots.txt (hidden posts never appear in the sitemap) ----
+    if (url.pathname === '/sitemap.xml') {
+      const sitemapRes = await fetchMiddleData(env, '/api/nc/v1/sitemap', ctx);
+      const posts = (sitemapRes && sitemapRes.posts) || [];
+      const cats = (sitemapRes && sitemapRes.categories) || [];
+      const entries = ['<url><loc>' + escXml(url.origin + '/') + '</loc></url>']
+        .concat(cats.map((cat) => '<url><loc>' + escXml(url.origin + '/category/' + encodeURIComponent(cat)) + '</loc></url>'))
+        .concat(posts.map((post) => '<url><loc>'
+          + escXml(url.origin + '/category/' + encodeURIComponent(post.category || 'general') + '/' + encodeURIComponent(post.slug))
+          + '</loc></url>'));
+      const xml = '<?xml version="1.0" encoding="UTF-8"?>'
+        + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries.join('') + '</urlset>';
+      return new Response(xml, {
+        headers: { 'content-type': 'application/xml; charset=utf-8', 'cache-control': 'public, max-age=300' },
+      });
+    }
 
-      const cardsHtml = posts.length
-        ? '<div class="grid">' + posts.map((p) => '<a class="card" href="/post/' + encodeURIComponent(p.slug) + '">'
-          + (p.thumb ? '<img src="' + escHtml(safeUrl(p.thumb)) + '" alt="' + escHtml(p.title) + '" />' : '')
-          + '<div class="card-body"><h3>' + escHtml(p.title) + '</h3>'
-          + (Number(p.price) > 0 ? '<div class="price">' + escHtml(p.price) + '</div>' : '<div class="muted">Free</div>')
-          + '<span class="btn-primary" style="margin-top:auto">View Details</span></div></a>').join('') + '</div>'
-        : '<div class="empty">No posts published yet.</div>';
+    if (url.pathname === '/robots.txt') {
+      const robots = 'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /account\nSitemap: ' + url.origin + '/sitemap.xml\n';
+      return new Response(robots, {
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' },
+      });
+    }
 
+    if (url.pathname === '/admin') {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      const postsRes = await fetchMiddleData(env, '/api/nc/v1/posts?include_hidden=1', ctx);
+      return htmlResponse(renderAdminHtml({
+        design: design,
+        posts: sortPosts(postsRes && postsRes.posts ? postsRes.posts : []),
+        loginHref: loginHref,
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
+    // ---- /account dashboard (fixed buttons per site_type) ----
+    if (url.pathname === '/account' || url.pathname === '/account/') {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      return htmlResponse(renderAccountHome(design, loginHref, siteType), 200, { 'cache-control': 'no-store' });
+    }
+
+    if (url.pathname === '/account/orders') {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      const ordersRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/orders', {
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          accept: 'application/json',
+        },
+      });
+      const ordersData = await ordersRes.json().catch(() => ({}));
+      return htmlResponse(renderOrdersPage({
+        design: design,
+        loginHref: loginHref,
+        siteType: siteType,
+        brandCode: env.BRAND_UNIQUE_CODE || '',
+        orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
+    if (url.pathname.startsWith('/account/') && ACCOUNT_PLACEHOLDERS[url.pathname]) {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      return htmlResponse(renderAccountPage({
+        design: design,
+        loginHref: loginHref,
+        siteType: siteType,
+        title: url.pathname.replace('/account/', '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }),
+        activePath: url.pathname,
+        body: '<div class="empty">' + escHtml(ACCOUNT_PLACEHOLDERS[url.pathname]) + '</div>',
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
+    // ---- /account/course/:course_id (hidden access page; DO access_list gate) ----
+    if (url.pathname.startsWith('/account/course/')) {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      const courseId = decodeURIComponent(url.pathname.slice('/account/course/'.length)).trim().toLowerCase();
+      if (!/^[a-z0-9_-]{1,60}$/.test(courseId)) {
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.'), 400);
+      }
+      const accessRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          accept: 'application/json',
+        },
+      });
+      const accessData = await accessRes.json().catch(() => ({}));
+      if (accessRes.status === 401) return Response.redirect(loginHref, 302);
+      if (!accessRes.ok || !accessData || accessData.ok !== true) {
+        const message = (accessData && accessData.message) || 'This course is locked for your account.';
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, message), accessRes.status === 404 ? 404 : 403);
+      }
+      return htmlResponse(renderCoursePage({
+        design: design,
+        loginHref: loginHref,
+        siteType: siteType,
+        course: accessData.course || {},
+        admin: accessData.admin === true,
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
+    // ---- public feed: home, /category/:cat, /shop (edtech products) ----
+    const feedParts = url.pathname.split('/').filter(Boolean);
+    const isCategoryFeed = feedParts[0] === 'category' && feedParts.length === 2;
+    if (url.pathname === '/' || isCategoryFeed || url.pathname === '/shop') {
+      const isShop = url.pathname === '/shop';
+      const selectedCat = isCategoryFeed ? decodeURIComponent(feedParts[1] || '').trim().toLowerCase() : '';
+      const postsPath = selectedCat
+        ? '/api/nc/v1/posts?category=' + encodeURIComponent(selectedCat)
+        : '/api/nc/v1/posts';
+      const postsRes = await fetchMiddleData(env, postsPath, ctx);
+      let posts = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
+      if (isShop) posts = posts.filter((post) => ['physical', 'digital', 'course', 'just_form'].indexOf(postType(post)) !== -1);
+      const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
+      const heading = isShop
+        ? 'Products'
+        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : design.siteName);
+      const hero = '<section class="hero"><h1>' + escHtml(heading) + '</h1><p>' + escHtml(design.tagline) + '</p></section>';
       return htmlResponse(renderLayout({
-        title: design.siteName,
-        design,
-        loginHref,
+        title: isShop ? 'Products — ' + design.siteName : (selectedCat ? heading + ' — ' + design.siteName : design.siteName),
+        design: design,
+        loginHref: loginHref,
         activeUser: Boolean(sessionToken),
-        body: '<section class="hero"><h1>' + escHtml(design.siteName) + '</h1><p>' + escHtml(design.tagline) + '</p></section>' + catsHtml + cardsHtml,
+        activeCat: selectedCat,
+        siteType: siteType,
+        canonical: url.origin + url.pathname,
+        body: hero + renderCards(posts),
       }));
     }
 
-    // Single post page
-    if (url.pathname.startsWith('/post/')) {
-      const slug = decodeURIComponent(url.pathname.slice('/post/'.length)).trim();
-      const postRes = await fetchMiddleData(env, '/api/nc/v1/posts/' + encodeURIComponent(slug), ctx);
-      const post = postRes?.post;
+    // ---- single post: /category/:cat/:slug (new keys) and legacy /post/:slug ----
+    if (url.pathname.startsWith('/category/') || url.pathname.startsWith('/post/')) {
+      const parts = url.pathname.split('/').filter(Boolean);
+      const isLegacy = parts[0] === 'post';
+      const category = isLegacy ? '' : decodeURIComponent(parts[1] || '');
+      const slug = decodeURIComponent(isLegacy ? (parts[1] || '') : (parts[2] || '')).trim().toLowerCase();
+      if (!slug) return new Response('Not found', { status: 404 });
+      const postPath = category
+        ? '/api/nc/v1/posts/' + encodeURIComponent(category) + '/' + encodeURIComponent(slug)
+        : '/api/nc/v1/posts/' + encodeURIComponent(slug);
+      const postRes = await fetchMiddleData(env, postPath, ctx);
+      const post = postRes && postRes.post ? postRes.post : null;
       if (!post) {
         return htmlResponse(renderLayout({
           title: 'Not found — ' + design.siteName,
-          design,
-          loginHref,
+          design: design,
+          loginHref: loginHref,
           activeUser: Boolean(sessionToken),
+          siteType: siteType,
+          noindex: true,
           body: '<div class="empty">Post not found.</div>',
         }), 404);
       }
-      const buttonsHtml = Array.isArray(post.buttons)
-        ? '<div class="row" style="margin-top:20px">' + post.buttons.map((b) => '<a class="btn-primary" href="' + escHtml(safeUrl(b.url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(b.label) + '</a>').join('') + '</div>'
+      const buttonsHtml = Array.isArray(post.buttons) && post.buttons.length
+        ? '<div class="row" style="margin-top:20px">' + post.buttons.map((button) => (
+          '<a class="btn-primary" href="' + escHtml(safeUrl(button.url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(button.label) + '</a>'
+        )).join('') + '</div>'
         : '';
+      // Course posts send the customer to the gated dashboard page (access_list checked there).
+      const accessHtml = post.course_id
+        ? '<div class="row" style="margin-top:16px"><a class="btn-primary" href="/account/course/'
+          + encodeURIComponent(post.course_id) + '">Buy / Access Course</a></div>'
+        : '';
+      const thumb = postThumb(post);
       return htmlResponse(renderLayout({
-        title: post.title + ' — ' + design.siteName,
-        design,
-        loginHref,
+        title: (post.seoTitle || post.title) + ' — ' + design.siteName,
+        design: design,
+        loginHref: loginHref,
         activeUser: Boolean(sessionToken),
+        siteType: siteType,
+        post: post,
+        noindex: post.isHidden === true,
+        canonical: url.origin + postHref(post),
         body: '<article class="post-box">'
-          + (post.thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(post.thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
+          + (thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
           + '<h1>' + escHtml(post.title) + '</h1>'
+          + authenticityBadge(post)
+          + stockBadge(post)
           + (Number(post.price) > 0 ? '<p class="price">' + escHtml(post.price) + '</p>' : '')
           + '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>'
+          + accessHtml
           + buttonsHtml
           + '</article>',
-      }));
+      }), 200, { 'cache-control': post.isHidden === true ? 'no-store' : 'public, max-age=120' });
     }
 
     return new Response('Not found', { status: 404 });
   },
 };
 `;
-}
+
+// Every piece is concatenated in order; `buildClientWorkerSource` embeds the site config.
+const RUNTIME_SOURCE_ALL = [
+  RUNTIME_SOURCE,
+  RUNTIME_SOURCE_DATA,
+  RUNTIME_SOURCE_LAYOUT_A,
+  RUNTIME_SOURCE_LAYOUT_B,
+  RUNTIME_SOURCE_ADMIN_A,
+  RUNTIME_SOURCE_ADMIN_B,
+  RUNTIME_SOURCE_ADMIN_C,
+  RUNTIME_SOURCE_ACCOUNT,
+  RUNTIME_SOURCE_MAIN_A,
+  RUNTIME_SOURCE_MAIN_B,
+].join('');
+
+
+
+

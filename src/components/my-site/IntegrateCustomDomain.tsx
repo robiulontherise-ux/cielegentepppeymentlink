@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
+import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import type { SharedDashboardPageContext } from "./types";
 
 interface IntegrateCustomDomainProps {
@@ -347,15 +348,13 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
       setOriginUrl(cleanOrigin);
 
       if (!sharedContext) {
-        // Automated Cloudflare for SaaS Custom Hostname provisioning
+        // Automated Cloudflare for SaaS Custom Hostname provisioning (Worker, no Supabase edge)
         try {
-          const { data: edgeRes, error: edgeErr } = await supabase.functions.invoke('cloudflare-custom-hostname', {
-            body: {
-              action: 'create',
-              domain: cleanInputDomain,
-              origin_url: cleanOrigin || null,
-              brand_id: selectedBrandId
-            }
+          const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
+            action: 'create',
+            brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+            domain: cleanInputDomain,
+            origin_url: cleanOrigin || '',
           });
 
           if (!edgeErr && edgeRes?.ok) {
@@ -374,11 +373,10 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
 
         // KV sync for the normal merchant flow.
         try {
-          await supabase.functions.invoke('cloudflare-custom-hostname', {
-            body: {
-              action: 'sync_brand',
-              brand_id: selectedBrandId
-            }
+          await invokeCustomHostname({
+            action: 'sync_brand',
+            brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+            domain: cleanInputDomain,
           });
         } catch (syncErr) {
           console.warn('Cloudflare KV sync note:', syncErr);
@@ -412,13 +410,11 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
 
     try {
       setVerifying(true);
-      const { data: edgeRes, error: edgeErr } = await supabase.functions.invoke('cloudflare-custom-hostname', {
-        body: {
-          action: 'verify',
-          domain: customDomain,
-          brand_id: selectedBrandId,
-          hostname_id: hostnameId
-        }
+      const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
+        action: 'verify',
+        brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+        domain: customDomain,
+        hostname_id: hostnameId,
       });
 
       if (edgeErr) {
@@ -432,11 +428,13 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
 
         // KV সিঙ্ক নিশ্চিত করা
         try {
-          await supabase.functions.invoke('cloudflare-custom-hostname', {
-            body: {
-              action: 'sync_brand',
-              brand_id: selectedBrandId
-            }
+          await invokeCustomHostname({
+            action: 'sync_brand',
+            brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+            domain: customDomain,
+            hostname_id: hostnameId,
+            status: 'active',
+            ssl_status: 'active',
           });
         } catch (e) {
           console.warn('KV sync error on verify:', e);

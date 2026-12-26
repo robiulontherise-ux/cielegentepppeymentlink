@@ -5,16 +5,25 @@ keep_vars = true
 
 [vars]
 BRAND_UNIQUE_CODE = "REPLACE_WITH_BRAND_UNIQUE_CODE"
+# "ecommerce" -> /account shows Orders + Access
+# "edtech"    -> /account shows Orders, Access, Classes, Live Class, Exams, Results + /shop Products button
+SITE_TYPE = "ecommerce"
 MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
-# Footer Login button links directly to the main authworker No-Code login route.
+# Footer Login button links directly to the main authworker No-Code login page.
 AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
-# Optional server-side exchange URL on main authworker (defaults to origin + /api/auth/nc/exchange)
+# Optional server-side exchange URL (defaults to the AUTH_LOGIN_URL origin + /api/auth/nc/exchange)
 AUTH_EXCHANGE_URL = "https://socialagent.site/api/auth/nc/exchange"
 SITE_NAME = "My Store"
 SITE_TAGLINE = "Fast digital products & services"
 LOGO_URL = ""
+# Order Access button (leave empty to hide it)
+ORDER_ACCESS_URL = ""
+ORDER_ACCESS_LABEL = "Order Access"
 
-# Required encrypted Secrets (set automatically by Middle Worker on Create Site,
+# Required encrypted Secret (set automatically by the Middle Worker on Create Site,
 # or manually with `wrangler secret put` during testing):
-# - WORKER_API_KEY       (per-worker secret matching SHA-256 hash in nc_worker_pool.worker_key_hash)
-# - WORKER_PURGE_SECRET  (per-worker HMAC derived from INTERNAL_AUTH_SECRET + BRAND_UNIQUE_CODE)
+# - WORKER_API_KEY  (per-Worker key; also authenticates POST /__purge with header x-worker-key)
+#
+# This Worker never receives JWT_Secret: sessions are verified by the Middle Worker.
+# The file src/index.js is generated from worker/middle-worker/src/clientTemplate.js by
+# `node worker/scripts/build-client-template.mjs` — do not edit it by hand.
