@@ -3,6 +3,16 @@
 // the Admin-controlled category feature flags.
 //
 // Zero Neon: KV only (`section:site:*` + `platform:category-features`).
+//
+// The Website Builder documents (site_settings / posts / nav categories / pages /
+// Server-Side Tracking / Custom Agent configs) are stored in the SAME key schema:
+//   section:site:{client_id}:{brand_id}:settings
+//   section:site:{client_id}:{brand_id}:posts | categories | pages
+//   section:site:{client_id}:{brand_id}:tracking_settings | agent_social | agent_web
+// Every save also mirrors the routing record into SOCIAL_AGENT_WEBSITE_SERVICE_KV
+// (key = hostname) so gatewayworker resolves the brand in a single KV read, and into
+// BRAND_KV (`posts_index:{brand}:{category}` + `post:{brand}:{category}:{slug}`) so the
+// No-Code Client Worker renders the same content immediately.
 
 import { assertBrandOwned, jsonError, readKvJson, writeKvJson } from './sectionRuntime.js';
 import {
@@ -14,19 +24,33 @@ import {
   normalizeClass,
   normalizeCourse,
   normalizeDomainConfig,
+  normalizeHostnameValue,
   normalizeLiveClass,
   normalizePage,
   normalizeProduct,
   normalizeSiteModeConfig,
   normalizeTrackingConfig,
+  normalizeSiteSettings,
+  publicSiteSettings,
+  normalizePostRow,
+  normalizeNavCategory,
+  normalizeSitePage,
+  normalizeTrackingSettings,
+  normalizeAgentConfig,
   readCategoryFeatures,
+  readDocument,
   readSettings,
   sectionKey,
+  SITE_ROW_BUILDERS,
+  sortRows,
+  trackingGatewayView,
   upsertDocumentRow,
   writeCategoryFeatures,
+  writeDocument,
 } from './sectionStore.js';
 
 const SITE_KV = (env) => env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+const BRAND_KV = (env) => env?.BRAND_KV;
 
 function key(clientId, brandId, kind) {
   return sectionKey('site', clientId, kind, brandId);
@@ -180,6 +204,22 @@ export const SITE_WRITE_ROUTES = [
       }
       const ok = await writeKvJson(SITE_KV(env), key(clientId, brandId, 'mode'), mode);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The site mode could not be saved.');
+      // Mirror into the site_settings document + the gatewayworker routing record so the
+      // live No-Code site / external site switches in one KV write.
+      const brand = await readBrandRecord(env, clientId, brandId);
+      const settings = normalizeSiteSettings({
+        ...((await readSettingsDocument(env, clientId, brandId)) || {}),
+        client_id: clientId,
+        brand_id: brandId,
+        brand_unique_code: brand?.brand_unique_code || '',
+        site_mode: mode.mode,
+        site_type: mode.site_type,
+        origin_url: mode.external_site_url || '',
+        updated_at: mode.updated_at,
+      });
+      await writeKvJson(SITE_KV(env), settingsKey(clientId, brandId), settings);
+      await syncHostRegistries(env, { clientId, brandId, settings });
+      await syncBrandRecord(env, { clientId, brandId, settings, brand });
       return { ok: true, mode };
     },
   },
@@ -202,6 +242,24 @@ export const SITE_WRITE_ROUTES = [
         status: domain.status === 'active' ? 'on' : 'pending',
         updated_at: domain.updated_at,
       });
+      // site_settings + gatewayworker routing record (hostname -> brand_unique_code).
+      const brand = await readBrandRecord(env, clientId, brandId);
+      const settings = normalizeSiteSettings({
+        ...((await readSettingsDocument(env, clientId, brandId)) || {}),
+        client_id: clientId,
+        brand_id: brandId,
+        brand_unique_code: brand?.brand_unique_code || '',
+        domain: domain.hostname,
+        subdomain: String(body?.subdomain || '').trim() || undefined,
+        origin_url: String(body?.origin_url || '').trim(),
+        domain_status: domain.status,
+        custom_hostname_id: domain.hostname_id,
+        ssl_status: domain.ssl_status,
+        updated_at: domain.updated_at,
+      });
+      await writeKvJson(SITE_KV(env), settingsKey(clientId, brandId), settings);
+      await syncHostRegistries(env, { clientId, brandId, settings });
+      await syncBrandRecord(env, { clientId, brandId, settings, brand });
       return { ok: true, domain };
     },
   },
@@ -249,10 +307,567 @@ export const SITE_WRITE_ROUTES = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Website Builder: site_settings document + routing registries (KV only)
+// ---------------------------------------------------------------------------
+
+function settingsKey(clientId, brandId) {
+  return sectionKey('site', clientId, 'settings', brandId);
+}
+
+function rowDocKey(clientId, brandId, kind) {
+  return sectionKey('site', clientId, kind, brandId);
+}
+
+// `section:site:hostname:{host}` / `section:site:subdomain:{host}` — the anonymous
+// resolver used by the public `/public-settings` route.
+function hostRegistryKey(hostname) {
+  return `section:site:hostname:${hostname}`;
+}
+
+function subdomainRegistryKey(hostname) {
+  return `section:site:subdomain:${hostname}`;
+}
+
+async function readBrandRecord(env, clientId, brandId) {
+  if (!brandId) return null;
+  return readKvJson(BRAND_KV(env), `brand:${clientId}:${brandId}`, null);
+}
+
+async function brandCodeFor(env, clientId, brandId) {
+  const brand = await readBrandRecord(env, clientId, brandId);
+  return String(brand?.brand_unique_code || '').trim();
+}
+
+// Brand-scoped document first, then the legacy client-level `section:site:{client}:settings`.
+async function readSettingsDocument(env, clientId, brandId) {
+  const kv = SITE_KV(env);
+  if (brandId) {
+    const scoped = await readKvJson(kv, settingsKey(clientId, brandId), null);
+    if (scoped) return scoped;
+  }
+  return readKvJson(kv, sectionKey('site', clientId, 'settings'), null);
+}
+
+// The newest `section:site:{client}:*:settings` document (legacy "first site of the user").
+async function findLatestClientSettings(env, clientId) {
+  const kv = SITE_KV(env);
+  if (!kv || typeof kv.list !== 'function') return null;
+  let listed = null;
+  try {
+    listed = await kv.list({ prefix: `section:site:${clientId}:`, limit: 200 });
+  } catch {
+    return null;
+  }
+  const names = (listed?.keys || [])
+    .map((entry) => entry.name)
+    .filter((name) => typeof name === 'string' && name.endsWith(':settings'));
+  const docs = (await Promise.all(names.map((name) => readKvJson(kv, name, null)))).filter(Boolean);
+  if (!docs.length) return null;
+  docs.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  return docs[0];
+}
+
+// Brand defaults fill the gaps of a brand-new document (name / code / site type).
+function withBrandDefaults(stored, brand, clientId, brandId) {
+  const record = brand && typeof brand === 'object' ? brand : {};
+  const doc = stored && typeof stored === 'object' ? stored : {};
+  return normalizeSiteSettings({
+    ...doc,
+    id: doc.id || brandId || '',
+    client_id: clientId,
+    brand_id: brandId || doc.brand_id || '',
+    brand_unique_code: doc.brand_unique_code || record.brand_unique_code || '',
+    owner_email: doc.owner_email || record.owner_email || '',
+    site_name: doc.site_name || record.name || 'My Site',
+    site_type: doc.site_type || record.site_type,
+    site_mode: doc.site_mode || record.site_mode,
+    website_url: doc.website_url || record.website_url || '',
+    subdomain: doc.subdomain || record.subdomain || '',
+    domain: doc.domain || record.custom_domain || record.hostname || '',
+    created_at: doc.created_at || record.created_at || '',
+    updated_at: doc.updated_at || '',
+  });
+}
+
+// The brand record is what the Payment Hub / checkoutworker read, so keep it in sync.
+async function syncBrandRecord(env, { clientId, brandId, settings, brand }) {
+  const stamp = new Date().toISOString();
+  const code = String(settings.brand_unique_code || brand?.brand_unique_code || '').trim();
+  const patch = {
+    site_mode: settings.site_mode,
+    site_type: settings.site_type,
+    hostname: settings.domain || '',
+    custom_domain: settings.domain || '',
+    subdomain: settings.subdomain || '',
+    site_url: settings.domain
+      ? `https://${settings.domain}`
+      : (settings.subdomain ? `https://${settings.subdomain}` : ''),
+    hostname_status: settings.domain_status,
+    ssl_status: settings.ssl_status,
+    website_service_active: settings.website_service_active,
+    website_service_expires_at: settings.website_service_expires_at,
+    updated_at: stamp,
+  };
+  const base = brand || (brandId ? await readBrandRecord(env, clientId, brandId) : null);
+  if (base && brandId) {
+    await writeKvJson(BRAND_KV(env), `brand:${clientId}:${brandId}`, { ...base, ...patch });
+  }
+  if (code) {
+    const canonical = await readKvJson(BRAND_KV(env), `brand:${code}`, null);
+    if (canonical) {
+      await writeKvJson(BRAND_KV(env), `brand:${code}`, { ...canonical, ...patch });
+    }
+  }
+}
+
+// One KV read in gatewayworker: `hostname -> { brand_unique_code, mode, client_worker_url }`.
+// Existing fields (custom_hostname_id / ssl_status / origin / capi) are always preserved.
+async function syncHostRegistries(env, { clientId, brandId, settings }) {
+  const kv = SITE_KV(env);
+  const code = String(settings.brand_unique_code || '').trim();
+  const host = normalizeHostnameValue(settings.domain);
+  const subdomain = normalizeHostnameValue(settings.subdomain);
+  const stamp = new Date().toISOString();
+  const mode = settings.site_mode === 'external_site' ? 'external_site' : 'nocode';
+  const siteUrl = host ? `https://${host}` : (subdomain ? `https://${subdomain}` : '');
+  const internal = {
+    client_id: clientId,
+    brand_id: brandId || '',
+    brand_unique_code: code,
+    site_name: settings.site_name,
+    site_type: settings.site_type,
+    mode,
+    hostname: host || subdomain,
+    site_url: siteUrl,
+    status: 'on',
+    updated_at: stamp,
+  };
+  if (host) await writeKvJson(kv, hostRegistryKey(host), internal);
+  if (subdomain) await writeKvJson(kv, subdomainRegistryKey(subdomain), internal);
+
+  for (const hostname of [host, subdomain].filter(Boolean)) {
+    if (!code) continue;
+    const existing = (await readKvJson(kv, hostname, {})) || {};
+    const record = {
+      ...existing,
+      hostname,
+      brand_unique_code: code,
+      status: 'on',
+      client_id: clientId,
+      brand_id: brandId || '',
+      site_name: settings.site_name,
+      site_type: settings.site_type,
+      updated_at: stamp,
+    };
+    if (siteUrl) record.site_url = siteUrl;
+    // Only the public custom hostname carries the routing mode. The free subdomain keeps
+    // its own Worker route (written by nocode-middle-worker), so it never self-loops.
+    if (host &&
+      hostname === host) {
+      const clientWorkerUrl = String(existing.client_worker_url || '').trim()
+        || (subdomain ? `https://${subdomain}` : '');
+      if (mode === 'external_site') {
+        record.mode = 'external_site';
+        record.site_mode = 'external_site';
+        if (settings.origin_url) record.origin_url = settings.origin_url;
+      } else if (clientWorkerUrl) {
+        record.mode = 'nocode';
+        record.site_mode = 'nocode';
+        record.client_worker_url = clientWorkerUrl;
+      }
+    }
+    await writeKvJson(kv, hostname, record);
+  }
+  return { host, subdomain, mode };
+}
+
+// Server-Side Tracking -> the gateway hostname record's `capi` block (one KV write).
+async function syncTrackingToGateway(env, { clientId, brandId, settings }) {
+  const kv = SITE_KV(env);
+  const host = normalizeHostnameValue(settings.domain);
+  if (!host) return false;
+  const channels = trackingGatewayView(settings);
+  const existing = (await readKvJson(kv, host, {})) || {};
+  const stamp = new Date().toISOString();
+  return writeKvJson(kv, host, {
+    ...existing,
+    hostname: host,
+    client_id: existing.client_id || clientId,
+    brand_id: existing.brand_id || brandId || '',
+    capi: channels,
+    capi_updated_at: stamp,
+    updated_at: stamp,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// No-Code mirror (BRAND_KV `posts_index:{brand}:{category}` + `post:{brand}:{category}:{slug}`)
+// ---------------------------------------------------------------------------
+
+const SLUG_VALUE_RE = /^[a-z0-9][a-z0-9-]{0,119}$/;
+
+function slugOf(value, fallback = '') {
+  const slug = String(value === null || value === undefined ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return SLUG_VALUE_RE.test(slug) ? slug : fallback;
+}
+
+async function syncNoCodePost(env, brandCode, row, { remove = false } = {}) {
+  if (!brandCode) return false;
+  const kv = BRAND_KV(env);
+  if (!kv || typeof kv.put !== 'function') return false;
+  const category = slugOf(row?.category_slug || row?.category, 'general');
+  const slug = slugOf(row?.slug) || slugOf(row?.id);
+  if (!slug) return false;
+  const indexPath = `posts_index:${brandCode}:${category}`;
+  const postPath = `post:${brandCode}:${category}:${slug}`;
+  const existingIndex = await readKvJson(kv, indexPath, []);
+  const index = Array.isArray(existingIndex) ? existingIndex : [];
+
+  if (remove) {
+    const next = index.filter((item) => String(item?.slug || '') !== slug);
+    const ok = await writeKvJson(kv, indexPath, next);
+    if (typeof kv.delete === 'function') await kv.delete(postPath).catch(() => {});
+    return ok;
+  }
+
+  const serial = Number(row.serial) > 0 ? Math.floor(Number(row.serial)) : index.length + 1;
+  const productType = String(row.product_type || 'digital').toLowerCase();
+  const record = {
+    slug,
+    category,
+    title: row.title || '',
+    body: row.content || '',
+    price: Number(row.price) || 0,
+    product_type: productType,
+    product_category: productType === 'digital' ? 'edtech' : 'ecommerce',
+    type: productType,
+    thumb_url: row.thumbnail || '',
+    buttons: Array.isArray(row?.digital_settings?.buttons) ? row.digital_settings.buttons.slice(0, 6) : [],
+    seoTitle: row.seo_title || '',
+    seoDescription: row.seo_description || '',
+    seoKeywords: Array.isArray(row.seo_keywords) ? row.seo_keywords : [],
+    og_image: row.og_image || row.thumbnail || '',
+    isHidden: row.is_hidden === true,
+    course_id: row.course_id || '',
+    serial,
+    updatedAt: Date.now(),
+  };
+  const summary = {
+    slug,
+    title: record.title,
+    category,
+    serial,
+    thumb_url: record.thumb_url,
+    type: record.type,
+    product_category: record.product_category,
+    price: record.price,
+    isHidden: record.isHidden,
+    course_id: record.course_id,
+  };
+  const next = [...index.filter((item) => String(item?.slug || '') !== slug), summary];
+  const [postOk] = await Promise.all([
+    writeKvJson(kv, postPath, record),
+    writeKvJson(kv, indexPath, next),
+  ]);
+  return postOk;
+}
+
+async function syncNoCodeCategories(env, brandCode, rows) {
+  if (!brandCode) return false;
+  const kv = BRAND_KV(env);
+  if (!kv || typeof kv.put !== 'function') return false;
+  const slugs = (Array.isArray(rows) ? rows : [])
+    .map((row) => slugOf(row?.slug) || slugOf(row?.id))
+    .filter(Boolean);
+  const unique = [...new Set(slugs)];
+  return writeKvJson(kv, `posts_cats:${brandCode}`, unique.length ? unique : ['general']);
+}
+
 // The customer portal (customer-read-worker) reads the same feature document.
 export async function readPortalCategoryFeatures(env) {
   return readCategoryFeatures(env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV);
 }
 
-export default { SITE_READ_ROUTES, SITE_WRITE_ROUTES, readPortalCategoryFeatures };
+// ---------------------------------------------------------------------------
+// Website Builder routes — site_settings / posts / nav categories / pages
+// ---------------------------------------------------------------------------
+
+async function listBuilderRows(env, clientId, query, kind) {
+  const brandId = String(query.brand_id || '').trim();
+  const kv = SITE_KV(env);
+  const scoped = await listDocumentRows(kv, rowDocKey(clientId, brandId, kind));
+  if (!brandId) return { ok: true, rows: scoped.rows, updated_at: scoped.updated_at };
+  // Legacy brand-less rows stay visible in the normal (owner) flow, never in shared mode.
+  const includeClientScope = String(query.scope || 'brand_or_client') !== 'brand';
+  if (!includeClientScope) return { ok: true, rows: scoped.rows, updated_at: scoped.updated_at };
+  const shared = await listDocumentRows(kv, rowDocKey(clientId, '', kind));
+  const seen = new Set(scoped.rows.map((row) => String(row.id)));
+  const rows = [...scoped.rows, ...shared.rows.filter((row) => !seen.has(String(row.id)))];
+  return { ok: true, rows: sortRows(rows), updated_at: scoped.updated_at || shared.updated_at };
+}
+
+export const SITE_BUILDER_READ_ROUTES = [
+  {
+    method: 'GET',
+    path: '/settings',
+    handler: async ({ env, clientId, query }) => {
+      const brandId = String(query.brand_id || query.site_id || '').trim();
+      const stored = brandId
+        ? await readSettingsDocument(env, clientId, brandId)
+        : await findLatestClientSettings(env, clientId);
+      const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+      return {
+        ok: true,
+        exists: Boolean(stored),
+        settings: withBrandDefaults(stored, brand, clientId, brandId),
+      };
+    },
+  },
+  {
+    method: 'GET',
+    path: '/posts',
+    handler: async ({ env, clientId, query }) => listBuilderRows(env, clientId, query, 'posts'),
+  },
+  {
+    method: 'GET',
+    path: '/site-categories',
+    handler: async ({ env, clientId, query }) => listBuilderRows(env, clientId, query, 'categories'),
+  },
+  {
+    method: 'GET',
+    path: '/pages',
+    handler: async ({ env, clientId, query }) => listBuilderRows(env, clientId, query, 'pages'),
+  },
+  {
+    method: 'GET',
+    path: '/tracking-settings',
+    handler: async ({ env, clientId, query }) => {
+      const brandId = String(query.brand_id || '').trim();
+      const stored = brandId
+        ? await readKvJson(SITE_KV(env), rowDocKey(clientId, brandId, 'tracking_settings'), null)
+        : null;
+      return {
+        ok: true,
+        exists: Boolean(stored),
+        settings: normalizeTrackingSettings({ ...(stored || {}), brand_id: brandId, client_id: clientId }),
+      };
+    },
+  },
+  {
+    method: 'GET',
+    path: '/agent-config',
+    handler: async ({ env, clientId, query }) => {
+      const brandId = String(query.brand_id || '').trim();
+      const agentType = String(query.agent_type || 'web').trim().toLowerCase() === 'social' ? 'social' : 'web';
+      const stored = await readKvJson(SITE_KV(env), rowDocKey(clientId, brandId, `agent_${agentType}`), null);
+      return {
+        ok: true,
+        exists: Boolean(stored),
+        agent_type: agentType,
+        config: stored && typeof stored.config === 'object' ? stored.config : {},
+      };
+    },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Public (anonymous) routes — what a live storefront may read
+// ---------------------------------------------------------------------------
+
+export const SITE_PUBLIC_ROUTES = [
+  {
+    method: 'GET',
+    path: '/public-settings',
+    public: true,
+    handler: async ({ env, query }) => {
+      const host = normalizeHostnameValue(query.hostname || query.domain || '');
+      const subdomain = normalizeHostnameValue(query.subdomain || '');
+      const kv = SITE_KV(env);
+      let registry = host ? await readKvJson(kv, hostRegistryKey(host), null) : null;
+      if (!registry && subdomain) registry = await readKvJson(kv, subdomainRegistryKey(subdomain), null);
+      const clientId = String(query.client_id || registry?.client_id || '').trim().toLowerCase();
+      const brandId = String(query.brand_id || registry?.brand_id || '').trim();
+      if (!clientId) {
+        return jsonError(404, 'site_not_found', 'No site is registered for this hostname.');
+      }
+      const stored = await readSettingsDocument(env, clientId, brandId);
+      const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+      return {
+        ok: true,
+        exists: Boolean(stored),
+        settings: publicSiteSettings(withBrandDefaults(stored, brand, clientId, brandId)),
+      };
+    },
+  },
+  {
+    method: 'GET',
+    path: '/public-rows',
+    public: true,
+    handler: async ({ env, query }) => {
+      const clientId = String(query.client_id || '').trim().toLowerCase();
+      const brandId = String(query.brand_id || '').trim();
+      const kind = String(query.kind || 'posts').trim().toLowerCase();
+      if (!clientId) return jsonError(400, 'missing_client_id', 'A client id is required.');
+      if (!['posts', 'categories', 'pages'].includes(kind)) {
+        return jsonError(400, 'invalid_kind', 'kind must be posts, categories or pages.');
+      }
+      const kv = SITE_KV(env);
+      const scoped = await listDocumentRows(kv, rowDocKey(clientId, brandId, kind));
+      const shared = await listDocumentRows(kv, rowDocKey(clientId, '', kind));
+      const seen = new Set(scoped.rows.map((row) => String(row.id)));
+      const rows = [...scoped.rows, ...shared.rows.filter((row) => !seen.has(String(row.id)))];
+      return { ok: true, kind, rows: sortRows(rows) };
+    },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Website Builder write routes — one KV document per brand, plus the routing mirrors
+// ---------------------------------------------------------------------------
+
+async function saveSettingsDocument(context) {
+  const { env, clientId, body } = context;
+  const incoming = body?.settings && typeof body.settings === 'object' ? body.settings : body;
+  const brandId = String(body?.brand_id || incoming?.brand_id || '').trim();
+  const key = settingsKey(clientId, brandId);
+  const existing = await readKvJson(SITE_KV(env), key, null);
+  const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+  const stamp = new Date().toISOString();
+  const merged = normalizeSiteSettings({
+    ...(existing || {}),
+    ...(incoming || {}),
+    client_id: clientId,
+    brand_id: brandId || existing?.brand_id || '',
+    brand_unique_code: incoming?.brand_unique_code || existing?.brand_unique_code || brand?.brand_unique_code || '',
+    owner_email: incoming?.owner_email || existing?.owner_email || brand?.owner_email || '',
+    created_at: existing?.created_at || incoming?.created_at || stamp,
+    updated_at: stamp,
+  });
+  const ok = await writeKvJson(SITE_KV(env), key, merged);
+  if (!ok) return jsonError(503, 'kv_write_failed', 'The site settings could not be saved.');
+  // gatewayworker routing record + the brand record the Payment Hub reads.
+  const routing = await syncHostRegistries(env, { clientId, brandId, settings: merged });
+  await syncBrandRecord(env, { clientId, brandId, settings: merged, brand });
+  return { ok: true, created: !existing, settings: merged, routing };
+}
+
+async function saveBuilderRow(context, kind) {
+  const { env, clientId, body } = context;
+  const brandId = String(body?.brand_id || body?.row?.brand_id || '').trim();
+  const key = rowDocKey(clientId, brandId, kind);
+  const op = String(body?.op || 'upsert').toLowerCase();
+
+  if (op === 'delete') {
+    const id = String(body?.id || '').trim();
+    if (!id) return jsonError(400, 'missing_id', 'An id is required.');
+    const document = await readDocument(SITE_KV(env), key);
+    const target = document.rows.find((row) => String(row.id) === id) || null;
+    const result = await deleteDocumentRow(SITE_KV(env), key, id);
+    if (!result.removed) return jsonError(404, 'row_not_found', 'This record does not exist.');
+    const code = await brandCodeFor(env, clientId, brandId);
+    if (kind === 'posts' && code && target) await syncNoCodePost(env, code, target, { remove: true });
+    if (kind === 'categories' && code) {
+      const rows = (await listDocumentRows(SITE_KV(env), key)).rows;
+      await syncNoCodeCategories(env, code, rows);
+    }
+    return { ok: true, deleted: id };
+  }
+
+  const build = SITE_ROW_BUILDERS[kind];
+  const row = build({ ...(body?.row || body), brand_id: brandId });
+  const saved = await upsertDocumentRow(SITE_KV(env), key, row);
+  const code = await brandCodeFor(env, clientId, brandId);
+  let mirrored = false;
+  if (kind === 'posts' && code) mirrored = await syncNoCodePost(env, code, saved);
+  if (kind === 'categories' && code) {
+    const rows = (await listDocumentRows(SITE_KV(env), key)).rows;
+    mirrored = await syncNoCodeCategories(env, code, rows);
+  }
+  return { ok: true, row: saved, nocode_synced: mirrored };
+}
+
+async function saveTrackingDocument(context) {
+  const { env, clientId, body } = context;
+  const brandId = String(body?.brand_id || '').trim();
+  const key = rowDocKey(clientId, brandId, 'tracking_settings');
+  const existing = await readKvJson(SITE_KV(env), key, null);
+  const incoming = body?.settings && typeof body.settings === 'object' ? body.settings : body;
+  const settings = normalizeTrackingSettings({
+    ...(existing || {}),
+    ...(incoming || {}),
+    brand_id: brandId,
+    client_id: clientId,
+    updated_at: new Date().toISOString(),
+  });
+  const ok = await writeKvJson(SITE_KV(env), key, settings);
+  if (!ok) return jsonError(503, 'kv_write_failed', 'The tracking settings could not be saved.');
+
+  // Keep the lightweight `tracking` document (booleans + pixel ids only) in sync.
+  const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+  const siteSettings = withBrandDefaults(await readSettingsDocument(env, clientId, brandId), brand, clientId, brandId);
+  const anyEnabled = settings.meta_enabled || settings.ga4_enabled || settings.tiktok_enabled
+    || settings.twitter_enabled || settings.linkedin_enabled || settings.pinterest_enabled;
+  await writeKvJson(SITE_KV(env), rowDocKey(clientId, brandId, 'tracking'), normalizeTrackingConfig({
+    brand_id: brandId,
+    capi_enabled: Boolean(anyEnabled),
+    capi_provider: settings.meta_enabled ? 'meta' : (settings.ga4_enabled ? 'google' : (settings.tiktok_enabled ? 'tiktok' : 'none')),
+    meta_pixel_id: settings.meta_pixel_id,
+    tiktok_pixel_id: settings.tiktok_pixel_id,
+    ga4_measurement_id: settings.ga4_measurement_id,
+    server_side_tracking: Boolean(anyEnabled),
+    updated_at: settings.updated_at,
+  }));
+
+  // Edge sync: gatewayworker reads `hostname -> record.capi` (one KV read, 6 channels).
+  const edgeSynced = await syncTrackingToGateway(env, {
+    clientId,
+    brandId,
+    settings: { ...settings, domain: settings.domain !== 'default' ? settings.domain : siteSettings.domain },
+  });
+  return { ok: true, settings, edge_synced: edgeSynced };
+}
+
+async function saveAgentDocument(context) {
+  const { env, clientId, body } = context;
+  const brandId = String(body?.brand_id || '').trim();
+  const agentType = String(body?.agent_type || 'web').trim().toLowerCase() === 'social' ? 'social' : 'web';
+  const key = rowDocKey(clientId, brandId, `agent_${agentType}`);
+  const existing = await readKvJson(SITE_KV(env), key, null);
+  const agent = normalizeAgentConfig({
+    ...(existing || {}),
+    ...(body || {}),
+    client_id: clientId,
+    brand_id: brandId,
+    agent_type: agentType,
+    updated_at: new Date().toISOString(),
+  });
+  const ok = await writeKvJson(SITE_KV(env), key, agent);
+  if (!ok) return jsonError(503, 'kv_write_failed', 'The agent configuration could not be saved.');
+  return { ok: true, agent_type: agentType, config: agent.config, updated_at: agent.updated_at };
+}
+
+export const SITE_BUILDER_WRITE_ROUTES = [
+  { method: 'POST', path: '/settings', handler: saveSettingsDocument },
+  { method: 'POST', path: '/posts', handler: async (context) => saveBuilderRow(context, 'posts') },
+  { method: 'POST', path: '/site-categories', handler: async (context) => saveBuilderRow(context, 'categories') },
+  { method: 'POST', path: '/pages', handler: async (context) => saveBuilderRow(context, 'pages') },
+  { method: 'POST', path: '/tracking-settings', handler: saveTrackingDocument },
+  { method: 'POST', path: '/agent-config', handler: saveAgentDocument },
+];
+
+export default {
+  SITE_READ_ROUTES,
+  SITE_WRITE_ROUTES,
+  SITE_BUILDER_READ_ROUTES,
+  SITE_BUILDER_WRITE_ROUTES,
+  SITE_PUBLIC_ROUTES,
+  readPortalCategoryFeatures,
+};
 

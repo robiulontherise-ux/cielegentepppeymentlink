@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Activity, Save, CheckCircle2, RefreshCw, Zap, ShieldCheck, Globe, Building2, Clock, Calendar, AlertCircle } from 'lucide-react';
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
+import { getSiteSettings, getTrackingSettings, saveTrackingSettings } from "../../lib/siteStore";
+import { myApi } from "../../lib/sectionApi";
 import type { SharedDashboardPageContext } from "./types";
 
 interface ServerSideTrackingSettingsProps {
@@ -143,16 +145,13 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
         }
       } else if (user?.id) {
         try {
-          const { data, error } = await supabase
-            .from('brands')
-            .select('id, name, website_url')
-            .eq('user_id', user.id)
-            .order('created_at', { ascending: true });
-
-          if (!error && data && data.length > 0) {
-            setBrandList(data);
+          // BRAND_KV brands through my-read-worker (no database).
+          const res = await myApi.listBrands();
+          const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
+          if (rows.length > 0) {
+            setBrandList(rows);
             if (!selectedBrandId) {
-              setSelectedBrandId(data[0].id);
+              setSelectedBrandId(rows[0].id);
             }
           }
         } catch (err) {
@@ -193,34 +192,18 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
         throw new Error('A valid client and brand are required to load tracking settings.');
       }
       
-      // 1. Fetch domain from site_settings for the selected brand
+      // 1. Fetch the brand's site_settings document from KV (domain / subdomain).
       let domainName = '';
       if (brandId) {
-        let siteQuery = supabase
-          .from('site_settings')
-          .select('domain, subdomain');
-        if (sharedContext) {
-          siteQuery = siteQuery.eq('client_id', ownerId).eq('brand_id', brandId);
-        } else {
-          siteQuery = siteQuery.or(`id.eq.${brandId},brand_id.eq.${brandId}`);
-        }
-        const { data: siteData, error: siteError } = await siteQuery.maybeSingle();
-        if (siteError) throw siteError;
-
-        if (siteData) {
-          domainName = siteData.domain || (siteData.subdomain ? `${siteData.subdomain}.mecopay.space` : '');
-        }
+        const site = await getSiteSettings({ clientId: ownerId, brandId });
+        const siteData: any = site.settings || {};
+        domainName = siteData.domain || (siteData.subdomain ? `${siteData.subdomain}` : '');
       }
       setActiveDomain(domainName);
 
-      // 2. Fetch tracking config from server_side_tracking table
-      let query = supabase.from('server_side_tracking').select('*').eq('client_id', ownerId);
-      if (brandId) {
-        query = query.eq('brand_id', brandId);
-      }
-      
-      const { data, error } = await query.maybeSingle();
-      if (error) throw error;
+      // 2. Fetch the Server-Side Tracking document (`section:site:{client}:{brand}:tracking_settings`).
+      const tracking = await getTrackingSettings({ clientId: ownerId, brandId });
+      const data: any = tracking.exists ? tracking.settings : null;
 
       if (data) {
         // Meta
@@ -368,80 +351,21 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
 
     try {
       await verifySharedAccess('edit');
-      // 1. Save to Supabase server_side_tracking table
-      const { error } = await supabase
-        .from('server_side_tracking')
-        .upsert(payload, { onConflict: 'brand_id, domain' });
+      // 1. Save the Server-Side Tracking document to KV. The Worker mirrors the CAPI
+      // channels into the gatewayworker hostname record (`hostname -> record.capi`).
+      const saved = await saveTrackingSettings(payload, { brandId, clientId: ownerId });
 
-      if (error) {
-        console.warn('Upsert onConflict notice, falling back:', error);
-        const { error: deleteError } = await supabase
-          .from('server_side_tracking')
-          .delete()
-          .eq('client_id', ownerId)
-          .eq('brand_id', brandId)
-          .eq('domain', payload.domain);
-        if (deleteError) throw deleteError;
-        const { error: insertError } = await supabase.from('server_side_tracking').insert(payload);
-        if (insertError) throw insertError;
-      }
-
-      // 2. Also keep localStorage as client cache backup
+      // 2. Also keep localStorage as a client cache backup
       if (!sharedContext && typeof localStorage !== 'undefined') {
         localStorage.setItem(`mecopay_tracking_config_${ownerId}_${brandId}`, JSON.stringify(payload));
       }
 
-      // 3. Sync to Cloudflare Gateway Worker KV only in normal mode. The endpoint
-      // cannot validate this active client_resource_access grant, so it is disabled
-      // for shared freelancers rather than risking an unscoped side effect.
-      if (!sharedContext && activeDomain) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          if (session?.access_token) {
-            const syncResponse = await fetch('https://cname.mecopay.space/api/internal/sync-cache', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${session.access_token}`
-              },
-              body: JSON.stringify({
-                hostname: activeDomain,
-                client_id: user.id,
-                brand_id: selectedBrandId || null,
-                tracking: {
-                  meta_enabled: metaEnabled && !isExpired(metaExpiresAt),
-                  meta_pixel_id: metaPixelId.trim(),
-                  meta_access_token: metaAccessToken.trim(),
-                  meta_test_code: metaTestCode.trim(),
-                  ga4_enabled: ga4Enabled && !isExpired(ga4ExpiresAt),
-                  ga4_measurement_id: ga4MeasurementId.trim(),
-                  ga4_api_secret: ga4ApiSecret.trim(),
-                  tiktok_enabled: tiktokEnabled && !isExpired(tiktokExpiresAt),
-                  tiktok_pixel_id: tiktokPixelId.trim(),
-                  tiktok_access_token: tiktokAccessToken.trim(),
-                  twitter_enabled: twitterEnabled && !isExpired(twitterExpiresAt),
-                  twitter_pixel_id: twitterPixelId.trim(),
-                  twitter_token: twitterToken.trim(),
-                  linkedin_enabled: linkedinEnabled && !isExpired(linkedinExpiresAt),
-                  linkedin_partner_id: linkedinPartnerId.trim(),
-                  linkedin_access_token: linkedinAccessToken.trim(),
-                  pinterest_enabled: pinterestEnabled && !isExpired(pinterestExpiresAt),
-                  pinterest_tag_id: pinterestTagId.trim(),
-                  pinterest_access_token: pinterestAccessToken.trim(),
-                  pinterest_ad_account_id: pinterestAdAccountId.trim()
-                }
-              })
-            });
-            if (!syncResponse.ok) {
-              throw new Error(`Tracking settings saved, but Edge sync failed (${syncResponse.status}).`);
-            }
-          }
-        } catch (syncErr) {
-          throw syncErr;
-        }
-      }
-
-      showToast(sharedContext ? 'Server-Side Tracking settings saved successfully.' : 'Server-Side Tracking settings saved & synced to Edge successfully!', 'success');
+      showToast(
+        saved?.edge_synced
+          ? 'Server-Side Tracking settings saved & synced to the Edge gateway successfully!'
+          : (sharedContext ? 'Server-Side Tracking settings saved successfully.' : 'Server-Side Tracking settings saved successfully!'),
+        'success',
+      );
     } catch (err: any) {
       console.error('Error saving tracking settings:', err);
       showToast(err.message || 'Failed to save Server-Side Tracking settings.', 'error');

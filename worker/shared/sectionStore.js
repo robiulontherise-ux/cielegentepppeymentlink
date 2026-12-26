@@ -33,6 +33,27 @@ export const MY_KINDS = Object.freeze(['profile', 'settings', 'services', 'summa
 
 export const SITE_KINDS = Object.freeze(['mode', 'domain', 'tracking', 'catalog', 'courses']);
 
+// Site-Builder documents (Mother Dashboard -> Website Builder). One document per brand:
+//   section:site:{client_id}:{brand_id}:settings          site_settings row
+//   section:site:{client_id}:{brand_id}:posts             posts collection
+//   section:site:{client_id}:{brand_id}:categories        nav categories collection
+//   section:site:{client_id}:{brand_id}:pages             custom pages collection
+//   section:site:{client_id}:{brand_id}:tracking_settings Server-Side Tracking (multi platform)
+//   section:site:{client_id}:{brand_id}:agent_social      Social Custom Agent config
+//   section:site:{client_id}:{brand_id}:agent_web         Web Custom Agent config
+export const SITE_DOCUMENT_KINDS = Object.freeze([
+  'settings',
+  'posts',
+  'categories',
+  'pages',
+  'tracking_settings',
+  'agent_social',
+  'agent_web',
+]);
+
+// Which collection a `/posts`-style request writes to (`posts` | `categories` | `pages`).
+export const SITE_ROW_KINDS = Object.freeze(['posts', 'categories', 'pages']);
+
 export const CUSTOMER_SITE_TYPES = Object.freeze(['ecommerce', 'digital']);
 
 export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx', 'dhl', 'fedex', 'aramex', 'custom']);
@@ -786,6 +807,289 @@ export function isFeatureEnabled(features, siteType, key) {
 
 
 // ---------------------------------------------------------------------------
+// Site-Builder documents (site_settings / posts / categories / pages / tracking / agents)
+// ---------------------------------------------------------------------------
+
+const HOSTNAME_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const SIZE_VALUES = Object.freeze(['small', 'medium', 'large']);
+
+// Accepts `https://Shop.Example.com/x?y`, `shop.example.com`, `:port` and a trailing dot.
+export function normalizeHostnameValue(value) {
+  const raw = String(value === null || value === undefined ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+    .split('?')[0]
+    .replace(/:\d+$/, '')
+    .replace(/\.$/, '');
+  return HOSTNAME_RE.test(raw) ? raw : '';
+}
+
+export function hexColor(value, fallback = '#3b82f6') {
+  const raw = text(value, 16);
+  return HEX_COLOR_RE.test(raw) ? raw : fallback;
+}
+
+function sizeValue(value, fallback = 'medium') {
+  const raw = lower(value, 8);
+  return SIZE_VALUES.includes(raw) ? raw : fallback;
+}
+
+// Deep-clamps a browser-supplied config object so a KV document can never be unbounded.
+export function sanitizeConfig(value, depth = 0) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') return value.slice(0, 4000);
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'boolean') return value;
+  if (depth >= 4) return null;
+  if (Array.isArray(value)) return value.slice(0, 40).map((entry) => sanitizeConfig(entry, depth + 1));
+  if (typeof value !== 'object') return null;
+  const out = {};
+  for (const [key, entry] of Object.entries(value).slice(0, 60)) {
+    const safeKey = text(key, 60);
+    if (!safeKey) continue;
+    const next = sanitizeConfig(entry, depth + 1);
+    if (next !== null && next !== undefined) out[safeKey] = next;
+  }
+  return out;
+}
+
+// The single `site_settings` record the Website Builder edits. Everything the dashboard
+// renders is stored here — never in Neon, never in a browser database.
+export function normalizeSiteSettings(row = {}) {
+  const source = row && typeof row === 'object' ? row : {};
+  const domain = normalizeHostnameValue(source.domain);
+  const subdomain = normalizeHostnameValue(source.subdomain);
+  const siteMode = lower(source.site_mode || source.mode, 24);
+  const appType = lower(source.app_type, 16);
+  const footerButtons = (Array.isArray(source.footer_buttons) ? source.footer_buttons : [])
+    .slice(0, 12)
+    .map((entry) => {
+      if (typeof entry === 'string') return { label: text(entry, 60), url: '' };
+      return {
+        label: text(entry?.label || entry?.name, 60),
+        url: safeUrl(entry?.url || entry?.href),
+      };
+    })
+    .filter((entry) => entry.label || entry.url);
+  return {
+    id: normalizeRowId(source.id) || normalizeRowId(source.brand_id) || '',
+    client_id: lower(source.client_id, 120),
+    brand_id: text(source.brand_id, 120),
+    brand_unique_code: text(source.brand_unique_code, 80),
+    owner_email: lower(source.owner_email, 160),
+    site_name: text(source.site_name, 120) || 'My Site',
+    site_logo: safeUrl(source.site_logo),
+    primary_color: hexColor(source.primary_color),
+    site_name_color: hexColor(source.site_name_color, '#ffffff'),
+    site_name_size: sizeValue(source.site_name_size),
+    text_size: sizeValue(source.text_size),
+    show_default_home: flag(source.show_default_home, false),
+    default_home_content: text(source.default_home_content, 4000),
+    default_home_format_type: lower(source.default_home_format_type, 16) || 'standard',
+    footer_buttons: footerButtons,
+    subdomain,
+    domain,
+    origin_url: safeUrl(source.origin_url),
+    domain_status: lower(source.domain_status, 32) || (domain ? 'pending_validation' : 'none'),
+    custom_hostname_id: text(source.custom_hostname_id, 80),
+    ssl_status: lower(source.ssl_status, 32),
+    app_type: ['wordpress', 'laravel', 'no_code', 'nocode', 'external_site'].includes(appType) ? appType : '',
+    project_type: lower(source.project_type, 32),
+    site_type: normalizeSiteType(source.site_type),
+    site_mode: SITE_MODES.includes(siteMode) ? siteMode : 'nocode',
+    website_url: safeUrl(source.website_url),
+    website_service_active: flag(source.website_service_active, false),
+    website_service_expires_at: text(source.website_service_expires_at, 40),
+    service_status: lower(source.service_status, 24) || 'inactive',
+    created_at: text(source.created_at, 40),
+    updated_at: text(source.updated_at, 40),
+  };
+}
+
+// What an anonymous visitor of a live site may see. Owner email is included because the
+// dashboard preview uses it for the admin check (it is never a credential).
+export function publicSiteSettings(row = {}) {
+  const settings = normalizeSiteSettings(row);
+  return {
+    id: settings.id,
+    client_id: settings.client_id,
+    brand_id: settings.brand_id,
+    brand_unique_code: settings.brand_unique_code,
+    owner_email: settings.owner_email,
+    site_name: settings.site_name,
+    site_logo: settings.site_logo,
+    primary_color: settings.primary_color,
+    site_name_color: settings.site_name_color,
+    site_name_size: settings.site_name_size,
+    text_size: settings.text_size,
+    show_default_home: settings.show_default_home,
+    default_home_content: settings.default_home_content,
+    default_home_format_type: settings.default_home_format_type,
+    footer_buttons: settings.footer_buttons,
+    subdomain: settings.subdomain,
+    domain: settings.domain,
+    site_type: settings.site_type,
+    site_mode: settings.site_mode,
+    app_type: settings.app_type,
+  };
+}
+
+// A `posts` document row (Admin CMS post / custom page).
+export function normalizePostRow(row = {}) {
+  const digital = row?.digital_settings && typeof row.digital_settings === 'object' ? row.digital_settings : {};
+  const keywords = Array.isArray(row?.seo_keywords)
+    ? row.seo_keywords
+    : String(row?.seo_keywords || '').split(',');
+  return {
+    id: normalizeRowId(row.id) || newRowId('post'),
+    brand_id: text(row.brand_id, 120),
+    title: text(row.title, 160),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    category_id: text(row.category_id, 120),
+    category_slug: SLUG_RE.test(text(row.category_slug, 120)) ? text(row.category_slug, 120) : 'general',
+    content: text(row.content ?? row.body, 60000),
+    thumbnail: safeUrl(row.thumbnail || row.thumb_url),
+    product_type: lower(row.product_type, 16) || 'physical',
+    price: money(row.price),
+    serial: int(row.serial, 0, 100000),
+    views_count: int(row.views_count, 0),
+    is_hidden: flag(row.is_hidden ?? row.isHidden, false),
+    is_custom_page: flag(row.is_custom_page, false),
+    summary: text(row.summary, 400),
+    tags: (Array.isArray(row.tags) ? row.tags : []).slice(0, 20).map((tag) => text(tag, 40)).filter(Boolean),
+    seo_title: text(row.seo_title || row.seoTitle, 70),
+    seo_description: text(row.seo_description || row.seoDescription, 180),
+    seo_keywords: keywords.slice(0, 20).map((tag) => text(tag, 40)).filter(Boolean),
+    og_image: safeUrl(row.og_image),
+    format_type: lower(row.format_type, 16) || 'standard',
+    digital_settings: sanitizeConfig(digital) || {},
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// A nav-category row (`categories` document).
+export function normalizeNavCategory(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('cat'),
+    brand_id: text(row.brand_id, 120),
+    name: text(row.name, 120) || 'General',
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    description: text(row.description, 400),
+    icon_name: text(row.icon_name, 60),
+    icon_image: safeUrl(row.icon_image),
+    custom_badge: text(row.custom_badge, 40),
+    parent_id: normalizeRowId(row.parent_id) || '',
+    order_index: int(row.order_index, 0, 10000),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// A custom page row (`pages` document).
+export function normalizeSitePage(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('pg'),
+    brand_id: text(row.brand_id, 120),
+    title: text(row.title, 160),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    body: text(row.body ?? row.content, 60000),
+    published: flag(row.published, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export const SITE_ROW_BUILDERS = Object.freeze({
+  posts: normalizePostRow,
+  categories: normalizeNavCategory,
+  pages: normalizeSitePage,
+});
+
+// Server-Side Tracking (6 CAPI channels). Tokens stay inside the authenticated route —
+// the anonymous tracking document (`tracking`) only ever exposes booleans.
+export const TRACKING_PLATFORMS = Object.freeze([
+  ['meta', ['pixel_id', 'access_token', 'test_code']],
+  ['ga4', ['measurement_id', 'api_secret']],
+  ['tiktok', ['pixel_id', 'access_token']],
+  ['twitter', ['pixel_id', 'token']],
+  ['linkedin', ['partner_id', 'access_token']],
+  ['pinterest', ['tag_id', 'access_token', 'ad_account_id']],
+]);
+
+export function normalizeTrackingSettings(row = {}) {
+  const out = {
+    brand_id: text(row.brand_id, 120),
+    client_id: lower(row.client_id, 120),
+    domain: normalizeHostnameValue(row.domain) || lower(row.domain, 253) || 'default',
+    track_page_view: flag(row.track_page_view, true),
+    track_time_spent: flag(row.track_time_spent, true),
+    track_checkout: flag(row.track_checkout, true),
+    track_purchase: flag(row.track_purchase, true),
+    updated_at: text(row.updated_at, 40),
+  };
+  for (const [platform, fields] of TRACKING_PLATFORMS) {
+    out[`${platform}_enabled`] = flag(row[`${platform}_enabled`], true);
+    out[`${platform}_expires_at`] = text(row[`${platform}_expires_at`], 40) || null;
+    for (const field of fields) {
+      out[`${platform}_${field}`] = text(row[`${platform}_${field}`], 500);
+    }
+  }
+  return out;
+}
+
+// The CAPI config gatewayworker reads from the hostname record (`record.capi`), in the
+// nested per-channel shape `buildCapiRequests()` expects. Server-side only — a browser
+// never receives this object.
+export function trackingGatewayView(row = {}) {
+  const settings = normalizeTrackingSettings(row);
+  const now = Date.now();
+  const active = (platform) => {
+    if (settings[`${platform}_enabled`] !== true) return false;
+    const expiresAt = settings[`${platform}_expires_at`];
+    if (!expiresAt) return true;
+    const parsed = Date.parse(expiresAt);
+    return !Number.isFinite(parsed) || parsed > now;
+  };
+  const view = {};
+  if (active('meta') && settings.meta_pixel_id && settings.meta_access_token) {
+    view.meta = { pixel_id: settings.meta_pixel_id, access_token: settings.meta_access_token, test_code: settings.meta_test_code };
+  }
+  if (active('ga4') && settings.ga4_measurement_id && settings.ga4_api_secret) {
+    view.ga4 = { measurement_id: settings.ga4_measurement_id, api_secret: settings.ga4_api_secret };
+  }
+  if (active('tiktok') && settings.tiktok_pixel_id && settings.tiktok_access_token) {
+    view.tiktok = { pixel_id: settings.tiktok_pixel_id, access_token: settings.tiktok_access_token };
+  }
+  if (active('twitter') && settings.twitter_pixel_id && settings.twitter_token) {
+    view.x = { pixel_id: settings.twitter_pixel_id, access_token: settings.twitter_token };
+  }
+  if (active('linkedin') && settings.linkedin_partner_id && settings.linkedin_access_token) {
+    view.linkedin = { conversion_id: settings.linkedin_partner_id, access_token: settings.linkedin_access_token };
+  }
+  if (active('pinterest') && settings.pinterest_ad_account_id && settings.pinterest_access_token) {
+    view.pinterest = { ad_account_id: settings.pinterest_ad_account_id, access_token: settings.pinterest_access_token };
+  }
+  return view;
+}
+
+// Social / Web Custom Agent configuration (KV only; no AI worker is called).
+export function normalizeAgentConfig(row = {}) {
+  const agentType = lower(row.agent_type, 12);
+  return {
+    client_id: lower(row.client_id, 120),
+    brand_id: text(row.brand_id, 120),
+    agent_type: agentType === 'social' ? 'social' : 'web',
+    config: sanitizeConfig(row.config && typeof row.config === 'object' ? row.config : {}) || {},
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // KV document access (kv is injected, so this stays testable)
 // ---------------------------------------------------------------------------
 
@@ -895,6 +1199,8 @@ export default {
   PAY_KINDS,
   MY_KINDS,
   SITE_KINDS,
+  SITE_DOCUMENT_KINDS,
+  SITE_ROW_KINDS,
   CUSTOMER_SITE_TYPES,
   COURIER_PROVIDERS,
   MFS_PROVIDER_IDS,
@@ -954,5 +1260,18 @@ export default {
   patchSettings,
   readCategoryFeatures,
   writeCategoryFeatures,
+  normalizeHostnameValue,
+  hexColor,
+  sanitizeConfig,
+  normalizeSiteSettings,
+  publicSiteSettings,
+  normalizePostRow,
+  normalizeNavCategory,
+  normalizeSitePage,
+  SITE_ROW_BUILDERS,
+  TRACKING_PLATFORMS,
+  normalizeTrackingSettings,
+  trackingGatewayView,
+  normalizeAgentConfig,
 };
 

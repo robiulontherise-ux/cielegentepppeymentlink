@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import Editor, { Toolbar, BtnBold, BtnItalic, BtnUnderline, BtnStrikeThrough, Separator, BtnNumberedList, BtnBulletList, BtnLink, BtnClearFormatting, BtnStyles } from 'react-simple-wysiwyg';
 import ReactMarkdown from 'react-markdown';
 import { Category, Post, SiteSettings } from '../types';
-import { ADMIN_EMAIL, supabase } from '../lib/supabaseClient';
+import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
+import { uploadEditorImage } from '../lib/r2Storage';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -277,19 +278,8 @@ ${defaultHomeContent}`
     if (!file) return;
     try {
       setIsUploading(true);
-      const fileExt = file.name.split('.').pop();
-      const fileName = `logo_${Date.now()}.${fileExt}`;
-      const { error: uploadError } = await supabase.storage.from('post_img').upload(fileName, file);
-      if (uploadError) {
-        if (uploadError.message.includes('row-level') || uploadError.message.includes('policy')) {
-          showNotice("Storage Error: 'post_img' bucket needs public insert policies!");
-        } else {
-          showNotice("Storage Error: " + uploadError.message);
-        }
-        throw uploadError;
-      }
-      const { data: publicUrlData } = supabase.storage.from('post_img').getPublicUrl(fileName);
-      const newLogoUrl = publicUrlData.publicUrl;
+      const { url: newLogoUrl } = await uploadEditorImage(file, 'logos', siteSettings as any);
+      if (!newLogoUrl) throw new Error('The logo upload returned no URL.');
       setSiteLogo(newLogoUrl);
       
       // Let's explicitly notify the user about the generated URL
@@ -359,24 +349,9 @@ ${defaultHomeContent}`
       }
       const fileExt = file.name.split('.').pop();
       const fileName = `${Math.random().toString(36).substring(2, 15)}_${Date.now()}.${fileExt}`;
-      const filePath = `${fileName}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('post_img')
-        .upload(filePath, file);
-
-      if (uploadError) {
-        if (uploadError.message.includes('row-level security policy')) {
-          showNotice("Storage Error: RLS policy blocking uploads on 'post_img' bucket.");
-        }
-        throw uploadError;
-      }
-
-      const { data: publicUrlData } = supabase.storage
-        .from('post_img')
-        .getPublicUrl(filePath);
-        
-      const imageUrl = publicUrlData.publicUrl;
+      void fileName;
+      const { url: imageUrl } = await uploadEditorImage(file, 'posts', siteSettings as any);
+      if (!imageUrl) throw new Error('The image upload returned no URL.');
 
       if (isContentImage) {
         const imageMarkdown = `

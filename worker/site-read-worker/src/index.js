@@ -4,12 +4,12 @@
 // Shared auth/CORS/CSRF/tenant-isolation helpers: ../../shared/sectionRuntime.js
 
 import { createSectionWorker } from '../../shared/sectionRuntime.js';
-import { SITE_READ_ROUTES } from '../../shared/sectionSite.js';
+import { SITE_READ_ROUTES, SITE_BUILDER_READ_ROUTES, SITE_PUBLIC_ROUTES } from '../../shared/sectionSite.js';
 
 export default createSectionWorker({
   name: 'site-read-worker',
   section: 'site',
   mode: 'read',
   mount: '/api/site/read',
-  routes: SITE_READ_ROUTES,
+  routes: [...SITE_READ_ROUTES, ...SITE_BUILDER_READ_ROUTES, ...SITE_PUBLIC_ROUTES],
 });

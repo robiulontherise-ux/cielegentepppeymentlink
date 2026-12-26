@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, FileText, Server, AlertCircle, X, ShoppingCart, GraduationCap, Lock } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase, showToast } from "./siteBridge";
+import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
+import { myApi } from "../../lib/sectionApi";
 import type { SharedDashboardPageContext } from "./types";
 
 interface WebsiteBuilderHubProps {
@@ -62,39 +64,11 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
 
       try {
         await verifySharedAccess('view');
-        const byBrand = await supabase
-          .from('site_settings')
-          .select('id')
-          .eq('client_id', ownerId)
-          .eq('brand_id', brandId)
-          .limit(1)
-          .maybeSingle();
-        if (byBrand.error) throw byBrand.error;
-        let site = byBrand.data;
-        if (!isSharedMode && !site) {
-          const bySiteId = await supabase
-            .from('site_settings')
-            .select('id')
-            .eq('client_id', ownerId)
-            .eq('id', brandId)
-            .limit(1)
-            .maybeSingle();
-          if (bySiteId.error) throw bySiteId.error;
-          site = bySiteId.data;
-        }
-        if (!isSharedMode && !site) {
-          const legacy = await supabase
-            .from('site_settings')
-            .select('id')
-            .eq('client_id', ownerId)
-            .is('brand_id', null)
-            .limit(1)
-            .maybeSingle();
-          if (legacy.error) throw legacy.error;
-          site = legacy.data;
-        }
-        setBrandSiteExists(!!site);
-        setSelectedSiteId(site?.id || '');
+        // One KV document per brand (`section:site:{client}:{brand}:settings`). The Worker
+        // also falls back to the legacy client-scoped document, so no extra lookup is needed.
+        const result = await getSiteSettings({ clientId: ownerId, brandId });
+        setBrandSiteExists(result.exists);
+        setSelectedSiteId(result.exists ? String(result.settings?.id || brandId) : '');
       } catch (error: any) {
         setBrandSiteExists(false);
         setSelectedSiteId('');
@@ -116,15 +90,11 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
       const fetchBrands = async () => {
         setIsLoading(true);
         try {
-          const { data, error } = await supabase
-            .from('brands')
-            .select('id, name')
-            .eq('user_id', user?.id);
-
-          if (!error && data) {
-            setBrands(data);
-            if (data.length > 0) setSelectedBrand(data[0].id);
-          }
+          // BRAND_KV (`brand:{client_id}:{brand_id}`) through my-read-worker — no database.
+          const res = await myApi.listBrands();
+          const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
+          setBrands(rows);
+          if (rows.length > 0) setSelectedBrand(rows[0].id);
         } catch (error) {
           console.error("Error fetching brands:", error);
         } finally {
@@ -155,15 +125,16 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
       await verifySharedAccess('edit');
       const ownerId = sharedContext?.clientId || user.id;
       const brandId = sharedContext?.brandId || selectedBrand;
-      // Insert new site for the brand
-      const { data: createdSite, error } = await supabase.from('site_settings').insert({
-        id: brandId, // Use brand_id as the site_settings ID to keep it 1:1
-        client_id: ownerId, // Primary linking key for the owner
+      // One KV document per brand — the Worker also mirrors the gatewayworker routing
+      // record and the brand record in BRAND_KV.
+      const created = await saveSiteSettings({
+        id: brandId, // brand_id doubles as the site_settings id (1:1)
+        client_id: ownerId,
         brand_id: brandId,
         owner_email: user?.email || null,
         subdomain: `${subdomain.trim().toLowerCase()}.mecopay.space`,
         project_type: 'create',
-        site_type: siteType,
+        site_type: siteType === 'edtech' ? 'digital' : 'ecommerce',
         site_name: brands.find((b: any) => b.id === selectedBrand)?.name || 'My No-Code Site',
         site_logo: '',
         primary_color: '#3b82f6',
@@ -173,16 +144,15 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
         website_service_active: true,
         website_service_expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
         service_status: 'active'
-      }).select('id').single();
+      }, { brandId, clientId: ownerId });
 
-      if (error) throw error;
-      setSelectedSiteId(createdSite?.id || brandId);
+      setSelectedSiteId(String(created?.settings?.id || brandId));
 
       showToast("Website backend initialized successfully!", "success");
       setActiveView('no_code');
     } catch (error: any) {
       console.error("Error saving site_settings:", error);
-      showToast(`Failed to initialize website creation: ${error.message || 'Unknown database error'}. Please check RLS policies.`, "error");
+      showToast(`Failed to initialize website creation: ${error.message || 'Unknown KV error'}.`, "error");
     } finally {
       setIsLoading(false);
     }
@@ -404,23 +374,25 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
             </div>
 
             <div className="bg-fuchsia-950/30 border border-fuchsia-900/50 rounded-2xl p-5">
-              <h4 className="text-sm font-bold text-fuchsia-300 mb-2">Supabase BaaS API (For Clients)</h4>
+              <h4 className="text-sm font-bold text-fuchsia-300 mb-2">Site Data API (For Clients)</h4>
               <p className="text-xs text-fuchsia-200/70 mb-4">
-                Clients can use your Supabase instance to store their data using their Project ID.
+                Client apps store their data in Cloudflare KV through the Site Section Workers — no database, no keys in the browser.
               </p>
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
                 <pre className="text-xs text-slate-300 overflow-x-auto">
-{`// Example Client Next.js Connection
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = 'YOUR_SUPABASE_URL'
-const supabaseKey = 'YOUR_SUPABASE_ANON_KEY'
-export const supabase = createClient(supabaseUrl, supabaseKey)
-
-// Client saves their app data to your BaaS
-await supabase.from('client_app_data').insert([
-  { project_id: 'client-project-123', payload: { ... } }
-])`}
+{`// Example Client Next.js Connection (KV, same-origin session cookie)
+const res = await fetch('/api/site/write/posts', {
+  method: 'POST',
+  credentials: 'same-origin',
+  headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' },
+  body: JSON.stringify({
+    brand_id: 'your-brand-id',
+    title: 'Hello',
+    slug: 'hello',
+    category_slug: 'general'
+  })
+})
+const { row } = await res.json()`}
                 </pre>
               </div>
             </div>

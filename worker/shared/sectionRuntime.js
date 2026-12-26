@@ -219,6 +219,11 @@ export function clientIdFromPayload(payload) {
 // The section Workers verify the HttpOnly session themselves when `JWT_Secret` is
 // configured. A freshly created Worker has no secret yet, so it falls back to the
 // authworker `/api/auth/me` endpoint (same cookie, same Durable Object session check).
+export function hasLocalJwt(env) {
+  const secret = env?.JWT_Secret;
+  return typeof secret === 'string' && secret.length >= 32;
+}
+
 export async function delegateSession(request, env) {
   const target = env?.AUTH_WORKER;
   if (!target || typeof target.fetch !== 'function') return null;
@@ -282,13 +287,16 @@ export async function delegateCustomerSession(request, env) {
 // `clientScoped: false` is used by the customer portal Workers: a No-Code customer
 // session has an email (and maybe a telegram_chat_id) but no mother `client_id`.
 export async function requireSectionAuth(request, env, { write = false, clientScoped = true } = {}) {
+  const localJwt = hasLocalJwt(env);
   const token = extractToken(request);
-  const payload = token ? await verifyJwt(token, env?.JWT_Secret) : null;
+  const payload = token && localJwt ? await verifyJwt(token, env.JWT_Secret) : null;
   let identity = payload
     ? { client_id: clientIdFromPayload(payload), email: String(payload.sub || '').toLowerCase(), payload }
     : null;
-  if (!identity && clientScoped) identity = await delegateSession(request, env);
-  if (!identity && !clientScoped) identity = await delegateCustomerSession(request, env);
+  // With `JWT_Secret` configured the Worker never calls authworker: an invalid or missing
+  // token is a plain 401, so no dashboard request can leave this Worker for auth.
+  if (!identity && !localJwt && clientScoped) identity = await delegateSession(request, env);
+  if (!identity && !localJwt && !clientScoped) identity = await delegateCustomerSession(request, env);
   if (!identity) {
     return { ok: false, response: jsonError(401, 'unauthorized', 'Sign in first.') };
   }
@@ -467,14 +475,19 @@ export async function callCheckout(env, path, { method = 'POST', body = null, re
 // ---------------------------------------------------------------------------
 
 export function healthBody(name, extra = {}) {
+  // `env` is read for the boolean only and never echoed back into the JSON body.
+  const { env: _env, ...rest } = extra && typeof extra === 'object' ? extra : {};
   return {
     ok: true,
     worker: name,
     status: 'healthy',
     storage: 'kv+durable-objects',
     neon: false,
+    // Boolean only — never the secret itself. `true` means this Worker verified the
+    // session locally (no authworker hop); `false` means it delegates to authworker.
+    local_jwt: hasLocalJwt(_env),
     at: new Date().toISOString(),
-    ...extra,
+    ...rest,
   };
 }
 
@@ -505,6 +518,8 @@ export function createSectionWorker({ name, section, mode, mount, routes = [], c
   const mountPath = `/${String(mount || '').replace(/^\/+|\/+$/g, '')}`;
   const normalized = routes.map((route) => ({
     ...route,
+    // A `public: true` route is served without a session (public site bootstrap content).
+    public: route.public === true,
     method: String(route.method || 'GET').toUpperCase(),
     path: String(route.path || '/').startsWith('/') ? route.path : `/${route.path}`,
   }));
@@ -519,7 +534,7 @@ export function createSectionWorker({ name, section, mode, mount, routes = [], c
       }
 
       if (url.pathname === '/health' || url.pathname === `${mountPath}/health`) {
-        return withCors(jsonResponse(healthBody(name, { section, mode })), request, env);
+        return withCors(jsonResponse(healthBody(name, { env, section, mode })), request, env);
       }
 
       let suffix = url.pathname;
@@ -527,12 +542,19 @@ export function createSectionWorker({ name, section, mode, mount, routes = [], c
       if (!suffix.startsWith('/')) suffix = `/${suffix}`;
       suffix = suffix.replace(/\/+$/, '') || '/';
 
-      const auth = await requireSectionAuth(request, env, { write, clientScoped });
-      if (!auth.ok) return withCors(auth.response, request, env);
-
       const matched = matchRoute(normalized, request.method.toUpperCase(), suffix);
       if (!matched) {
+        // Unknown path: still require a session so the Worker never reveals which
+        // routes exist to an anonymous caller.
+        const auth = await requireSectionAuth(request, env, { write, clientScoped });
+        if (!auth.ok) return withCors(auth.response, request, env);
         return withCors(jsonError(404, 'not_found', `No ${section} ${mode} route matches this path.`), request, env);
+      }
+
+      let auth = { ok: true, clientId: '', email: '', payload: null, token: '' };
+      if (!matched.route.public) {
+        auth = await requireSectionAuth(request, env, { write, clientScoped });
+        if (!auth.ok) return withCors(auth.response, request, env);
       }
 
       let body = {};
@@ -558,6 +580,7 @@ export function createSectionWorker({ name, section, mode, mount, routes = [], c
         section,
         mode,
         worker: name,
+        public: matched.route.public === true,
       };
 
       try {
@@ -595,6 +618,7 @@ export default {
   clientIdFromPayload,
   delegateSession,
   delegateCustomerSession,
+  hasLocalJwt,
   requireSectionAuth,
   normalizeId,
   normalizeBrandId,

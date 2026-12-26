@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
+import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
+import { myApi } from "../../lib/sectionApi";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import type { SharedDashboardPageContext } from "./types";
 
@@ -113,15 +115,13 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
   const fetchBrands = async () => {
     if (!user?.id) return;
     try {
-      const { data, error } = await supabase
-        .from('brands')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: true });
-      if (!error && data && data.length > 0) {
-        setBrandList(data);
+      // BRAND_KV brands through my-read-worker (no database).
+      const res = await myApi.listBrands();
+      const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
+      if (rows.length > 0) {
+        setBrandList(rows);
         if (!selectedBrandId) {
-          setSelectedBrandId(data[0].id);
+          setSelectedBrandId(rows[0].id);
         }
       }
     } catch (e) {
@@ -139,31 +139,16 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
     if (!user || !selectedBrandId) return;
     try {
       setLoading(true);
-      let data: any = null;
-      let error: any = null;
+      if (sharedContext) await verifySharedAccess('view');
 
-      if (sharedContext) {
-        await verifySharedAccess('view');
-        const result = await supabase
-          .from('site_settings')
-          .select('*')
-          .eq('client_id', sharedContext.clientId)
-          .eq('brand_id', sharedContext.brandId)
-          .maybeSingle();
-        data = result.data;
-        error = result.error;
-      } else {
-        // Preserve normal merchant behavior, including the legacy id/brand_id lookup.
-        const result = await supabase
-          .from('site_settings')
-          .select('*')
-          .or(`id.eq.${selectedBrandId},brand_id.eq.${selectedBrandId}`)
-          .maybeSingle();
-        data = result.data;
-        error = result.error;
-      }
+      // One KV document per brand (`section:site:{client}:{brand}:settings`).
+      const result = await getSiteSettings({
+        clientId: sharedContext?.clientId || user.id,
+        brandId: sharedContext?.brandId || selectedBrandId,
+      });
+      const data: any = result.exists ? result.settings : null;
 
-      if (!error && data) {
+      if (data) {
         setCurrentSubdomain(data.subdomain || '');
         setCustomDomain(data.domain || '');
         setOriginUrl(data.origin_url || '');
@@ -172,32 +157,6 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
         if (data.app_type) {
           setActiveTab(data.app_type === 'no_code' ? 'nocode' : (data.app_type as any));
         }
-      } else if (!sharedContext) {
-        // Fallback: check by client_id if brand row not created yet
-        const { data: fallbackData } = await supabase
-          .from('site_settings')
-          .select('*')
-          .eq('client_id', user.id)
-          .maybeSingle();
-
-        if (fallbackData) {
-          setCurrentSubdomain(fallbackData.subdomain || '');
-          setCustomDomain(fallbackData.domain || '');
-          setOriginUrl(fallbackData.origin_url || '');
-          setDomainStatus(fallbackData.domain_status || (fallbackData.domain ? 'pending_validation' : 'none'));
-          setHostnameId(fallbackData.custom_hostname_id || '');
-          if (fallbackData.app_type) {
-            setActiveTab(fallbackData.app_type === 'no_code' ? 'nocode' : (fallbackData.app_type as any));
-          }
-        } else {
-          setCustomDomain('');
-          setOriginUrl('');
-          setCurrentSubdomain('');
-          setDomainStatus('none');
-          setHostnameId('');
-        }
-      } else if (error) {
-        throw error;
       } else {
         setCustomDomain('');
         setOriginUrl('');
@@ -262,87 +221,39 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
         await verifySharedAccess('edit');
       }
 
-      // Check existing row in site_settings for this brand
-      let existing: any = null;
-      if (sharedContext) {
-        const result = await supabase
-          .from('site_settings')
-          .select('*')
-          .eq('client_id', sharedContext.clientId)
-          .eq('brand_id', sharedContext.brandId)
-          .maybeSingle();
-        if (result.error) throw result.error;
-        existing = result.data;
-      } else {
-        const result = await supabase
-          .from('site_settings')
-          .select('*')
-          .or(`id.eq.${selectedBrandId},brand_id.eq.${selectedBrandId}`)
-          .maybeSingle();
-        if (result.error) throw result.error;
-        existing = result.data;
-      }
+      // One KV document per brand — the Worker writes the hostname registry
+      // (`hostname -> brand_unique_code, mode, client_worker_url`) for gatewayworker.
+      const existing = await getSiteSettings({
+        clientId: sharedContext?.clientId || user.id,
+        brandId: sharedContext?.brandId || selectedBrandId,
+      });
 
-      if (!existing && !sharedContext) {
-        // Also check by client_id
-        const { data: clientExisting } = await supabase
-          .from('site_settings')
-          .select('*')
-          .eq('client_id', user.id)
-          .maybeSingle();
-        existing = clientExisting;
+      if (!existing.exists && sharedContext) {
+        throw new Error('No website settings exist for this client brand yet. The client must initialize the site in Website Builder first.');
       }
 
       const cleanOrigin = originUrl.trim();
-
-      if (existing) {
-        // UPDATE THAT EXACT ROW in site_settings:
-        // Keeps the existing subdomain in its column and updates domain & origin_url!
-        let updateQuery = supabase
-          .from('site_settings')
-          .update({
-            domain: cleanInputDomain,
-            origin_url: cleanOrigin || null,
-            ...(sharedContext ? {
-              client_id: sharedContext.clientId,
-              brand_id: sharedContext.brandId
-            } : {
-              brand_id: selectedBrandId || existing.brand_id
-            }),
-            ...(!sharedContext ? { app_type: activeTab === 'nocode' ? 'no_code' : activeTab } : {})
-          })
-          .eq('id', existing.id);
-        if (sharedContext) {
-          updateQuery = updateQuery
-            .eq('client_id', sharedContext.clientId)
-            .eq('brand_id', sharedContext.brandId);
-        }
-        const { error } = await updateQuery;
-
-        if (error) throw error;
-      } else {
-        if (sharedContext) {
-          throw new Error('No website settings exist for this client brand yet. The client must initialize the site in Website Builder first.');
-        }
-        // INSERT new row tied to this brand
-        const autoSub = `${(selectedBrand.name || user.id)
+      const autoSub = existing.settings?.subdomain
+        || `${(selectedBrand.name || user.id)
           .toLowerCase()
           .replace(/[^a-z0-9]/g, '')
           .slice(0, 10)}.mecopay.space`;
 
-        const { error } = await supabase.from('site_settings').insert({
-          id: targetBrandId || user.id,
-          brand_id: targetBrandId || null,
-          client_id: sharedContext?.clientId || user.id,
-          site_name: selectedBrand.name || 'My Store',
-          domain: cleanInputDomain,
-          origin_url: cleanOrigin || null,
-          subdomain: autoSub,
-          app_type: activeTab === 'nocode' ? 'no_code' : activeTab
-        });
-
-        if (error) throw error;
-      }
+      await saveSiteSettings({
+        ...(existing.settings || {}),
+        id: existing.settings?.id || targetBrandId || user.id,
+        brand_id: targetBrandId || existing.settings?.brand_id || '',
+        client_id: sharedContext?.clientId || user.id,
+        site_name: existing.settings?.site_name || selectedBrand.name || 'My Store',
+        domain: cleanInputDomain,
+        origin_url: cleanOrigin || null,
+        subdomain: autoSub,
+        domain_status: existing.settings?.domain_status || 'pending_validation',
+        ...(!sharedContext ? { app_type: activeTab === 'nocode' ? 'no_code' : activeTab } : {}),
+      }, {
+        brandId: String(targetBrandId || ''),
+        clientId: String(sharedContext?.clientId || user.id || ''),
+      });
 
       setCustomDomain(cleanInputDomain);
       setOriginUrl(cleanOrigin);

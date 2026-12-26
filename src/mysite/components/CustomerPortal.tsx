@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../lib/supabaseClient';
 import { Purchase, Post, SiteSettings } from '../types';
 import { Package, Lock, ExternalLink, PlayCircle, Loader2 } from 'lucide-react';
+import { customerApi } from '../../lib/sectionApi';
+import { listRows } from '../../lib/siteStore';
 
 interface CustomerPortalProps {
   user: any;
@@ -25,29 +26,42 @@ export default function CustomerPortal({ user, siteSettings }: CustomerPortalPro
   const loadPurchases = async () => {
     try {
       setLoading(true);
-      let query = supabase
-        .from('purchases')
-        .select(`
-          *,
-          post:post_id (*)
-        `)
-        .eq('customer_id', user.id)
-        .eq('client_id', siteSettings!.client_id);
+      // Customer portal orders come from the checkoutworker Durable Objects through
+      // customer-read-worker — no database, no browser storage.
+      const res: any = await customerApi.listOrders({ brand_id: siteSettings?.brand_id || '' });
+      const orders = Array.isArray(res?.orders) ? res.orders : [];
+      const rows: Purchase[] = orders.map((order: any) => {
+        const status = String(order.status || '').toLowerCase();
+        const paid = ['paid', 'confirmed', 'completed', 'verified'].includes(status);
+        return {
+          id: String(order.order_id || order.id || ''),
+          client_id: String(siteSettings?.client_id || ''),
+          brand_id: siteSettings?.brand_id || null,
+          customer_id: String(user?.id || ''),
+          post_id: String(order.post_id || order.product_id || ''),
+          amount: Number(order.amount ?? order.payable_amount ?? 0) || 0,
+          payment_status: paid ? 'paid' : (status === 'cancelled' ? 'failed' : 'pending'),
+          fulfillment_status: order.courier_status === 'delivered'
+            ? 'delivered'
+            : (order.consignment_id ? 'shipped' : 'pending'),
+          created_at: order.created_at || new Date().toISOString(),
+          post: {
+            id: String(order.post_id || order.product_id || ''),
+            title: order.product_name || order.title || '',
+            slug: order.slug || '',
+            content: order.content || '',
+            product_type: order.product_type || (order.product_category === 'edtech' ? 'digital' : 'physical'),
+            price: Number(order.amount ?? order.payable_amount ?? 0) || 0,
+            category_id: order.category_id || '',
+            created_at: order.created_at || '',
+          } as Post,
+        };
+      });
+      setPurchases(rows);
 
-      if (siteSettings?.brand_id) {
-        query = query.or(`brand_id.eq.${siteSettings.brand_id},brand_id.is.null`);
-      }
-
-      const { data, error } = await query.order('created_at', { ascending: false });
-        
-      if (error) throw error;
-      setPurchases(data || []);
-      
       // Auto-switch to digital tab if latest purchase is digital
-      if (data && data.length > 0) {
-        if (data[0].post?.product_type === 'digital') {
-          setActiveTab('digital');
-        }
+      if (rows.length > 0 && rows[0].post?.product_type === 'digital') {
+        setActiveTab('digital');
       }
     } catch (err) {
       console.error('Error loading purchases:', err);
@@ -67,13 +81,11 @@ export default function CustomerPortal({ user, siteSettings }: CustomerPortalPro
     setEmbeddedPageId(pageId);
     setContentLoading(true);
     try {
-      const { data, error } = await supabase
-        .from('posts')
-        .select('*')
-        .eq('id', pageId)
-        .maybeSingle();
-      if (error) throw error;
-      setEmbeddedContent(data);
+      // The post body lives in the Site Section KV document.
+      const clientId = String(siteSettings?.client_id || '');
+      const result = await listRows('posts', { clientId, brandId: String(siteSettings?.brand_id || '') });
+      const found = result.rows.find((row: any) => String(row.id) === String(pageId)) || null;
+      setEmbeddedContent(found as Post | null);
     } catch (err) {
       console.error('Error loading page content:', err);
     } finally {

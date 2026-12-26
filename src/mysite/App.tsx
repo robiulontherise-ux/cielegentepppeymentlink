@@ -10,7 +10,30 @@ import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
 import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
+import {
+  deleteRow,
+  getPublicSiteSettings,
+  getSiteSettings,
+  listPublicRows,
+  listRows,
+  saveSiteSettings,
+  upsertRow,
+} from '../lib/siteStore';
 import type { SharedDashboardPageContext } from "../components/my-site/types";
+
+// KV documents only ever store a lowercase slug; keep the dashboard in step so a
+// category / post is always addressable on the live No-Code site.
+const slugify = (value: any, fallback: string): string => {
+  const slug = String(value === null || value === undefined ? '' : value)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return slug || fallback;
+};
+
 
 export default function App(props: { builderUser?: any, activeSiteId?: string, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
   const { builderUser, activeSiteId, sharedContext, onNavigateUpload } = props;
@@ -182,91 +205,54 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     return () => { active = false; };
   }, [builderUser]);
 
-  // Fetch categories & posts from Supabase (with fallback to local storage / initial data)
-  const fetchSupabaseData = useCallback(async () => {
+  // Fetch site_settings / categories / posts from Cloudflare KV (site-read-worker).
+  // There is no Supabase and no Neon on this path: every document is KV + Durable Objects.
+  const fetchSiteData = useCallback(async () => {
     try {
-      let settingsData = null;
-      let targetClientId = null;
-      let targetBrandId = dataBrandId || null;
+      let settingsData: any = null;
+      let targetClientId: string | null = null;
+      let targetBrandId: string | null = dataBrandId || null;
 
       if (isSharedMode) {
         await verifySharedAccess('view');
-        targetClientId = dataOwnerId;
-        const { data, error } = await supabase
-          .from('site_settings')
-          .select('*')
-          .eq('client_id', targetClientId)
-          .eq('brand_id', targetBrandId)
-          .limit(1)
-          .maybeSingle();
-        if (error) throw error;
-        settingsData = data;
+        targetClientId = dataOwnerId || null;
+        const result = await getSiteSettings({ clientId: dataOwnerId || '', brandId: targetBrandId || '' });
+        settingsData = result.settings;
       } else if (activeSiteId) {
-         // Load by brand ID (which is the site_settings ID now)
-         const { data, error } = await supabase
-           .from('site_settings')
-           .select('*')
-           .eq('id', activeSiteId)
-           .limit(1)
-           .maybeSingle();
-           
-         if (!error && data) {
-           settingsData = data;
-           targetClientId = data.client_id;
-         }
+        // The brand id is the site id (one site_settings document per brand).
+        const result = await getSiteSettings({
+          clientId: builderUser?.id || '',
+          brandId: activeSiteId,
+          siteId: activeSiteId,
+        });
+        settingsData = result.settings;
+        if (settingsData?.client_id) targetClientId = settingsData.client_id;
       } else if (builderUser?.id) {
-         // Legacy mode (first site for user)
-         targetClientId = builderUser.id;
-         const { data, error } = await supabase
-           .from('site_settings')
-           .select('*')
-           .eq('client_id', builderUser.id)
-           .limit(1)
-           .maybeSingle();
-         if (!error && data) settingsData = data;
+        // Legacy mode (first site for the user): newest client-scoped settings document.
+        targetClientId = builderUser.id;
+        const result = await getSiteSettings({ clientId: builderUser.id });
+        settingsData = result.settings;
       } else {
-         // Read URL parameters passed by Cloudflare Worker
-         const params = new URLSearchParams(window.location.search);
-         const paramSubdomain = params.get('subdomain');
-         const paramCustomDomain = params.get('custom_domain');
-         
-         let currentDomain = window.location.hostname;
-         
-         let query = supabase.from('site_settings').select('*');
-         
-         if (paramSubdomain) {
-           query = query.eq('subdomain', paramSubdomain);
-         } else if (paramCustomDomain) {
-           query = query.eq('domain', paramCustomDomain);
-         } else {
-           // Fallback if accessed directly or worker didn't pass params
-           let rawSubdomain = currentDomain.endsWith('.mecopay.space') ? currentDomain.replace('.mecopay.space', '') : null;
-           if (rawSubdomain && rawSubdomain !== 'www' && rawSubdomain !== 'mecopay.space') {
-             query = query.eq('subdomain', rawSubdomain);
-           } else {
-             query = query.or(`domain.eq.${currentDomain},subdomain.eq.${currentDomain}`);
-           }
-         }
-
-         const { data, error } = await query.limit(1).maybeSingle();
-         
-         if (!error && data) {
-           settingsData = data;
-           targetClientId = data.client_id;
-         } else {
-           // Fallback for development / preview environments so client site always resolves
-           const { data: fallbackSite } = await supabase
-             .from('site_settings')
-             .select('*')
-             .order('created_at', { ascending: false })
-             .limit(1)
-             .maybeSingle();
-
-           if (fallbackSite) {
-             settingsData = fallbackSite;
-             targetClientId = fallbackSite.client_id;
-           }
-         }
+        // Public storefront: resolve the hostname through the anonymous KV route.
+        const params = new URLSearchParams(window.location.search);
+        const paramSubdomain = params.get('subdomain') || '';
+        const paramCustomDomain = params.get('custom_domain') || '';
+        const currentDomain = window.location.hostname;
+        let subdomain = paramSubdomain.trim().toLowerCase();
+        if (!subdomain && currentDomain.endsWith('.mecopay.space')) {
+          const raw = currentDomain.replace('.mecopay.space', '');
+          if (raw && raw !== 'www' && raw !== 'mecopay.space') subdomain = raw;
+        }
+        try {
+          const result = await getPublicSiteSettings({
+            hostname: paramCustomDomain || (subdomain ? '' : currentDomain),
+            subdomain,
+          });
+          settingsData = result.settings;
+        } catch (publicError) {
+          console.warn('No public site is registered for this hostname yet.', publicError);
+        }
+        if (settingsData?.client_id) targetClientId = settingsData.client_id;
       }
       
       if (settingsData) {
@@ -294,63 +280,59 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         );
       }
 
-      // Fetch categories
       targetBrandId = settingsData?.brand_id || targetBrandId;
-      let catQuery = supabase.from('categories').select('*').order('order_index', { ascending: true });
-      if (targetClientId) {
-         catQuery = catQuery.eq('client_id', targetClientId);
-      }
-      if (targetBrandId && !isSharedMode) {
-         catQuery = catQuery.or(`brand_id.eq.${targetBrandId},brand_id.is.null`);
-      } else if (targetBrandId) {
-         catQuery = catQuery.eq('brand_id', targetBrandId);
-      }
-      const { data: catData, error: catError } = await catQuery;
-      if (catError) throw catError;
-      
-      if (catData) {
-        setCategories(catData);
-      }
+      if (!targetClientId) return;
 
-      // Fetch posts
-      let postQuery = supabase.from('posts').select('*').order('created_at', { ascending: false });
-      if (targetClientId) {
-         postQuery = postQuery.eq('client_id', targetClientId);
-      }
-      if (targetBrandId && !isSharedMode) {
-         postQuery = postQuery.or(`brand_id.eq.${targetBrandId},brand_id.is.null`);
-      } else if (targetBrandId) {
-         postQuery = postQuery.eq('brand_id', targetBrandId);
-      }
-      const { data: postData, error: postError } = await postQuery;
-      if (postError) throw postError;
-      
-      if (postData) {
-        // Strip any legacy 'Untitled Post' or 'Untitled' stored previously in the database
-        // and resolve custom display options from digital_settings json column if not direct columns
-        const cleanPosts = postData.map((p: any) => {
-          const ds = (typeof p.digital_settings === 'object' && p.digital_settings) ? p.digital_settings : {};
-          return {
-            ...p,
-            title: (p.title && ['untitled', 'untitled post'].includes(p.title.trim().toLowerCase())) ? '' : (p.title || ''),
-            format_type: p.format_type || ds.format_type || 'standard',
-            code_language: p.code_language || ds.code_language || null,
-            show_details_btn: p.show_details_btn !== undefined ? p.show_details_btn : (ds.show_details_btn ?? true),
-            show_share_btn: p.show_share_btn !== undefined ? p.show_share_btn : (ds.show_share_btn ?? true),
-            // The CMS stores display flags in digital_settings for schema compatibility.
-            // Prefer that persisted value when the legacy/direct column is null or absent;
-            // otherwise a nullable direct column can make a checked checkbox reload unchecked.
-            show_thumbnail: ds.show_thumbnail ?? (p.show_thumbnail ?? true),
-            show_full_post: p.show_full_post !== undefined ? p.show_full_post : (ds.show_full_post ?? false),
-            show_as_landing: p.show_as_landing !== undefined ? p.show_as_landing : (ds.show_as_landing ?? false),
-            is_custom_page: p.is_custom_page !== undefined ? p.is_custom_page : (ds.is_custom_page ?? false),
-            summary: p.summary || ds.summary || '',
-            tags: p.tags || ds.tags || [],
-            digital_settings: ds
-          };
+      // An anonymous visitor reads the public projection; a signed-in owner (or a shared
+      // freelancer) reads the authenticated Site Section routes.
+      const isPublicView = !isSharedMode && !activeSiteId && !builderUser?.id;
+      const rowScope = isSharedMode ? 'brand' : 'brand_or_client';
+      const readRows = async (kind: 'categories' | 'posts' | 'pages') => {
+        if (isPublicView) {
+          const res = await listPublicRows(kind, { clientId: targetClientId as string, brandId: targetBrandId || '' });
+          return res.rows;
+        }
+        const res = await listRows(kind, {
+          clientId: targetClientId as string,
+          brandId: targetBrandId || '',
+          scope: rowScope,
         });
-        setPosts(cleanPosts);
-      }
+        return res.rows;
+      };
+
+      // Categories (brand-scoped document + the legacy brand-less rows in owner mode).
+      const catRows = await readRows('categories');
+      setCategories(
+        [...catRows].sort(
+          (a: any, b: any) => (Number(a.order_index) || 0) - (Number(b.order_index) || 0),
+        ) as Category[],
+      );
+
+      // Posts
+      const postRows = await readRows('posts');
+      // Strip any legacy 'Untitled Post' placeholder and resolve the display flags stored
+      // inside digital_settings, so a checked checkbox always reloads checked.
+      const cleanPosts = postRows.map((p: any) => {
+        const ds = (typeof p.digital_settings === 'object' && p.digital_settings) ? p.digital_settings : {};
+        return {
+          ...p,
+          title: (p.title && ['untitled', 'untitled post'].includes(String(p.title).trim().toLowerCase())) ? '' : (p.title || ''),
+          format_type: p.format_type || ds.format_type || 'standard',
+          code_language: p.code_language || ds.code_language || null,
+          show_details_btn: p.show_details_btn !== undefined ? p.show_details_btn : (ds.show_details_btn ?? true),
+          show_share_btn: p.show_share_btn !== undefined ? p.show_share_btn : (ds.show_share_btn ?? true),
+          show_thumbnail: ds.show_thumbnail ?? (p.show_thumbnail ?? true),
+          show_full_post: p.show_full_post !== undefined ? p.show_full_post : (ds.show_full_post ?? false),
+          show_as_landing: p.show_as_landing !== undefined ? p.show_as_landing : (ds.show_as_landing ?? false),
+          is_custom_page: p.is_custom_page !== undefined ? p.is_custom_page : (ds.is_custom_page ?? false),
+          summary: p.summary || ds.summary || '',
+          tags: p.tags || ds.tags || [],
+          digital_settings: ds
+        };
+      });
+      setPosts(
+        cleanPosts.sort((a: any, b: any) => String(b.created_at || '').localeCompare(String(a.created_at || ''))) as Post[],
+      );
 
       // No-Code sites keep published posts in KV (serial order + SEO + hidden flags). Prefer that
       // list when reachable so the builder preview matches the live Client Worker.
@@ -385,16 +367,16 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
             })) as Post[]);
           }
         } catch (ncError) {
-          console.warn('No-Code KV posts unavailable, keeping Supabase posts', ncError);
+          console.warn('No-Code KV posts unavailable, keeping the KV posts document', ncError);
         }
       }
     } catch (err) {
-      console.warn('Error fetching from Supabase', err);
+      console.warn('Error fetching the site documents from KV', err);
     }
   }, [activeSiteId, builderUser, dataBrandId, dataOwnerId, isSharedMode, verifySharedAccess]);
   useEffect(() => {
-    fetchSupabaseData();
-  }, [fetchSupabaseData]);
+    fetchSiteData();
+  }, [fetchSiteData]);
 
   // Sync Hash in URL for deep linking / bookmarking
   useEffect(() => {
@@ -488,7 +470,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       id: cat.id || `cat_${Date.now()}`,
       client_id: dataOwnerId || effectiveClientId,
       name: (cat.name || '').trim() || 'General',
-      slug: (cat.slug || '').trim() || `cat-${Date.now()}`,
+      slug: slugify(cat.slug || cat.name, `cat-${Date.now()}`),
       order_index: typeof cat.order_index === 'number' ? cat.order_index : 0,
       description: cat.description || null,
       icon_name: cat.icon_name || 'BookOpen',
@@ -524,17 +506,15 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
 
     try {
       await verifySharedEditWithFeedback();
-      const { data, error } = await supabase.from('categories').upsert([sanitizedCat]).select();
-      if (error) {
-        console.error('Supabase save category error:', error.message);
-        setToast({ message: `Database Error saving category: ${error.message}`, type: "error" });
-        return;
-      }
+      const saved = await upsertRow('categories', sanitizedCat, {
+        brandId: String(sanitizedCat.brand_id || dataBrandId || ''),
+        clientId: String(sanitizedCat.client_id || ''),
+      });
       const savedCat: Category = {
         ...cat,
         ...sanitizedCat,
-        ...(data && data[0] ? data[0] : {})
-      };
+        ...(saved?.row || {}),
+      } as Category;
       setCategories((prev) => {
         const idx = prev.findIndex((c) => c.id === savedCat.id);
         let updated;
@@ -548,7 +528,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         return updated;
       });
     } catch (err: any) {
-      console.warn('Supabase categories error:', err);
+      console.warn('KV categories error:', err);
+      setToast({ message: `Error saving category: ${err?.message || err}`, type: 'error' });
     }
   };
 
@@ -568,17 +549,14 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         setCategories((prev) => prev.filter((c) => c.id !== catId));
         return;
       }
-      let query = supabase.from('categories').delete().eq('id', catId);
-      if (dataOwnerId) query = query.eq('client_id', dataOwnerId);
-      if (isSharedMode) query = query.eq('brand_id', dataBrandId);
-      const { error } = await query;
-      if (error) {
-        console.error('Supabase delete category error:', error.message);
-        setToast({ message: `Error deleting category: ${error.message}`, type: "error" });
-        return;
-      }
-    } catch (err) {
-      console.warn('Supabase delete category error:', err);
+      await deleteRow('categories', catId, {
+        brandId: String(isSharedMode ? dataBrandId : siteSettings?.brand_id || ''),
+        clientId: String(dataOwnerId || ''),
+      });
+    } catch (err: any) {
+      console.warn('KV delete category error:', err);
+      setToast({ message: `Error deleting category: ${err?.message || err}`, type: 'error' });
+      return;
     }
 
     setCategories((prev) => prev.filter((c) => c.id !== catId));
@@ -599,8 +577,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     const isUntitlePlaceholder = post.title && ['untitled', 'untitled post'].includes(post.title.trim().toLowerCase());
     const cleanTitle = isUntitlePlaceholder ? '' : (post.title || '').trim();
 
-    // Custom display flags and properties packed safely into digital_settings json column
-    // This guarantees schema compatibility even when columns do not exist directly on Supabase 'posts' table
+    // Display flags are stored inside digital_settings so one KV document carries every
+    // post option (no schema migrations, no nullable columns).
     const digitalSettingsPayload: any = {
       ...(post.digital_settings || {}),
       format_type: post.format_type || 'standard',
@@ -615,60 +593,37 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       tags: post.tags || []
     };
 
-    // Standard known columns for Supabase 'posts' table
-    let sanitizedPayload: any = {
+    // The KV post document (section:site:{client}:{brand}:posts row).
+    const sanitizedPayload: any = {
       id: post.id || `post_${Date.now()}`,
       client_id: effectiveClientId,
       title: cleanTitle,
-      slug: (post.slug || '').trim() || `post-${Date.now()}`,
+      slug: slugify(post.slug || cleanTitle, `post-${Date.now()}`),
       content: post.content || '',
       category_id: validCategoryId,
+      category_slug: slugify((categories.find((c) => c.id === validCategoryId) as any)?.slug || 'general', 'general'),
       thumbnail: post.thumbnail || null,
       views_count: typeof post.views_count === 'number' ? post.views_count : 0,
       created_at: post.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
       product_type: post.product_type || 'physical',
+      price: (post as any).price || 0,
+      serial: (post as any).serial || 0,
+      is_hidden: !!(post as any).is_hidden,
+      seo_title: (post as any).seo_title || '',
+      seo_description: (post as any).seo_description || '',
+      seo_keywords: (post as any).seo_keywords || [],
       digital_settings: digitalSettingsPayload,
       brand_id: isSharedMode ? dataBrandId : siteSettings?.brand_id || post.brand_id || null,
     };
 
     try {
       await verifySharedEditWithFeedback();
-      
-      // Resilient upsert with auto-recovery:
-      // If Supabase reports any unknown column in schema cache, strip it, store in digital_settings, and retry!
-      let currentPayload = { ...sanitizedPayload };
-      let lastError: any = null;
-      let successData: any = null;
-
-      for (let attempt = 0; attempt < 5; attempt++) {
-        const { data, error } = await supabase.from('posts').upsert([currentPayload]).select();
-        if (!error) {
-          successData = data;
-          lastError = null;
-          break;
-        }
-
-        lastError = error;
-        const missingColMatch = error.message?.match(/Could not find the '([^']+)' column of 'posts'/i);
-        if (missingColMatch && missingColMatch[1]) {
-          const missingCol = missingColMatch[1];
-          currentPayload.digital_settings = {
-            ...(currentPayload.digital_settings || {}),
-            [missingCol]: currentPayload[missingCol]
-          };
-          delete currentPayload[missingCol];
-          continue;
-        } else {
-          break;
-        }
-      }
-
-      if (lastError) {
-        console.error('Supabase save post error:', lastError.message);
-        setToast({ message: `Database Notice: ${lastError.message}`, type: 'error' });
-        return;
-      }
+      const saved = await upsertRow('posts', sanitizedPayload, {
+        brandId: String(sanitizedPayload.brand_id || dataBrandId || ''),
+        clientId: String(sanitizedPayload.client_id || ''),
+      });
+      const successData = saved?.row || null;
 
       // Merge saved data with any UI-only fields so preview works seamlessly
       const savedPost: Post = {
@@ -682,7 +637,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         show_share_btn: post.show_share_btn !== false,
         show_thumbnail: post.show_thumbnail !== false,
         is_custom_page: !!post.is_custom_page,
-        ...(successData && successData[0] ? successData[0] : {})
+        ...(successData || {})
       };
 
       setPosts((prev) => {
@@ -697,12 +652,12 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       });
       setToast({ message: 'Post saved and published successfully!', type: 'success' });
     } catch (err: any) {
-      console.warn('Supabase posts error:', err);
+      console.warn('KV posts error:', err);
       setToast({ message: `Error saving post: ${err?.message || err}`, type: 'error' });
     }
   };
 
-  // Local state refresh after a successful No-Code publish (no Supabase write).
+  // Local state refresh after a successful No-Code publish (no KV write needed).
   const handlePostPublished = (post: Post) => {
     setPosts((prev) => {
       const idx = prev.findIndex((p) => p.slug === post.slug);
@@ -737,37 +692,19 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     }
 
     await verifySharedEditWithFeedback();
-    // Update only the selected site row, brand-bound in shared mode.
-    let updateQuery = supabase.from('site_settings').update(sitePayload);
-    if (isSharedMode) {
-      updateQuery = updateQuery.eq('client_id', dataOwnerId).eq('brand_id', dataBrandId);
-    } else if (sitePayload.id && sitePayload.id !== 'default') {
-      updateQuery = updateQuery.eq('id', sitePayload.id);
-    } else if (effectiveClientId) {
-      updateQuery = updateQuery.eq('client_id', effectiveClientId);
-    } else {
-      updateQuery = updateQuery.eq('id', siteId);
-    }
-    const { error: updateError, data: updateData } = await updateQuery.select();
-
-    if (updateError) {
-      console.error('Supabase settings update error:', updateError);
-      throw new Error(updateError.message);
-    }
+    // One KV document per brand (`section:site:{client_id}:{brand_id}:settings`). The
+    // Worker also mirrors the routing record so gatewayworker resolves the hostname.
+    const saved = await saveSiteSettings(sitePayload, {
+      brandId: String(sitePayload.brand_id || dataBrandId || ''),
+      clientId: String(sitePayload.client_id || ''),
+    });
 
     // A freelancer may manage an existing site but cannot initialize a new paid site.
-    if (!updateData || updateData.length === 0) {
-      if (isSharedMode) {
-        throw new Error('The client must initialize this website in Website Builder before a freelancer can manage its settings.');
-      }
-      const { error: insertError } = await supabase.from('site_settings').insert([sitePayload]).select();
-      if (insertError) {
-        console.error('Supabase settings insert error:', insertError);
-        throw new Error(insertError.message);
-      }
+    if (isSharedMode && saved?.created) {
+      throw new Error('The client must initialize this website in Website Builder before a freelancer can manage its settings.');
     }
 
-    setSiteSettings(sitePayload);
+    setSiteSettings((saved?.settings || sitePayload) as SiteSettings);
     if (sitePayload.site_name) {
       updateBrowserTabAndFavicon(
         sitePayload.site_name,
@@ -797,18 +734,15 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     }
     try {
       await verifySharedEditWithFeedback();
-      let query = supabase.from('posts').delete().eq('id', postId);
-      if (dataOwnerId) query = query.eq('client_id', dataOwnerId);
-      if (isSharedMode) query = query.eq('brand_id', dataBrandId);
-      const { error } = await query;
-      if (error) {
-        console.error('Supabase delete post error:', error.message);
-        setToast({ message: `Error deleting post: ${error.message}`, type: 'error' });
-        return;
-      }
+      await deleteRow('posts', postId, {
+        brandId: String(isSharedMode ? dataBrandId : siteSettings?.brand_id || ''),
+        clientId: String(dataOwnerId || ''),
+      });
       setToast({ message: 'Post deleted successfully.', type: 'info' });
-    } catch (err) {
-      console.warn('Supabase delete post error:', err);
+    } catch (err: any) {
+      console.warn('KV delete post error:', err);
+      setToast({ message: `Error deleting post: ${err?.message || err}`, type: 'error' });
+      return;
     }
 
     setPosts((prev) => prev.filter((p) => p.id !== postId));

@@ -1,5 +1,3 @@
-import { supabase } from './supabaseClient';
-
 export interface R2Config {
   accountId: string;
   accessKeyId: string;
@@ -7,6 +5,11 @@ export interface R2Config {
   bucketName: string;
   publicDomain: string;
 }
+
+// Media never goes to Supabase Storage. In production the No-Code Middle Worker uploads
+// to the `SITE_ASSETS` R2 bucket (`ncUploadFile`); without R2 credentials the editor
+// keeps working with an inline data URL (preview only).
+export type UploadProvider = 'cloudflare_r2' | 'nocode_r2' | 'inline_data_url';
 
 const R2_STORAGE_KEY = 'meco_r2_config';
 
@@ -38,7 +41,7 @@ export async function uploadImageToR2(
   file: File,
   folder: 'logos' | 'posts' | 'uploads' = 'uploads',
   overrideConfig?: R2Config | null
-): Promise<{ url: string; provider: 'cloudflare_r2' | 'supabase_storage' }> {
+): Promise<{ url: string; provider: UploadProvider }> {
   const r2Config = overrideConfig || getSavedR2Config();
 
   // Try Cloudflare R2 first via the backend /api/upload-r2 endpoint
@@ -67,30 +70,39 @@ export async function uploadImageToR2(
     }
 
     if (result.error === 'MISSING_R2_CREDENTIALS') {
-      console.warn('R2 not configured on server/client. Trying Supabase storage fallback...');
+      console.warn('R2 is not configured for /api/upload-r2. Falling back to the inline editor image.');
     } else {
       console.warn('R2 upload failed with response:', result);
     }
   } catch (r2Err) {
-    console.warn('R2 upload request error, falling back to Supabase storage:', r2Err);
+    console.warn('R2 upload request error, falling back to the inline editor image:', r2Err);
   }
 
-  // Fallback to Supabase Storage
-  const fileExt = file.name.split('.').pop() || 'png';
-  const fileName = `${folder}_${Math.random().toString(36).substring(2, 9)}_${Date.now()}.${fileExt}`;
-  
-  const { error: uploadError } = await supabase.storage.from('post_img').upload(fileName, file);
-  if (uploadError) {
-    throw new Error(
-      `Upload failed: Cloudflare R2 credentials are not set, and Supabase storage error: ${uploadError.message}`
-    );
-  }
+  // Fallback: an inline data URL keeps the editor usable without any storage secret.
+  const inlineUrl = await fileToBase64(file);
+  return { url: inlineUrl, provider: 'inline_data_url' };
+}
 
-  const { data: publicUrlData } = supabase.storage.from('post_img').getPublicUrl(fileName);
-  return {
-    url: publicUrlData.publicUrl,
-    provider: 'supabase_storage',
-  };
+/**
+ * Editor upload used by the Admin Panel: No-Code R2 (SITE_ASSETS) first, then the
+ * optional `/api/upload-r2` endpoint, then an inline data URL. Never Supabase Storage.
+ */
+export async function uploadEditorImage(
+  file: File,
+  folder: 'logos' | 'posts' | 'uploads' = 'uploads',
+  site?: { brand_unique_code?: string | null; subdomain?: string | null; domain?: string | null } | null,
+): Promise<{ url: string; provider: UploadProvider }> {
+  if (site && (site.brand_unique_code || site.subdomain || site.domain)) {
+    try {
+      const { ncUploadFile } = await import('./nocodeAdmin');
+      const result = await ncUploadFile(site as any, file);
+      const url = result.data?.url || '';
+      if (result.ok && url) return { url, provider: 'nocode_r2' };
+    } catch (error) {
+      console.warn('No-Code R2 upload failed, trying /api/upload-r2:', error);
+    }
+  }
+  return uploadImageToR2(file, folder);
 }
 
 function fileToBase64(file: File): Promise<string> {

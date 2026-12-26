@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { showToast } from "./siteBridge";
 import { supabase } from "./siteBridge";
+import { getAgentConfig, saveAgentConfig } from "../../lib/siteStore";
 import type { SharedDashboardPageContext } from "./types";
 
 interface WebCustomAgentProps {
@@ -71,16 +72,8 @@ export default function WebCustomAgent({ user, brands = [], sharedContext }: Web
           if (accessError) throw accessError;
           if (allowed !== true) throw new Error('Active shared access for Web Custom Agent was not verified.');
         }
-        const { data, error } = await supabase
-          .from('brand_agent_configs')
-          .select('config')
-          .eq('user_id', ownerId)
-          .eq('client_id', ownerId)
-          .eq('brand_id', brandId)
-          .eq('agent_type', 'web')
-          .maybeSingle();
-        if (error) throw error;
-        const p = data?.config;
+        const stored = await getAgentConfig({ brandId, clientId: ownerId, agentType: 'web' });
+        const p: any = stored.exists ? stored.config : null;
         if (!p) return;
         if (p.agentName) setAgentName(p.agentName);
         if (p.welcomeMessage) setWelcomeMessage(p.welcomeMessage);
@@ -123,23 +116,15 @@ export default function WebCustomAgent({ user, brands = [], sharedContext }: Web
         if (accessError) throw accessError;
         if (allowed !== true) throw new Error('Active shared edit access for Web Custom Agent was not verified.');
       }
-      const { error } = await supabase.from('brand_agent_configs').upsert({
-        user_id: ownerId,
-        client_id: ownerId,
-        brand_id: brandId,
-        agent_type: 'web',
-        config: {
-          agentName,
-          welcomeMessage,
-          agentPrompt,
-          themeColor,
-          widgetPosition,
-          autoSendPaymentLink,
-          orderTrackingSupport
-        },
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id,client_id,brand_id,agent_type' });
-      if (error) throw error;
+      await saveAgentConfig({
+        agentName,
+        welcomeMessage,
+        agentPrompt,
+        themeColor,
+        widgetPosition,
+        autoSendPaymentLink,
+        orderTrackingSupport
+      }, { brandId, clientId: ownerId, agentType: 'web' });
       setSaving(false);
       showToast('Web Custom Agent configuration saved successfully!', 'success');
     } catch (saveError: any) {
