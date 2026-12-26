@@ -12,6 +12,10 @@ routes = [
   { pattern = "www.socialagent.site/api/auth/*", zone_name = "socialagent.site" },
   { pattern = "socialagent.site/api/brands*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/api/brands*", zone_name = "socialagent.site" },
+  # App Bootstrap + Android device management (`/api/app/bootstrap`, `/api/app/devices`,
+  # `/api/app/device-config`). Same Worker, same HttpOnly session cookie.
+  { pattern = "socialagent.site/api/app/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/app/*", zone_name = "socialagent.site" },
   # "Connect Telegram for Service Alert" (Profile -> Brand) + the Alert Bot webhook.
   { pattern = "socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
@@ -101,6 +105,14 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 [[kv_namespaces]]
 binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
 id = "01699c50a3a441f5bed029bc009cfe80"
+
+# checkoutworker service binding — `/api/app/devices` registers / deactivates the Android
+# device in `ClientMfsObject` (max 2 devices per brand) and reads the LIVE heartbeat status
+# (90s ONLINE window) through the HMAC-signed `/internal/mfs/*` routes.
+# No extra secret is added: the hop is signed with the shared HMAC_SECRET.
+[[services]]
+binding = "CHECKOUT_WORKER"
+service = "checkoutworker"
 
 [[queues.producers]]
 binding = "BRAND_QUEUE_00"

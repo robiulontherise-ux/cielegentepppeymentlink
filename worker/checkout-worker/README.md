@@ -65,6 +65,8 @@ Personal MFS is disabled + “Offline” unless the forwarder heartbeat is < 90 
 | `GET` | `/api/mfs/ws?brand=&token=` | forwarder token (WebSocket upgrade) |
 | `POST` | `/api/mfs/token` | brand JWT (rotates the forwarder token) |
 | `POST` | `/api/sms-forwarder` | `x-sa-signature`/`x-sa-timestamp` (`sms` channel) **or** forwarder token |
+| `GET` | `/internal/mfs/status?client_id=&brand_id=&device_id=` | authworker device heartbeat status (HMAC `mfs-device|status|...`) |
+| `POST` | `/internal/mfs/device` | authworker register / deactivate a device in `ClientMfsObject` (HMAC `mfs-device|<action>|...`) |
 
 ### `POST /api/paylinks/create`
 

@@ -6,11 +6,13 @@ import {
   fetchInfluencers,
   fetchPayMethodConfig,
   fetchPlatformPricing,
+  fetchSmsRules,
   fetchSubAdmins,
   updateCouponQuota,
   updatePayMethodConfig,
   updateServicePrice,
   updateServiceVisibility,
+  updateSmsRules,
   uploadPayMethodQr,
   upsertInfluencer,
   upsertSubAdmin,
@@ -19,9 +21,34 @@ import {
 const TABS = [
   ['pricing', 'PDF Pricing'],
   ['payments', 'QR + Address'],
+  ['sms', 'SMS Rules (Country-wise)'],
   ['influencers', 'Influencers'],
   ['subadmins', 'Sub-Admins'],
 ];
+
+const SMS_FIELDS = [
+  ['sender_number', 'Sender Numbers', 'text'],
+  ['text_filter', 'Text Filter (Regex)', 'text'],
+  ['headers', 'Headers JSON', 'json'],
+  ['json_payload_template', 'Payload Template', 'json'],
+  ['webhook_edge_url', 'Webhook Edge URL', 'text'],
+  ['heartbeat_edge_url', 'Heartbeat Edge URL', 'text'],
+];
+
+function smsFormFromRule(rule = {}) {
+  return {
+    country: rule.country || 'Bangladesh',
+    sender_number: rule.sender_number || '',
+    text_filter: rule.text_filter || '',
+    headers: rule.headers || '{"Content-Type":"application/json"}',
+    json_payload_template: rule.json_payload_template || '',
+    webhook_edge_url: rule.webhook_edge_url || 'https://checkout.socialagent.site/api/sms-forwarder',
+    heartbeat_edge_url: rule.heartbeat_edge_url || 'https://checkout.socialagent.site/api/sms-forwarder/heartbeat',
+    project_url: rule.project_url || 'socialagent.site',
+    ws_channel: rule.ws_channel || 'all_devices',
+    dashboard_url: rule.dashboard_url || 'https://socialagent.site/dashboard',
+  };
+}
 
 export default function SuperAdminPanel() {
   const [me, setMe] = useState(null);
@@ -32,6 +59,8 @@ export default function SuperAdminPanel() {
   const [influencers, setInfluencers] = useState([]);
   const [subAdmins, setSubAdmins] = useState([]);
   const [permissionKeys, setPermissionKeys] = useState([]);
+  const [smsRules, setSmsRules] = useState(null);
+  const [smsForm, setSmsForm] = useState(() => smsFormFromRule({}));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
@@ -76,6 +105,15 @@ export default function SuperAdminPanel() {
     setPermissionKeys(Array.isArray(result.data.permission_keys) ? result.data.permission_keys : []);
   }, []);
 
+  const loadSmsRules = useCallback(async () => {
+    const result = await fetchSmsRules();
+    if (!result.ok) return;
+    const doc = result.data.sms_rules || null;
+    setSmsRules(doc);
+    const rule = doc?.countries?.[doc?.default_country || 'Bangladesh'] || doc?.countries?.Bangladesh;
+    setSmsForm(smsFormFromRule(rule || {}));
+  }, []);
+
   useEffect(() => {
     void (async () => {
       setLoading(true);
@@ -88,9 +126,10 @@ export default function SuperAdminPanel() {
     if (!me?.role) return;
     if (can('pricing.edit') || can('pricing.visibility')) void loadPricing();
     if (can('qr.manage')) void loadPayMethods();
+    if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
     if (can('subadmins.manage')) void loadSubAdmins();
-  }, [me, loadPricing, loadPayMethods, loadInfluencers, loadSubAdmins]);
+  }, [me, loadPricing, loadPayMethods, loadSmsRules, loadInfluencers, loadSubAdmins]);
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -196,6 +235,18 @@ export default function SuperAdminPanel() {
     setSubAdminForm({ email: '', permissions: [], status: 'active' });
     await loadSubAdmins();
     showToast('Sub-admin permissions saved.', 'success');
+  }
+
+  async function saveSmsRule() {
+    setBusy('sms-save');
+    const result = await updateSmsRules(smsForm);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || `Could not save the ${smsForm.country} SMS rule.`, 'error');
+      return;
+    }
+    setSmsRules(result.data.sms_rules || null);
+    showToast(`${smsForm.country} SMS rule saved to platform:sms-rules.`, 'success');
   }
 
   if (loading) {
@@ -314,6 +365,75 @@ export default function SuperAdminPanel() {
               <PayMethodEditor method={method} disabled={!can('qr.manage')} busy={busy === `pay-${method.method}`} onSave={savePayMethod} />
             </div>
           ))}
+        </div>
+      )}
+
+      {tab === 'sms' && (
+        <div className="mt-5 space-y-3">
+          <p className="text-sm text-slate-400">
+            Country-wise SMS forwarder rule (<code>platform:sms-rules</code>). Every new device copies
+            this rule into Neon. The webhook must be the live
+            <code> /api/sms-forwarder</code> URL — an <code>anon_key</code> is never stored.
+          </p>
+          <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <label className="text-xs text-slate-400">
+              Country
+              <select
+                value={smsForm.country}
+                onChange={(event) => {
+                  const country = event.target.value;
+                  const rule = smsRules?.countries?.[country];
+                  setSmsForm(rule ? smsFormFromRule(rule) : (current) => ({ ...current, country }));
+                }}
+                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                {Object.keys(smsRules?.countries || { Bangladesh: true }).map((country) => (
+                  <option key={country} value={country}>{country}</option>
+                ))}
+              </select>
+            </label>
+            {SMS_FIELDS.map(([key, label, kind]) => (
+              <label key={key} className="text-xs text-slate-400">
+                {label}
+                {kind === 'json' ? (
+                  <textarea
+                    rows={3}
+                    value={smsForm[key]}
+                    onChange={(event) => setSmsForm((current) => ({ ...current, [key]: event.target.value }))}
+                    disabled={!can('pricing.edit')}
+                    className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white disabled:opacity-50"
+                  />
+                ) : (
+                  <input
+                    value={smsForm[key]}
+                    onChange={(event) => setSmsForm((current) => ({ ...current, [key]: event.target.value }))}
+                    disabled={!can('pricing.edit')}
+                    className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white disabled:opacity-50"
+                  />
+                )}
+              </label>
+            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void saveSmsRule()}
+                disabled={!can('pricing.edit') || busy === 'sms-save'}
+                className="rounded-lg bg-cyan-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40"
+              >
+                {busy === 'sms-save' ? 'Saving…' : 'Save SMS rule'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadSmsRules()}
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300"
+              >
+                Reload
+              </button>
+              <span className="text-xs text-slate-500">
+                {smsRules?.updated_at ? `Updated ${smsRules.updated_at}` : 'Default rule (not saved yet)'}
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

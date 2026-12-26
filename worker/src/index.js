@@ -1,8 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
-import { handleBrandRoutes } from './brand.js';
+import { handleBrandRoutes, listBrands } from './brand.js';
 import { handleNoCodeAuthRoute } from './nocode-auth/routes.js';
 import { handleTelegramAuthRoute } from './telegram-login/routes.js';
 import { handleAlertRoute } from './alerts/routes.js';
+import { handleAppRoutes } from './app/routes.js';
+import { listDeviceRules } from './app/devices.js';
+import { defaultSmsRules, readSmsRules } from '../shared/smsRules.js';
 import {
   isTelegramChatId,
   motherEmailKey,
@@ -684,6 +687,33 @@ async function getClientSecret(request, env) {
   // `ws_url` + `webhook_url` are public endpoints (no secrets) returned together with the
   // caller's own hmac_secret, so the dashboard / Android app need one call only.
   const endpoints = clientEndpoints(env);
+  const clientId = typeof auth.payload.client_id === 'string'
+    ? auth.payload.client_id
+    : (user?.profileId ? String(user.profileId) : '');
+
+  // Backward-compatible extras: counts + the country-wise rules. Neither is a secret, and
+  // a Hyperdrive/KV hiccup must never break the legacy response shape.
+  let brandsCount = null;
+  let devicesCount = null;
+  try {
+    const brands = clientId ? await listBrands(env, clientId) : [];
+    brandsCount = Array.isArray(brands) ? brands.length : 0;
+  } catch {
+    brandsCount = null;
+  }
+  try {
+    const rows = clientId ? await listDeviceRules(env, clientId) : [];
+    devicesCount = Array.isArray(rows) ? rows.length : 0;
+  } catch {
+    devicesCount = null;
+  }
+  let smsRules = null;
+  try {
+    smsRules = (await readSmsRules(env)).rules;
+  } catch {
+    smsRules = defaultSmsRules();
+  }
+
   return json({
     ok: true,
     hmac_secret: hmacSecret,
@@ -691,8 +721,11 @@ async function getClientSecret(request, env) {
     webhook_url: endpoints.webhook_url,
     has_secret: Boolean(hmacSecret),
     updated_at: user?.hmacSecretUpdatedAt || null,
-    client_id: typeof auth.payload.client_id === 'string' ? auth.payload.client_id : (user?.profileId ? String(user.profileId) : ''),
+    client_id: clientId,
     telegram_chat_id: user?.telegramChatId || '',
+    brands_count: brandsCount,
+    devices_count: devicesCount,
+    sms_rules: smsRules,
   });
 }
 
@@ -1042,7 +1075,9 @@ export default {
     const isBillingPath = url.pathname === '/api/billing' || url.pathname.startsWith('/api/billing/');
     // "Connect Telegram for Service Alert" + the Alert Bot webhook.
     const isAlertPath = url.pathname.startsWith('/api/alerts/');
-    if (!isAuthPath && !isBrandPath && !isBillingPath && !isAlertPath) {
+    // App Bootstrap + Android device management (JWT required inside the module).
+    const isAppPath = url.pathname === '/api/app' || url.pathname.startsWith('/api/app/');
+    if (!isAuthPath && !isBrandPath && !isBillingPath && !isAlertPath && !isAppPath) {
       return new Response('Not found', { status: 404 });
     }
 
@@ -1153,6 +1188,24 @@ export default {
       if (!auth) return json({ message: 'Not authenticated.' }, 401);
       try { return await handleBrandRoutes(request, env, auth); }
       catch (error) { console.error('brand API request failed', error); return json({ message: 'Unable to process Brand request.' }, 503); }
+    }
+
+    // App Bootstrap + device routes: the module verifies the JWT itself (401 without it)
+    // and only ever returns the caller's own brands / devices / hmac_secret.
+    if (isAppPath) {
+      try {
+        return await handleAppRoutes(request, env, {
+          json,
+          readJson,
+          getAuthenticatedSession,
+          listBrands,
+          extractToken,
+          isSameOriginOrCustomHeader,
+        });
+      } catch (error) {
+        console.error('app API request failed', error?.message || 'unknown');
+        return json({ message: 'Unable to process the app request.' }, 503);
+      }
     }
 
     if (request.method === 'POST' && url.pathname === '/api/auth/request-code') {

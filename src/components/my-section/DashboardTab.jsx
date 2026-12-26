@@ -1,23 +1,71 @@
 import { Globe, Smartphone } from 'lucide-react';
 
-const PROVIDER_LIMITS = {
+// Personal MFS limits (per number, per UTC day / month). Values follow the published
+// Bangladesh wallet limits and are only used for the tracker/warnings — the hard limits
+// enforced at payment time live in ClientMfsObject (`daily_limit` / `monthly_limit`).
+export const PROVIDER_LIMITS = {
   bkash: { dailyCount: 100, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 },
   nagad: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 100, monthlyAmt: 300000 },
   upay: { dailyCount: 100, dailyAmt: 50000, monthlyCount: 1000, monthlyAmt: 300000 },
+  // Rocket keeps its transaction-count limits (1,00,000 / 10,00,000) as documented.
   rocket: { dailyCount: 100000, dailyAmt: 50000, monthlyCount: 1000000, monthlyAmt: 300000 },
+  cellfin: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
+  islamic_wallet: { dailyCount: 20, dailyAmt: 25000, monthlyCount: 100, monthlyAmt: 100000 },
+  mcash: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 200, monthlyAmt: 150000 },
+  ok_wallet: { dailyCount: 50, dailyAmt: 30000, monthlyCount: 300, monthlyAmt: 200000 },
+  pathao_pay: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
+  tap: { dailyCount: 100, dailyAmt: 100000, monthlyCount: 1000, monthlyAmt: 1000000 },
 };
-const DEFAULT_LIMITS = { dailyCount: 100, dailyAmt: 30000, monthlyCount: 100, monthlyAmt: 300000 };
 
-export default function DashboardTab({ devices = [], gatewayNumbers = [], brands = [] }) {
+export const DEFAULT_LIMITS = { dailyCount: 100, dailyAmt: 30000, monthlyCount: 100, monthlyAmt: 300000 };
+
+// Clean labels for every Bangladesh provider (the table + the warnings use them).
+export const PROVIDER_LABELS = {
+  bkash: 'bKash',
+  nagad: 'Nagad',
+  upay: 'Upay',
+  rocket: 'Rocket',
+  cellfin: 'CellFin',
+  islamic_wallet: 'Islamic Wallet',
+  mcash: 'mCash',
+  ok_wallet: 'OK Wallet',
+  pathao_pay: 'Pathao Pay',
+  tap: 'TAP',
+};
+
+// Shown as the cell tooltip so a client knows the number is a placeholder/config value.
+export const PROVIDER_NOTES = {
+  rocket: 'Rocket: 1,00,000 daily / 10,00,000 monthly transactions (config-driven)',
+  cellfin: 'CellFin: per-wallet limit, confirm with the app before a big campaign',
+  islamic_wallet: 'Islamic Wallet: 20 transactions / day',
+  mcash: 'mCash: per-wallet limit, confirm with the app',
+  ok_wallet: 'OK Wallet: per-wallet limit, confirm with the app',
+  pathao_pay: 'Pathao Pay: per-wallet limit, confirm with the app',
+  tap: 'TAP: 1,00,000 daily / 10,00,000 monthly transactions',
+};
+
+export function providerLabel(key) {
+  const id = String(key || '').trim().toLowerCase();
+  return PROVIDER_LABELS[id] || String(key || 'Gateway').toUpperCase();
+}
+
+export function providerLimits(key, overrides = null) {
+  const id = String(key || '').trim().toLowerCase();
+  const base = PROVIDER_LIMITS[id] || DEFAULT_LIMITS;
+  const custom = overrides && typeof overrides === 'object' ? overrides[id] : null;
+  return custom && typeof custom === 'object' ? { ...base, ...custom } : base;
+}
+
+export default function DashboardTab({ devices = [], gatewayNumbers = [], brands = [], providerLimitsConfig = null }) {
   const warnings = [];
   gatewayNumbers.forEach((gw) => {
     const isPersonal = gw.type === 'personal' || !gw.type;
     if (!isPersonal || !gw.brand_id) return;
 
-    const providerName = (gw.provider || 'Gateway').toUpperCase();
+    const providerName = providerLabel(gw.provider);
     const matchedBrand = brands.find((b) => String(b.id) === String(gw.brand_id));
     const bName = gw.brand_name || matchedBrand?.name || 'Unknown Brand';
-    const lim = PROVIDER_LIMITS[(gw.provider || '').toLowerCase()] || DEFAULT_LIMITS;
+    const lim = providerLimits(gw.provider, providerLimitsConfig);
 
     const maxPerc = Math.max(
       (Number(gw.daily_count) || 0) / lim.dailyCount,
@@ -181,7 +229,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
                         const monthlyCount = Number(gw.monthly_count) || 0;
                         const dailyCount = Number(gw.daily_count) || 0;
                         const isPersonal = gw.type === 'personal' || !gw.type;
-                        const lim = PROVIDER_LIMITS[(gw.provider || '').toLowerCase()] || DEFAULT_LIMITS;
+                        const lim = providerLimits(gw.provider, providerLimitsConfig);
 
                         const limitDailyCount = isPersonal ? lim.dailyCount : 999999;
                         const limitDailyAmount = isPersonal ? lim.dailyAmt : 9999999;
@@ -208,7 +256,9 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
                           <tr key={gw.id || idx} className={isNearLimit && !isCrossed ? 'ms-row-alert' : ''}>
                             <td>
                               <div className="ms-provider-cell">
-                                <span>{gw.provider}</span>
+                                <span title={PROVIDER_NOTES[String(gw.provider || '').toLowerCase()] || ''}>
+                                  {providerLabel(gw.provider)}
+                                </span>
                                 {!isPersonal && <span className="ms-merchant-tag">MERCHANT</span>}
                               </div>
                             </td>
@@ -277,6 +327,12 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
             ))}
           </div>
         )}
+        <p className="ms-muted-xs">
+          Limits shown here are the Bangladesh wallet placeholders used for the tracker. Rocket keeps{' '}
+          <strong>1,00,000 daily / 10,00,000 monthly</strong> transactions, and every number&apos;s real
+          limit comes from the device config (ClientMfsObject <code>daily_limit</code> /{' '}
+          <code>monthly_limit</code>) — not from this table.
+        </p>
       </div>
 
       <h2 className="ms-heading-lg">Dashboard Overview</h2>

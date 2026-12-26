@@ -31,6 +31,11 @@ import {
 } from './signature.js';
 import { hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import {
+  MFS_DEVICE_ACTIONS,
+  MFS_DEVICE_SIGNATURE_TTL_SECONDS,
+  mfsDeviceSignatureText,
+} from '../../shared/mfsDevice.js';
+import {
   DEFAULT_FIELDS,
   publicPaylink,
   readPaylink,
@@ -1043,6 +1048,89 @@ async function handleInternalTelesalesCallLogs(request, env) {
   return jsonResponse({ ok: true, log: result.log }, 201);
 }
 
+// GET  /internal/mfs/status   ?client_id=&brand_id=&device_id=
+// POST /internal/mfs/device   { action: "register"|"deactivate", client_id, brand_id,
+//                               device_id, numbers? }
+//
+// authworker -> ClientMfsObject bridge (HMAC-SHA256 with the shared HMAC_SECRET). The
+// dashboard / Android app never reaches this route: authworker verifies the caller's JWT
+// first, so `MAX_DEVICES_PER_BRAND` and the live heartbeat state are read from the same
+// Durable Object that receives the forwarder heartbeats.
+async function handleInternalMfsDevice(request, env) {
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url);
+  let body = null;
+  if (method === 'POST') {
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok) return jsonError(400, parsed.error || 'invalid_json', 'Send a valid JSON object body.');
+    body = parsed.value;
+  }
+  const action = method === 'GET'
+    ? 'status'
+    : sanitizeText(body?.action || 'register', 16).toLowerCase();
+  if (!MFS_DEVICE_ACTIONS.includes(action)) {
+    return jsonError(400, 'invalid_action', 'action must be register or deactivate.');
+  }
+  const clientId = sanitizeText(body?.client_id || url.searchParams.get('client_id') || '', 120);
+  const brandId = sanitizeText(body?.brand_id || url.searchParams.get('brand_id') || '', 128);
+  const deviceId = sanitizeText(body?.device_id || url.searchParams.get('device_id') || '', 64);
+  if (!clientId || !brandId) {
+    return jsonError(400, 'missing_fields', 'client_id and brand_id are required.');
+  }
+  if (action !== 'status' && !deviceId) {
+    return jsonError(400, 'missing_device_id', 'device_id is required.');
+  }
+  const ts = sanitizeText(request.headers.get('x-access-ts') || body?.ts || '', 20);
+  const signature = sanitizeText(request.headers.get('x-access-signature') || body?.signature || '', 128).toLowerCase();
+  const expected = await hmacSha256Hex(
+    secret,
+    mfsDeviceSignatureText(action, clientId, brandId, deviceId, ts),
+  );
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The device request signature is not valid.');
+  }
+  const stamp = Number(ts);
+  if (!Number.isInteger(stamp) || Math.abs(Math.floor(Date.now() / 1000) - stamp) > MFS_DEVICE_SIGNATURE_TTL_SECONDS) {
+    return jsonError(401, 'expired_signature', 'The device request signature has expired.');
+  }
+
+  const namespace = env?.CLIENT_MFS_OBJECT;
+  if (!namespace || typeof namespace.idFromName !== 'function') {
+    return jsonError(503, 'object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  const stub = namespace.get(namespace.idFromName(clientId));
+
+  if (action === 'status') {
+    if (typeof stub?.status !== 'function') {
+      return jsonError(503, 'object_unavailable', 'The Personal MFS Durable Object is not configured.');
+    }
+    const status = await stub.status({ brandId });
+    return jsonResponse({ ok: true, client_id: clientId, brand_id: brandId, ...status });
+  }
+
+  if (action === 'register') {
+    if (typeof stub?.registerDeviceTrusted !== 'function') {
+      return jsonError(503, 'object_unavailable', 'The Personal MFS Durable Object is not configured.');
+    }
+    const result = await stub.registerDeviceTrusted({
+      clientId,
+      brandId,
+      deviceId,
+      numbers: Array.isArray(body?.numbers) ? body.numbers : [],
+    });
+    return jsonResponse({ ok: Boolean(result?.ok), ...result }, result?.ok ? 200 : 409);
+  }
+
+  if (typeof stub?.deactivateDevice !== 'function') {
+    return jsonError(503, 'object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  const result = await stub.deactivateDevice({ clientId, brandId, deviceId });
+  return jsonResponse({ ok: Boolean(result?.ok), ...result }, result?.ok ? 200 : 409);
+}
+
+
 // ---------- auto-sharded invoice / inventory stores + live WebSocket ----------
 
 // POST/GET /internal/store/:kind — HMAC-signed accessmaintainworker bridge.
@@ -1137,6 +1225,11 @@ export async function handleRequest(request, env = {}) {
   // accessmaintainworker -> sharded invoice / inventory store (HMAC-signed, no Neon).
   if ((method === 'GET' || method === 'POST') && (path === '/internal/store/invoice' || path === '/internal/store/inventory')) {
     return handleInternalStore(request, env);
+  }
+
+  // authworker -> ClientMfsObject device register / deactivate / status (HMAC-signed).
+  if ((method === 'GET' || method === 'POST') && (path === '/internal/mfs/device' || path === '/internal/mfs/status')) {
+    return handleInternalMfsDevice(request, env);
   }
 
   if (method === 'GET' || method === 'HEAD') {

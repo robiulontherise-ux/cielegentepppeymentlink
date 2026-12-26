@@ -66,6 +66,33 @@ stored — only SHA-256 hashes and PBKDF2 password hashes.
   with a stale `hmac_secret`.
 
 
+### App Bootstrap + Android devices — `/api/app/*`
+
+Every route requires the dashboard JWT (cookie or `Authorization: Bearer`); without it the
+answer is `401`. A request for another client's brand/device is `403`, and the caller's own
+`hmac_secret` is only ever returned to its owner (never logged).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/app/bootstrap` | `{ ok, brands:[{id,name,brand_unique_code}], devices:[{brand_id,device_id,country,online,last_heartbeat_at,numbers}], sms_rules, message_code, message }`. `message_code` is `no_brand` (no Brand yet) or `no_device` (Brand exists, no device yet), otherwise `ok`. |
+| `GET /api/app/devices?brand_id=` | Devices of one brand (max **2**), Neon `sms_forwarder_settings` + live `ClientMfsObject` heartbeat |
+| `POST /api/app/devices` | `{ brand_id, device_id, country = 'Bangladesh' }` → `ClientMfsObject` register (2/brand enforced) + the country rule copied into Neon `sms_forwarder_settings` / `device_status` + the per-client `hmac_secret` ensured |
+| `DELETE /api/app/devices/:device_id?brand_id=` | Deactivate (DO device removed, Neon `is_active = false`) |
+| `GET /api/app/device-config?brand_id=&device_id=` | `{ device_id, brand_id, country, sender_number, text_filter, headers, json_payload_template, webhook_url, ws_url, heartbeat_ws_url, hmac_secret }` |
+
+- The authworker → checkoutworker hop uses the `CHECKOUT_WORKER` service binding and is
+  HMAC-signed with the shared `HMAC_SECRET`
+  (`mfs-device|<action>|<client_id>|<brand_id>|<device_id>|<ts>`, see
+  `worker/shared/mfsDevice.js`). No new secret is introduced.
+- `GET /api/auth/client/secret` is unchanged and additionally returns `brands_count`,
+  `devices_count` and `sms_rules` (additive, never a secret).
+- Country rules live in `SOCIAL_AGENT_WEBSITE_SERVICE_KV` key `platform:sms-rules`
+  (`worker/shared/smsRules.js`) and are edited from the Super Admin panel
+  (`GET/PUT /api/access/sms-rules`, Super Admin or `pricing.edit`).
+- Neon side: run `worker/migrations/0005_sms_rules_and_devices.sql` (add-only; the rule row
+  keeps `anon_key = ''` and `hmac_secret = NULL`).
+
+
 ### Telegram Login — `/api/auth/telegram/*`
 
 Follows the public `robiulontherise-ux/mecopay` reference (`docs/telegram-login-flow.md`,

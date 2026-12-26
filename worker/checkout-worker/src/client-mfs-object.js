@@ -19,7 +19,9 @@ import {
   publicBrandStatus,
   recordHeartbeat,
   registerDevice as registerDeviceInState,
+  removeDevice as removeDeviceFromState,
   sanitizeClientMfsState,
+  MAX_DEVICES_PER_BRAND,
 } from './client-mfs-core.js';
 import {
   heartbeatSigningText,
@@ -145,7 +147,47 @@ export class ClientMfsObject extends DurableObject {
   async status({ brandId = '', now = Date.now() } = {}) {
     const state = await this.loadState();
     const windowMs = await this.onlineWindowMs();
-    return { ok: true, ...publicBrandStatus(state, { brandId, now, windowMs }) };
+    return {
+      ok: true,
+      max_devices: MAX_DEVICES_PER_BRAND,
+      ...publicBrandStatus(state, { brandId, now, windowMs }),
+    };
+  }
+
+  // Trusted register/deactivate path: only reachable from checkoutworker's HMAC-signed
+  // `/internal/mfs/device` route (authworker -> CHECKOUT_WORKER service binding). The
+  // per-client `hmac_secret` signature is NOT re-checked here because the caller is a
+  // Worker that already authenticated the dashboard JWT — exactly like handleSmsTrusted.
+  async registerDeviceTrusted({ clientId = '', brandId = '', deviceId = '', numbers = [] } = {}) {
+    const state = await this.loadState();
+    const result = registerDeviceInState(state, { brandId, deviceId, numbers }, Date.now());
+    if (!result.ok) {
+      return { ok: false, error: result.error, max_devices: MAX_DEVICES_PER_BRAND };
+    }
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    return {
+      ok: true,
+      error: '',
+      device_id: result.device_id,
+      numbers: result.numbers,
+      max_devices: MAX_DEVICES_PER_BRAND,
+    };
+  }
+
+  async deactivateDevice({ clientId = '', brandId = '', deviceId = '' } = {}) {
+    const state = await this.loadState();
+    const result = removeDeviceFromState(state, { brandId, deviceId }, Date.now());
+    if (!result.ok) return { ok: false, error: result.error, removed: false, max_devices: MAX_DEVICES_PER_BRAND };
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    return {
+      ok: true,
+      error: '',
+      device_id: String(deviceId || '').trim(),
+      removed: result.removed,
+      max_devices: MAX_DEVICES_PER_BRAND,
+    };
   }
 
   async registerDevice({ clientId = '', brandId = '', deviceId = '', numbers = [], signature = '', timestamp = 0, token = '' }) {

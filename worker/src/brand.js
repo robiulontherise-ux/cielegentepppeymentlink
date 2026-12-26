@@ -199,7 +199,9 @@ async function readBrand(env, clientId, brandId) {
   return env.BRAND_KV.get(getBrandKey(clientId, brandId), 'json');
 }
 
-async function listBrands(env, clientId) {
+// Exported so `/api/app/bootstrap` can reuse the exact same Brand list (no duplicate
+// KV scan / no second source of truth).
+export async function listBrands(env, clientId) {
   async function readPrefix(prefix) {
     const keys = [];
     let cursor;

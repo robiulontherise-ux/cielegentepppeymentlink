@@ -14,6 +14,13 @@
 //     (checkoutworker) — zero Neon queries on call-log reads/writes.
 
 import { withSecretCompat } from '../../shared/secretCompat.js';
+import {
+  SMS_RULES_KV_KEY,
+  mergeSmsRules,
+  publicSmsRules,
+  readSmsRules,
+  saveSmsRules,
+} from '../../shared/smsRules.js';
 import { couponRedeemText, couponValidateText, signCouponRequest, verifyCouponRequest } from '../../shared/couponSignature.js';
 import { currentTimestamp, hmacSha256Hex } from '../../shared/checkoutSignature.js';
 import { clientIdFromPayload, extractToken, verifyJwt } from './jwt.js';
@@ -680,6 +687,47 @@ async function handlePayMethodQrUpload(request, env) {
 }
 
 
+// ---------- country-wise SMS forwarder rules (`platform:sms-rules`) ----------
+//
+// Super Admin always passes; a Sub-Admin needs `pricing.edit` (write) or
+// `pricing.edit` / `pricing.visibility` (read). Validation lives in
+// worker/shared/smsRules.js: a broken regex / headers JSON / payload template, a non-https
+// webhook or a Supabase anon_key is rejected and KV is left untouched.
+
+async function handleSmsRulesGet(request, env) {
+  const auth = await requireAnyPermission(request, env, ['pricing.edit', 'pricing.visibility']);
+  if (auth.error) return auth.error;
+  const { rules, source } = await readSmsRules(env);
+  return jsonResponse({
+    ok: true,
+    kv_key: SMS_RULES_KV_KEY,
+    source,
+    sms_rules: publicSmsRules(rules),
+    permission_keys: PERMISSION_KEYS,
+  });
+}
+
+async function handleSmsRulesUpdate(request, env) {
+  const auth = await requirePermission(request, env, 'pricing.edit');
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const { rules } = await readSmsRules(env);
+  const merged = mergeSmsRules(rules, body);
+  if (!merged.ok) {
+    return jsonError(400, merged.error, 'This SMS rule is not valid.', { field: merged.field });
+  }
+  const saved = await saveSmsRules(env, merged.rules);
+  if (!saved.ok) {
+    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The SMS rules could not be saved.');
+  }
+  return jsonResponse({
+    ok: true,
+    kv_key: SMS_RULES_KV_KEY,
+    sms_rules: publicSmsRules(saved.rules),
+  });
+}
+
 // ---------- influencers (email only) ----------
 
 async function handleInfluencersGet(request, env) {
@@ -1142,6 +1190,10 @@ export async function handleRequest(request, env = {}) {
       response = await handlePricingVisibility(request, env);
     } else if (method === 'GET' && path === '/api/access/pay-methods') {
       response = await handlePayMethodsGet(request, env);
+    } else if (method === 'GET' && path === '/api/access/sms-rules') {
+      response = await handleSmsRulesGet(request, env);
+    } else if (method === 'PUT' && path === '/api/access/sms-rules') {
+      response = await handleSmsRulesUpdate(request, env);
     } else if (method === 'PUT' && path === '/api/access/pay-methods') {
       response = await handlePayMethodsUpdate(request, env);
     } else if (method === 'POST' && path === '/api/access/pay-methods/qr') {

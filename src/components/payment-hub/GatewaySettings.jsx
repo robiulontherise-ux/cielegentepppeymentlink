@@ -61,22 +61,19 @@ export default function GatewaySettings({ brands, isAdmin }) {
     fetchGateways();
   }, [brands]);
   const fetchGateways = async () => {
+    // Devices come from authworker `/api/app/bootstrap` (Neon sms_forwarder_settings +
+    // ClientMfsObject heartbeat) — the Supabase `sms_forwarder_settings` call is retired.
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const [statusRes, forwarderRes] = await Promise.all([
-          supabase.from("device_status").select("device_id").eq("user_id", user.id),
-          supabase.from("sms_forwarder_settings").select("device_name").eq("user_id", user.id)
-        ]);
+      const res = await fetch('/api/app/bootstrap', {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json', 'x-requested-with': 'sa-app' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
         const devSet = /* @__PURE__ */ new Set();
-        (statusRes.data || []).forEach((d) => {
-          if (d.device_id && d.device_id !== "android-app-1" && d.device_id !== "default-device") {
+        (Array.isArray(data.devices) ? data.devices : []).forEach((d) => {
+          if (d?.device_id && d.device_id !== "android-app-1" && d.device_id !== "default-device") {
             devSet.add(d.device_id);
-          }
-        });
-        (forwarderRes.data || []).forEach((s) => {
-          if (s.device_name && s.device_name !== "__GLOBAL_CONFIG__") {
-            devSet.add(s.device_name);
           }
         });
         setAvailableDevices(Array.from(devSet));

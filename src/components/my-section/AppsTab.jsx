@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -20,7 +20,6 @@ const CHECKOUT_WS_ORIGIN = 'wss://checkout.socialagent.site';
 export default function AppsTab({
   user,
   brands = [],
-  devices = [],
   setDevices,
   hmacSecret,
   setHmacSecret,
@@ -35,11 +34,45 @@ export default function AppsTab({
   const [deleteDeviceInput, setDeleteDeviceInput] = useState('');
   const [secret, setSecret] = useState(hmacSecret || '');
   const [secretBusy, setSecretBusy] = useState(false);
+  // The device list now lives in Neon + ClientMfsObject (`/api/app/*`), never in
+  // localStorage: the same rows drive the dashboard, the Android app and the DO limits.
+  const [deviceList, setDeviceList] = useState([]);
+  const [bootstrapMessage, setBootstrapMessage] = useState({ code: '', text: '' });
+  const [smsRule, setSmsRule] = useState(null);
+  const [deviceBusy, setDeviceBusy] = useState(false);
 
   const userId = user?.client_id || user?.id || user?.email || 'USER_ID';
   const displayHmac = secret || hmacSecret || 'HMAC_SECRET';
   const apkDownloadUrl = 'https://github.com/robiulontherise-ux/mecopay.apk/raw/refs/heads/main/app-release.apk';
   const videoGuideUrl = '#';
+
+  // One call: brands + devices (with live heartbeat) + country-wise SMS rules + the
+  // "no_brand" / "no_device" guidance message.
+  const loadBootstrap = useCallback(async () => {
+    try {
+      const res = await fetch('/api/app/bootstrap', {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json', 'x-requested-with': 'sa-app' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+      const list = Array.isArray(data.devices) ? data.devices : [];
+      setDeviceList(list);
+      if (typeof setDevices === 'function') setDevices(list);
+      setBootstrapMessage({
+        code: typeof data.message_code === 'string' ? data.message_code : '',
+        text: typeof data.message === 'string' ? data.message : '',
+      });
+      const rule = data.sms_rules?.countries?.Bangladesh;
+      if (rule && typeof rule === 'object') setSmsRule(rule);
+    } catch {
+      // Keep the last known list; the next render retries.
+    }
+  }, [setDevices]);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
 
   // The client `hmac_secret` lives in authworker (Durable Object + Neon mirror).
   // Reading it here keeps the dashboard, the Android app and ClientMfsObject in sync.
@@ -92,52 +125,99 @@ export default function AppsTab({
     }
   }
 
-  function handleAddDevice() {
+  async function handleAddDevice() {
     const trimmed = newDeviceInput.trim();
     if (!trimmed) {
       showToast('Please enter a device name', 'error');
       return;
     }
-    const exists = devices.some(
-      (d) => (typeof d === 'string' ? d : d.device_id).toLowerCase() === trimmed.toLowerCase(),
+    const targetBrandId = newDeviceBrandId || (brands[0]?.id ? String(brands[0].id) : '');
+    if (!targetBrandId) {
+      showToast('আগে একটি ব্র্যান্ড তৈরি করুন, তারপর ডিভাইস অ্যাড করুন।', 'error');
+      return;
+    }
+    const normalized = trimmed.replace(/\s+/g, '-');
+    const exists = deviceList.some(
+      (d) => String(d.device_id || '').toLowerCase() === normalized.toLowerCase()
+        && String(d.brand_id || '') === targetBrandId,
     );
     if (exists) {
       showToast('Device already exists', 'error');
       return;
     }
-    const targetBrandId = newDeviceBrandId || (brands[0]?.id ? String(brands[0].id) : 'default');
-    const brandDeviceCount = devices.filter(
-      (d) => typeof d === 'object' && String(d.brand_id) === String(targetBrandId),
+    const brandDeviceCount = deviceList.filter(
+      (d) => String(d.brand_id || '') === targetBrandId,
     ).length;
     if (brandDeviceCount >= MAX_DEVICES_PER_BRAND) {
       showToast('Maximum 2 devices allowed per brand.', 'error');
       return;
     }
-    setDevices((prev) => [
-      ...prev,
-      {
-        device_id: trimmed,
-        brand_id: targetBrandId,
-        country: newDeviceCountry || 'Bangladesh',
-        connected: false,
-        created_at: new Date().toISOString(),
-      },
-    ]);
-    setNewDeviceInput('');
-    showToast('Device created and saved!', 'success');
+    if (deviceBusy) return;
+    setDeviceBusy(true);
+    try {
+      const res = await fetch('/api/app/devices', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-app' },
+        body: JSON.stringify({
+          brand_id: targetBrandId,
+          device_id: trimmed,
+          country: newDeviceCountry || 'Bangladesh',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.message || 'Unable to save the device.', 'error');
+        return;
+      }
+      setNewDeviceInput('');
+      await loadBootstrap();
+      showToast('ডিভাইস Neon + ClientMfsObject-এ সেভ হয়েছে।', 'success');
+    } catch {
+      showToast('Unable to save the device.', 'error');
+    } finally {
+      setDeviceBusy(false);
+    }
   }
 
-  function confirmDeleteDevice() {
+  async function confirmDeleteDevice() {
     if (deleteDeviceInput !== 'delete' || !deviceToDelete) return;
-    setDevices((prev) =>
-      prev.filter((d) => (typeof d === 'string' ? d : d.device_id) !== deviceToDelete),
-    );
-    setDeviceToDelete(null);
-    setDeleteDeviceInput('');
-    showToast('Device deleted successfully', 'success');
+    const target = deviceToDelete;
+    if (deviceBusy) return;
+    setDeviceBusy(true);
+    try {
+      const query = `?brand_id=${encodeURIComponent(target.brand_id || '')}`;
+      const res = await fetch(`/api/app/devices/${encodeURIComponent(target.device_id)}${query}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'x-requested-with': 'sa-app' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.message || 'Unable to delete the device.', 'error');
+        return;
+      }
+      await loadBootstrap();
+      showToast('Device deleted successfully', 'success');
+    } catch {
+      showToast('Unable to delete the device.', 'error');
+    } finally {
+      setDeviceBusy(false);
+      setDeviceToDelete(null);
+      setDeleteDeviceInput('');
+    }
   }
 
-  const webhookFullUrl = `${forwarderSettings.webhook_edge_url}?user_id=${encodeURIComponent(userId)}`;
+  // Values shown here come from `platform:sms-rules` (Bangladesh) via `/api/app/bootstrap`,
+  // falling back to the last local settings until the first request returns.
+  const smsSettings = {
+    sender_number: smsRule?.sender_number || forwarderSettings.sender_number,
+    text_filter: smsRule?.text_filter || forwarderSettings.text_filter,
+    webhook_edge_url: smsRule?.webhook_edge_url || forwarderSettings.webhook_edge_url,
+    headers: smsRule?.headers || forwarderSettings.headers,
+    json_payload_template: smsRule?.json_payload_template || forwarderSettings.json_payload_template,
+  };
+  const webhookFullUrl = `${smsSettings.webhook_edge_url}?user_id=${encodeURIComponent(userId)}`;
 
   return (
     <div className="ms-container ms-narrow ms-stack-lg">
@@ -199,7 +279,20 @@ export default function AppsTab({
           <p className="ms-muted-xs">
             অ্যাডমিন প্যানেলে কোনো পরিবর্তন করা হলে আপনার অ্যাপ স্বয়ংক্রিয়ভাবে আপডেট গ্রহণ করবে।
           </p>
+          <p className="ms-muted-xs">
+            Country rule: <strong>{smsRule?.country || 'Bangladesh'}</strong> · Webhook:{' '}
+            <code>{smsSettings.webhook_edge_url}</code>
+          </p>
         </div>
+
+        {bootstrapMessage.text && (
+          <div className="ms-info-banner" role="status">
+            <p>
+              <strong>{bootstrapMessage.code === 'no_brand' ? 'Brand নেই' : 'ডিভাইস নেই'}:</strong>{' '}
+              {bootstrapMessage.text}
+            </p>
+          </div>
+        )}
 
         <div className="ms-stack-md">
           <div className="ms-copy-block">
@@ -208,11 +301,11 @@ export default function AppsTab({
               <em className="ms-text-purple">Dynamic Live Setting</em>
             </div>
             <div className="ms-copy-box">
-              <code>{forwarderSettings.sender_number}</code>
+              <code>{smsSettings.sender_number}</code>
               <button
                 type="button"
                 className="ms-copy-btn"
-                onClick={() => handleCopy(forwarderSettings.sender_number, 'sender')}
+                onClick={() => handleCopy(smsSettings.sender_number, 'sender')}
               >
                 {copiedField === 'sender' ? (
                   <>
@@ -233,11 +326,11 @@ export default function AppsTab({
               <em className="ms-text-purple">Regex Pattern</em>
             </div>
             <div className="ms-copy-box">
-              <code>{forwarderSettings.text_filter}</code>
+              <code>{smsSettings.text_filter}</code>
               <button
                 type="button"
                 className="ms-copy-btn"
-                onClick={() => handleCopy(forwarderSettings.text_filter, 'filter')}
+                onClick={() => handleCopy(smsSettings.text_filter, 'filter')}
               >
                 {copiedField === 'filter' ? (
                   <>
@@ -278,11 +371,11 @@ export default function AppsTab({
               <span>Headers (Box)</span>
             </div>
             <div className="ms-copy-box">
-              <pre>{forwarderSettings.headers}</pre>
+              <pre>{smsSettings.headers}</pre>
               <button
                 type="button"
                 className="ms-copy-btn"
-                onClick={() => handleCopy(forwarderSettings.headers, 'headers')}
+                onClick={() => handleCopy(smsSettings.headers, 'headers')}
               >
                 {copiedField === 'headers' ? (
                   <>
@@ -302,11 +395,11 @@ export default function AppsTab({
               <span>JSON Payload Template</span>
             </div>
             <div className="ms-copy-box">
-              <pre>{forwarderSettings.json_payload_template}</pre>
+              <pre>{smsSettings.json_payload_template}</pre>
               <button
                 type="button"
                 className="ms-copy-btn"
-                onClick={() => handleCopy(forwarderSettings.json_payload_template, 'payload')}
+                onClick={() => handleCopy(smsSettings.json_payload_template, 'payload')}
               >
                 {copiedField === 'payload' ? (
                   <>
@@ -361,23 +454,26 @@ export default function AppsTab({
             </div>
 
             <div className="ms-stack-sm ms-mb-sm">
-              {devices.length === 0 ? (
+              {deviceList.length === 0 ? (
                 <div className="ms-empty-box">
                   No devices added yet. Enter a phone name below to generate a WebSocket URL and save.
                 </div>
               ) : (
-                devices.map((dev, idx) => {
-                  const deviceName = typeof dev === 'string' ? dev : dev.device_id;
-                  const brandId = (typeof dev === 'object' && dev.brand_id) || brands[0]?.id || 'default';
+                deviceList.map((dev, idx) => {
+                  const deviceName = String(dev?.device_id || '');
+                  const brandId = String(dev?.brand_id || brands[0]?.id || '');
+                  const online = dev?.online === true;
                   const wsRealtimeUrl = `${CHECKOUT_WS_ORIGIN}/ws/mfs?client_id=${encodeURIComponent(userId)}&brand_id=${encodeURIComponent(brandId)}&device_id=${encodeURIComponent(deviceName)}`;
 
                   return (
-                    <div key={deviceName || idx} className="ms-ws-device-card">
+                    <div key={`${brandId}:${deviceName}`} className="ms-ws-device-card">
                       <div className="ms-ws-meta">
                         <div className="ms-ws-badges">
                           <strong className="ms-text-purple">Device: {deviceName}</strong>
-                          <span className="ms-mini-tag purple">WebSocket</span>
-                          <span className="ms-mini-tag emerald">Synced</span>
+                          <span className="ms-mini-tag purple">{dev?.country || 'Bangladesh'}</span>
+                          <span className={`ms-mini-tag ${online ? 'emerald' : 'slate'}`}>
+                            {online ? 'Online' : 'Offline'}
+                          </span>
                         </div>
                         <code className="ms-text-emerald">{wsRealtimeUrl}</code>
                       </div>
@@ -402,7 +498,7 @@ export default function AppsTab({
                           className="ms-copy-btn danger"
                           title="Delete Device"
                           onClick={() => {
-                            setDeviceToDelete(deviceName);
+                            setDeviceToDelete({ device_id: deviceName, brand_id: brandId });
                             setDeleteDeviceInput('');
                           }}
                         >
@@ -468,8 +564,8 @@ export default function AppsTab({
                 </label>
               </div>
               <div className="ms-right-row">
-                <button type="button" className="ms-btn ms-btn-purple" onClick={handleAddDevice}>
-                  Create Device
+                <button type="button" className="ms-btn ms-btn-purple" onClick={handleAddDevice} disabled={deviceBusy}>
+                  {deviceBusy ? 'Saving…' : 'Create Device'}
                 </button>
               </div>
             </div>
@@ -485,7 +581,8 @@ export default function AppsTab({
             </div>
             <div className="ms-modal-body ms-stack-sm">
               <p className="ms-muted-md">
-                You are about to delete device <strong>{deviceToDelete}</strong>.
+                You are about to delete device <strong>{deviceToDelete.device_id}</strong> (brand{' '}
+                <code>{deviceToDelete.brand_id || '—'}</code>).
               </p>
               <label className="ms-field">
                 <span>
@@ -506,7 +603,7 @@ export default function AppsTab({
               <button
                 type="button"
                 className="ms-btn ms-btn-danger"
-                disabled={deleteDeviceInput !== 'delete'}
+                disabled={deleteDeviceInput !== 'delete' || deviceBusy}
                 onClick={confirmDeleteDevice}
               >
                 Delete

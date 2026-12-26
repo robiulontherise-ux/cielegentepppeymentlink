@@ -27,6 +27,10 @@ async function withClient(env, run) {
   }
 }
 
+// Shared with `src/app/devices.js` (SMS forwarder device rules). Same Hyperdrive
+// binding, one short-lived connection per call, no connection string in logs.
+export const withNeonClient = withClient;
+
 // First login: create the row (or adopt the secret that already exists) and
 // return the identity that must be cached in the Durable Object.
 const UPSERT_IDENTITY_SQL = `

@@ -265,6 +265,24 @@ export function recordHeartbeat(state, { brandId, deviceId }, now = Date.now()) 
   return { ok: true, error: '', state: withBrand(current, brand, nextBrand), last_heartbeat_at: now };
 }
 
+// Deactivate / delete one device of a brand. Idempotent: removing an unknown device is a
+// successful no-op, so the dashboard and the Android app can retry safely.
+export function removeDevice(state, { brandId, deviceId }, now = Date.now()) {
+  const { brandId: brand, state: current, brand: currentBrand } = ensureBrand(state, brandId);
+  const device = normalizeId(deviceId);
+  if (!brand || !device) return { ok: false, error: 'invalid_device', state: current, removed: false };
+  if (!currentBrand.devices[device]) return { ok: true, error: '', state: current, removed: false, updated_at: now };
+  const devices = { ...currentBrand.devices };
+  delete devices[device];
+  return {
+    ok: true,
+    error: '',
+    removed: true,
+    updated_at: now,
+    state: withBrand(current, brand, { ...currentBrand, devices }),
+  };
+}
+
 
 function resetNumberCounters(numberState, now) {
   const next = { ...numberState };

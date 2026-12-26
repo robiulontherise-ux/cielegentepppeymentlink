@@ -70,6 +70,10 @@ export const updateServiceVisibility = (serviceId, visible) => accessRequest('/p
 export const fetchPayMethodConfig = () => accessRequest('/pay-methods');
 export const updatePayMethodConfig = (payload) => accessRequest('/pay-methods', { method: 'PUT', body: payload });
 export const uploadPayMethodQr = (payload) => accessRequest('/pay-methods/qr', { method: 'POST', body: payload });
+
+// Country-wise SMS forwarder rules (`platform:sms-rules`). Super Admin or `pricing.edit`.
+export const fetchSmsRules = () => accessRequest('/sms-rules');
+export const updateSmsRules = (payload) => accessRequest('/sms-rules', { method: 'PUT', body: payload });
 export const fetchInfluencers = () => accessRequest('/influencers');
 export const upsertInfluencer = (payload) => accessRequest('/influencers', { method: 'POST', body: payload });
 export const updateCouponQuota = (code, maxUses) => accessRequest('/influencers/quota', {
@@ -107,6 +111,8 @@ export default {
   fetchPayMethodConfig,
   updatePayMethodConfig,
   uploadPayMethodQr,
+  fetchSmsRules,
+  updateSmsRules,
   fetchInfluencers,
   upsertInfluencer,
   updateCouponQuota,
