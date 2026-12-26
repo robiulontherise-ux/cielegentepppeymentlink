@@ -1,10 +1,14 @@
 import { useState, useEffect } from "react";
-import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { showConfirm } from "./uiBridge";
 import { notifyMerchantWebhook } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import { payApi } from "../../lib/sectionApi";
 import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
+
+// Payment numbers / merchant gateways live in KV (`section:pay:{client}:payment_numbers`)
+// and are served by `/api/pay/read|write/*`. Brand-level flags go through
+// `/api/pay/write/brand-settings` (BRAND_KV). No Supabase table, no Neon.
 
 // Personal MFS limits enforced by ClientMfsObject (checkoutworker):
 // max 2 Android devices per brand, max 2 MFS numbers per device.
@@ -94,10 +98,8 @@ export default function GatewaySettings({ brands, isAdmin }) {
       console.error("Error fetching devices:", e);
     }
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const { data, error } = await supabase.from("payment_numbers").select("*").eq("user_id", user.id).order("created_at", { ascending: false });
-      if (!error && data) setGateways(data);
+      const rows = await payApi.listPaymentNumbers();
+      setGateways(rows);
     } catch (e) {
       console.error(e);
     } finally {
@@ -111,10 +113,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
     });
     if (!res || !res.confirmed) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      const { error } = await supabase.from("payment_numbers").delete().eq("id", gwId).eq("user_id", user.id);
-      if (error) throw error;
+      await payApi.deletePaymentNumber(brandId, gwId);
       showToast("Gateway deleted successfully!", "success");
       fetchGateways();
     } catch (e) {
@@ -168,8 +167,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
     }
     setIsSaving(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("No user found");
       const brand = brands.find((b) => b.id === selectedBrandId);
       const existingConfig = brand?.merchant_config || {};
       const updatedMerchantConfig = {
@@ -187,12 +184,11 @@ export default function GatewaySettings({ brands, isAdmin }) {
           active: merchantActive
         }
       };
-      const { error: brandErr } = await supabase.from("brands").update({
+      await payApi.saveBrandSettings(selectedBrandId, {
         merchant_api: merchantActive,
         merchant_provider: selectedMerchantProvider,
         merchant_config: updatedMerchantConfig
-      }).eq("id", selectedBrandId);
-      if (brandErr) throw brandErr;
+      });
       if (brand) {
         brand.merchant_api = merchantActive;
         brand.merchant_provider = selectedMerchantProvider;
@@ -202,24 +198,16 @@ export default function GatewaySettings({ brands, isAdmin }) {
       const existingGw = gateways.find(
         (g) => g.brand_id === selectedBrandId && g.provider === selectedMerchantProvider && g.type === "merchant"
       );
-      if (existingGw) {
-        await supabase.from("payment_numbers").update({
-          number: displayIdentifier,
-          min_amount: parseFloat(minAmount) || 1,
-          max_amount: parseFloat(maxAmount) || 1e5
-        }).eq("id", existingGw.id);
-      } else {
-        await supabase.from("payment_numbers").insert({
-          user_id: user.id,
-          brand_id: selectedBrandId,
-          provider: selectedMerchantProvider,
-          type: "merchant",
-          number: displayIdentifier,
-          min_amount: parseFloat(minAmount) || 1,
-          max_amount: parseFloat(maxAmount) || 1e5,
-          monthly_volume: 0
-        });
-      }
+      await payApi.savePaymentNumber({
+        id: existingGw?.id,
+        brand_id: selectedBrandId,
+        provider: selectedMerchantProvider,
+        type: "merchant",
+        number: displayIdentifier,
+        min_amount: parseFloat(minAmount) || 1,
+        max_amount: parseFloat(maxAmount) || 1e5,
+        monthly_volume: 0
+      });
       showToast(`${selectedMerchantProvider === "bkash" ? "bKash" : "Nagad"} Merchant credentials saved for ${brand?.name || "Brand"}!`, "success");
       setIsCreating(false);
       setSelectedMerchantProvider(null);
@@ -248,17 +236,20 @@ export default function GatewaySettings({ brands, isAdmin }) {
     });
     if (!res || !res.confirmed) return;
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
       const brand = brands.find((b) => b.id === brandId);
       const existingConfig = brand?.merchant_config || {};
       const updatedConfig = { ...existingConfig };
       delete updatedConfig[provider];
-      await supabase.from("brands").update({
+      await payApi.saveBrandSettings(brandId, {
         merchant_config: updatedConfig,
         merchant_api: Object.keys(updatedConfig).length > 0
-      }).eq("id", brandId);
-      await supabase.from("payment_numbers").delete().eq("brand_id", brandId).eq("provider", provider).eq("type", "merchant");
+      });
+      const merchantRows = gateways.filter(
+        (g) => String(g.brand_id) === String(brandId) && g.provider === provider && g.type === "merchant"
+      );
+      for (const row of merchantRows) {
+        await payApi.deletePaymentNumber(brandId, row.id);
+      }
       showToast("Merchant Gateway deleted successfully", "success");
       setIsCreating(false);
       setSelectedMerchantProvider(null);
@@ -305,8 +296,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
     }
     setIsSaving(true);
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("No user found");
       for (const provider of selectedProviders) {
         const sanitizedAdditionalNumbers = additionalNumbers
           .filter((item) => item && item.number && item.number.trim() !== "")
@@ -356,38 +345,14 @@ export default function GatewaySettings({ brands, isAdmin }) {
           max_amount: parseFloat(maxAmount) || 1e5,
           provider
         };
-        let saveError = null;
-        if (editingId) {
-          const res = await supabase.from("payment_numbers").update(payloadWithColumns).eq("id", editingId);
-          if (res.error && (res.error.code === "42703" || res.error.message?.includes("device_name"))) {
-            const fallbackRes = await supabase.from("payment_numbers").update(payloadFallback).eq("id", editingId);
-            saveError = fallbackRes.error;
-          } else {
-            saveError = res.error;
-          }
-        } else {
-          const res = await supabase.from("payment_numbers").insert({
-            ...payloadWithColumns,
-            user_id: user.id,
-            type: "personal",
-            monthly_volume: 0
-          });
-          if (res.error && (res.error.code === "42703" || res.error.message?.includes("device_name"))) {
-            const fallbackRes = await supabase.from("payment_numbers").insert({
-              ...payloadFallback,
-              user_id: user.id,
-              type: "personal",
-              monthly_volume: 0
-            });
-            saveError = fallbackRes.error;
-          } else {
-            saveError = res.error;
-          }
-        }
-        if (saveError) {
-          console.error(`Error saving ${provider}:`, saveError);
-          throw new Error(saveError.message || `Failed to save ${provider}`);
-        }
+        // KV stores every column, so the old "unknown column" fallback is unnecessary.
+        await payApi.savePaymentNumber({
+          ...payloadWithColumns,
+          ...(editingId ? { id: editingId } : {}),
+          type: "personal",
+          monthly_volume: 0
+        });
+        void payloadFallback;
       }
       showToast("Saved successfully!", "success");
       setSelectedProvider(null);

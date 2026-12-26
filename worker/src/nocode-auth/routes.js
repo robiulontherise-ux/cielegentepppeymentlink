@@ -934,6 +934,22 @@ async function handleAccessStatus(request, env, helpers) {
 
 // GET /api/auth/nc/orders?brand=..  -> the signed-in customer's own order list
 // (invoice id, amount, status, course_id) for the No-Code dashboard.
+// GET /api/auth/nc/me -> the signed-in customer's verified identity.
+//
+// Used by customer-read-worker / customer-write-worker: they forward the customer's own
+// Bearer JWT and get back the email / telegram_chat_id / brand the token belongs to, so
+// no section Worker needs a copy of JWT_Secret to verify a customer session.
+async function handleSessionIdentity(request, env, helpers) {
+  const session = await readBearerSession(request, env, helpers);
+  if (!session) return helpers.json({ message: 'Authentication required.' }, 401);
+  return helpers.json({
+    ok: true,
+    email: session.email,
+    telegram_chat_id: session.telegramChatId,
+    brand_unique_code: session.brandCode,
+  }, 200);
+}
+
 async function handleOrdersList(request, env, helpers) {
   const url = new URL(request.url);
   const brandCode = String(url.searchParams.get('brand') || '').trim();
@@ -1109,6 +1125,7 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
   // the signed-in customer, so the DO access_list is the single source of truth).
   if (method === 'GET' && path === '/api/auth/nc/access') return handleAccessStatus(request, env, helpers);
   if (method === 'GET' && path === '/api/auth/nc/orders') return handleOrdersList(request, env, helpers);
+  if (method === 'GET' && path === '/api/auth/nc/me') return handleSessionIdentity(request, env, helpers);
 
   return helpers.json({ message: 'Not found.' }, 404);
 }

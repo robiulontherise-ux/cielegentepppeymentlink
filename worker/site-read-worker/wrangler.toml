@@ -1,0 +1,37 @@
+name = "site-read-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+
+# Site Section (read) — site mode, custom domain/CNAME, CAPI/tracking, products/categories/pages, EdTech courses + category features.
+# STRICT NEON BOUNDARY: no Hyperdrive binding, no `pg`, no Neon URL. Dashboard reads and
+# writes are KV + the existing checkoutworker Durable Objects (service binding) only.
+routes = [
+  { pattern = "socialagent.site/api/site/read/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/site/read/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+
+# `section:SCOPE:CLIENT_ID:*` documents + `platform:category-features`.
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# Brand records (`brand:CLIENT_ID:BRAND_ID`) used for tenant isolation.
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+# Secrets (Dashboard -> Settings -> Variables and Secrets, never in this file):
+#   JWT_Secret  optional. When present the Worker verifies the session itself; when absent
+#               it delegates to authworker (`/api/auth/me` for owners, `/api/auth/nc/me`
+#               for No-Code customers), so a brand-new Worker is never locked out.
+#   HMAC_SECRET not used by this Worker.

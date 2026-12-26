@@ -21,6 +21,7 @@ import { maybeAutoBookCourier } from './courier-auto.js';
 import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
 import { readBrandRecord, publicBrand, normalizeBrandCode } from '../../shared/brandStore.js';
 import { verifyJwt, extractToken } from './jwt.js';
+import { isSectionBridgePath, handleSectionBridge } from './section-bridge.js';
 import {
   buildPayUrl,
   buildSocialUrl,
@@ -1230,6 +1231,12 @@ export async function handleRequest(request, env = {}) {
   // authworker -> ClientMfsObject device register / deactivate / status (HMAC-signed).
   if ((method === 'GET' || method === 'POST') && (path === '/internal/mfs/device' || path === '/internal/mfs/status')) {
     return handleInternalMfsDevice(request, env);
+  }
+
+  // The eight Mother-Dashboard / Customer-Portal section Workers reuse the EXISTING
+  // Durable Objects through this bridge (service binding + the caller's own JWT).
+  if (isSectionBridgePath(path)) {
+    return handleSectionBridge(request, env);
   }
 
   if (method === 'GET' || method === 'HEAD') {

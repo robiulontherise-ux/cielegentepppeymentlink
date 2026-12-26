@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Calendar, CheckCircle2, ChevronDown, RefreshCw, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import { localDataClient as supabase, showToast } from './uiBridge';
+import { payApi } from '../../lib/sectionApi';
 
 // Digital Service (Payment Hub) now exposes ONLY Telegram:
 //   - one-time joining ON/OFF
 //   - Group ID
 // Facebook group auto-approval and Google Drive Secure Vault were removed from this page.
+//
+// Storage: `/api/pay/read|write/digital-telegram` (KV, no Supabase/Neon).
 
 export default function DigitalServiceTelegram({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState('');
@@ -61,13 +64,10 @@ export default function DigitalServiceTelegram({ brands = [], user, sharedContex
     try {
       await verifySharedAccess('view');
       const brandId = sharedContext?.brandId || selectedBrandId;
-      let query = supabase.from('digital_services').select('*').eq('brand_id', brandId);
-      if (sharedContext) query = query.eq('client_id', sharedContext.clientId);
-      const { data, error } = await query.maybeSingle();
-      if (error) throw error;
-      setTelegramActive(Boolean(data?.telegram_active));
-      setTelegramExpiresAt(data?.telegram_expires_at || null);
-      setTelegramGroupId(data?.telegram_group_id || '');
+      const digital = await payApi.getDigitalTelegram(brandId);
+      setTelegramActive(Boolean(digital.telegram_active));
+      setTelegramExpiresAt(digital.telegram_expires_at || null);
+      setTelegramGroupId(digital.telegram_group_id || '');
     } catch (error) {
       showToast(error?.message || 'Digital Service settings could not be loaded.', 'error');
     } finally {
@@ -84,19 +84,14 @@ export default function DigitalServiceTelegram({ brands = [], user, sharedContex
     setSaving(true);
     try {
       await verifySharedAccess('edit');
-      const targetUserId = sharedContext?.clientId || currentBrand?.user_id || user?.id || null;
       const brandId = sharedContext?.brandId || selectedBrandId;
-      const payload = {
-        brand_id: brandId,
+      const digital = await payApi.saveDigitalTelegram(brandId, {
         telegram_active: nextActive,
-        telegram_group_id: telegramGroupId || null,
-        updated_at: new Date().toISOString(),
-      };
-      if (targetUserId) payload.client_id = targetUserId;
-      const { error } = await supabase.from('digital_services').upsert(payload, { onConflict: 'brand_id' });
-      if (error) throw error;
-      setTelegramActive(nextActive);
-      showToast(`Telegram one-time joining ${nextActive ? 'ON' : 'OFF'}.`, 'success');
+        telegram_group_id: telegramGroupId || '',
+      });
+      setTelegramActive(Boolean(digital.telegram_active));
+      setTelegramGroupId(digital.telegram_group_id || '');
+      showToast(`Telegram one-time joining ${digital.telegram_active ? 'ON' : 'OFF'}.`, 'success');
     } catch (error) {
       setTelegramActive((value) => !value);
       showToast(error?.message || 'Digital Service settings could not be saved.', 'error');

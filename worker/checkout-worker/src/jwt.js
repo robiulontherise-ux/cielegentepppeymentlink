@@ -106,3 +106,11 @@ export function extractToken(request) {
   }
   return '';
 }
+
+// The Durable Object key is the mother-client profile id; older sessions fall back to
+// the email, exactly like billingworker.
+export function clientIdFromPayload(payload) {
+  if (!payload) return '';
+  const id = String(payload.client_id || payload.profile_id || payload.sub || '').trim().toLowerCase();
+  return id.slice(0, 120);
+}

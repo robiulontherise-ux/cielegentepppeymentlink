@@ -2,7 +2,10 @@ import { useState, useEffect } from "react";
 import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { showConfirm } from "./uiBridge";
+import { payApi } from "../../lib/sectionApi";
 import { Copy, ExternalLink, Edit, Trash2, Plus, X } from "lucide-react";
+// Payment links live in KV `section:pay:{client}:payment_links` and are served by
+// `/api/pay/read|write/payment-links` — no Supabase, no Neon.
 export default function PaymentLinks({ brands, sharedContext }) {
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,11 +42,8 @@ export default function PaymentLinks({ brands, sharedContext }) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("view");
-      let query = supabase.from("payment_links").select("*").eq("user_id", sharedContext?.clientId || user.id);
-      if (sharedContext) query = query.eq("brand_id", sharedContext.brandId);
-      const { data, error } = await query.order("created_at", { ascending: false });
-      if (error) throw error;
-      setLinks(data || []);
+      const rows = await payApi.listPaymentLinks(sharedContext?.brandId || "");
+      setLinks(rows);
       return true;
     } catch (err) {
       console.error(err);
@@ -87,10 +87,9 @@ export default function PaymentLinks({ brands, sharedContext }) {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("edit");
-      const ownerId = sharedContext?.clientId || user.id;
       const brandId = sharedContext?.brandId || selectedBrandId;
       const payload = {
-        user_id: ownerId,
+        id: editId || undefined,
         brand_id: brandId,
         product_name: title,
         price: parseFloat(amount),
@@ -100,13 +99,10 @@ export default function PaymentLinks({ brands, sharedContext }) {
         custom_fields: customFields
       };
       if (editId) {
-        let updateQuery = supabase.from("payment_links").update(payload).eq("id", editId).eq("user_id", ownerId).eq("brand_id", brandId);
-        const { error } = await updateQuery;
-        if (error) throw error;
+        await payApi.savePaymentLink(payload);
       } else {
         const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Math.random().toString(36).substring(2, 6);
-        const { error } = await supabase.from("payment_links").insert({ ...payload, slug });
-        if (error) throw error;
+        await payApi.savePaymentLink({ ...payload, slug });
       }
       setIsCreating(false);
       const refreshed = await fetchLinks();
@@ -185,13 +181,10 @@ export default function PaymentLinks({ brands, sharedContext }) {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) throw new Error("Authentication required.");
         await verifySharedAccess("edit");
-        const ownerId = sharedContext?.clientId || user.id;
         const linkBrandId = sharedContext?.brandId || links.find((link) => link.id === id)?.brand_id;
         if (!linkBrandId) throw new Error("Could not determine the payment link brand.");
-        const { error: invoiceError } = await supabase.from("invoices").update({ payment_link_id: null }).eq("payment_link_id", id).eq("user_id", ownerId).eq("brand_id", linkBrandId);
-        if (invoiceError) throw invoiceError;
-        const { error } = await supabase.from("payment_links").delete().eq("id", id).eq("user_id", ownerId).eq("brand_id", linkBrandId);
-        if (error) throw error;
+        // The Worker also clears `payment_link_id` on the past invoices (history kept).
+        await payApi.deletePaymentLink(linkBrandId, id);
         setLinks(links.filter((l) => l.id !== id));
         showToast("Deleted successfully!", "success");
       } catch (err) {

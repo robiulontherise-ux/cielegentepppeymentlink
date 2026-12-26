@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, QrCode, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
 import { showToast } from './uiBridge';
+import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import {
   fetchAccessMe,
   fetchInfluencers,
@@ -25,6 +26,7 @@ const TABS = [
   ['payments', 'QR + Address'],
   ['mfs', 'MFS Providers (ON/OFF + Limits)'],
   ['sms', 'SMS Rules (Country-wise)'],
+  ['categories', 'Customer Portal Features'],
   ['influencers', 'Influencers'],
   ['subadmins', 'Sub-Admins'],
 ];
@@ -566,6 +568,10 @@ export default function SuperAdminPanel() {
             </div>
           </div>
         </div>
+      )}
+
+      {tab === 'categories' && (
+        <CategoryFeaturesPanel />
       )}
 
       {tab === 'influencers' && (

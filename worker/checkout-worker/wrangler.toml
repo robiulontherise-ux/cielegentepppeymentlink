@@ -68,6 +68,14 @@ class_name = "InvoiceStoreObject"
 name = "INVENTORY_STORE"
 class_name = "InventoryStoreObject"
 
+# CustomerStateObject — one Durable Object per `${brand_id}:${identity}` where identity is
+# `email:<addr>` or `tg:<chat_id>`. Owns that No-Code customer's orders for one brand and
+# the 15-minute auto-cancel alarm (a paid/verified order is never auto-cancelled). The
+# manual Cancel and the alarm both cancel the InvoiceStoreObject row and release stock.
+[[durable_objects.bindings]]
+name = "CUSTOMER_STATE_OBJECT"
+class_name = "CustomerStateObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BrandMfsObject"]
@@ -79,6 +87,10 @@ new_sqlite_classes = ["BrandInvoiceObject", "ClientMfsObject"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["InvoiceStoreObject", "InventoryStoreObject"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["CustomerStateObject"]
 
 # Customer order/access hook (authworker NoCodeAuthObject). The customer's own JWT is
 # forwarded — no INTERNAL_AUTH_SECRET and no new shared secret.

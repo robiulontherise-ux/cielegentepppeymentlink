@@ -12,6 +12,7 @@ import {
 import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import { payApi } from "../../lib/sectionApi";
 export default function FullCodService({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [fullCodActive, setFullCodActive] = useState(false);
@@ -56,19 +57,17 @@ export default function FullCodService({ brands = [], user, sharedContext }) {
     setErrorMessage("");
     try {
       await verifySharedAccess("view");
-      const ownerId = sharedContext?.clientId;
-      let brandQuery = supabase.from("brands").select("id, user_id, name, full_cod_active, full_cod_expires_at, personal_api, merchant_api, international_api, auto_courier_on_full_cod, auto_courier_on_advance").eq("id", selectedBrandId);
-      if (ownerId) brandQuery = brandQuery.eq("user_id", ownerId);
-      const { data: brand, error: brandError } = await brandQuery.maybeSingle();
-      if (brandError) throw brandError;
-      if (!brand) {
-        throw new Error("The granted brand could not be loaded for this client.");
-      }
-      if (brand) {
-        setBrandData(brand);
-        setFullCodActive(Boolean(brand.full_cod_active));
-        setExpiresAt(brand.full_cod_expires_at || null);
-      }
+      // KV `section:pay:{client}:full_cod:{brand}` — no Supabase, no Neon.
+      const fullCod = await payApi.getFullCod(selectedBrandId);
+      const localBrand = brands.find((b) => b.id === selectedBrandId) || null;
+      setBrandData({
+        ...fullCod,
+        id: selectedBrandId,
+        name: localBrand?.name || "",
+        brand_unique_code: brandCodeOf(localBrand, selectedBrandId),
+      });
+      setFullCodActive(Boolean(fullCod.full_cod_active));
+      setExpiresAt(fullCod.full_cod_expires_at || null);
     } catch (err) {
       console.error("Error loading brand details:", err);
       setBrandData(null);
@@ -97,15 +96,10 @@ export default function FullCodService({ brands = [], user, sharedContext }) {
     try {
       await verifySharedAccess("edit");
       const nextVal = !fullCodActive;
-      const updatePayload = sharedContext ? { full_cod_active: nextVal, user_id: sharedContext.clientId } : { full_cod_active: nextVal };
-      let updateQuery = supabase.from("brands").update(updatePayload).eq("id", selectedBrandId);
-      if (sharedContext) updateQuery = updateQuery.eq("user_id", sharedContext.clientId);
-      const { data: updatedRows, error } = await updateQuery.select("id");
-      if (error) throw error;
-      if (!updatedRows?.length) throw new Error("No matching client brand was updated.");
-      setFullCodActive(nextVal);
+      const updated = await payApi.setFullCod(selectedBrandId, nextVal);
+      setFullCodActive(Boolean(updated.full_cod_active));
       if (currentBrand) {
-        currentBrand.full_cod_active = nextVal;
+        currentBrand.full_cod_active = Boolean(updated.full_cod_active);
       }
       if (!sharedContext) {
         invokeCustomHostname({

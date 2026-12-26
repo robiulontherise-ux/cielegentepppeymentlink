@@ -181,6 +181,26 @@ class ShardStoreObject extends DurableObject {
     };
   }
 
+  // Dashboard delete (invoice list / inventory list). A sealed shard stays readable but
+  // the registry only ever targets shards that still exist, so this is safe everywhere.
+  async remove({ ids = [] } = {}) {
+    this.ensureSchema();
+    const wanted = (Array.isArray(ids) ? ids : []).map((id) => text(id, MAX_ID_LENGTH)).filter(Boolean);
+    if (!wanted.length) return { ok: false, error: 'missing_ids', removed: 0 };
+    let removed = 0;
+    try {
+      for (const id of wanted) {
+        const cursor = [...this.sql.exec('select id from records where id = ?', id)];
+        if (!cursor.length) continue;
+        this.sql.exec('delete from records where id = ?', id);
+        removed += 1;
+      }
+    } catch (error) {
+      return { ok: false, error: 'delete_failed', message: String(error?.message || '').slice(0, 120), removed };
+    }
+    return { ok: true, removed, rows: this.rowCount(), kind: this.kind };
+  }
+
   // ---------- live WebSocket (Hibernation API) ----------
 
   broadcast(event) {

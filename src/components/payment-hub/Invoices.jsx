@@ -1,7 +1,11 @@
 import { useRef, useState, useEffect } from "react";
 import { showToast } from "./uiBridge";
 import { localDataClient as supabase } from "./uiBridge";
+import { payApi } from "../../lib/sectionApi";
 import { Search, Trash2, Copy, Download, Eye, X, CheckCircle2, ExternalLink, Maximize2, Minimize2 } from "lucide-react";
+// Invoices are read/written through `/api/pay/read|write/invoices`, which reuses the
+// existing checkoutworker `InvoiceStoreObject` + `BrandInvoiceObject` Durable Objects.
+// No Supabase table, no Neon.
 export default function Invoices({ brands, sharedContext, readOnly = false, showAllColumns = false }) {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -68,12 +72,8 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("edit");
-      const ownerId = sharedContext?.clientId || user.id;
-      let deleteQuery = supabase.from("invoices").delete().in("id", selectedInvoiceIds).eq("user_id", ownerId);
-      if (sharedContext) deleteQuery = deleteQuery.eq("brand_id", sharedContext.brandId);
-      const { data: deletedRows, error } = await deleteQuery.select("id");
-      if (error) throw error;
-      if (!deletedRows?.length) throw new Error("No matching invoices were deleted.");
+      const deleted = await payApi.deleteInvoices(sharedContext?.brandId || "", selectedInvoiceIds);
+      if (!deleted.deleted) throw new Error("No matching invoices were deleted.");
       setInvoices((prev) => prev.filter((inv) => !selectedInvoiceIds.includes(inv.id)));
       setSelectedInvoiceIds([]);
       setShowDeleteModal(false);
@@ -97,25 +97,10 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
     setSmsEventData(null);
     let metadataObj = { note: "No transaction ID provided for this invoice." };
     if (inv.trx_id) {
-      setIsLoadingSms(true);
-      try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) throw new Error("Authentication required.");
-        await verifySharedAccess("view");
-        let smsQuery = supabase.from("sms_events").select("*").ilike("trx_id_extracted", inv.trx_id).eq("user_id", sharedContext?.clientId || user.id);
-        if (sharedContext) smsQuery = smsQuery.eq("invoice_id", inv.id);
-        const { data } = await smsQuery.maybeSingle();
-        if (data) {
-          metadataObj = data;
-        } else {
-          metadataObj = { note: "No SMS event found for this transaction ID." };
-        }
-      } catch (e) {
-        console.error("Could not fetch sms_events", e);
-        metadataObj = { note: "Could not fetch SMS events. Check permissions or table existence." };
-      } finally {
-        setIsLoadingSms(false);
-      }
+      // The SMS event log lives inside the invoice metadata now (KV/DO only).
+      metadataObj = inv.metadata && Object.keys(inv.metadata).length
+        ? inv.metadata
+        : { note: "No SMS event found for this transaction ID." };
     }
     if (inv.metadata) {
       metadataObj = { ...metadataObj, ...inv.metadata };
@@ -127,14 +112,9 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
       await verifySharedAccess("view");
-      let gatewayQuery = supabase.from("payment_numbers").select("provider").eq("user_id", sharedContext?.clientId || user.id);
-      if (sharedContext) gatewayQuery = gatewayQuery.eq("brand_id", sharedContext.brandId);
-      const { data, error } = await gatewayQuery;
-      if (error) throw error;
-      if (!error && data) {
-        const unique = Array.from(new Set(data.map((d) => d.provider.toUpperCase())));
-        setClientGateways(unique);
-      }
+      const numbers = await payApi.listPaymentNumbers(sharedContext?.brandId || "");
+      const unique = Array.from(new Set(numbers.map((row) => String(row.provider || "").toUpperCase()).filter(Boolean)));
+      setClientGateways(unique);
     } catch (err) {
       console.error(err);
     }
@@ -146,24 +126,13 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("view");
-      const ownerId = sharedContext?.clientId || user.id;
-      let invoicesData = null;
-      let invError = null;
-      if (sharedContext) {
-        const result = await supabase.from("invoices").select("*").eq("user_id", ownerId).eq("brand_id", sharedContext.brandId).order("created_at", { ascending: false });
-        invoicesData = result.data;
-        invError = result.error;
-      } else {
-        const result = await supabase.from("invoices").select("*, brand:brands(name)").eq("user_id", ownerId).order("created_at", { ascending: false });
-        invoicesData = result.data;
-        invError = result.error;
-      }
-      if (invError) throw invError;
-      let linksQuery = supabase.from("payment_links").select("id, product_name, redirect_link").eq("user_id", sharedContext?.clientId || user.id);
-      if (sharedContext) linksQuery = linksQuery.eq("brand_id", sharedContext.brandId);
-      const { data: linksData, error: linksError } = await linksQuery;
-      if (linksError) {
-        console.error("Failed to fetch payment links for mapping:", linksError);
+      const brandId = sharedContext?.brandId || "";
+      const invoicesData = await payApi.listInvoices({ brandId });
+      let linksData = [];
+      try {
+        linksData = await payApi.listPaymentLinks(brandId);
+      } catch (linkError) {
+        console.error("Failed to fetch payment links for mapping:", linkError);
       }
       const mergedInvoices = (invoicesData || []).map((inv) => {
         const linkInfo = (linksData || []).find((l) => l.id === inv.payment_link_id);
@@ -190,12 +159,23 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("edit");
-      const ownerId = sharedContext?.clientId || user.id;
-      let updateQuery = supabase.from("invoices").update({ status: newStatus }).eq("id", invoiceId).eq("user_id", ownerId);
-      if (sharedContext) updateQuery = updateQuery.eq("brand_id", sharedContext.brandId);
-      const { data: updatedRows, error } = await updateQuery.select("id");
-      if (error) throw error;
-      if (!updatedRows?.length) throw new Error("No matching invoice was updated.");
+      const target = invoices.find((inv) => inv.id === invoiceId) || selectedInvoice;
+      const brandId = sharedContext?.brandId || target?.brand_id || "";
+      if (newStatus.toLowerCase() === "cancelled") {
+        await payApi.cancelInvoice({
+          brandId,
+          id: invoiceId,
+          invoiceNo: target?.invoice_no || invoiceId,
+          reason: "merchant_cancelled",
+        });
+      } else {
+        await payApi.setInvoiceStatus({
+          brandId,
+          id: invoiceId,
+          invoiceNo: target?.invoice_no || invoiceId,
+          status: newStatus,
+        });
+      }
       setInvoices((prev) => prev.map((inv) => inv.id === invoiceId ? { ...inv, status: newStatus } : inv));
       if (selectedInvoice && selectedInvoice.id === invoiceId) {
         setSelectedInvoice({ ...selectedInvoice, status: newStatus });

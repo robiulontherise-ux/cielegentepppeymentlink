@@ -164,6 +164,36 @@ export async function readShardRecords(env, { kind, clientId, brandId = '', limi
   };
 }
 
+// Deletes records from every shard (dashboard "delete invoices"). A missing record is
+// not an error: the shard reports how many rows it actually removed.
+export async function deleteShardRecords(env, { kind, clientId, ids = [] } = {}) {
+  const safeKind = normalizeKind(kind);
+  if (!safeKind) return { ok: false, error: 'invalid_kind', removed: 0 };
+  const client = String(clientId || '').trim();
+  const wanted = (Array.isArray(ids) ? ids : []).map((id) => String(id || '').trim()).filter(Boolean);
+  if (!client || !wanted.length) return { ok: false, error: 'missing_params', removed: 0 };
+  const manifest = await readManifest(env, safeKind, client);
+  let removed = 0;
+  let lastRows = 0;
+  for (const index of shardIndexes(manifest)) {
+    const stub = shardStub(env, safeKind, client, index);
+    if (!stub || typeof stub.remove !== 'function') continue;
+    try {
+      const result = await stub.remove({ ids: wanted });
+      if (result?.ok) {
+        removed += Number(result.removed) || 0;
+        lastRows = Number(result.rows) || lastRows;
+      }
+    } catch {
+      // a sealed/broken shard must not block the other shards
+    }
+  }
+  if (removed > 0) {
+    await writeManifest(env, safeKind, client, withRows(manifest, activeShard(manifest).index, lastRows));
+  }
+  return { ok: true, removed, rows: lastRows };
+}
+
 // Pushes a live event to every open dashboard / checkout socket of that client.
 export async function broadcastLive(env, { kind, clientId, event } = {}) {
   const stub = liveStub(env, kind, clientId);
@@ -184,6 +214,7 @@ export default {
   writeManifest,
   writeShardRecord,
   readShardRecords,
+  deleteShardRecords,
   broadcastLive,
 };
 

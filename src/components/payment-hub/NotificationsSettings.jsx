@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Bot, Code, Eye, Mail, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
-import { localDataClient as supabase, showToast } from './uiBridge';
+import { showToast } from './uiBridge';
+import { payApi } from '../../lib/sectionApi';
 
 // Notifications has exactly TWO channels: Telegram and Email.
 // WhatsApp, Domestic SMS and Global SMS were removed. The legacy columns are always
 // written as `false` so an older row can never silently re-enable them.
+//
+// Storage: `/api/pay/read|write/notifications` (KV `section:pay:{client}:notifications:{brand}`).
+// No Supabase, no Neon.
 
 const DEFAULT_EMAIL_HTML = `<!DOCTYPE html>
 <html>
@@ -66,6 +70,28 @@ export default function NotificationsSettings({ user, brands = [] }) {
     if (selectedBrandId) void loadSettings();
   }, [selectedBrandId]);
 
+  async function loadSettings() {
+    if (!selectedBrandId) return;
+    setLoading(true);
+    try {
+      const settings = await payApi.getNotifications(selectedBrandId);
+      setTelegramEnabled(settings.telegram_enabled !== false);
+      setTelegramBotUsername(settings.telegram_bot_username || '@Mecopay_bot');
+      setTelegramChatId(settings.telegram_chat_id || '');
+      setEmailEnabled(settings.email_notification_enabled !== false);
+      setEmailSubject(settings.email_subject || 'Payment receipt & order confirmation');
+      setEmailHtmlBody(settings.email_html_body || DEFAULT_EMAIL_HTML);
+      setRoutingStrategy(settings.routing_strategy || 'telegram_first');
+      if (settings.templates?.payment_success) setTemplatePaymentSuccess(settings.templates.payment_success);
+      if (settings.templates?.order_created) setTemplateOrderCreated(settings.templates.order_created);
+      if (settings.templates?.digital_delivery) setTemplateDigitalDelivery(settings.templates.digital_delivery);
+    } catch (error) {
+      showToast(error?.message || 'Notification settings could not be loaded.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function saveSettings(event) {
     if (event) event.preventDefault();
     if (!selectedBrandId) {
@@ -74,12 +100,10 @@ export default function NotificationsSettings({ user, brands = [] }) {
     }
     setSaving(true);
     try {
-      const { error } = await supabase.from('whatsapp_gateway_settings').upsert({
-        brand_id: selectedBrandId,
-        user_id: user?.id,
+      await payApi.saveNotifications(selectedBrandId, {
         telegram_enabled: telegramEnabled,
         telegram_bot_username: telegramBotUsername,
-        telegram_chat_id: telegramChatId || null,
+        telegram_chat_id: telegramChatId || '',
         email_notification_enabled: emailEnabled,
         email_subject: emailSubject,
         email_html_body: emailHtmlBody,
@@ -89,18 +113,12 @@ export default function NotificationsSettings({ user, brands = [] }) {
         whatsapp_enabled: false,
         fallback_to_sms: false,
         international_sms_enabled: false,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'brand_id' });
-      if (error) throw error;
-
-      const { error: templateError } = await supabase.from('notification_templates').upsert([
-        { brand_id: selectedBrandId, user_id: user?.id, event_type: 'payment_success', channel: 'telegram', template_body: templatePaymentSuccess, updated_at: new Date().toISOString() },
-        { brand_id: selectedBrandId, user_id: user?.id, event_type: 'order_created', channel: 'telegram', template_body: templateOrderCreated, updated_at: new Date().toISOString() },
-        { brand_id: selectedBrandId, user_id: user?.id, event_type: 'digital_delivery', channel: 'telegram', template_body: templateDigitalDelivery, updated_at: new Date().toISOString() },
-        { brand_id: selectedBrandId, user_id: user?.id, event_type: 'email_invoice', channel: 'email', email_subject: emailSubject, email_html_body: emailHtmlBody, template_body: 'HTML email receipt', updated_at: new Date().toISOString() },
-      ], { onConflict: 'brand_id,event_type,channel' });
-      if (templateError) throw templateError;
-
+        templates: {
+          payment_success: templatePaymentSuccess,
+          order_created: templateOrderCreated,
+          digital_delivery: templateDigitalDelivery,
+        },
+      });
       showToast('Telegram & Email notification settings saved!', 'success');
     } catch (error) {
       showToast(error?.message || 'Unable to save notification settings.', 'error');

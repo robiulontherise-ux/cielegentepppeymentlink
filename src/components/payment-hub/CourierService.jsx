@@ -16,7 +16,10 @@ import { showToast } from "./uiBridge";
 import { localDataClient as supabase } from "./uiBridge";
 import { notifyMerchantWebhook } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import { payApi } from "../../lib/sectionApi";
 import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
+// Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
+// no Neon. Provider credentials never come back to the browser (has_api_key only).
 export default function CourierService({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [activeTab, setActiveTab] = useState("parcels");
@@ -95,38 +98,38 @@ export default function CourierService({ brands = [], user, sharedContext }) {
     if (!selectedBrandId) return;
     try {
       await verifySharedAccess("view");
-      let brandQuery = supabase.from("brands").select("auto_courier_on_full_cod, auto_courier_on_advance").eq("id", sharedContext?.brandId || selectedBrandId);
-      if (sharedContext) brandQuery = brandQuery.eq("user_id", sharedContext.clientId);
-      const { data: bData, error: brandError } = await brandQuery.maybeSingle();
-      if (brandError) throw brandError;
-      if (bData) {
-        if (typeof bData.auto_courier_on_full_cod === "boolean") setAutoCourierOnFullCod(bData.auto_courier_on_full_cod);
-        if (typeof bData.auto_courier_on_advance === "boolean") setAutoCourierOnAdvance(bData.auto_courier_on_advance);
+      const brandId = sharedContext?.brandId || selectedBrandId;
+      const localBrand = brands.find((b) => b.id === brandId);
+      if (localBrand) {
+        if (typeof localBrand.auto_courier_on_full_cod === "boolean") setAutoCourierOnFullCod(localBrand.auto_courier_on_full_cod);
+        if (typeof localBrand.auto_courier_on_advance === "boolean") setAutoCourierOnAdvance(localBrand.auto_courier_on_advance);
       }
-      const { data: settings, error: settingsError } = await supabase.from("brand_courier_settings").select("provider,api_endpoint,api_key,secret_key,config").eq("client_id", sharedContext?.clientId || user?.id).eq("brand_id", selectedBrandId).maybeSingle();
-      if (settingsError) throw settingsError;
+      const settings = await payApi.getCourierSettings(brandId);
       if (settings) {
         const provider = settings.provider || "steadfast";
         const config = settings.config || {};
         setCourierProvider(["steadfast", "pathao", "redx", "dhl", "fedex", "aramex", "custom"].includes(provider) ? provider : "custom");
         setCustomCourierProviderName(provider);
         setCustomCourierEndpoint(settings.api_endpoint || "");
-        setCustomCourierApiKey(settings.api_key || "");
-        setCustomCourierSecretKey(settings.secret_key || "");
-        setSteadfastApiKey(settings.api_key || "");
-        setSteadfastSecretKey(settings.secret_key || "");
-        setPathaoClientId(settings.api_key || "");
-        setPathaoClientSecret(settings.secret_key || "");
-        setDhlApiKey(settings.api_key || "");
-        setDhlApiSecret(settings.secret_key || "");
-        setFedexApiKey(settings.api_key || "");
-        setFedexSecretKey(settings.secret_key || "");
-        setAramexPassword(settings.secret_key || "");
+        // The stored key is never returned; leaving the field blank keeps it.
+        setCustomCourierApiKey("");
+        setCustomCourierSecretKey("");
+        setSteadfastApiKey("");
+        setSteadfastSecretKey("");
+        setPathaoClientId("");
+        setPathaoClientSecret("");
+        setDhlApiKey("");
+        setDhlApiSecret("");
+        setFedexApiKey("");
+        setFedexSecretKey("");
+        setAramexPassword("");
         setPathaoStoreId(config.pathao_store_id || "");
         setDhlAccountNumber(config.dhl_account || "");
         setFedexAccountNumber(config.fedex_account || "");
         setAramexUsername(config.aramex_user || "");
         setAramexAccountNumber(config.aramex_account || "");
+        if (typeof settings.auto_courier_on_full_cod === "boolean") setAutoCourierOnFullCod(settings.auto_courier_on_full_cod);
+        if (typeof settings.auto_courier_on_advance === "boolean") setAutoCourierOnAdvance(settings.auto_courier_on_advance);
       }
     } catch (err) {
       console.error("Courier settings load error:", err);
@@ -138,18 +141,13 @@ export default function CourierService({ brands = [], user, sharedContext }) {
     setLoadingParcels(true);
     try {
       await verifySharedAccess("view");
-      let invoiceQuery = supabase.from("invoices").select("*").eq("brand_id", selectedBrandId).or("consignment_id.not.is.null,product_type.eq.physical").order("created_at", { ascending: false });
-      if (sharedContext) invoiceQuery = invoiceQuery.eq("user_id", sharedContext.clientId);
-      const { data: invData, error: invErr } = await invoiceQuery;
-      if (invErr) throw invErr;
-      let courierQuery = supabase.from("courier_bookings").select("*").eq("brand_id", selectedBrandId).order("created_at", { ascending: false });
-      const { data: cbData, error: cbErr } = await courierQuery;
-      if (cbErr) throw cbErr;
+      const brandId = sharedContext?.brandId || selectedBrandId;
+      const data = await payApi.listCourierBookings(brandId);
       const combinedMap = /* @__PURE__ */ new Map();
-      (cbData || []).forEach((b) => {
+      (data.rows || []).forEach((b) => {
         combinedMap.set(b.consignment_id || b.id, b);
       });
-      (invData || []).forEach((inv) => {
+      (data.invoices || []).forEach((inv) => {
         const key = inv.consignment_id || inv.id;
         if (!combinedMap.has(key)) {
           combinedMap.set(key, {
@@ -186,38 +184,26 @@ export default function CourierService({ brands = [], user, sharedContext }) {
     try {
       await verifySharedAccess("edit");
       const currentBrand = brands.find((b) => b.id === selectedBrandId);
-      const ownerId = sharedContext?.clientId || user?.id;
       const brandId = sharedContext?.brandId || selectedBrandId;
-      const brandUpdatePayload = {
+      // Brand-level auto-courier flags live in BRAND_KV (via `/api/pay/write/brand-settings`).
+      await payApi.saveBrandSettings(brandId, {
         auto_courier_on_full_cod: autoCourierOnFullCod,
-        auto_courier_on_advance: autoCourierOnAdvance
-      };
-      if (sharedContext) {
-        const { data: updatedBrands, error: brandError } = await supabase.from("brands").update(brandUpdatePayload).eq("id", brandId).eq("user_id", sharedContext.clientId).select("id");
-        if (brandError) throw brandError;
-        if (!updatedBrands || updatedBrands.length === 0) throw new Error("No authorized brand record was updated.");
-      } else {
-        const { error: brandError } = await supabase.from("brands").update(brandUpdatePayload).eq("id", brandId);
-        if (brandError) throw brandError;
-      }
+        auto_courier_on_advance: autoCourierOnAdvance,
+      });
       if (!sharedContext) {
-        const gatewayPayload = {
-          brand_id: String(brandId),
-          user_id: ownerId,
+        await payApi.saveNotifications(brandId, {
           auto_courier_advance: autoCourierOnAdvance,
           auto_courier_cod: autoCourierOnFullCod,
-          updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        };
-        const { error: gatewayError } = await supabase.from("whatsapp_gateway_settings").upsert(gatewayPayload, { onConflict: "brand_id" });
-        if (gatewayError) throw gatewayError;
+        });
       }
-      const courierSettingsPayload = {
-        client_id: ownerId,
+      await payApi.saveCourierSettings({
         brand_id: brandId,
         provider: customCourierProviderName || courierProvider,
         api_endpoint: customCourierEndpoint || (courierProvider === "steadfast" ? "https://portal.steadfast.com.bd/api/v1/create_order" : ""),
         api_key: customCourierApiKey || (courierProvider === "steadfast" ? steadfastApiKey : courierProvider === "pathao" ? pathaoClientId : courierProvider === "dhl" ? dhlApiKey : fedexApiKey),
         secret_key: customCourierSecretKey || (courierProvider === "steadfast" ? steadfastSecretKey : courierProvider === "pathao" ? pathaoClientSecret : courierProvider === "dhl" ? dhlApiSecret : fedexSecretKey),
+        auto_courier_on_full_cod: autoCourierOnFullCod,
+        auto_courier_on_advance: autoCourierOnAdvance,
         config: {
           provider: courierProvider,
           custom_endpoint: customCourierEndpoint,
@@ -226,11 +212,8 @@ export default function CourierService({ brands = [], user, sharedContext }) {
           fedex_account: fedexAccountNumber,
           aramex_user: aramexUsername,
           aramex_account: aramexAccountNumber
-        },
-        updated_at: (/* @__PURE__ */ new Date()).toISOString()
-      };
-      const { error: courierError } = await supabase.from("brand_courier_settings").upsert(courierSettingsPayload, { onConflict: "client_id,brand_id" });
-      if (courierError) throw courierError;
+        }
+      });
       if (currentBrand) {
         currentBrand.auto_courier_on_full_cod = autoCourierOnFullCod;
       }
@@ -312,9 +295,8 @@ export default function CourierService({ brands = [], user, sharedContext }) {
         status: "in_transit",
         tracking_url: booking.data.tracking_url || ""
       };
-      const { data, error } = await supabase.from("courier_bookings").insert([newBookingRecord]).select().maybeSingle();
-      if (error) throw error;
-      if (!data) throw new Error("The courier booking was not returned by the database.");
+      const data = await payApi.saveCourierBooking(newBookingRecord);
+      if (!data) throw new Error("The courier booking was not returned by the Worker.");
       setParcels((prev) => [data, ...prev]);
       setShowBookingModal(false);
       setRecipientName("");

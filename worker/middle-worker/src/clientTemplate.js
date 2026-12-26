@@ -1075,24 +1075,47 @@ function renderOrdersPage(options) {
   const cards = orders.map((order) => {
     const invoice = orderInvoice(order, options.brandCode);
     const paid = invoice.status === 'paid';
+    const status = String(order.status || invoice.status || 'pending').toLowerCase();
+    // Customer Cancel is only offered while the order is still pending (never paid/verified).
+    const cancellable = status === 'pending';
+    const autoCancelled = String(order.cancel_reason || '') === 'auto_15m_timeout';
+    const live = order.join_live_class && typeof order.join_live_class === 'object' ? order.join_live_class : null;
+    const joinLiveHtml = live && live.mode === 'live' && live.join_url
+      ? '<a class="btn-primary" href="' + escHtml(safeUrl(live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class</a>'
+      : (live && live.mode === 'clean_setup'
+        ? '<button class="btn-ghost" type="button" disabled>Join Live Class (not started)</button>'
+        : '');
     return '<div class="invoice-card"><div class="row" style="justify-content:space-between;align-items:flex-start">'
       + '<div><strong>' + escHtml(invoice.invoice_no) + '</strong> '
       + (paid ? '<span class="badge-complete">Complete</span>' : '<span class="pill">' + escHtml(invoice.status) + '</span>')
+      + (autoCancelled ? ' <span class="pill">Auto-cancelled (15 min)</span>' : '')
       + '<p class="muted">' + escHtml(invoice.product_name) + ' · ' + escHtml(String(invoice.amount)) + ' ' + escHtml(invoice.currency)
       + ' · ' + escHtml(invoice.created_at) + '</p></div>'
       + '<div class="row">'
       + (order.course_id ? '<a class="btn-primary" href="/account/course/' + encodeURIComponent(order.course_id) + '">Open course</a>' : '')
+      + joinLiveHtml
       + '<button class="btn-ghost" type="button" data-invoice-pdf="' + escHtml(encodeURIComponent(JSON.stringify(invoice))) + '">Invoice PDF</button>'
+      + (cancellable ? '<button class="btn-ghost" type="button" data-cancel-order="' + escHtml(order.order_id || order.invoice_id || '') + '">Cancel order</button>' : '')
       + '</div></div></div>';
   }).join('');
   const body = '<div class="panel"><h2>Orders &amp; Invoices</h2>'
-    + '<p class="hint">Every order shows its invoice. A paid invoice gets the green Complete badge and a client-side PDF download.</p></div>'
+    + '<p class="hint">Every order shows its invoice. A paid invoice gets the green Complete badge and a client-side PDF download.'
+    + ' An unpaid order is cancelled automatically after 15 minutes; you can also cancel it yourself while it is pending.</p></div>'
     + (cards || '<div class="empty">No orders yet.</div>')
     + '<script>' + INVOICE_PDF_SCRIPT_TEXT + '</script>'
     + '<script>(function(){var buttons=document.querySelectorAll("[data-invoice-pdf]");'
     + 'for(var i=0;i<buttons.length;i++){buttons[i].addEventListener("click",function(e){'
     + 'var raw=e.currentTarget.getAttribute("data-invoice-pdf");'
     + 'try{window.saDownloadInvoicePdf(JSON.parse(decodeURIComponent(raw)));}catch(err){}'
+    + '});}})();'
+    + '(function(){var btns=document.querySelectorAll("[data-cancel-order]");'
+    + 'for(var i=0;i<btns.length;i++){btns[i].addEventListener("click",function(e){'
+    + 'var id=e.currentTarget.getAttribute("data-cancel-order");if(!id)return;'
+    + 'if(!window.confirm("Cancel this order?"))return;e.currentTarget.disabled=true;'
+    + 'fetch("/account/api/orders/cancel",{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-account"},credentials:"same-origin",body:JSON.stringify({order_id:id})})'
+    + '.then(function(r){return r.json().catch(function(){return {};});})'
+    + '.then(function(d){if(d&&d.ok){window.location.reload();}else{window.alert((d&&d.message)||"This order can not be cancelled.");e.currentTarget.disabled=false;}})'
+    + '.catch(function(){e.currentTarget.disabled=false;});'
     + '});}})();</script>';
   return renderAccountPage({
     design: design,
@@ -1491,6 +1514,35 @@ export default {
           'x-brand-code': env.BRAND_UNIQUE_CODE || '',
           accept: 'application/json',
         },
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
+    // Customer-side account API (1-time Telegram invite) — same JWT, no WORKER_API_KEY exposed.
+    // Manual order Cancel (customer-write-worker -> CustomerStateObject + InvoiceStoreObject).
+    // The customer's own JWT is forwarded; the Worker enforces the 15-minute / paid rules.
+    if (url.pathname === '/account/api/orders/cancel') {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const payload = await request.text();
+      let parsed = {};
+      try { parsed = JSON.parse(payload || '{}'); } catch (e) { parsed = {}; }
+      const target = 'https://socialagent.site/api/customer/write/orders/cancel';
+      const upstream = await fetch(target, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-requested-with': 'sa-section',
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+        },
+        body: JSON.stringify({
+          brand_id: env.BRAND_UNIQUE_CODE || '',
+          brand_unique_code: env.BRAND_UNIQUE_CODE || '',
+          order_id: String((parsed && parsed.order_id) || '').slice(0, 128),
+        }),
       });
       return new Response(await upstream.text(), {
         status: upstream.status,

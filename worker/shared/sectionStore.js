@@ -1,0 +1,958 @@
+// KV document store + pure normalizers for the eight section Workers.
+//
+// Every dashboard record that used to live in Supabase is now a KV document:
+//
+//   section:pay:{client_id}:{kind}            payment_numbers, payment_links,
+//                                             courier_settings, courier_bookings,
+//                                             notifications, full_cod, digital_telegram
+//   section:my:{client_id}:{kind}             profile, settings, services, summary
+//   section:site:{client_id}:{brand_id}:{kind}  mode, domain, tracking, catalog, courses
+//
+// A document is `{ rows: [...] }` for collections or a plain object for settings. The
+// only global document is `platform:category-features` (Admin Panel -> which
+// ecommerce / digital buttons a customer portal shows).
+//
+// Pure module: no Cloudflare imports, so `node --test` covers every normalizer.
+
+export const SECTION_ROW_LIMIT = 500;
+export const CATEGORY_FEATURES_KEY = 'platform:category-features';
+
+export const SECTION_SCOPES = Object.freeze(['my', 'pay', 'site', 'customer']);
+
+export const PAY_KINDS = Object.freeze([
+  'payment_numbers',
+  'payment_links',
+  'courier_settings',
+  'courier_bookings',
+  'notifications',
+  'full_cod',
+  'digital_telegram',
+]);
+
+export const MY_KINDS = Object.freeze(['profile', 'settings', 'services', 'summary']);
+
+export const SITE_KINDS = Object.freeze(['mode', 'domain', 'tracking', 'catalog', 'courses']);
+
+export const CUSTOMER_SITE_TYPES = Object.freeze(['ecommerce', 'digital']);
+
+export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx', 'dhl', 'fedex', 'aramex', 'custom']);
+
+export const MFS_PROVIDER_IDS = Object.freeze([
+  'bkash',
+  'nagad',
+  'upay',
+  'rocket',
+  'tap',
+  'mcash',
+  'cellfin',
+  'pathao_pay',
+  'ok_wallet',
+  'islamic_wallet',
+]);
+
+const ROW_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,119}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function text(value, max = 160) {
+  return String(value === null || value === undefined ? '' : value).trim().slice(0, max);
+}
+
+function lower(value, max = 160) {
+  return text(value, max).toLowerCase();
+}
+
+function money(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric * 100) / 100 : 0;
+}
+
+function int(value, fallback = 0, max = 1000000000) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < 0) return fallback;
+  return Math.min(Math.trunc(numeric), max);
+}
+
+function flag(value, fallback = false) {
+  if (value === undefined || value === null) return fallback;
+  return value === true || value === 'true' || value === 1 || value === '1' || value === 'on';
+}
+
+function safeUrl(value) {
+  const raw = text(value, 500);
+  if (!raw) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+export function newRowId(prefix = 'row') {
+  const random = typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return `${prefix}_${String(random).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}`;
+}
+
+export function normalizeRowId(value) {
+  const id = text(value, 128);
+  return ROW_ID_RE.test(id) ? id : '';
+}
+
+export function sectionKey(scope, clientId, kind, brandId = '') {
+  const safeScope = SECTION_SCOPES.includes(String(scope || '')) ? String(scope) : 'my';
+  const client = text(clientId, 120).toLowerCase();
+  const safeKind = text(kind, 60);
+  const brand = text(brandId, 120);
+  if (!client || !safeKind) return '';
+  return brand
+    ? `section:${safeScope}:${client}:${brand}:${safeKind}`
+    : `section:${safeScope}:${client}:${safeKind}`;
+}
+
+// ---------------------------------------------------------------------------
+// Document helpers
+// ---------------------------------------------------------------------------
+
+export function emptyDocument() {
+  return { rows: [], updated_at: '' };
+}
+
+export function sanitizeDocument(raw) {
+  if (!raw || typeof raw !== 'object') return emptyDocument();
+  const rows = (Array.isArray(raw.rows) ? raw.rows : [])
+    .filter((row) => row && typeof row === 'object' && normalizeRowId(row.id))
+    .slice(0, SECTION_ROW_LIMIT);
+  return {
+    ...raw,
+    rows,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
+  };
+}
+
+// Newest `updated_at` first; `created_at` breaks the tie so a fresh row is never hidden.
+export function sortRows(rows) {
+  return [...rows].sort((a, b) => {
+    const left = String(b?.updated_at || b?.created_at || '');
+    const right = String(a?.updated_at || a?.created_at || '');
+    return left.localeCompare(right);
+  });
+}
+
+export function findRow(rows, id) {
+  const wanted = normalizeRowId(id);
+  if (!wanted) return null;
+  return (Array.isArray(rows) ? rows : []).find((row) => String(row?.id || '') === wanted) || null;
+}
+
+export function upsertRowIn(rows, row, now = new Date().toISOString()) {
+  const id = normalizeRowId(row?.id) || newRowId();
+  const list = Array.isArray(rows) ? rows : [];
+  const existing = list.find((entry) => String(entry?.id || '') === id) || null;
+  const merged = {
+    ...(existing || {}),
+    ...row,
+    id,
+    created_at: existing?.created_at || text(row?.created_at, 40) || now,
+    updated_at: now,
+  };
+  const next = existing
+    ? list.map((entry) => (String(entry?.id || '') === id ? merged : entry))
+    : [merged, ...list];
+  return { rows: next.slice(0, SECTION_ROW_LIMIT), row: merged };
+}
+
+export function patchRowIn(rows, id, patch, now = new Date().toISOString()) {
+  const list = Array.isArray(rows) ? rows : [];
+  const wanted = normalizeRowId(id);
+  const existing = list.find((entry) => String(entry?.id || '') === wanted);
+  if (!existing) return { ok: false, error: 'row_not_found', rows: list, row: null };
+  const merged = { ...existing, ...(patch || {}), id: wanted, updated_at: now };
+  return { ok: true, rows: list.map((entry) => (String(entry?.id || '') === wanted ? merged : entry)), row: merged };
+}
+
+export function deleteRowIn(rows, id) {
+  const wanted = normalizeRowId(id);
+  const list = Array.isArray(rows) ? rows : [];
+  const next = list.filter((entry) => String(entry?.id || '') !== wanted);
+  return { removed: next.length !== list.length, rows: next };
+}
+
+
+// ---------------------------------------------------------------------------
+// Pay section normalizers (Payment Hub)
+// ---------------------------------------------------------------------------
+
+export function normalizePaymentNumber(row = {}) {
+  const provider = lower(row.provider, 32);
+  const type = ['personal', 'merchant'].includes(lower(row.type, 16)) ? lower(row.type, 16) : 'personal';
+  const additional = (Array.isArray(row.additional_numbers) ? row.additional_numbers : [])
+    .slice(0, 2)
+    .map((entry) => {
+      if (typeof entry === 'string') return { number: text(entry, 32) };
+      return {
+        number: text(entry?.number, 32),
+        device_name: text(entry?.device_name, 80) || null,
+        daily_limit: int(entry?.daily_limit, 0),
+        monthly_limit: int(entry?.monthly_limit, 0),
+        ...(entry?._meta_type ? { _meta_type: text(entry._meta_type, 16) } : {}),
+      };
+    })
+    .filter((entry) => entry.number || entry._meta_type);
+  return {
+    id: normalizeRowId(row.id) || newRowId('pn'),
+    brand_id: text(row.brand_id, 120),
+    provider: MFS_PROVIDER_IDS.includes(provider) || ['bkash_merchant', 'nagad_merchant'].includes(provider) ? provider : '',
+    type,
+    number: text(row.number, 64),
+    number_2: text(row.number_2, 64) || null,
+    additional_numbers: additional,
+    device_name: text(row.device_name, 80) || null,
+    device_name_2: text(row.device_name_2, 80) || null,
+    min_amount: money(row.min_amount) || 1,
+    max_amount: money(row.max_amount) || 100000,
+    daily_limit: int(row.daily_limit, 0),
+    monthly_limit: int(row.monthly_limit, 0),
+    number_2_daily_limit: int(row.number_2_daily_limit, 0),
+    number_2_monthly_limit: int(row.number_2_monthly_limit, 0),
+    monthly_volume: int(row.monthly_volume, 0),
+    status: lower(row.status, 16) === 'off' ? 'off' : 'on',
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function paymentLinkSlug(title, suffix = '') {
+  const base = lower(title, 80).replace(/[^a-z0-9]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+  const tail = text(suffix, 8).toLowerCase().replace(/[^a-z0-9]/g, '') || Math.random().toString(36).slice(2, 6);
+  const slug = `${base || 'link'}-${tail}`;
+  return SLUG_RE.test(slug) ? slug : `link-${tail}`;
+}
+
+export function normalizePaymentLink(row = {}) {
+  const fields = (Array.isArray(row.custom_fields) ? row.custom_fields : [])
+    .slice(0, 10)
+    .map((field) => ({
+      name: text(field?.name, 60),
+      type: ['text', 'email', 'tel', 'number'].includes(lower(field?.type, 10)) ? lower(field?.type, 10) : 'text',
+      required: flag(field?.required, true),
+    }))
+    .filter((field) => field.name);
+  return {
+    id: normalizeRowId(row.id) || newRowId('pl'),
+    brand_id: text(row.brand_id, 120),
+    client_id: text(row.client_id, 120),
+    product_name: text(row.product_name || row.title, 160),
+    price: money(row.price),
+    currency: text(row.currency, 8).toUpperCase() || 'BDT',
+    product_image: safeUrl(row.product_image),
+    redirect_link: safeUrl(row.redirect_link),
+    payment_note: text(row.payment_note, 500),
+    custom_fields: fields,
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : paymentLinkSlug(row.product_name || row.title),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeCourierSettings(row = {}) {
+  const provider = lower(row.provider, 24);
+  return {
+    provider: COURIER_PROVIDERS.includes(provider) ? provider : 'steadfast',
+    api_endpoint: safeUrl(row.api_endpoint),
+    api_key: text(row.api_key, 300),
+    secret_key: text(row.secret_key, 300),
+    config: row.config && typeof row.config === 'object' ? row.config : {},
+    auto_courier_on_full_cod: flag(row.auto_courier_on_full_cod, false),
+    auto_courier_on_advance: flag(row.auto_courier_on_advance, false),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// A dashboard view must never leak a stored courier key back to the browser.
+export function courierSettingsView(row = {}) {
+  const safe = normalizeCourierSettings(row);
+  return {
+    provider: safe.provider,
+    api_endpoint: safe.api_endpoint,
+    has_api_key: Boolean(safe.api_key),
+    has_secret_key: Boolean(safe.secret_key),
+    config: safe.config,
+    auto_courier_on_full_cod: safe.auto_courier_on_full_cod,
+    auto_courier_on_advance: safe.auto_courier_on_advance,
+    updated_at: safe.updated_at,
+  };
+}
+
+export function normalizeCourierBooking(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('cb'),
+    brand_id: text(row.brand_id, 120),
+    invoice_id: text(row.invoice_id, 128),
+    consignment_id: text(row.consignment_id, 128),
+    courier: lower(row.courier || row.provider, 24),
+    recipient_name: text(row.recipient_name, 120),
+    recipient_phone: text(row.recipient_phone, 32),
+    recipient_address: text(row.recipient_address, 400),
+    cod_amount: money(row.cod_amount),
+    advance_paid: money(row.advance_paid),
+    status: lower(row.status, 32) || 'pending',
+    tracking_url: safeUrl(row.tracking_url),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+
+export function normalizeNotificationSettings(row = {}) {
+  const routing = ['telegram_first', 'email_first', 'send_all'].includes(lower(row.routing_strategy, 24))
+    ? lower(row.routing_strategy, 24)
+    : 'telegram_first';
+  const templates = row.templates && typeof row.templates === 'object' ? row.templates : {};
+  return {
+    telegram_enabled: flag(row.telegram_enabled, true),
+    telegram_bot_username: text(row.telegram_bot_username, 80),
+    telegram_chat_id: text(row.telegram_chat_id, 40),
+    email_notification_enabled: flag(row.email_notification_enabled, true),
+    email_subject: text(row.email_subject, 200),
+    email_html_body: text(row.email_html_body, 40000),
+    routing_strategy: routing,
+    send_all_channels: routing === 'send_all',
+    // Legacy channels stay permanently off — a stale row can never re-enable them.
+    whatsapp_enabled: false,
+    fallback_to_sms: false,
+    international_sms_enabled: false,
+    templates: {
+      payment_success: text(templates.payment_success, 2000),
+      order_created: text(templates.order_created, 2000),
+      digital_delivery: text(templates.digital_delivery, 2000),
+    },
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeFullCod(row = {}) {
+  return {
+    brand_id: text(row.brand_id, 120),
+    full_cod_active: flag(row.full_cod_active, false),
+    full_cod_expires_at: text(row.full_cod_expires_at, 40) || null,
+    auto_courier_on_full_cod: flag(row.auto_courier_on_full_cod, false),
+    auto_courier_on_advance: flag(row.auto_courier_on_advance, false),
+    personal_api: flag(row.personal_api, false),
+    merchant_api: flag(row.merchant_api, false),
+    international_api: flag(row.international_api, false),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeDigitalTelegram(row = {}) {
+  return {
+    brand_id: text(row.brand_id, 120),
+    telegram_active: flag(row.telegram_active, false),
+    telegram_group_id: text(row.telegram_group_id, 64) || null,
+    telegram_expires_at: text(row.telegram_expires_at, 40) || null,
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// The invoice record stored in `InvoiceStoreObject` (checkoutworker DO).
+export const INVOICE_STATUSES = Object.freeze([
+  'pending',
+  'paid',
+  'confirmed',
+  'completed',
+  'expired',
+  'cancelled',
+  'refunded',
+  'verified',
+]);
+
+export function normalizeInvoiceRecord(row = {}) {
+  const status = lower(row.status, 20);
+  const invoiceNo = text(row.invoice_no || row.invoice_number || row.order_id || row.id, 128);
+  return {
+    id: normalizeRowId(row.id) || normalizeRowId(invoiceNo) || newRowId('inv'),
+    invoice_no: invoiceNo,
+    order_id: text(row.order_id, 128) || invoiceNo,
+    brand_id: text(row.brand_id, 120),
+    brand_unique_code: text(row.brand_unique_code, 80),
+    client_id: text(row.client_id, 120),
+    status: INVOICE_STATUSES.includes(status) ? status : 'pending',
+    channel: lower(row.channel, 16),
+    product_type: lower(row.product_type, 32),
+    product_name: text(row.product_name, 160),
+    currency: text(row.currency, 8).toUpperCase() || 'BDT',
+    amount: money(row.amount ?? row.payable_amount),
+    payable_amount: money(row.payable_amount ?? row.amount),
+    paid_amount: money(row.paid_amount),
+    advance_amount: money(row.advance_amount),
+    customer_name: text(row.customer_name, 120),
+    customer_email: lower(row.customer_email, 160),
+    customer_phone: text(row.customer_phone || row.sender_number, 32),
+    sender_number: text(row.sender_number, 32),
+    trx_id: text(row.trx_id, 80),
+    gateway_used: lower(row.gateway_used || row.provider, 32),
+    payment_link_id: normalizeRowId(row.payment_link_id) || '',
+    course_id: lower(row.course_id, 60),
+    consignment_id: text(row.consignment_id, 128),
+    courier_name: lower(row.courier_name, 24),
+    courier_status: lower(row.courier_status, 32),
+    tracking_url: safeUrl(row.tracking_url),
+    redirect_link: safeUrl(row.redirect_link),
+    verify_trx_id: flag(row.verify_trx_id, false),
+    verify_phone: flag(row.verify_phone, false),
+    require_login: flag(row.require_login, false),
+    cancel_reason: text(row.cancel_reason, 80),
+    metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+    paid_at: text(row.paid_at, 40),
+  };
+}
+
+// A dashboard row for the invoice list (never a customer token / webhook secret).
+export function invoiceView(row = {}) {
+  const safe = normalizeInvoiceRecord(row);
+  return {
+    ...safe,
+    amount: safe.payable_amount,
+    customer_address: text(row.customer_address, 400),
+    is_permanent: ['paid', 'confirmed', 'completed', 'verified'].includes(safe.status),
+  };
+}
+
+
+// ---------------------------------------------------------------------------
+// My section normalizers (profile, webhook/alert settings, service ON/OFF)
+// ---------------------------------------------------------------------------
+
+export function normalizeProfilePreferences(row = {}) {
+  return {
+    display_name: text(row.display_name || row.name, 120),
+    company_name: text(row.company_name, 160),
+    phone: text(row.phone, 32),
+    country: text(row.country, 8).toUpperCase(),
+    timezone: text(row.timezone, 64) || 'Asia/Dhaka',
+    currency: text(row.currency, 8).toUpperCase() || 'BDT',
+    language: ['bn', 'en'].includes(lower(row.language, 4)) ? lower(row.language, 4) : 'bn',
+    avatar_url: safeUrl(row.avatar_url),
+    dashboard_theme: ['dark', 'light'].includes(lower(row.dashboard_theme, 8)) ? lower(row.dashboard_theme, 8) : 'dark',
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeWebhookSettings(row = {}) {
+  return {
+    webhook_url: safeUrl(row.webhook_url),
+    webhook_enabled: flag(row.webhook_enabled, false),
+    webhook_events: (Array.isArray(row.webhook_events) ? row.webhook_events : [])
+      .map((event) => lower(event, 60))
+      .filter(Boolean)
+      .slice(0, 20),
+    alert_telegram_enabled: flag(row.alert_telegram_enabled, false),
+    alert_email_enabled: flag(row.alert_email_enabled, true),
+    low_stock_alert: flag(row.low_stock_alert, true),
+    low_stock_threshold: int(row.low_stock_threshold, 5, 100000),
+    order_alert: flag(row.order_alert, true),
+    payment_alert: flag(row.payment_alert, true),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// `client:{client_id}:services` (billingworker) + the section overlay share one shape:
+// { services: { "<service-id>": { status: "on"|"off", expires_at: "" } } }
+export function normalizeServiceStates(row = {}) {
+  const source = row.services && typeof row.services === 'object' ? row.services : row;
+  const services = {};
+  for (const [id, value] of Object.entries(source || {})) {
+    const key = lower(id, 60);
+    if (!key || !value || typeof value !== 'object') continue;
+    services[key] = {
+      status: lower(value.status, 8) === 'off' ? 'off' : 'on',
+      expires_at: text(value.expires_at, 40),
+      updated_at: text(value.updated_at, 40),
+    };
+  }
+  return { services, updated_at: text(row.updated_at, 40) };
+}
+
+export function toggleServiceState(row, serviceId, status, now = new Date().toISOString()) {
+  const current = normalizeServiceStates(row);
+  const id = lower(serviceId, 60);
+  if (!id) return { ok: false, error: 'invalid_service_id', state: current };
+  const next = {
+    ...current,
+    services: {
+      ...current.services,
+      [id]: {
+        ...(current.services[id] || {}),
+        status: status === 'off' ? 'off' : 'on',
+        updated_at: now,
+      },
+    },
+    updated_at: now,
+  };
+  return { ok: true, state: next, service: next.services[id] };
+}
+
+
+// ---------------------------------------------------------------------------
+// Site section normalizers (mode, domain/CNAME, CAPI/tracking, catalog, courses)
+// ---------------------------------------------------------------------------
+
+export const SITE_MODES = Object.freeze(['nocode', 'external_site']);
+
+export function normalizeSiteModeConfig(row = {}) {
+  const mode = SITE_MODES.includes(lower(row.mode || row.site_mode, 24))
+    ? lower(row.mode || row.site_mode, 24)
+    : 'nocode';
+  return {
+    brand_id: text(row.brand_id, 120),
+    mode,
+    site_type: CUSTOMER_SITE_TYPES.includes(lower(row.site_type, 16)) ? lower(row.site_type, 16) : 'ecommerce',
+    external_site_url: safeUrl(row.external_site_url),
+    published: flag(row.published, false),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeDomainConfig(row = {}) {
+  const hostname = lower(row.hostname || row.domain, 253).replace(/^https?:\/\//, '').split('/')[0];
+  return {
+    brand_id: text(row.brand_id, 120),
+    hostname,
+    cname_target: lower(row.cname_target, 253) || 'no-code.socialagent.site',
+    status: lower(row.status, 32) || 'pending',
+    ssl_status: lower(row.ssl_status, 32) || 'pending',
+    hostname_id: text(row.hostname_id, 80),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeTrackingConfig(row = {}) {
+  return {
+    brand_id: text(row.brand_id, 120),
+    capi_enabled: flag(row.capi_enabled, false),
+    capi_provider: ['meta', 'tiktok', 'google', 'none'].includes(lower(row.capi_provider, 16))
+      ? lower(row.capi_provider, 16)
+      : 'none',
+    // The CAPI access token itself never leaves the Worker.
+    has_capi_token: Boolean(text(row.capi_token, 400)),
+    meta_pixel_id: text(row.meta_pixel_id, 64),
+    tiktok_pixel_id: text(row.tiktok_pixel_id, 64),
+    ga4_measurement_id: text(row.ga4_measurement_id, 64),
+    server_side_tracking: flag(row.server_side_tracking, false),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeProduct(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('prd'),
+    brand_id: text(row.brand_id, 120),
+    name: text(row.name || row.title, 160),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    price: money(row.price),
+    compare_at_price: money(row.compare_at_price),
+    currency: text(row.currency, 8).toUpperCase() || 'BDT',
+    stock: int(row.stock, 0, 1000000),
+    category_id: normalizeRowId(row.category_id) || '',
+    image_url: safeUrl(row.image_url),
+    description: text(row.description, 4000),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeCategory(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('cat'),
+    brand_id: text(row.brand_id, 120),
+    name: text(row.name, 120),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    order_index: int(row.order_index, 0, 10000),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizePage(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('pg'),
+    brand_id: text(row.brand_id, 120),
+    title: text(row.title, 160),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    body: text(row.body, 60000),
+    published: flag(row.published, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+
+// ---------------------------------------------------------------------------
+// EdTech / courses
+// ---------------------------------------------------------------------------
+
+export const LESSON_TYPES = Object.freeze(['video', 'live']);
+
+export function normalizeCourse(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('crs'),
+    brand_id: text(row.brand_id, 120),
+    title: text(row.title || row.name, 160),
+    slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
+    price: money(row.price),
+    currency: text(row.currency, 8).toUpperCase() || 'BDT',
+    description: text(row.description, 4000),
+    cover_url: safeUrl(row.cover_url),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+export function normalizeClass(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('cls'),
+    brand_id: text(row.brand_id, 120),
+    course_id: normalizeRowId(row.course_id) || '',
+    title: text(row.title, 160),
+    type: LESSON_TYPES.includes(lower(row.type, 8)) ? lower(row.type, 8) : 'video',
+    video_url: safeUrl(row.video_url),
+    duration_minutes: int(row.duration_minutes, 0, 100000),
+    order_index: int(row.order_index, 0, 10000),
+    active: flag(row.active, true),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// A live class session is created by `nocode-middle-worker` (RealtimeKit). Until a
+// session exists the customer portal shows the `clean_setup` state instead of a
+// broken join button.
+export function normalizeLiveClass(row = {}) {
+  return {
+    id: normalizeRowId(row.id) || newRowId('lvc'),
+    brand_id: text(row.brand_id, 120),
+    course_id: normalizeRowId(row.course_id) || '',
+    title: text(row.title, 160),
+    status: ['scheduled', 'live', 'ended'].includes(lower(row.status, 12)) ? lower(row.status, 12) : 'scheduled',
+    starts_at: text(row.starts_at, 40),
+    ends_at: text(row.ends_at, 40),
+    join_url: safeUrl(row.join_url),
+    session_id: text(row.session_id, 120),
+    meeting_token: text(row.meeting_token, 400),
+    created_at: text(row.created_at, 40),
+    updated_at: text(row.updated_at, 40),
+  };
+}
+
+// `join_live_class` for one customer:
+//   locked       -> the customer does not own the course
+//   live         -> a RealtimeKit session is running, the join URL/token is returned
+//   clean_setup  -> no session yet, the portal shows the "class not started" state
+export function liveClassAccess({ ownsCourse = false, liveClass = null, now = Date.now() } = {}) {
+  if (!ownsCourse) return { allowed: false, mode: 'locked', join_url: '', token: '', starts_at: '', ends_at: '' };
+  if (!liveClass) return { allowed: true, mode: 'clean_setup', join_url: '', token: '', starts_at: '', ends_at: '' };
+  const session = normalizeLiveClass(liveClass);
+  const startsAt = Date.parse(session.starts_at || '');
+  const endsAt = Date.parse(session.ends_at || '');
+  const running = session.status === 'live'
+    && (!Number.isFinite(endsAt) || endsAt > now)
+    && (!Number.isFinite(startsAt) || startsAt <= now + 5 * 60 * 1000);
+  if (!running) {
+    return {
+      allowed: true,
+      mode: 'clean_setup',
+      join_url: '',
+      token: '',
+      starts_at: session.starts_at,
+      ends_at: session.ends_at,
+    };
+  }
+  return {
+    allowed: true,
+    mode: 'live',
+    join_url: session.join_url,
+    token: session.meeting_token,
+    starts_at: session.starts_at,
+    ends_at: session.ends_at,
+    session_id: session.session_id,
+  };
+}
+
+
+// ---------------------------------------------------------------------------
+// Admin-controlled category features (`platform:category-features`)
+// ---------------------------------------------------------------------------
+
+// Which buttons / modules each category shows. The Admin Panel flips these and the
+// customer portal returns ONLY the enabled ones.
+export const CATEGORY_FEATURE_CATALOG = Object.freeze({
+  ecommerce: Object.freeze([
+    'orders',
+    'invoices',
+    'order_moderator',
+    'cancel_order',
+    'courier_tracking',
+    'payment_link',
+    'support',
+  ]),
+  digital: Object.freeze([
+    'courses',
+    'recorded_classes',
+    'live_classes',
+    'join_live_class',
+    'invoices',
+    'order_moderator',
+    'cancel_order',
+    'certificates',
+    'support',
+  ]),
+});
+
+export const CATEGORY_FEATURE_LABELS = Object.freeze({
+  orders: 'My Orders',
+  invoices: 'Invoices',
+  order_moderator: 'Order Moderator',
+  cancel_order: 'Cancel Order',
+  courier_tracking: 'Courier Tracking',
+  payment_link: 'Payment Link',
+  support: 'Support',
+  courses: 'My Courses',
+  recorded_classes: 'Recorded Classes',
+  live_classes: 'Live Classes',
+  join_live_class: 'Join Live Class',
+  certificates: 'Certificates',
+});
+
+export function defaultCategoryFeatures() {
+  const out = {};
+  for (const [category, keys] of Object.entries(CATEGORY_FEATURE_CATALOG)) {
+    out[category] = Object.fromEntries(keys.map((key) => [key, true]));
+  }
+  return out;
+}
+
+export function normalizeCategoryFeatures(raw) {
+  const base = defaultCategoryFeatures();
+  if (!raw || typeof raw !== 'object') return base;
+  const source = raw.features && typeof raw.features === 'object' ? raw.features : raw;
+  const out = {};
+  for (const [category, keys] of Object.entries(CATEGORY_FEATURE_CATALOG)) {
+    const entry = source?.[category] && typeof source[category] === 'object' ? source[category] : {};
+    out[category] = Object.fromEntries(keys.map((key) => [key, flag(entry[key], true)]));
+  }
+  return out;
+}
+
+export function normalizeSiteType(value, fallback = 'ecommerce') {
+  const type = lower(value, 16);
+  if (CUSTOMER_SITE_TYPES.includes(type)) return type;
+  if (['edtech', 'course', 'courses', 'lms'].includes(type)) return 'digital';
+  if (['shop', 'store', 'physical'].includes(type)) return 'ecommerce';
+  return fallback;
+}
+
+// The customer portal asks: "which buttons do I render?" — this is the single answer.
+export function customerFeatureView({ siteType = 'ecommerce', features = null } = {}) {
+  const type = normalizeSiteType(siteType);
+  const normalized = normalizeCategoryFeatures(features);
+  const enabledKeys = Object.keys(normalized[type] || {}).filter((key) => normalized[type][key] === true);
+  return {
+    site_type: type,
+    buttons: enabledKeys.map((key) => ({
+      key,
+      label: CATEGORY_FEATURE_LABELS[key] || key,
+      enabled: true,
+    })),
+    enabled: enabledKeys,
+    hidden: Object.keys(normalized[type] || {}).filter((key) => normalized[type][key] !== true),
+  };
+}
+
+export function isFeatureEnabled(features, siteType, key) {
+  const type = normalizeSiteType(siteType);
+  const normalized = normalizeCategoryFeatures(features);
+  return normalized?.[type]?.[lower(key, 40)] === true;
+}
+
+
+// ---------------------------------------------------------------------------
+// KV document access (kv is injected, so this stays testable)
+// ---------------------------------------------------------------------------
+
+async function kvGetJson(kv, key) {
+  if (!kv || typeof kv.get !== 'function' || !key) return null;
+  try {
+    const raw = await kv.get(key);
+    if (!raw) return null;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function kvPutJson(kv, key, value) {
+  if (!kv || typeof kv.put !== 'function' || !key) return false;
+  try {
+    await kv.put(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readDocument(kv, key) {
+  return sanitizeDocument(await kvGetJson(kv, key));
+}
+
+export async function writeDocument(kv, key, document, now = new Date().toISOString()) {
+  const safe = sanitizeDocument({ ...document, updated_at: now });
+  const ok = await kvPutJson(kv, key, safe);
+  return { ok, document: safe };
+}
+
+export async function listDocumentRows(kv, key) {
+  const document = await readDocument(kv, key);
+  return { rows: sortRows(document.rows), updated_at: document.updated_at };
+}
+
+export async function upsertDocumentRow(kv, key, row, now = new Date().toISOString()) {
+  const document = await readDocument(kv, key);
+  const { rows, row: saved } = upsertRowIn(document.rows, row, now);
+  await writeDocument(kv, key, { ...document, rows }, now);
+  return saved;
+}
+
+export async function patchDocumentRow(kv, key, id, patch, now = new Date().toISOString()) {
+  const document = await readDocument(kv, key);
+  const result = patchRowIn(document.rows, id, patch, now);
+  if (!result.ok) return result;
+  await writeDocument(kv, key, { ...document, rows: result.rows }, now);
+  return result;
+}
+
+export async function deleteDocumentRow(kv, key, id, now = new Date().toISOString()) {
+  const document = await readDocument(kv, key);
+  const result = deleteRowIn(document.rows, id);
+  if (!result.removed) return { removed: false };
+  await writeDocument(kv, key, { ...document, rows: result.rows }, now);
+  return { removed: true };
+}
+
+export async function deleteDocumentRows(kv, key, ids, now = new Date().toISOString()) {
+  const document = await readDocument(kv, key);
+  const wanted = new Set((Array.isArray(ids) ? ids : []).map(normalizeRowId).filter(Boolean));
+  const rows = document.rows.filter((row) => !wanted.has(String(row.id || '')));
+  const removed = document.rows.length - rows.length;
+  if (removed > 0) await writeDocument(kv, key, { ...document, rows }, now);
+  return { removed };
+}
+
+export async function readSettings(kv, key, defaults = {}) {
+  const stored = await kvGetJson(kv, key);
+  return { ...defaults, ...(stored && typeof stored === 'object' ? stored : {}) };
+}
+
+export async function patchSettings(kv, key, patch, defaults = {}, now = new Date().toISOString()) {
+  const current = await readSettings(kv, key, defaults);
+  const next = {
+    ...current,
+    ...(patch && typeof patch === 'object' ? patch : {}),
+    updated_at: now,
+  };
+  const ok = await kvPutJson(kv, key, next);
+  return { ok, settings: next };
+}
+
+export async function readCategoryFeatures(kv) {
+  return normalizeCategoryFeatures(await kvGetJson(kv, CATEGORY_FEATURES_KEY));
+}
+
+export async function writeCategoryFeatures(kv, raw, now = new Date().toISOString()) {
+  const features = normalizeCategoryFeatures(raw);
+  const ok = await kvPutJson(kv, CATEGORY_FEATURES_KEY, {
+    features,
+    updated_at: now,
+    updated_by: text(raw?.updated_by, 120),
+  });
+  return { ok, features };
+}
+
+export default {
+  SECTION_ROW_LIMIT,
+  CATEGORY_FEATURES_KEY,
+  SECTION_SCOPES,
+  PAY_KINDS,
+  MY_KINDS,
+  SITE_KINDS,
+  CUSTOMER_SITE_TYPES,
+  COURIER_PROVIDERS,
+  MFS_PROVIDER_IDS,
+  SITE_MODES,
+  LESSON_TYPES,
+  INVOICE_STATUSES,
+  CATEGORY_FEATURE_CATALOG,
+  CATEGORY_FEATURE_LABELS,
+  newRowId,
+  normalizeRowId,
+  sectionKey,
+  emptyDocument,
+  sanitizeDocument,
+  sortRows,
+  findRow,
+  upsertRowIn,
+  patchRowIn,
+  deleteRowIn,
+  normalizePaymentNumber,
+  paymentLinkSlug,
+  normalizePaymentLink,
+  normalizeCourierSettings,
+  courierSettingsView,
+  normalizeCourierBooking,
+  normalizeNotificationSettings,
+  normalizeFullCod,
+  normalizeDigitalTelegram,
+  normalizeInvoiceRecord,
+  invoiceView,
+  normalizeProfilePreferences,
+  normalizeWebhookSettings,
+  normalizeServiceStates,
+  toggleServiceState,
+  normalizeSiteModeConfig,
+  normalizeDomainConfig,
+  normalizeTrackingConfig,
+  normalizeProduct,
+  normalizeCategory,
+  normalizePage,
+  normalizeCourse,
+  normalizeClass,
+  normalizeLiveClass,
+  liveClassAccess,
+  defaultCategoryFeatures,
+  normalizeCategoryFeatures,
+  normalizeSiteType,
+  customerFeatureView,
+  isFeatureEnabled,
+  readDocument,
+  writeDocument,
+  listDocumentRows,
+  upsertDocumentRow,
+  patchDocumentRow,
+  deleteDocumentRow,
+  deleteDocumentRows,
+  readSettings,
+  patchSettings,
+  readCategoryFeatures,
+  writeCategoryFeatures,
+};
+
