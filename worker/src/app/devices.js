@@ -229,15 +229,19 @@ export function maxDevicesFromStatus(status) {
 }
 
 // Neon rows + live DO state -> the device list the dashboard renders.
+// A brand-less row (`brand_id = null`) is the country rule TEMPLATE (e.g. the seeded
+// "Default Device"), not a registered device, so it is never listed here.
 export async function listDevices(env, { clientId, brands = [], brandId = '' }) {
   const rows = await listDeviceRules(env, clientId);
   const brandIds = brandId
     ? [brandId]
     : (Array.isArray(brands) ? brands.map((brand) => String(brand?.id || brand?.brand_unique_code || '')) : []);
   const statuses = await readBrandStatuses(env, { clientId, brandIds });
-  const scoped = brandId
-    ? rows.filter((row) => String(row.brand_id || '') === String(brandId))
-    : rows;
+  const scoped = rows.filter((row) => {
+    const rowBrand = String(row.brand_id || '').trim();
+    if (!rowBrand) return false;
+    return brandId ? rowBrand === String(brandId) : true;
+  });
   return mergeDevices(
     scoped.map((row) => ({ ...row, device_id: row.device_name })),
     statuses,
