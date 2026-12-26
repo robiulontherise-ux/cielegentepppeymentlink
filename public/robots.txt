@@ -1,2 +1,14 @@
 User-agent: *
-Disallow: /
+Allow: /
+
+# Private application routes — never indexed (also enforced with X-Robots-Tag
+# in public/_headers, because a robots.txt Disallow still allows the URL to be
+# listed without a snippet).
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /telesales
+Disallow: /teacher
+Disallow: /influencer
+Disallow: /api/
+
+Sitemap: https://socialagent.site/sitemap.xml

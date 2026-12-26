@@ -99,7 +99,7 @@ values (
   null,
   'Bangladesh',
   'Default Device',
-  'BRAC Bank | Brack Bank | bKash | NAGAD | 16216 | upay | Rocket',
+  'bKash | NAGAD | 16216 | upay | Rocket',
   '(?i)(?:TrxID|TxnID|TxID)\s*[:\s]\s*([A-Z0-9]+)',
   '{"Content-Type":"application/json"}',
   '{"from":"%from%","text":"%text%","sentStamp":%sentStamp%,"receivedStamp":%receivedStamp%,"sim":"%sim%"}',

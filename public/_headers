@@ -1,5 +1,19 @@
+# Global headers for the public marketing surface — NO noindex here.
 /*
-  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
+
+# Private application routes only: never indexed, never archived, no snippet.
+/dashboard*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/admin*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/telesales*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/teacher*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/influencer*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/api/*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet

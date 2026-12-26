@@ -376,8 +376,17 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
   const brandId = String(publicData.brand_unique_code || '').trim();
   const mfsNumbers = (Array.isArray(mfs?.devices) ? mfs.devices : [])
     .flatMap((device) => (Array.isArray(device?.numbers) ? device.numbers : []))
-    .map((number) => ({ number: String(number.number || ''), provider: String(number.provider || '') }))
-    .filter((number) => number.number)
+    .filter((number) => number && number.number && number.provider_enabled !== false)
+    .map((number) => ({
+      number: String(number.number || ''),
+      provider: String(number.provider || ''),
+      slot: Number(number.slot) || 1,
+      active: number.active === true,
+      limit_reached: number.limit_reached === true,
+      limit_reason: String(number.limit_reason || ''),
+    }))
+    // The active number (1st, or the 2nd after a limit) always comes first.
+    .sort((a, b) => (a.active === b.active ? a.slot - b.slot : (a.active ? -1 : 1)))
     .slice(0, 4);
   const statusUrl = clientId && brandId
     ? `/api/mfs/status?client_id=${encodeURIComponent(clientId)}&brand_id=${encodeURIComponent(brandId)}`
@@ -416,6 +425,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
       client_id: clientId,
       brand_id: brandId,
       numbers: mfsNumbers,
+      limit_reached: mfs?.limit_reached === true,
       status_url: statusUrl,
       verify_phone: typeof invoice.verify_phone === 'boolean' ? invoice.verify_phone : brand.verifyPhone === true,
       verify_trx_id: typeof invoice.verify_trx_id === 'boolean' ? invoice.verify_trx_id : brand.verifyTrxId === true,
@@ -514,12 +524,25 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
           var pill = document.querySelector('[data-mfs-pill]');
           if (pill) { pill.textContent = 'Offline'; pill.className = 'pill off'; }
         }
-        function numberFor(provider) {
+        function numbersFor(provider) {
           var list = data.personal_mfs.numbers || [];
+          var out = [];
           for (var i = 0; i < list.length; i += 1) {
-            if (!provider || list[i].provider === provider) return list[i].number;
+            if (!provider || list[i].provider === provider) out.push(list[i]);
           }
-          return list.length ? list[0].number : '';
+          return out;
+        }
+        // The Durable Object already applied the auto-failover: the active number is the
+        // 1st number, or the 2nd one once any daily/monthly amount/count limit is full.
+        function numberFor(provider) {
+          var list = numbersFor(provider);
+          for (var i = 0; i < list.length; i += 1) {
+            if (list[i].active === true && list[i].limit_reached !== true) return list[i].number;
+          }
+          for (var j = 0; j < list.length; j += 1) {
+            if (list[j].limit_reached !== true) return list[j].number;
+          }
+          return '';
         }
         function showGateways(remember) {
           gateways.hidden = false;
@@ -584,9 +607,21 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
                 for (var i = 0; i < status.devices.length; i += 1) {
                   var deviceNumbers = status.devices[i].numbers || [];
                   for (var j = 0; j < deviceNumbers.length; j += 1) {
-                    numbers.push({ number: deviceNumbers[j].number, provider: deviceNumbers[j].provider });
+                    if (deviceNumbers[j].provider_enabled === false) continue;
+                    numbers.push({
+                      number: deviceNumbers[j].number,
+                      provider: deviceNumbers[j].provider,
+                      slot: deviceNumbers[j].slot || 1,
+                      active: deviceNumbers[j].active === true,
+                      limit_reached: deviceNumbers[j].limit_reached === true
+                    });
                   }
                 }
+                // 2nd number failover: the active number is listed first.
+                numbers.sort(function (a, b) {
+                  if (a.active === b.active) return (a.slot || 1) - (b.slot || 1);
+                  return a.active ? -1 : 1;
+                });
                 if (numbers.length) data.personal_mfs.numbers = numbers.slice(0, 4);
               }
             })
@@ -599,6 +634,11 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
           var proceed = function () {
             if (!mfs.online) {
               markOffline('Personal MFS is offline right now. Choose another payment method.');
+              return;
+            }
+            // Both numbers of this provider are full -> limit_reached.
+            if (numbersFor(provider).length && !numberFor(provider)) {
+              warn('This wallet has reached its daily/monthly limit. Please choose another payment method.');
               return;
             }
             chooseMode(provider);

@@ -71,6 +71,12 @@ export const fetchPayMethodConfig = () => accessRequest('/pay-methods');
 export const updatePayMethodConfig = (payload) => accessRequest('/pay-methods', { method: 'PUT', body: payload });
 export const uploadPayMethodQr = (payload) => accessRequest('/pay-methods/qr', { method: 'POST', body: payload });
 
+// Platform MFS providers (`platform:mfs-providers`) — 10 Bangladesh wallets with an
+// ON/OFF switch and four limits each (daily/monthly × amount/count, Asia/Dhaka).
+// Super Admin or a Sub-Admin holding `qr.manage`.
+export const fetchMfsProviders = () => accessRequest('/mfs-providers');
+export const updateMfsProviders = (payload) => accessRequest('/mfs-providers', { method: 'PUT', body: payload });
+
 // Country-wise SMS forwarder rules (`platform:sms-rules`). Super Admin or `pricing.edit`.
 export const fetchSmsRules = () => accessRequest('/sms-rules');
 export const updateSmsRules = (payload) => accessRequest('/sms-rules', { method: 'PUT', body: payload });
@@ -111,6 +117,8 @@ export default {
   fetchPayMethodConfig,
   updatePayMethodConfig,
   uploadPayMethodQr,
+  fetchMfsProviders,
+  updateMfsProviders,
   fetchSmsRules,
   updateSmsRules,
   fetchInfluencers,

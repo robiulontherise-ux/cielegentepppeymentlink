@@ -41,9 +41,12 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [deviceName, setDeviceName] = useState("");
   const [deviceName2, setDeviceName2] = useState("");
   const [availableDevices, setAvailableDevices] = useState([]);
+  // `platform:mfs-providers` (only enabled wallets are offered) + the live Durable Object state.
+  const [mfsConfig, setMfsConfig] = useState(null);
+  const [liveNumbers, setLiveNumbers] = useState({});
   const [additionalNumbers, setAdditionalNumbers] = useState([]);
   const [dailyLimit, setDailyLimit] = useState("50000");
-  const [monthlyLimit, setMonthlyLimit] = useState("500000");
+  const [monthlyLimit, setMonthlyLimit] = useState("300000");
   const [secondaryDailyLimit, setSecondaryDailyLimit] = useState("");
   const [secondaryMonthlyLimit, setSecondaryMonthlyLimit] = useState("");
   const [minAmount, setMinAmount] = useState("1");
@@ -77,6 +80,15 @@ export default function GatewaySettings({ brands, isAdmin }) {
           }
         });
         setAvailableDevices(Array.from(devSet));
+        setMfsConfig(data.mfs_providers || null);
+        const live = {};
+        for (const device of Array.isArray(data.devices) ? data.devices : []) {
+          for (const number of Array.isArray(device?.numbers) ? device.numbers : []) {
+            if (!number?.number) continue;
+            live[`${device.brand_id}|${number.number}`] = { ...number, brand_id: device.brand_id };
+          }
+        }
+        setLiveNumbers(live);
       }
     } catch (e) {
       console.error("Error fetching devices:", e);
@@ -403,7 +415,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setIsSaving(false);
     }
   };
-  const mfsProviders = [
+  const allMfsProviders = [
     {
       id: "bkash",
       name: "Bkash",
@@ -455,6 +467,13 @@ export default function GatewaySettings({ brands, isAdmin }) {
       logoUrl: "/assets/mfs/islamic-wallet.webp"
     }
   ];
+  // Only the wallets switched ON in Super Admin → MFS Providers are offered here.
+  // The four Big 4 are the first-phase default when KV has not been written yet.
+  const enabledMfsIds = Array.isArray(mfsConfig?.providers)
+    ? mfsConfig.providers.filter((row) => row?.enabled === true).map((row) => String(row.provider || "").toLowerCase())
+    : ["bkash", "nagad", "upay", "rocket"];
+  const mfsProviders = allMfsProviders.filter((provider) => enabledMfsIds.includes(provider.id));
+  const liveFor = (gw) => liveNumbers[`${gw.brand_id}|${gw.number}`] || null;
   const merchantProviders = [
     {
       id: "bkash",
@@ -518,7 +537,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName2("");
       setAdditionalNumbers([]);
       setDailyLimit("50000");
-      setMonthlyLimit("500000");
+      setMonthlyLimit("300000");
       setSecondaryDailyLimit("");
       setSecondaryMonthlyLimit("");
       setSelectedProvider(null);
@@ -613,9 +632,35 @@ export default function GatewaySettings({ brands, isAdmin }) {
                               </>}
                           </td>
                           <td className="px-6 py-4 text-xs text-slate-400">
-                            <div>Min: {gw.min_amount || "1.00"}</div>
-                            <div>Max: {gw.max_amount || "100000.00"}</div>
-                            <div>Fee: 0</div>
+                            {(() => {
+                              const live = liveFor(gw);
+                              const dailyAmt = live ? Number(live.daily_amount_used) || 0 : 0;
+                              const dailyAmtLimit = live ? Number(live.daily_amount_limit) || 0 : (Number(gw.daily_limit) || 0);
+                              const dailyCount = live ? Number(live.daily_count_used) || 0 : 0;
+                              const dailyCountLimit = live ? Number(live.daily_count_limit) || 0 : (Number(gw.daily_limit) || 0);
+                              const monthlyAmt = live ? Number(live.monthly_amount_used) || 0 : 0;
+                              const monthlyAmtLimit = live ? Number(live.monthly_amount_limit) || 0 : (Number(gw.monthly_limit) || 0);
+                              const monthlyCount = live ? Number(live.monthly_count_used) || 0 : 0;
+                              const monthlyCountLimit = live ? Number(live.monthly_count_limit) || 0 : (Number(gw.monthly_limit) || 0);
+                              return (
+                                <div className="space-y-0.5">
+                                  <div>Daily: ৳{dailyAmt.toLocaleString()} / {dailyAmtLimit.toLocaleString()}</div>
+                                  <div>Daily Count: {dailyCount} / {dailyCountLimit || "∞"}</div>
+                                  <div>Monthly: ৳{monthlyAmt.toLocaleString()} / {monthlyAmtLimit.toLocaleString()}</div>
+                                  <div>Monthly Count: {monthlyCount} / {monthlyCountLimit || "∞"}</div>
+                                  {live ? (
+                                    <div className={live.limit_reached ? "text-red-400" : "text-emerald-400"}>
+                                      {live.limit_reached
+                                        ? `LIMIT REACHED (${live.limit_reason || "limit"})`
+                                        : `${live.active ? "ACTIVE" : "STANDBY"}: ${live.slot === 2 ? "2nd" : "1st"} number`}
+                                    </div>
+                                  ) : (
+                                    <div className="text-slate-500">Not reported yet</div>
+                                  )}
+                                  <div>Min: {gw.min_amount || "1.00"} · Max: {gw.max_amount || "100000.00"}</div>
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="px-6 py-4">
                             <span className="bg-emerald-500 text-white px-3 py-1 rounded-full text-xs font-bold">
@@ -664,7 +709,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       );
       setAdditionalNumbers(parsedAdd);
       setDailyLimit(gw.daily_limit ? String(gw.daily_limit) : "50000");
-      setMonthlyLimit(gw.monthly_limit ? String(gw.monthly_limit) : "500000");
+      setMonthlyLimit(gw.monthly_limit ? String(gw.monthly_limit) : "300000");
       setSecondaryDailyLimit(gw.number_2_daily_limit ? String(gw.number_2_daily_limit) : "");
       setSecondaryMonthlyLimit(gw.number_2_monthly_limit ? String(gw.number_2_monthly_limit) : "");
       if (d1) setAvailableDevices((prev) => Array.from(/* @__PURE__ */ new Set([...prev, d1])));
@@ -760,7 +805,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName2("");
       setAdditionalNumbers([]);
       setDailyLimit("50000");
-      setMonthlyLimit("500000");
+      setMonthlyLimit("300000");
       setSecondaryDailyLimit("");
       setSecondaryMonthlyLimit("");
     }}
@@ -1235,7 +1280,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
     min="0"
     value={monthlyLimit}
     onChange={(e) => setMonthlyLimit(e.target.value)}
-    placeholder="e.g. 500000"
+    placeholder="e.g. 300000"
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
   />
                         </div>
@@ -1287,7 +1332,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
     min="0"
     value={secondaryMonthlyLimit}
     onChange={(e) => setSecondaryMonthlyLimit(e.target.value)}
-    placeholder="e.g. 500000"
+    placeholder="e.g. 300000"
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
   />
                         </div>
@@ -1392,7 +1437,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       newArr[idx] = { ...newArr[idx], monthly_limit: e.target.value };
       setAdditionalNumbers(newArr);
     }}
-    placeholder="e.g. 500000"
+    placeholder="e.g. 300000"
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
   />
                           </div>

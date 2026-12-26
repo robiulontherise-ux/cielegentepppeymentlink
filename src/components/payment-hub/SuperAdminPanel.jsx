@@ -4,11 +4,13 @@ import { showToast } from './uiBridge';
 import {
   fetchAccessMe,
   fetchInfluencers,
+  fetchMfsProviders,
   fetchPayMethodConfig,
   fetchPlatformPricing,
   fetchSmsRules,
   fetchSubAdmins,
   updateCouponQuota,
+  updateMfsProviders,
   updatePayMethodConfig,
   updateServicePrice,
   updateServiceVisibility,
@@ -21,10 +23,35 @@ import {
 const TABS = [
   ['pricing', 'PDF Pricing'],
   ['payments', 'QR + Address'],
+  ['mfs', 'MFS Providers (ON/OFF + Limits)'],
   ['sms', 'SMS Rules (Country-wise)'],
   ['influencers', 'Influencers'],
   ['subadmins', 'Sub-Admins'],
 ];
+
+const MFS_LIMIT_FIELDS = [
+  ['daily_amount_limit', 'Daily Amount (৳)'],
+  ['daily_count_limit', 'Daily Count'],
+  ['monthly_amount_limit', 'Monthly Amount (৳)'],
+  ['monthly_count_limit', 'Monthly Count'],
+];
+
+function mfsFormFromProviders(doc = {}) {
+  const out = {};
+  for (const entry of Array.isArray(doc.providers) ? doc.providers : []) {
+    if (!entry?.provider) continue;
+    out[entry.provider] = {
+      provider: entry.provider,
+      label: entry.label || entry.provider,
+      enabled: entry.enabled === true,
+      daily_amount_limit: String(entry.daily_amount_limit ?? 0),
+      daily_count_limit: String(entry.daily_count_limit ?? 0),
+      monthly_amount_limit: String(entry.monthly_amount_limit ?? 0),
+      monthly_count_limit: String(entry.monthly_count_limit ?? 0),
+    };
+  }
+  return out;
+}
 
 const SMS_FIELDS = [
   ['sender_number', 'Sender Numbers', 'text'],
@@ -61,6 +88,8 @@ export default function SuperAdminPanel() {
   const [permissionKeys, setPermissionKeys] = useState([]);
   const [smsRules, setSmsRules] = useState(null);
   const [smsForm, setSmsForm] = useState(() => smsFormFromRule({}));
+  const [mfsDoc, setMfsDoc] = useState(null);
+  const [mfsForm, setMfsForm] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
@@ -114,6 +143,14 @@ export default function SuperAdminPanel() {
     setSmsForm(smsFormFromRule(rule || {}));
   }, []);
 
+  const loadMfsProviders = useCallback(async () => {
+    const result = await fetchMfsProviders();
+    if (!result.ok) return;
+    const doc = result.data.providers || null;
+    setMfsDoc(doc);
+    setMfsForm(mfsFormFromProviders(doc || {}));
+  }, []);
+
   useEffect(() => {
     void (async () => {
       setLoading(true);
@@ -126,10 +163,11 @@ export default function SuperAdminPanel() {
     if (!me?.role) return;
     if (can('pricing.edit') || can('pricing.visibility')) void loadPricing();
     if (can('qr.manage')) void loadPayMethods();
+    if (can('qr.manage')) void loadMfsProviders();
     if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
     if (can('subadmins.manage')) void loadSubAdmins();
-  }, [me, loadPricing, loadPayMethods, loadSmsRules, loadInfluencers, loadSubAdmins]);
+  }, [me, loadPricing, loadPayMethods, loadMfsProviders, loadSmsRules, loadInfluencers, loadSubAdmins]);
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -249,6 +287,24 @@ export default function SuperAdminPanel() {
     showToast(`${smsForm.country} SMS rule saved to platform:sms-rules.`, 'success');
   }
 
+  async function saveMfsProvider(providerId) {
+    const row = mfsForm[providerId];
+    if (!row) return;
+    setBusy(`mfs-${providerId}`);
+    const payload = { provider: providerId, enabled: row.enabled === true };
+    for (const [key] of MFS_LIMIT_FIELDS) payload[key] = Number(row[key]) || 0;
+    const result = await updateMfsProviders(payload);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || result.data.error || 'Could not save the MFS provider.', 'error');
+      return;
+    }
+    const doc = result.data.providers || null;
+    setMfsDoc(doc);
+    setMfsForm(mfsFormFromProviders(doc || {}));
+    showToast(`${row.label} saved to platform:mfs-providers (live within 60s).`, 'success');
+  }
+
   if (loading) {
     return (
       <section className="mt-6 flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-sm text-slate-400">
@@ -363,6 +419,81 @@ export default function SuperAdminPanel() {
                 <img src={method.qr_image_url} alt={`${method.label} QR`} className="mt-3 h-32 w-32 rounded-lg bg-white p-1 object-contain" />
               )}
               <PayMethodEditor method={method} disabled={!can('qr.manage')} busy={busy === `pay-${method.method}`} onSave={savePayMethod} />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'mfs' && (
+        <div className="mt-5 space-y-3">
+          <p className="text-sm text-slate-400">
+            10 Bangladesh MFS providers · <code>platform:mfs-providers</code>. Only <strong>enabled</strong> wallets are
+            shown to clients (GatewaySettings / DashboardTab / checkout). Limits are BDT + transaction counts per
+            <strong> Asia/Dhaka</strong> day and month; 0 = unlimited. The 2nd number of the same provider is used
+            automatically as soon as the 1st number reaches any limit, and both full shows <code>limit_reached</code>.
+          </p>
+          {Object.values(mfsForm).length === 0 && (
+            <p className="text-sm text-slate-500">No provider configuration loaded yet.</p>
+          )}
+          {Object.values(mfsForm).map((row) => (
+            <div key={row.provider} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold text-white">
+                  <input
+                    type="checkbox"
+                    checked={row.enabled}
+                    onChange={(event) => setMfsForm((current) => ({
+                      ...current,
+                      [row.provider]: { ...current[row.provider], enabled: event.target.checked },
+                    }))}
+                    disabled={!can('qr.manage')}
+                    className="accent-cyan-500"
+                  />
+                  {row.label} <span className="text-xs text-slate-500">({row.provider})</span>
+                </label>
+                <span className={`rounded-full px-3 py-1 text-xs font-bold ${row.enabled ? 'bg-emerald-500 text-white' : 'bg-slate-700 text-slate-300'}`}>
+                  {row.enabled ? 'ENABLED' : 'DISABLED'}
+                </span>
+              </div>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {MFS_LIMIT_FIELDS.map(([key, label]) => (
+                  <label key={key} className="text-xs text-slate-400">
+                    {label}
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={row[key]}
+                      onChange={(event) => setMfsForm((current) => ({
+                        ...current,
+                        [row.provider]: { ...current[row.provider], [key]: event.target.value },
+                      }))}
+                      disabled={!can('qr.manage')}
+                      className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void saveMfsProvider(row.provider)}
+                  disabled={!can('qr.manage') || busy === `mfs-${row.provider}`}
+                  className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  {busy === `mfs-${row.provider}` ? 'Saving…' : 'Save provider'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void loadMfsProviders()}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300"
+                >
+                  Reload
+                </button>
+                {mfsDoc?.updated_at ? (
+                  <span className="text-xs text-slate-500">Updated {mfsDoc.updated_at}</span>
+                ) : null}
+              </div>
             </div>
           ))}
         </div>

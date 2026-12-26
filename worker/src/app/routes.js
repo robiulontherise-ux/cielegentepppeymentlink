@@ -16,6 +16,7 @@
 // another client's device answers 403 and the `hmac_secret` is never logged.
 
 import { readSmsRules, smsRuleForCountry } from '../../shared/smsRules.js';
+import { publicMfsProviders, readMfsProviders } from '../../shared/mfsProviders.js';
 import {
   MFS_DEVICE_MAX_PER_BRAND,
   normalizeDeviceBrandId,
@@ -87,7 +88,13 @@ export async function handleAppRoutes(request, env, deps) {
     } catch {
       devices = [];
     }
-    return json(buildBootstrapPayload({ brands, devices, smsRules: sms.rules }));
+    const mfs = await readMfsProviders(env);
+    return json(buildBootstrapPayload({
+      brands,
+      devices,
+      smsRules: sms.rules,
+      mfsProviders: publicMfsProviders(mfs.providers),
+    }));
   }
 
   if (method === 'GET' && path === '/api/app/devices') {

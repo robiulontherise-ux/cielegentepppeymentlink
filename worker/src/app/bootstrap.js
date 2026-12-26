@@ -42,10 +42,25 @@ export function normalizeDeviceNumbers(numbers) {
     out.push({
       number,
       provider: String(entry.provider || '').trim().toLowerCase(),
-      daily_limit: Number(entry.daily_limit) || 0,
-      monthly_limit: Number(entry.monthly_limit) || 0,
-      daily_used: Number(entry.daily_used) || 0,
-      monthly_used: Number(entry.monthly_used) || 0,
+      slot: Number(entry.slot) || 1,
+      active: entry.active === true,
+      limit_reached: entry.limit_reached === true,
+      limit_reason: String(entry.limit_reason || '').slice(0, 60),
+      provider_enabled: entry.provider_enabled !== false,
+      // Count limits/counters (legacy names kept for the Android app)
+      daily_limit: Number(entry.daily_count_limit ?? entry.daily_limit) || 0,
+      monthly_limit: Number(entry.monthly_count_limit ?? entry.monthly_limit) || 0,
+      daily_used: Number(entry.daily_count_used ?? entry.daily_used) || 0,
+      monthly_used: Number(entry.monthly_count_used ?? entry.monthly_used) || 0,
+      // Amount + count, limit + used (live from ClientMfsObject)
+      daily_count_limit: Number(entry.daily_count_limit) || 0,
+      monthly_count_limit: Number(entry.monthly_count_limit) || 0,
+      daily_amount_limit: Number(entry.daily_amount_limit) || 0,
+      monthly_amount_limit: Number(entry.monthly_amount_limit) || 0,
+      daily_count_used: Number(entry.daily_count_used) || 0,
+      monthly_count_used: Number(entry.monthly_count_used) || 0,
+      daily_amount_used: Number(entry.daily_amount_used) || 0,
+      monthly_amount_used: Number(entry.monthly_amount_used) || 0,
     });
   }
   return out;
@@ -110,7 +125,7 @@ export function mergeDevices(ruleRows = [], statusByBrand = {}) {
   ));
 }
 
-export function buildBootstrapPayload({ brands = [], devices = [], smsRules = null } = {}) {
+export function buildBootstrapPayload({ brands = [], devices = [], smsRules = null, mfsProviders = null } = {}) {
   const brandList = (Array.isArray(brands) ? brands : []).map(brandView).filter(Boolean);
   const deviceList = Array.isArray(devices) ? devices : [];
   return {
@@ -118,6 +133,9 @@ export function buildBootstrapPayload({ brands = [], devices = [], smsRules = nu
     brands: brandList,
     devices: deviceList,
     sms_rules: smsRules,
+    // `platform:mfs-providers` — which wallets are ON and their four limits. Public
+    // configuration only (never a secret), used by GatewaySettings / DashboardTab.
+    mfs_providers: mfsProviders,
     ...buildBootstrapMessage({ brandCount: brandList.length, deviceCount: deviceList.length }),
   };
 }

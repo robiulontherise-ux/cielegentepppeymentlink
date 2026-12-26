@@ -22,6 +22,24 @@ export const TRX_VERIFY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_PENDING_INVOICES = 200;
 export const MAX_SMS_BUFFER = 200;
 export const MAX_USED_TRX = 500;
+// Bangladesh has no DST: Asia/Dhaka is a fixed UTC+6, so the daily/monthly reset is a
+// constant offset (no Intl/tz database needed inside a Durable Object).
+export const DHAKA_OFFSET_MINUTES = 360;
+
+// Provider limits/counters. Each MFS number tracks BOTH amount and count for the day
+// and the month; a number is "full" when any of the four is reached.
+export const NUMBER_LIMIT_FIELDS = Object.freeze([
+  'daily_amount_limit',
+  'daily_count_limit',
+  'monthly_amount_limit',
+  'monthly_count_limit',
+]);
+export const NUMBER_USED_FIELDS = Object.freeze([
+  'daily_amount_used',
+  'daily_count_used',
+  'monthly_amount_used',
+  'monthly_count_used',
+]);
 
 const TRX_RE = /^[A-Z0-9][A-Z0-9_-]{3,63}$/;
 const PROVIDER_RE = /^[a-z0-9_]{2,32}$/;
@@ -59,17 +77,67 @@ export function normalizeId(value, max = 80) {
   return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(text) ? text.slice(0, max) : '';
 }
 
+// Asia/Dhaka day + month keys. `now` is epoch milliseconds.
+export function timezoneDayKey(now = Date.now(), offsetMinutes = DHAKA_OFFSET_MINUTES) {
+  return new Date(Number(now) + offsetMinutes * 60 * 1000).toISOString().slice(0, 10);
+}
+
+export function timezoneMonthKey(now = Date.now(), offsetMinutes = DHAKA_OFFSET_MINUTES) {
+  return new Date(Number(now) + offsetMinutes * 60 * 1000).toISOString().slice(0, 7);
+}
+
 export function dayKey(now = Date.now()) {
-  return new Date(now).toISOString().slice(0, 10);
+  return timezoneDayKey(now);
 }
 
 export function monthKey(now = Date.now()) {
-  return new Date(now).toISOString().slice(0, 7);
+  return timezoneMonthKey(now);
 }
 
 function limitValue(value) {
   const numeric = Number(value);
   return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : 0;
+}
+
+function usedValue(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : 0;
+}
+
+function amountValue(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric * 100) / 100 : 0;
+}
+
+// ---------- platform provider limits (`platform:mfs-providers`) ----------
+
+function providerEntry(providers, providerId) {
+  const id = normalizeProvider(providerId);
+  if (!id || !providers || typeof providers !== 'object') return null;
+  const doc = providers.providers && typeof providers.providers === 'object' ? providers.providers : providers;
+  const entry = doc[id];
+  return entry && typeof entry === 'object' ? entry : null;
+}
+
+// An explicit per-number limit always wins; otherwise the platform provider limit
+// applies. 0 means "unlimited" (exactly like the pre-provider behaviour).
+export function resolveNumberLimits(numberState, providers = null) {
+  const entry = providerEntry(providers, numberState?.provider);
+  const pick = (key) => limitValue(numberState?.[key]) || limitValue(entry?.[key]);
+  return {
+    daily_amount_limit: pick('daily_amount_limit'),
+    daily_count_limit: pick('daily_count_limit'),
+    monthly_amount_limit: pick('monthly_amount_limit'),
+    monthly_count_limit: pick('monthly_count_limit'),
+  };
+}
+
+// A provider switched OFF in the Super Admin panel is hidden from the checkout and can
+// never receive a new payment. With no platform document every provider stays enabled.
+export function isProviderEnabledFor(providers, providerId) {
+  const entry = providerEntry(providers, providerId);
+  if (!entry) return true;
+  return entry.enabled !== false;
 }
 
 export function createClientMfsState() {
@@ -80,13 +148,32 @@ function sanitizeNumberState(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const number = normalizePhone(raw.number);
   if (!number) return null;
+  // Legacy `daily_limit` / `monthly_limit` were transaction COUNT limits, and legacy
+  // `daily_used` / `monthly_used` were the matching counters. They are kept in sync so
+  // older dashboard builds (and the Android app) keep working unchanged.
+  const dailyCountLimit = limitValue(raw.daily_count_limit ?? raw.daily_limit);
+  const monthlyCountLimit = limitValue(raw.monthly_count_limit ?? raw.monthly_limit);
+  const dailyCountUsed = usedValue(raw.daily_count_used ?? raw.daily_used);
+  const monthlyCountUsed = usedValue(raw.monthly_count_used ?? raw.monthly_used);
   return {
     number,
     provider: normalizeProvider(raw.provider),
-    daily_limit: limitValue(raw.daily_limit),
-    monthly_limit: limitValue(raw.monthly_limit),
-    daily_used: Math.max(0, Math.trunc(Number(raw.daily_used) || 0)),
-    monthly_used: Math.max(0, Math.trunc(Number(raw.monthly_used) || 0)),
+    slot: Math.min(Math.max(Math.trunc(Number(raw.slot)) || 1, 1), MAX_NUMBERS_PER_DEVICE),
+    // Amount limits/counters (BDT)
+    daily_amount_limit: limitValue(raw.daily_amount_limit),
+    monthly_amount_limit: limitValue(raw.monthly_amount_limit),
+    daily_amount_used: amountValue(raw.daily_amount_used),
+    monthly_amount_used: amountValue(raw.monthly_amount_used),
+    // Count limits/counters (transactions)
+    daily_count_limit: dailyCountLimit,
+    monthly_count_limit: monthlyCountLimit,
+    daily_count_used: dailyCountUsed,
+    monthly_count_used: monthlyCountUsed,
+    // Legacy mirrors (read by older dashboards + the Android app)
+    daily_limit: dailyCountLimit,
+    monthly_limit: monthlyCountLimit,
+    daily_used: dailyCountUsed,
+    monthly_used: monthlyCountUsed,
     day_key: typeof raw.day_key === 'string' ? raw.day_key : '',
     month_key: typeof raw.month_key === 'string' ? raw.month_key : '',
     updated_at: Number(raw.updated_at) || 0,
@@ -201,12 +288,31 @@ export function normalizeNumberConfigs(rawNumbers) {
     out.push({
       number,
       provider: normalizeProvider(entry.provider),
-      daily_limit: limitValue(entry.daily_limit),
-      monthly_limit: limitValue(entry.monthly_limit),
+      // Count limits keep the legacy `daily_limit` / `monthly_limit` names working.
+      daily_count_limit: limitValue(entry.daily_count_limit ?? entry.daily_limit),
+      monthly_count_limit: limitValue(entry.monthly_count_limit ?? entry.monthly_limit),
+      daily_amount_limit: limitValue(entry.daily_amount_limit),
+      monthly_amount_limit: limitValue(entry.monthly_amount_limit),
     });
     if (out.length >= MAX_NUMBERS_PER_DEVICE) break;
   }
   return out;
+}
+
+// 1st / 2nd number of the same provider inside ONE brand (across its devices), so the
+// auto-failover can switch the checkout to the 2nd number without a DB query.
+export function providerNumbers(brand, providerId, now = Date.now()) {
+  const provider = normalizeProvider(providerId);
+  if (!brand || !provider) return [];
+  const rows = [];
+  for (const [deviceId, device] of Object.entries(brand.devices || {})) {
+    for (const numberState of Object.values(device?.numbers || {})) {
+      if (numberState.provider !== provider) continue;
+      rows.push({ device_id: deviceId, ...resetNumberCounters(numberState, now) });
+    }
+  }
+  return rows
+    .sort((a, b) => (a.slot === b.slot ? String(a.number).localeCompare(String(b.number)) : a.slot - b.slot));
 }
 
 export function registerDevice(state, { brandId, deviceId, numbers = [] }, now = Date.now()) {
@@ -222,9 +328,35 @@ export function registerDevice(state, { brandId, deviceId, numbers = [] }, now =
   const numberStates = { ...(currentBrand.devices[device]?.numbers || {}) };
   for (const config of configs) {
     const previous = numberStates[config.number] || null;
+    // Slot 1 / 2 per provider across the brand (the auto-failover order).
+    let providerSlots = 0;
+    for (const [deviceKey, otherDevice] of Object.entries(currentBrand.devices)) {
+      for (const [otherNumber, otherState] of Object.entries(otherDevice?.numbers || {})) {
+        if (otherState.provider !== config.provider) continue;
+        if (deviceKey === device && otherNumber === config.number) continue;
+        providerSlots += 1;
+      }
+    }
+    if (!previous) {
+      for (const [otherNumber, otherState] of Object.entries(numberStates)) {
+        if (otherState.provider !== config.provider) continue;
+        if (otherNumber === config.number) continue;
+        providerSlots += 1;
+      }
+    }
     numberStates[config.number] = {
-      ...(previous || { daily_used: 0, monthly_used: 0, day_key: dayKey(now), month_key: monthKey(now) }),
+      ...(previous || {
+        daily_used: 0,
+        monthly_used: 0,
+        daily_count_used: 0,
+        monthly_count_used: 0,
+        daily_amount_used: 0,
+        monthly_amount_used: 0,
+        day_key: dayKey(now),
+        month_key: monthKey(now),
+      }),
       ...config,
+      slot: previous?.slot || Math.min(providerSlots + 1, MAX_NUMBERS_PER_DEVICE),
       updated_at: now,
     };
   }
@@ -284,46 +416,148 @@ export function removeDevice(state, { brandId, deviceId }, now = Date.now()) {
 }
 
 
-function resetNumberCounters(numberState, now) {
+// Resets the Asia/Dhaka daily + monthly counters (count AND amount) when the key rolls.
+export function resetNumberCounters(numberState, now = Date.now()) {
   const next = { ...numberState };
   const today = dayKey(now);
   const month = monthKey(now);
   if (next.day_key !== today) {
     next.day_key = today;
     next.daily_used = 0;
+    next.daily_count_used = 0;
+    next.daily_amount_used = 0;
   }
   if (next.month_key !== month) {
     next.month_key = month;
     next.monthly_used = 0;
+    next.monthly_count_used = 0;
+    next.monthly_amount_used = 0;
   }
   return next;
 }
 
-export function publicBrandStatus(state, { brandId, now = Date.now(), windowMs = MFS_ONLINE_WINDOW_MS } = {}) {
+// Which limit (if any) is exhausted for ONE number, using the resolved provider limits.
+export function numberLimitStatus(numberState, providers = null, now = Date.now()) {
+  const safe = resetNumberCounters(numberState, now);
+  const limits = resolveNumberLimits(safe, providers);
+  const used = {
+    daily_amount_used: amountValue(safe.daily_amount_used),
+    daily_count_used: usedValue(safe.daily_count_used),
+    monthly_amount_used: amountValue(safe.monthly_amount_used),
+    monthly_count_used: usedValue(safe.monthly_count_used),
+  };
+  const reasons = [];
+  if (limits.daily_count_limit > 0 && used.daily_count_used >= limits.daily_count_limit) reasons.push('daily_limit_exceeded');
+  if (limits.daily_amount_limit > 0 && used.daily_amount_used >= limits.daily_amount_limit) reasons.push('daily_amount_limit_exceeded');
+  if (limits.monthly_count_limit > 0 && used.monthly_count_used >= limits.monthly_count_limit) reasons.push('monthly_limit_exceeded');
+  if (limits.monthly_amount_limit > 0 && used.monthly_amount_used >= limits.monthly_amount_limit) reasons.push('monthly_amount_limit_exceeded');
+  return {
+    number: safe.number,
+    provider: safe.provider,
+    slot: safe.slot || 1,
+    limits,
+    used,
+    limit_reached: reasons.length > 0,
+    reason: reasons[0] || '',
+    reasons,
+  };
+}
+
+// Auto-failover: the 1st number of the provider unless any of its four limits is full,
+// then the 2nd number. Both full -> `limit_reached: true` and no number is returned.
+export function selectProviderNumber(brand, providerId, { now = Date.now(), providers = null } = {}) {
+  const provider = normalizeProvider(providerId);
+  if (!provider) {
+    return { provider: '', provider_enabled: false, number: '', slot: 0, active_number: '', active_slot: 0, limit_reached: false, reason: 'invalid_provider', numbers: [] };
+  }
+  const enabled = isProviderEnabledFor(providers, provider);
+  const numbers = providerNumbers(brand, provider, now).map((row) => ({
+    ...numberLimitStatus(row, providers, now),
+    device_id: row.device_id,
+  }));
+  const active = enabled ? numbers.find((row) => !row.limit_reached) || null : null;
+  return {
+    provider,
+    provider_enabled: enabled,
+    number: active?.number || '',
+    slot: active?.slot || 0,
+    active_number: active?.number || '',
+    active_slot: active?.slot || 0,
+    limit_reached: enabled && numbers.length > 0 && !active,
+    reason: !enabled ? 'provider_disabled' : (numbers.length && !active ? 'limit_reached' : ''),
+    numbers,
+  };
+}
+
+export function publicBrandStatus(state, { brandId, now = Date.now(), windowMs = MFS_ONLINE_WINDOW_MS, providers = null } = {}) {
   const { brand } = ensureBrand(state, brandId);
-  if (!brand) return { online: false, last_heartbeat_at: 0, devices: [], pending_invoices: 0 };
+  if (!brand) {
+    return { online: false, last_heartbeat_at: 0, devices: [], pending_invoices: 0, providers: [], limit_reached: false };
+  }
+
+  // One selection per provider: the 1st number, or the 2nd once a limit is full.
+  const providerIds = new Set();
+  for (const device of Object.values(brand.devices)) {
+    for (const numberState of Object.values(device.numbers || {})) {
+      if (numberState.provider) providerIds.add(numberState.provider);
+    }
+  }
+  const selection = {};
+  const providerViews = [];
+  for (const provider of providerIds) {
+    const selected = selectProviderNumber(brand, provider, { now, providers });
+    selection[provider] = selected;
+    providerViews.push({
+      provider,
+      provider_enabled: selected.provider_enabled,
+      active_number: selected.active_number,
+      active_slot: selected.active_slot,
+      limit_reached: selected.limit_reached,
+      reason: selected.reason,
+      total_numbers: selected.numbers.length,
+    });
+  }
+
   const devices = Object.entries(brand.devices).map(([deviceId, device]) => ({
     device_id: deviceId,
     online: isMfsOnline(device.last_heartbeat_at, now, windowMs),
     last_heartbeat_at: device.last_heartbeat_at,
-    numbers: Object.values(device.numbers).map((number) => {
-      const safe = resetNumberCounters(number, now);
+    numbers: Object.values(device.numbers).map((numberState) => {
+      const status = numberLimitStatus(numberState, providers, now);
       return {
-        number: safe.number,
-        provider: safe.provider,
-        daily_limit: safe.daily_limit,
-        monthly_limit: safe.monthly_limit,
-        daily_used: safe.daily_used,
-        monthly_used: safe.monthly_used,
+        number: status.number,
+        provider: status.provider,
+        slot: status.slot,
+        provider_enabled: isProviderEnabledFor(providers, status.provider),
+        active: selection[status.provider]?.active_number === status.number,
+        limit_reached: status.limit_reached,
+        limit_reason: status.reason,
+        // Amount + count, limit + used — all live from this Durable Object
+        daily_amount_limit: status.limits.daily_amount_limit,
+        daily_count_limit: status.limits.daily_count_limit,
+        monthly_amount_limit: status.limits.monthly_amount_limit,
+        monthly_count_limit: status.limits.monthly_count_limit,
+        daily_amount_used: status.used.daily_amount_used,
+        daily_count_used: status.used.daily_count_used,
+        monthly_amount_used: status.used.monthly_amount_used,
+        monthly_count_used: status.used.monthly_count_used,
+        // Legacy mirrors (older dashboards read these)
+        daily_limit: status.limits.daily_count_limit,
+        monthly_limit: status.limits.monthly_count_limit,
+        daily_used: status.used.daily_count_used,
+        monthly_used: status.used.monthly_count_used,
       };
     }),
   }));
   const lastHeartbeat = devices.reduce((max, device) => Math.max(max, device.last_heartbeat_at), 0);
+  const enabledProviders = providerViews.filter((entry) => entry.provider_enabled);
   return {
     online: devices.some((device) => device.online),
     last_heartbeat_at: lastHeartbeat,
     devices,
     pending_invoices: brand.pending.length,
+    providers: providerViews,
+    limit_reached: enabledProviders.length > 0 && enabledProviders.every((entry) => entry.limit_reached),
   };
 }
 
@@ -414,7 +648,7 @@ function matchBufferedSms(state, { brandId, invoiceNo, now }) {
 }
 
 
-function applyNumberLimit(brand, { deviceId, sms, now }) {
+function applyNumberLimit(brand, { deviceId, sms, now, providers = null }) {
   const devices = { ...brand.devices };
   const ids = deviceId && devices[deviceId] ? [deviceId] : Object.keys(devices);
   for (const id of ids) {
@@ -422,24 +656,33 @@ function applyNumberLimit(brand, { deviceId, sms, now }) {
     const numberState = device?.numbers?.[sms.sender_phone];
     if (!numberState) continue;
     if (numberState.provider && sms.provider && numberState.provider !== sms.provider) continue;
+    // A provider switched OFF in Super Admin can never receive a new payment.
+    if (!isProviderEnabledFor(providers, numberState.provider)) {
+      return { blocked: true, reason: 'provider_disabled', brand };
+    }
     const safe = resetNumberCounters(numberState, now);
+    const status = numberLimitStatus(safe, providers, now);
     const withNumber = (value) => ({
       blocked: false,
       reason: '',
       brand: { ...brand, devices: { ...devices, [id]: { ...device, numbers: { ...device.numbers, [sms.sender_phone]: value } } } },
     });
-    if (safe.daily_limit > 0 && safe.daily_used >= safe.daily_limit) {
+    // Any of the four limits (count / amount × day / month) blocks this number. The
+    // checkout already switched the customer to the 2nd number at this point.
+    if (status.limit_reached) {
       const blocked = withNumber(safe);
-      return { ...blocked, blocked: true, reason: 'daily_limit_exceeded' };
+      return { ...blocked, blocked: true, reason: status.reason };
     }
-    if (safe.monthly_limit > 0 && safe.monthly_used >= safe.monthly_limit) {
-      const blocked = withNumber(safe);
-      return { ...blocked, blocked: true, reason: 'monthly_limit_exceeded' };
-    }
+    const dailyCount = status.used.daily_count_used + 1;
+    const monthlyCount = status.used.monthly_count_used + 1;
     return withNumber({
       ...safe,
-      daily_used: safe.daily_used + 1,
-      monthly_used: safe.monthly_used + 1,
+      daily_used: dailyCount,
+      daily_count_used: dailyCount,
+      monthly_used: monthlyCount,
+      monthly_count_used: monthlyCount,
+      daily_amount_used: Math.round((status.used.daily_amount_used + sms.amount) * 100) / 100,
+      monthly_amount_used: Math.round((status.used.monthly_amount_used + sms.amount) * 100) / 100,
       updated_at: now,
     });
   }
@@ -468,7 +711,7 @@ function matchedResult(state, brandId, brand, { invoice, sms, verifyMode }) {
 //   1. verify_phone — (brand_id, provider, sender_phone, amount >= payable) inside 10 minutes
 //   2. verify_trx_id — TrxID once + amount >= payable inside 24 hours
 //   3. otherwise buffer the SMS for 24 hours (it can match a later invoice)
-export function consumeSms(state, { brandId, deviceId, sms }, now = Date.now()) {
+export function consumeSms(state, { brandId, deviceId, sms, providers = null }, now = Date.now()) {
   const { brandId: brand, state: current, brand: currentBrand } = ensureBrand(state, brandId);
   if (!brand) return { matched: false, reason: 'invalid_brand', state: current };
   const trxId = normalizeTrxId(sms?.trx_id ?? sms?.trxId);
@@ -487,7 +730,7 @@ export function consumeSms(state, { brandId, deviceId, sms }, now = Date.now()) 
     return { matched: false, reason: 'duplicate_trx', state: current };
   }
 
-  const limited = applyNumberLimit(currentBrand, { deviceId: normalizeId(deviceId), sms: parsed, now });
+  const limited = applyNumberLimit(currentBrand, { deviceId: normalizeId(deviceId), sms: parsed, now, providers });
   if (limited.blocked) {
     return { matched: false, reason: limited.reason, state: withBrand(current, brand, limited.brand) };
   }

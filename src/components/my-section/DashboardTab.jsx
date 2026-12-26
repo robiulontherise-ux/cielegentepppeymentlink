@@ -1,23 +1,27 @@
+import { useEffect, useState } from 'react';
 import { Globe, Smartphone } from 'lucide-react';
 
-// Personal MFS limits (per number, per UTC day / month). Values follow the published
-// Bangladesh wallet limits and are only used for the tracker/warnings — the hard limits
-// enforced at payment time live in ClientMfsObject (`daily_limit` / `monthly_limit`).
+// Bangladesh MFS limits. These are the PLATFORM DEFAULTS (`platform:mfs-providers`,
+// first phase = Big 4 only). The live values always come from the Durable Object
+// (ClientMfsObject) through `/api/app/bootstrap` — this table is only the fallback and
+// the source of the progress-bar denominators.
 export const PROVIDER_LIMITS = {
   bkash: { dailyCount: 100, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 },
-  nagad: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 100, monthlyAmt: 300000 },
-  upay: { dailyCount: 100, dailyAmt: 50000, monthlyCount: 1000, monthlyAmt: 300000 },
-  // Rocket keeps its transaction-count limits (1,00,000 / 10,00,000) as documented.
-  rocket: { dailyCount: 100000, dailyAmt: 50000, monthlyCount: 1000000, monthlyAmt: 300000 },
-  cellfin: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
-  islamic_wallet: { dailyCount: 20, dailyAmt: 25000, monthlyCount: 100, monthlyAmt: 100000 },
-  mcash: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 200, monthlyAmt: 150000 },
-  ok_wallet: { dailyCount: 50, dailyAmt: 30000, monthlyCount: 300, monthlyAmt: 200000 },
-  pathao_pay: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
+  nagad: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 },
+  upay: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 1000, monthlyAmt: 300000 },
+  rocket: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 100, monthlyAmt: 300000 },
+  // Disabled by default in the first phase (Super Admin can switch them ON later).
   tap: { dailyCount: 100, dailyAmt: 100000, monthlyCount: 1000, monthlyAmt: 1000000 },
+  mcash: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 200, monthlyAmt: 150000 },
+  cellfin: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
+  pathao_pay: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
+  ok_wallet: { dailyCount: 50, dailyAmt: 30000, monthlyCount: 300, monthlyAmt: 200000 },
+  islamic_wallet: { dailyCount: 20, dailyAmt: 25000, monthlyCount: 100, monthlyAmt: 100000 },
 };
 
-export const DEFAULT_LIMITS = { dailyCount: 100, dailyAmt: 30000, monthlyCount: 100, monthlyAmt: 300000 };
+export const BIG4_PROVIDER_IDS = ['bkash', 'nagad', 'upay', 'rocket'];
+
+export const DEFAULT_LIMITS = { dailyCount: 100, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 };
 
 // Clean labels for every Bangladesh provider (the table + the warnings use them).
 export const PROVIDER_LABELS = {
@@ -35,13 +39,16 @@ export const PROVIDER_LABELS = {
 
 // Shown as the cell tooltip so a client knows the number is a placeholder/config value.
 export const PROVIDER_NOTES = {
-  rocket: 'Rocket: 1,00,000 daily / 10,00,000 monthly transactions (config-driven)',
-  cellfin: 'CellFin: per-wallet limit, confirm with the app before a big campaign',
-  islamic_wallet: 'Islamic Wallet: 20 transactions / day',
-  mcash: 'mCash: per-wallet limit, confirm with the app',
-  ok_wallet: 'OK Wallet: per-wallet limit, confirm with the app',
-  pathao_pay: 'Pathao Pay: per-wallet limit, confirm with the app',
-  tap: 'TAP: 1,00,000 daily / 10,00,000 monthly transactions',
+  bkash: 'bKash: ৳50,000 / 100 daily · ৳3,00,000 / 250 monthly',
+  nagad: 'Nagad: ৳50,000 / 50 daily · ৳3,00,000 / 250 monthly',
+  upay: 'Upay: ৳50,000 / 50 daily · ৳3,00,000 / 1,000 monthly',
+  rocket: 'Rocket: ৳50,000 / 50 daily · ৳3,00,000 / 100 monthly',
+  tap: 'TAP: disabled by default — enable it in Super Admin → MFS Providers',
+  mcash: 'mCash: disabled by default — enable it in Super Admin → MFS Providers',
+  cellfin: 'CellFin: disabled by default — enable it in Super Admin → MFS Providers',
+  pathao_pay: 'Pathao Pay: disabled by default — enable it in Super Admin → MFS Providers',
+  ok_wallet: 'OK Wallet: disabled by default — enable it in Super Admin → MFS Providers',
+  islamic_wallet: 'Islamic Wallet: disabled by default — enable it in Super Admin → MFS Providers',
 };
 
 export function providerLabel(key) {
@@ -49,100 +56,183 @@ export function providerLabel(key) {
   return PROVIDER_LABELS[id] || String(key || 'Gateway').toUpperCase();
 }
 
+// `platform:mfs-providers` entry -> { dailyCount, dailyAmt, monthlyCount, monthlyAmt }.
+export function providerLimitsFromDoc(doc, key) {
+  const id = String(key || '').trim().toLowerCase();
+  const list = Array.isArray(doc?.providers) ? doc.providers : [];
+  const entry = list.find((row) => String(row?.provider || '').toLowerCase() === id);
+  if (!entry) return null;
+  return {
+    dailyCount: Number(entry.daily_count_limit) || 0,
+    dailyAmt: Number(entry.daily_amount_limit) || 0,
+    monthlyCount: Number(entry.monthly_count_limit) || 0,
+    monthlyAmt: Number(entry.monthly_amount_limit) || 0,
+  };
+}
+
 export function providerLimits(key, overrides = null) {
   const id = String(key || '').trim().toLowerCase();
   const base = PROVIDER_LIMITS[id] || DEFAULT_LIMITS;
-  const custom = overrides && typeof overrides === 'object' ? overrides[id] : null;
+  const fromDoc = providerLimitsFromDoc(overrides, id);
+  if (fromDoc) {
+    return {
+      dailyCount: fromDoc.dailyCount || base.dailyCount,
+      dailyAmt: fromDoc.dailyAmt || base.dailyAmt,
+      monthlyCount: fromDoc.monthlyCount || base.monthlyCount,
+      monthlyAmt: fromDoc.monthlyAmt || base.monthlyAmt,
+    };
+  }
+  const custom = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? overrides[id] : null;
   return custom && typeof custom === 'object' ? { ...base, ...custom } : base;
 }
 
+// Only the wallets switched ON in Super Admin are shown to the client.
+export function enabledProviderIds(doc = null) {
+  const list = Array.isArray(doc?.providers) ? doc.providers : [];
+  if (!list.length) return [...BIG4_PROVIDER_IDS];
+  return list.filter((row) => row?.enabled === true).map((row) => String(row.provider || '').toLowerCase());
+}
+
+function percentOf(used, limit) {
+  const max = Number(limit) || 0;
+  if (max <= 0) return 0;
+  return Math.min((Number(used) || 0) / max * 100, 100);
+}
+
+
+function formatMoney(value) {
+  return Number(value || 0).toLocaleString('en-US');
+}
+
 export default function DashboardTab({ devices = [], gatewayNumbers = [], brands = [], providerLimitsConfig = null }) {
-  const warnings = [];
-  gatewayNumbers.forEach((gw) => {
-    const isPersonal = gw.type === 'personal' || !gw.type;
-    if (!isPersonal || !gw.brand_id) return;
+  const [platform, setPlatform] = useState(null);
+  const [liveDevices, setLiveDevices] = useState([]);
+  const [loaded, setLoaded] = useState(false);
 
-    const providerName = providerLabel(gw.provider);
-    const matchedBrand = brands.find((b) => String(b.id) === String(gw.brand_id));
-    const bName = gw.brand_name || matchedBrand?.name || 'Unknown Brand';
-    const lim = providerLimits(gw.provider, providerLimitsConfig);
+  // Live used/limit (amount + count) and the active 1st/2nd number come from the
+  // client's Durable Object through authworker `/api/app/bootstrap`.
+  useEffect(() => {
+    let active = true;
+    fetch('/api/app/bootstrap', {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json', 'x-requested-with': 'sa-app' },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setPlatform(data.mfs_providers || null);
+        setLiveDevices(Array.isArray(data.devices) ? data.devices : []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => { active = false; };
+  }, []);
 
-    const maxPerc = Math.max(
-      (Number(gw.daily_count) || 0) / lim.dailyCount,
-      (Number(gw.daily_amount) || 0) / lim.dailyAmt,
-      (Number(gw.monthly_count) || 0) / lim.monthlyCount,
-      (Number(gw.monthly_volume) || 0) / lim.monthlyAmt,
-    );
-    const hasNumber2 = Boolean(gw.number_2);
-    const hasNumber3 = Array.isArray(gw.additional_numbers) && gw.additional_numbers.length > 0;
-    const currentLevel = Math.floor(maxPerc);
-    const percInLevel = maxPerc - currentLevel;
+  const doc = platform || providerLimitsConfig;
+  const enabledIds = enabledProviderIds(doc);
+  const isEnabled = (provider) => {
+    const id = String(provider || '').trim().toLowerCase();
+    if (!id) return false;
+    return enabledIds.length === 0 ? true : enabledIds.includes(id);
+  };
 
-    if (currentLevel === 0) {
-      if (percInLevel >= 0.8) {
-        warnings.push({
-          brand: bName,
-          msg: !hasNumber2
-            ? `${providerName} at ${(percInLevel * 100).toFixed(0)}%. Please add a 2nd Number!`
-            : `${providerName} at ${(percInLevel * 100).toFixed(0)}%. Ensure 2nd Number is online.`,
-        });
-      }
-    } else if (currentLevel === 1) {
-      if (!hasNumber2) {
-        warnings.push({
-          brand: bName,
-          msg: `${providerName} Limit Reached (100%). Please add a 2nd Number immediately!`,
-        });
-      } else if (percInLevel >= 0.8) {
-        warnings.push({
-          brand: bName,
-          msg: !hasNumber3
-            ? `${providerName} 2nd NM at ${(percInLevel * 100).toFixed(0)}%. Please add a 3rd Number!`
-            : `${providerName} 2nd NM at ${(percInLevel * 100).toFixed(0)}%. Ensure 3rd Number is online.`,
-        });
-      } else if (percInLevel === 0 && maxPerc === 1) {
-        warnings.push({
-          brand: bName,
-          msg: `${providerName} routed to 2nd Number. Ensure it is online.`,
-        });
-      } else {
-        warnings.push({
-          brand: bName,
-          msg: `${providerName} routed to 2nd Number.`,
-        });
-      }
-    } else if (!hasNumber2) {
-      warnings.push({
-        brand: bName,
-        msg: `${providerName} Limit Reached! Please add a 2nd Number immediately!`,
-      });
-    } else if (!hasNumber3) {
-      warnings.push({
-        brand: bName,
-        msg: `${providerName} 2nd Limit Reached! Please add a 3rd Number immediately!`,
-      });
-    } else if (percInLevel >= 0.8) {
-      warnings.push({
-        brand: bName,
-        msg: `${providerName} 3rd NM at ${(percInLevel * 100).toFixed(0)}%.`,
-      });
-    } else {
-      warnings.push({
-        brand: bName,
-        msg: `${providerName} routed to 3rd Number.`,
+  const brandNameOf = (brandId, fallback) => fallback
+    || brands.find((brand) => String(brand.id) === String(brandId))?.name
+    || 'Unknown Brand';
+
+  // 1) LIVE rows — ClientMfsObject already applied the provider ON/OFF + auto-failover.
+  const liveRows = [];
+  for (const device of liveDevices) {
+    for (const number of Array.isArray(device?.numbers) ? device.numbers : []) {
+      if (!number?.number) continue;
+      if (number.provider_enabled === false || !isEnabled(number.provider)) continue;
+      liveRows.push({
+        key: `live-${device.brand_id}-${number.number}`,
+        live: true,
+        brand_id: device.brand_id,
+        device_id: device.device_id,
+        online: device.online === true,
+        provider: number.provider,
+        number: number.number,
+        slot: Number(number.slot) || 1,
+        active: number.active === true,
+        limit_reached: number.limit_reached === true,
+        limit_reason: number.limit_reason || '',
+        daily_amount_used: Number(number.daily_amount_used) || 0,
+        daily_count_used: Number(number.daily_count_used) || 0,
+        monthly_amount_used: Number(number.monthly_amount_used) || 0,
+        monthly_count_used: Number(number.monthly_count_used) || 0,
+        daily_amount_limit: Number(number.daily_amount_limit) || 0,
+        daily_count_limit: Number(number.daily_count_limit) || 0,
+        monthly_amount_limit: Number(number.monthly_amount_limit) || 0,
+        monthly_count_limit: Number(number.monthly_count_limit) || 0,
       });
     }
-  });
+  }
+  const liveKeys = new Set(liveRows.map((row) => `${row.brand_id}|${row.number}`));
 
-  const groupedGateways = gatewayNumbers
-    .filter((gw) => gw.brand_id)
-    .reduce((acc, gw) => {
-      const matchedBrand = brands.find((b) => String(b.id) === String(gw.brand_id));
-      const brandName = gw.brand_name || matchedBrand?.name || 'Unknown Brand';
-      if (!acc[brandName]) acc[brandName] = [];
-      acc[brandName].push(gw);
-      return acc;
-    }, {});
+  // 2) Fallback rows — a saved gateway row whose device has not reported yet.
+  const fallbackRows = gatewayNumbers
+    .filter((gw) => gw.brand_id && isEnabled(gw.provider))
+    .filter((gw) => !liveKeys.has(`${gw.brand_id}|${gw.number}`))
+    .map((gw, index) => {
+      const lim = providerLimits(gw.provider, doc);
+      return {
+        key: `saved-${gw.id || index}`,
+        live: false,
+        brand_id: gw.brand_id,
+        brand_name: gw.brand_name,
+        provider: gw.provider,
+        number: gw.number,
+        slot: 1,
+        active: true,
+        limit_reached: false,
+        limit_reason: '',
+        daily_amount_used: Number(gw.daily_amount) || 0,
+        daily_count_used: Number(gw.daily_count) || 0,
+        monthly_amount_used: Number(gw.monthly_volume) || 0,
+        monthly_count_used: Number(gw.monthly_count) || 0,
+        daily_amount_limit: lim.dailyAmt,
+        daily_count_limit: lim.dailyCount,
+        monthly_amount_limit: lim.monthlyAmt,
+        monthly_count_limit: lim.monthlyCount,
+      };
+    });
+  const rows = [...liveRows, ...fallbackRows];
+
+  // Warnings: a full number needs a 2nd number (or another provider).
+  const warnings = [];
+  for (const row of rows) {
+    if (row.limit_reached) {
+      warnings.push({
+        brand: brandNameOf(row.brand_id, row.brand_name),
+        msg: `${providerLabel(row.provider)} ${row.slot === 2 ? '2nd' : '1st'} number limit reached (${row.limit_reason || 'limit'}). Add another number or switch provider.`,
+      });
+      continue;
+    }
+    const maxPerc = Math.max(
+      percentOf(row.daily_amount_used, row.daily_amount_limit),
+      percentOf(row.daily_count_used, row.daily_count_limit),
+      percentOf(row.monthly_amount_used, row.monthly_amount_limit),
+      percentOf(row.monthly_count_used, row.monthly_count_limit),
+    );
+    if (maxPerc >= 80) {
+      warnings.push({
+        brand: brandNameOf(row.brand_id, row.brand_name),
+        msg: `${providerLabel(row.provider)} ${row.slot === 2 ? '2nd' : '1st'} number at ${maxPerc.toFixed(0)}% — keep the next number online.`,
+      });
+    }
+  }
+
+  const grouped = rows.reduce((acc, row) => {
+    const name = brandNameOf(row.brand_id, row.brand_name);
+    if (!acc[name]) acc[name] = [];
+    acc[name].push(row);
+    return acc;
+  }, {});
+
 
   return (
     <div className="ms-container ms-narrow">
@@ -185,7 +275,12 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
       </div>
 
       <div className="ms-block">
-        <h2 className="ms-heading-lg">Gateway Tracker (Volume &amp; Count)</h2>
+        <h2 className="ms-heading-lg">Gateway Tracker (Live Amount &amp; Count)</h2>
+        <p className="ms-muted-xs">
+          Live from ClientMfsObject: Asia/Dhaka daily &amp; monthly amount + count, the active
+          1st/2nd number, and automatic failover the moment any limit is full. Only the wallets
+          enabled in Super Admin → MFS Providers are shown.
+        </p>
         {warnings.length > 0 && (
           <div className="ms-warning-list">
             {warnings.map((w, i) => (
@@ -196,18 +291,20 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
           </div>
         )}
 
-        {Object.keys(groupedGateways).length === 0 ? (
-          <div className="ms-empty-box">No gateways configured yet.</div>
+        {!loaded && rows.length === 0 ? (
+          <div className="ms-empty-box">Loading the live MFS state…</div>
+        ) : Object.keys(grouped).length === 0 ? (
+          <div className="ms-empty-box">No enabled gateway configured yet.</div>
         ) : (
           <div className="ms-stack-md">
-            {Object.entries(groupedGateways).map(([brandName, gateways]) => (
+            {Object.entries(grouped).map(([brandName, gateways]) => (
               <div key={brandName} className="ms-card-table">
                 <div className="ms-card-table-head">
                   <h3>
                     <Globe size={19} className="ms-text-blue" />
                     {brandName}
                   </h3>
-                  <span className="ms-count-badge">{gateways.length} Gateways</span>
+                  <span className="ms-count-badge">{gateways.length} Numbers</span>
                 </div>
                 <div className="ms-table-scroll">
                   <table className="ms-table">
@@ -215,104 +312,74 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
                       <tr>
                         <th>Gateway</th>
                         <th>Number</th>
-                        <th className="ms-align-right">Daily Trx</th>
                         <th className="ms-align-right">Daily Vol (৳)</th>
-                        <th className="ms-align-right">Monthly Trx</th>
+                        <th className="ms-align-right">Daily Count</th>
                         <th className="ms-align-right">Monthly Vol (৳)</th>
-                        <th className="ms-align-center">Status</th>
+                        <th className="ms-align-right">Monthly Count</th>
+                        <th className="ms-align-center">Usage</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {gateways.map((gw, idx) => {
-                        const monthlyVol = Number(gw.monthly_volume) || 0;
-                        const dailyVol = Number(gw.daily_amount) || 0;
-                        const monthlyCount = Number(gw.monthly_count) || 0;
-                        const dailyCount = Number(gw.daily_count) || 0;
-                        const isPersonal = gw.type === 'personal' || !gw.type;
-                        const lim = providerLimits(gw.provider, providerLimitsConfig);
-
-                        const limitDailyCount = isPersonal ? lim.dailyCount : 999999;
-                        const limitDailyAmount = isPersonal ? lim.dailyAmt : 9999999;
-                        const limitMonthlyCount = isPersonal ? lim.monthlyCount : 999999;
-                        const limitMonthlyAmount = isPersonal ? lim.monthlyAmt : 9999999;
-
-                        const percDailyCount = (dailyCount / limitDailyCount) * 100;
-                        const percDailyAmount = (dailyVol / limitDailyAmount) * 100;
-                        const percMonthlyCount = (monthlyCount / limitMonthlyCount) * 100;
-                        const percMonthlyAmount = (monthlyVol / limitMonthlyAmount) * 100;
-                        const isNearLimit =
-                          percDailyCount >= 80 ||
-                          percDailyAmount >= 80 ||
-                          percMonthlyCount >= 80 ||
-                          percMonthlyAmount >= 80;
-                        const isCrossed =
-                          percDailyCount >= 100 ||
-                          percDailyAmount >= 100 ||
-                          percMonthlyCount >= 100 ||
-                          percMonthlyAmount >= 100;
-                        const maxPerc = Math.max(percDailyCount, percDailyAmount, percMonthlyCount, percMonthlyAmount);
-
+                      {gateways.map((row) => {
+                        const maxPerc = Math.max(
+                          percentOf(row.daily_amount_used, row.daily_amount_limit),
+                          percentOf(row.daily_count_used, row.daily_count_limit),
+                          percentOf(row.monthly_amount_used, row.monthly_amount_limit),
+                          percentOf(row.monthly_count_used, row.monthly_count_limit),
+                        );
+                        const isNear = maxPerc >= 80;
                         return (
-                          <tr key={gw.id || idx} className={isNearLimit && !isCrossed ? 'ms-row-alert' : ''}>
+                          <tr key={row.key} className={isNear && !row.limit_reached ? 'ms-row-alert' : ''}>
                             <td>
                               <div className="ms-provider-cell">
-                                <span title={PROVIDER_NOTES[String(gw.provider || '').toLowerCase()] || ''}>
-                                  {providerLabel(gw.provider)}
+                                <span title={PROVIDER_NOTES[String(row.provider || '').toLowerCase()] || ''}>
+                                  {providerLabel(row.provider)}
                                 </span>
-                                {!isPersonal && <span className="ms-merchant-tag">MERCHANT</span>}
+                                <span className="ms-merchant-tag">{row.slot === 2 ? '2ND' : '1ST'}</span>
                               </div>
                             </td>
                             <td>
                               <div className="ms-number-stack">
                                 <div className="ms-number-line">
-                                  <span className={isCrossed ? 'ms-strike' : 'ms-text-white'}>{gw.number}</span>
-                                  {!isCrossed ? (
+                                  <span className={row.limit_reached ? 'ms-strike' : 'ms-text-white'}>{row.number}</span>
+                                  {row.limit_reached ? (
+                                    <span className="ms-badge-red">LIMIT REACHED</span>
+                                  ) : row.active ? (
                                     <span className="ms-badge-emerald">✅ ACTIVE</span>
                                   ) : (
-                                    <span className="ms-badge-red">LIMIT REACHED</span>
+                                    <span className="ms-badge-slate">STANDBY</span>
                                   )}
                                 </div>
-                                {gw.number_2 && (
-                                  <div className="ms-number-line">
-                                    <span className={isCrossed ? 'ms-text-white' : 'ms-muted-text'}>{gw.number_2}</span>
-                                    {isCrossed ? (
-                                      <span className="ms-badge-emerald">✅ ACTIVE</span>
-                                    ) : (
-                                      <span className="ms-badge-slate">STANDBY</span>
-                                    )}
-                                  </div>
-                                )}
+                                <span className="ms-muted-xs">
+                                  {row.live ? 'Live' : 'Saved (device has not reported yet)'}
+                                </span>
                               </div>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percDailyCount >= 80 ? 'danger' : ''}`}>
-                              {dailyCount}{' '}
-                              <span className="ms-limit-sub">
-                                / {isPersonal ? (limitDailyCount >= 100000 ? `${limitDailyCount / 100000}L` : limitDailyCount.toLocaleString()) : '∞'}
-                              </span>
+                            <td className={`ms-align-right ms-num-cell ${percentOf(row.daily_amount_used, row.daily_amount_limit) >= 80 ? 'danger' : ''}`}>
+                              {formatMoney(row.daily_amount_used)}{' '}
+                              <span className="ms-limit-sub">/ {formatMoney(row.daily_amount_limit)}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percDailyAmount >= 80 ? 'danger' : ''}`}>
-                              {dailyVol.toLocaleString()}{' '}
-                              <span className="ms-limit-sub">/ {isPersonal ? `${limitDailyAmount / 1000}k` : '∞'}</span>
+                            <td className={`ms-align-right ms-num-cell ${percentOf(row.daily_count_used, row.daily_count_limit) >= 80 ? 'danger' : ''}`}>
+                              {row.daily_count_used}{' '}
+                              <span className="ms-limit-sub">/ {row.daily_count_limit}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percMonthlyCount >= 80 ? 'danger' : ''}`}>
-                              {monthlyCount}{' '}
-                              <span className="ms-limit-sub">
-                                / {isPersonal ? (limitMonthlyCount >= 100000 ? `${limitMonthlyCount / 100000}L` : limitMonthlyCount.toLocaleString()) : '∞'}
-                              </span>
+                            <td className={`ms-align-right ms-num-cell ${percentOf(row.monthly_amount_used, row.monthly_amount_limit) >= 80 ? 'danger' : ''}`}>
+                              {formatMoney(row.monthly_amount_used)}{' '}
+                              <span className="ms-limit-sub">/ {formatMoney(row.monthly_amount_limit)}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percMonthlyAmount >= 80 ? 'danger' : ''}`}>
-                              {monthlyVol.toLocaleString()}{' '}
-                              <span className="ms-limit-sub">/ {isPersonal ? `${limitMonthlyAmount / 100000}L` : '∞'}</span>
+                            <td className={`ms-align-right ms-num-cell ${percentOf(row.monthly_count_used, row.monthly_count_limit) >= 80 ? 'danger' : ''}`}>
+                              {row.monthly_count_used}{' '}
+                              <span className="ms-limit-sub">/ {row.monthly_count_limit}</span>
                             </td>
                             <td className="ms-align-center">
                               <div className="ms-progress-wrap">
                                 <div className="ms-progress-track">
                                   <div
-                                    className={`ms-progress-fill ${isNearLimit ? 'danger' : 'ok'}`}
-                                    style={{ width: `${Math.min(maxPerc, 100)}%` }}
+                                    className={`ms-progress-fill ${isNear ? 'danger' : 'ok'}`}
+                                    style={{ width: `${maxPerc}%` }}
                                   />
                                 </div>
-                                <span className={`ms-progress-label ${isNearLimit ? 'danger' : ''}`}>
+                                <span className={`ms-progress-label ${isNear ? 'danger' : ''}`}>
                                   {maxPerc.toFixed(1)}%
                                 </span>
                               </div>
@@ -327,25 +394,22 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
             ))}
           </div>
         )}
-        <p className="ms-muted-xs">
-          Limits shown here are the Bangladesh wallet placeholders used for the tracker. Rocket keeps{' '}
-          <strong>1,00,000 daily / 10,00,000 monthly</strong> transactions, and every number&apos;s real
-          limit comes from the device config (ClientMfsObject <code>daily_limit</code> /{' '}
-          <code>monthly_limit</code>) — not from this table.
-        </p>
       </div>
 
       <h2 className="ms-heading-lg">Dashboard Overview</h2>
       <div className="ms-overview-grid">
         <div className="ms-kpi-card">
           <p className="ms-kpi-label">Today&apos;s Volume</p>
-          <p className="ms-kpi-value">৳ 0</p>
+          <p className="ms-kpi-value">
+            ৳ {formatMoney(rows.reduce((sum, row) => sum + (row.live ? row.daily_amount_used : 0), 0))}
+          </p>
         </div>
         <div className="ms-kpi-card">
-          <p className="ms-kpi-label">Pending Invoices</p>
-          <p className="ms-kpi-value">0</p>
+          <p className="ms-kpi-label">Active Numbers</p>
+          <p className="ms-kpi-value">{rows.filter((row) => row.active && !row.limit_reached).length}</p>
         </div>
       </div>
     </div>
   );
 }
+

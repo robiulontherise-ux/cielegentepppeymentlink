@@ -241,7 +241,7 @@ test('registering a device copies the Bangladesh rule into Neon and the Durable 
   assert.equal(upsert.payload.userId, CLIENT_ID);
   assert.equal(upsert.payload.brandId, BRAND_ID);
   assert.equal(upsert.payload.country, 'Bangladesh');
-  assert.equal(upsert.payload.rule.sender_number, 'BRAC Bank | Brack Bank | bKash | NAGAD | 16216 | upay | Rocket');
+  assert.equal(upsert.payload.rule.sender_number, 'bKash | NAGAD | 16216 | upay | Rocket');
   assert.equal(upsert.payload.rule.webhook_edge_url, 'https://checkout.socialagent.site/api/sms-forwarder');
   assert.equal(upsert.payload.rule.anon_key, '');
 });

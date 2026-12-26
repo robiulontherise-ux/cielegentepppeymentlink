@@ -17,4 +17,4 @@ MOTHER_SITE_ORIGIN = "https://mainbdsed.pages.dev"
 SITE_NAME = "Social Agent"
 SEO_OG_IMAGE = "https://socialagent.site/og-image.png"
 # Optional: set to "https://socialagent.site/sitemap.xml" once a sitemap exists.
-SEO_SITEMAP_URL = ""
+SEO_SITEMAP_URL = "https://socialagent.site/sitemap.xml"

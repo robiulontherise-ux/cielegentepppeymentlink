@@ -81,6 +81,91 @@ test('a super_admin can list sub-admins and the permission keys', async () => {
   assert.equal(json.permission_keys.length, 8);
 });
 
+// `platform:mfs-providers` — Super Admin / Sub-Admin (`qr.manage`) ON/OFF + limits.
+test('a sub_admin without qr.manage cannot read the MFS providers', async () => {
+  const env = baseEnv(accessDb({ role: roleRow('sub_admin', ['pricing.edit'], 'active', 'sub@example.com') }));
+  const response = await handleRequest(
+    request('/api/access/mfs-providers', { token: authToken('sub@example.com') }),
+    env,
+  );
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).error, 'permission_denied');
+});
+
+test('GET /api/access/mfs-providers returns the Big 4 enabled and six disabled', async () => {
+  const env = baseEnv(accessDb({ role: roleRow('super_admin', [], 'active', 'admin@example.com') }));
+  const response = await handleRequest(
+    request('/api/access/mfs-providers', { token: authToken('admin@example.com') }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const json = await response.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.kv_key, 'platform:mfs-providers');
+  assert.equal(json.source, 'fallback');
+  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket']);
+  assert.equal(json.providers.providers.length, 10);
+  const bkash = json.providers.providers.find((entry) => entry.provider === 'bkash');
+  assert.deepEqual(
+    [bkash.daily_amount_limit, bkash.daily_count_limit, bkash.monthly_amount_limit, bkash.monthly_count_limit],
+    [50000, 100, 300000, 250],
+  );
+  assert.equal(json.providers.providers.find((entry) => entry.provider === 'tap').enabled, false);
+});
+
+test('PUT /api/access/mfs-providers saves an ON/OFF + limits change into KV', async () => {
+  const env = baseEnv(accessDb({ role: roleRow('super_admin', [], 'active', 'admin@example.com') }));
+  const saved = await handleRequest(
+    request('/api/access/mfs-providers', {
+      method: 'PUT',
+      token: authToken('admin@example.com'),
+      body: {
+        providers: {
+          bkash: { enabled: true, daily_amount_limit: 40000, daily_count_limit: 80, monthly_amount_limit: 250000, monthly_count_limit: 200 },
+          tap: { enabled: true, daily_count_limit: 10 },
+        },
+      },
+    }),
+    env,
+  );
+  assert.equal(saved.status, 200);
+  const json = await saved.json();
+  assert.equal(json.ok, true);
+  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket', 'tap']);
+  const bkash = json.providers.providers.find((entry) => entry.provider === 'bkash');
+  assert.equal(bkash.daily_amount_limit, 40000);
+  assert.equal(bkash.monthly_count_limit, 200);
+  assert.equal(json.providers.providers.find((entry) => entry.provider === 'tap').enabled, true);
+
+  // The document is stored in KV and a re-read returns the saved values.
+  const stored = JSON.parse(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.get('platform:mfs-providers'));
+  assert.equal(stored.providers.bkash.daily_amount_limit, 40000);
+  assert.equal(stored.updated_by, 'admin@example.com');
+
+  const reread = await handleRequest(
+    request('/api/access/mfs-providers', { token: authToken('admin@example.com') }),
+    env,
+  );
+  const rereadJson = await reread.json();
+  assert.equal(rereadJson.source, 'kv');
+  assert.equal(rereadJson.providers.providers.find((entry) => entry.provider === 'tap').enabled, true);
+});
+
+test('PUT /api/access/mfs-providers rejects an unknown provider without touching KV', async () => {
+  const env = baseEnv(accessDb({ role: roleRow('super_admin', [], 'active', 'admin@example.com') }));
+  const response = await handleRequest(
+    request('/api/access/mfs-providers', {
+      method: 'PUT',
+      token: authToken('admin@example.com'),
+      body: { provider: 'not_a_wallet', enabled: true },
+    }),
+    env,
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, 'invalid_provider');
+  assert.equal(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.has('platform:mfs-providers'), false);
+});
+
 test('an influencer cannot edit max_uses / discount_pct / commission_pct (403 admin_only_field)', async () => {
   const env = baseEnv(accessDb({ role: roleRow('influencer', [], 'active', 'inf@example.com') }));
   const response = await handleRequest(

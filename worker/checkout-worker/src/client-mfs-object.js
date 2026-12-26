@@ -35,10 +35,16 @@ import { verifyJwt } from './jwt.js';
 import { markInvoicePaid } from './invoice.js';
 import { runFulfillment } from './fulfillment.js';
 import { pushInvoiceLive } from './live-sync.js';
+import { readMfsProviders } from '../../shared/mfsProviders.js';
 
 const STATE_KEY = 'client_mfs';
 const SECRET_KEY = 'hmac_secret';
 const CLIENT_KEY = 'client_id';
+// platform:mfs-providers is cached inside the Durable Object for 60s so a checkout never
+// pays a KV round-trip per request, while an admin ON/OFF still lands within a minute.
+const PROVIDERS_KEY = 'mfs_providers';
+const PROVIDERS_AT_KEY = 'mfs_providers_at';
+const PROVIDERS_TTL_MS = 60 * 1000;
 // TeleSales call history lives in this Durable Object forever (no Neon queries).
 const TELESALES_CALLS_KEY = 'telesales_calls';
 const TELESALES_CALL_LIMIT = 200;
@@ -80,6 +86,26 @@ export class ClientMfsObject extends DurableObject {
   async onlineWindowMs() {
     const value = Number(this.env?.MFS_ONLINE_WINDOW_SECONDS);
     return Number.isFinite(value) && value > 0 ? value * 1000 : undefined;
+  }
+
+  // Live `platform:mfs-providers` document (enabled + 4 limits per provider), cached for
+  // 60 seconds inside this Durable Object. Never contains a secret.
+  async providerConfig({ now = Date.now(), force = false } = {}) {
+    try {
+      const cachedAt = Number(await this.ctx.storage.get(PROVIDERS_AT_KEY)) || 0;
+      const cached = await this.ctx.storage.get(PROVIDERS_KEY);
+      if (!force && cached && now - cachedAt < PROVIDERS_TTL_MS) return cached;
+    } catch {
+      // fall through to KV
+    }
+    const { providers } = await readMfsProviders(this.env);
+    try {
+      await this.ctx.storage.put(PROVIDERS_KEY, providers);
+      await this.ctx.storage.put(PROVIDERS_AT_KEY, now);
+    } catch {
+      // the cache write is best-effort
+    }
+    return providers;
   }
 
   // The per-client `whsec_...` secret is fetched once from authworker with the
@@ -147,10 +173,12 @@ export class ClientMfsObject extends DurableObject {
   async status({ brandId = '', now = Date.now() } = {}) {
     const state = await this.loadState();
     const windowMs = await this.onlineWindowMs();
+    const providers = await this.providerConfig({ now });
     return {
       ok: true,
       max_devices: MAX_DEVICES_PER_BRAND,
-      ...publicBrandStatus(state, { brandId, now, windowMs }),
+      provider_config: providers,
+      ...publicBrandStatus(state, { brandId, now, windowMs, providers }),
     };
   }
 
@@ -257,7 +285,8 @@ export class ClientMfsObject extends DurableObject {
     }
 
     const state = await this.loadState();
-    const result = consumeSms(state, { brandId, deviceId, sms }, now);
+    const providers = await this.providerConfig({ now });
+    const result = consumeSms(state, { brandId, deviceId, sms, providers }, now);
     await this.saveState(result.state);
     await this.rememberClient(clientId);
     if (!result.matched) return { ok: true, matched: false, reason: result.reason };
@@ -271,7 +300,8 @@ export class ClientMfsObject extends DurableObject {
   async handleSmsTrusted({ clientId = '', brandId = '', deviceId = '', sms = {} }) {
     const now = Date.now();
     const state = await this.loadState();
-    const result = consumeSms(state, { brandId, deviceId, sms }, now);
+    const providers = await this.providerConfig({ now });
+    const result = consumeSms(state, { brandId, deviceId, sms, providers }, now);
     await this.saveState(result.state);
     await this.rememberClient(clientId);
     if (!result.matched) return { ok: true, matched: false, reason: result.reason };

@@ -32,7 +32,7 @@ test('the default Bangladesh rule matches the live forwarder endpoints', () => {
   const rules = normalizeSmsRules(null);
   const rule = rules.countries.Bangladesh;
   assert.equal(rules.default_country, 'Bangladesh');
-  assert.equal(rule.sender_number, 'BRAC Bank | Brack Bank | bKash | NAGAD | 16216 | upay | Rocket');
+  assert.equal(rule.sender_number, 'bKash | NAGAD | 16216 | upay | Rocket');
   assert.equal(rule.text_filter, '(?i)(?:TrxID|TxnID|TxID)\\s*[:\\s]\\s*([A-Z0-9]+)');
   assert.equal(rule.headers, '{"Content-Type":"application/json"}');
   assert.equal(

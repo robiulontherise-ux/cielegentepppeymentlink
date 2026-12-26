@@ -9,7 +9,7 @@
 //     "countries": {
 //       "Bangladesh": {
 //         "country": "Bangladesh",
-//         "sender_number": "BRAC Bank | ... | Rocket",
+//         "sender_number": "bKash | NAGAD | 16216 | upay | Rocket",
 //         "text_filter": "(?i)(?:TrxID|TxnID|TxID)\\s*[:\\s]\\s*([A-Z0-9]+)",
 //         "headers": "{\"Content-Type\":\"application/json\"}",
 //         "json_payload_template": "{\"from\":\"%from%\",...}",
@@ -48,7 +48,10 @@ const MAX_URL = 500;
 
 export const DEFAULT_BANGLADESH_RULE = Object.freeze({
   country: DEFAULT_SMS_COUNTRY,
-  sender_number: 'BRAC Bank | Brack Bank | bKash | NAGAD | 16216 | upay | Rocket',
+  // MFS-only sender list: the Big 4 mobile wallets (+ 16216 = upay short code).
+  // BRAC Bank was removed on purpose — no bank SMS is forwarded any more. Super Admin
+  // can still add `tap` / `mCash` etc. from the UI.
+  sender_number: 'bKash | NAGAD | 16216 | upay | Rocket',
   text_filter: '(?i)(?:TrxID|TxnID|TxID)\\s*[:\\s]\\s*([A-Z0-9]+)',
   headers: '{"Content-Type":"application/json"}',
   json_payload_template: '{"from":"%from%","text":"%text%","sentStamp":%sentStamp%,"receivedStamp":%receivedStamp%,"sim":"%sim%"}',

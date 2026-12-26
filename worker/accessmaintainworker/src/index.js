@@ -68,6 +68,12 @@ import {
   siteAssetsBase,
 } from './paymethods.js';
 import {
+  MFS_PROVIDERS_KV_KEY,
+  mergeMfsProviders,
+  normalizeMfsProviders,
+  publicMfsProviders,
+} from '../../shared/mfsProviders.js';
+import {
   applyInvoiceAction,
   brandOwner,
   deleteRole,
@@ -728,6 +734,44 @@ async function handleSmsRulesUpdate(request, env) {
   });
 }
 
+// ---------- platform MFS providers (`platform:mfs-providers`) ----------
+//
+// Super Admin (or a Sub-Admin holding `qr.manage`) decides which of the 10 Bangladesh
+// wallets are offered and the four limits of each one. ClientMfsObject reads this same
+// KV key directly, so an ON/OFF or a limit change is live within 60 seconds without a
+// deploy — and a disabled provider can never receive a payment.
+
+async function handleMfsProvidersGet(request, env) {
+  const auth = await requirePermission(request, env, 'qr.manage');
+  if (auth.error) return auth.error;
+  const stored = await readKvJson(env, MFS_PROVIDERS_KV_KEY);
+  return jsonResponse({
+    ok: true,
+    kv_key: MFS_PROVIDERS_KV_KEY,
+    source: stored ? 'kv' : 'fallback',
+    providers: publicMfsProviders(normalizeMfsProviders(stored)),
+  });
+}
+
+async function handleMfsProvidersUpdate(request, env) {
+  const auth = await requirePermission(request, env, 'qr.manage');
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const merged = mergeMfsProviders(await readKvJson(env, MFS_PROVIDERS_KV_KEY), body, {
+    updatedBy: auth.email,
+  });
+  if (!merged.ok) return jsonError(400, merged.error, 'Choose a valid MFS provider.');
+  if (!(await writeKvJson(env, MFS_PROVIDERS_KV_KEY, merged.providers))) {
+    return jsonError(503, 'kv_not_configured', 'The MFS provider store is not configured.');
+  }
+  return jsonResponse({
+    ok: true,
+    kv_key: MFS_PROVIDERS_KV_KEY,
+    providers: publicMfsProviders(merged.providers),
+  });
+}
+
 // ---------- influencers (email only) ----------
 
 async function handleInfluencersGet(request, env) {
@@ -1196,6 +1240,10 @@ export async function handleRequest(request, env = {}) {
       response = await handleSmsRulesUpdate(request, env);
     } else if (method === 'PUT' && path === '/api/access/pay-methods') {
       response = await handlePayMethodsUpdate(request, env);
+    } else if (method === 'GET' && path === '/api/access/mfs-providers') {
+      response = await handleMfsProvidersGet(request, env);
+    } else if (method === 'PUT' && path === '/api/access/mfs-providers') {
+      response = await handleMfsProvidersUpdate(request, env);
     } else if (method === 'POST' && path === '/api/access/pay-methods/qr') {
       response = await handlePayMethodQrUpload(request, env);
     } else if (method === 'GET' && path === '/api/access/influencers') {
