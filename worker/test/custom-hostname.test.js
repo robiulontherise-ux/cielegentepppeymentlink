@@ -125,6 +125,7 @@ test('create calls the Cloudflare API and stores the hostname + SSL status in KV
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
 
 test('sync_brand writes the KV record without calling Cloudflare', async () => {
   const env = makeEnv();
@@ -157,6 +158,4 @@ test('a missing Cloudflare token returns a clean setup state (no crash)', async 
   assert.equal(body.configured, false);
   assert.equal(body.state, 'clean_setup');
   assert.deepEqual(body.required_env, ['CF_CUSTOM_HOSTNAME_ZONE_ID', 'CF_CUSTOM_HOSTNAME_TOKEN']);
-});
-
 });

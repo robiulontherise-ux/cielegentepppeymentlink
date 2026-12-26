@@ -118,6 +118,7 @@ test('the manual stock click writes the same fields the automation hook uses', a
   const record = JSON.parse(await env.BRAND_KV.get(`post:${BRAND}:general:tee`));
   assert.equal(record.stock, 9);
   assert.equal(record.stock_auto_decrement, true);
+});
 
 test('order-paid hook decrements the stock, blocks at zero and rejects a bad signature', async () => {
   const env = makeEnv();
@@ -151,6 +152,4 @@ test('order-paid hook decrements the stock, blocks at zero and rejects a bad sig
     body: JSON.stringify({ brand_unique_code: BRAND, order_id: 'INV-3', items, ts, signature: 'f'.repeat(64) }),
   }), env);
   assert.equal(bad.status, 401);
-});
-
 });

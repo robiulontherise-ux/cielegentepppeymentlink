@@ -75,6 +75,10 @@ test('GET /health returns JSON only', async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /application\/json/);
   const json = await response.json();
+  assert.equal(json.ok, true);
+  assert.equal(json.service, 'apiworker');
+  assert.equal(json.checkout_host, 'checkout.socialagent.site');
+});
 
 test('digital checkout creates a signed /web checkout URL', async () => {
   const { response, json } = await create({
@@ -218,11 +222,6 @@ test('multi-currency: invalid currency falls back to the brand/default currency'
     currency: 'rupees',
   });
   assert.equal(json.currency, 'BDT');
-});
-
-  assert.equal(json.ok, true);
-  assert.equal(json.service, 'apiworker');
-  assert.equal(json.checkout_host, 'checkout.socialagent.site');
 });
 
 test('validation: order_id, product_type, amounts and customer fields', async () => {

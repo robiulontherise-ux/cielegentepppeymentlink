@@ -117,6 +117,7 @@ test('Auto-Record attaches a finished recording as a serial lesson', () => {
   assert.equal(updated.updated, true);
   assert.equal(updated.course.subjects[0].lessons[0].video_url, 'https://cdn.example/rec-2.mp4');
   assert.equal(applyRecordingToCourse(course, { recordingUrl: 'javascript:alert(1)' }).ok, false);
+});
 
 test('room-event + recording webhooks are HMAC verified and persisted to BRAND_KV', async () => {
   const course = {
@@ -176,6 +177,4 @@ test('room-event + recording webhooks are HMAC verified and persisted to BRAND_K
   assert.match(recBody.lesson.video_url, /^https:\/\/site-assets\.socialagent\.site\/brands\//);
   const saved = JSON.parse(await env.BRAND_KV.get(`course:${BRAND}:${COURSE}`));
   assert.equal(saved.subjects[0].lessons[0].video_url, recBody.lesson.video_url);
-});
-
 });

@@ -77,6 +77,8 @@ test('quota wallet: usage, top-up credit and clean percentages', () => {
   const empty = quotaView(addQuotaUsage(base, { video_minutes: 60 }), null);
   assert.equal(empty.video_exhausted, true);
   assert.equal(creditQuota(base, { kind: 'video', minutes: 300 }).video_total, 360);
+  assert.equal(creditQuota(base, { kind: 'live', minutes: 120 }).live_total, 180);
+});
 
 test('Class → Subject → Serial Lessons normalisation and drag-and-drop reorder', () => {
   const curriculum = normalizeCurriculum({
@@ -170,9 +172,6 @@ test('the generated Client Worker contains the EdTech admin, top-up and orders f
   assert.match(source, /stream\/direct-upload/);
   assert.match(source, /live\/room/);
   assert.match(source, /account\/api\/orders/);
-});
-
-  assert.equal(creditQuota(base, { kind: 'live', minutes: 120 }).live_total, 180);
 });
 
 test('top-up packages come from KV (or the safe defaults)', () => {

@@ -645,6 +645,7 @@ test('course posts link customers to the gated /account/course/:id page', async 
     const html = await response.text();
     assert.match(html, /href="\/account\/course\/math-101">Buy \/ Access Course</);
   });
+});
 
 test('owner-granted KV access opens the course page without a DO entry (revoke closes it)', async () => {
   const env = makeEnv();
@@ -685,6 +686,4 @@ test('owner-granted KV access opens the course page without a DO entry (revoke c
   } finally {
     stub.restore();
   }
-});
-
 });
