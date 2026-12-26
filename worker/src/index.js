@@ -1178,8 +1178,13 @@ export default {
     }
 
     // Reject cross-domain browser requests outside the configured allowed origins.
+    // A mutation that carries `Authorization: Bearer <JWT>` (Android app / API client) is
+    // not CSRF-able, so the app routes accept it without an Origin header — a cookie
+    // request still must come from our own dashboard origin.
     const isMutation = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE';
-    if (!isOriginAllowed(request, env, { requireOrigin: isMutation })) {
+    const hasBearer = (request.headers.get('authorization') || '').startsWith('Bearer ');
+    const bearerAppMutation = isAppPath && isMutation && hasBearer;
+    if (!isOriginAllowed(request, env, { requireOrigin: isMutation && !bearerAppMutation })) {
       return json({ message: 'Requests from this origin are not allowed.' }, 403);
     }
 
