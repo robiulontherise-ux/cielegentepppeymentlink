@@ -183,11 +183,13 @@ function isHtmlResponse(response) {
   return (response.headers.get('content-type') || '').toLowerCase().includes('text/html');
 }
 
-// Mother site pages are served from the Pages production project. The project ships a
-// `noindex` robots meta for preview safety, so the mother origin must drop it.
+// Mother site pages are served from the Pages production project. Only a LEGACY
+// `noindex` robots meta is stripped: the current build ships `index, follow`, which must
+// stay in the HTML for crawlers. Preview (`.pages.dev`) safety is handled by the origin.
 const REMOVE_NOINDEX = {
   element(element) {
-    element.remove();
+    const content = (element.getAttribute('content') || '').toLowerCase();
+    if (content.includes('noindex')) element.remove();
   },
 };
 

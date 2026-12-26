@@ -9,6 +9,7 @@ import {
   NO_BRAND_MESSAGE,
   NO_DEVICE_MESSAGE,
   buildBootstrapMessage,
+  buildBootstrapPayload,
   mergeDevices,
 } from '../src/app/bootstrap.js';
 
@@ -16,6 +17,52 @@ const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
 const BRAND_ID = '22222222-2222-4222-8222-222222222222';
 const OTHER_CLIENT_ID = '33333333-3333-4333-8333-333333333333';
 const HMAC_SECRET = 'whsec_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+test('the bootstrap payload carries the live MFS provider config + amount/count numbers', () => {
+  const devices = mergeDevices(
+    [{ brand_id: BRAND_ID, device_id: 'Walton-Primo', country: 'Bangladesh' }],
+    {
+      [BRAND_ID]: {
+        devices: [{
+          device_id: 'Walton-Primo',
+          online: true,
+          last_heartbeat_at: 1,
+          numbers: [{
+            number: '01700000001',
+            provider: 'bkash',
+            slot: 1,
+            active: true,
+            limit_reached: false,
+            daily_amount_limit: 50000,
+            daily_count_limit: 100,
+            monthly_amount_limit: 300000,
+            monthly_count_limit: 250,
+            daily_amount_used: 1250,
+            daily_count_used: 3,
+            monthly_amount_used: 9000,
+            monthly_count_used: 12,
+          }],
+        }],
+      },
+    },
+  );
+  const payload = buildBootstrapPayload({
+    brands: [{ id: BRAND_ID, name: 'Demo Brand', brand_unique_code: '1-000001' }],
+    devices,
+    mfsProviders: { providers: [{ provider: 'bkash', enabled: true }], enabled_ids: ['bkash'] },
+  });
+  assert.equal(payload.mfs_providers.enabled_ids[0], 'bkash');
+  const number = payload.devices[0].numbers[0];
+  assert.equal(number.number, '01700000001');
+  assert.equal(number.active, true);
+  assert.equal(number.slot, 1);
+  assert.equal(number.daily_amount_used, 1250);
+  assert.equal(number.daily_count_used, 3);
+  assert.equal(number.monthly_count_limit, 250);
+  // Legacy mirrors stay available for the Android app.
+  assert.equal(number.daily_limit, 100);
+  assert.equal(number.daily_used, 3);
+});
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {

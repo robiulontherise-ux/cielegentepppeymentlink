@@ -66,10 +66,17 @@ function textResponse(status, message, headers = {}) {
   });
 }
 
+// robots.txt for the mother site. Bots reach this Worker through gatewayworker, so it
+// must publish the SAME policy as public/robots.txt: the public surface is allowed,
+// the private application routes are disallowed, and the sitemap is advertised.
+const PRIVATE_ROBOTS_PATHS = ['/dashboard', '/admin', '/telesales', '/teacher', '/influencer', '/api/'];
+
 export function robotsResponse(hostname, env = {}) {
   const host = normalizeHostname(hostname);
   const preview = isPreviewHost(host);
-  const lines = preview ? ['User-agent: *', 'Disallow: /'] : ['User-agent: *', 'Allow: /'];
+  const lines = preview
+    ? ['User-agent: *', 'Disallow: /']
+    : ['User-agent: *', 'Allow: /', '', ...PRIVATE_ROBOTS_PATHS.map((path) => `Disallow: ${path}`)];
   const sitemap = normalizeUrl(env?.SEO_SITEMAP_URL);
   if (!preview && sitemap) lines.push('', `Sitemap: ${sitemap}`);
   return new Response(`${lines.join('\n')}\n`, {
