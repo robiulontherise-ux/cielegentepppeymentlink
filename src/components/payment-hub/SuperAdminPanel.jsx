@@ -13,10 +13,13 @@ import {
   fetchPlatformPricing,
   fetchSmsRules,
   fetchSubAdmins,
+  fetchSupportCallQueue,
+  answerSupportCall,
   markInfluencerPaymentDone,
   pauseBrandPayments,
   paymentReportProofUrl,
   sendInfluencerPayoutMessage,
+  setSupportPresence,
   unpauseBrandPayments,
   updateBillingSettings,
   updateCouponQuota,
@@ -123,6 +126,8 @@ export default function SuperAdminPanel() {
   const [payoutThreads, setPayoutThreads] = useState([]);
   const [payoutDrafts, setPayoutDrafts] = useState({});
   const [payoutReply, setPayoutReply] = useState({});
+  // Live support queue (SupportCallHubObject): presence + Waiting / Connected calls.
+  const [queue, setQueue] = useState(null);
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -508,6 +513,42 @@ export default function SuperAdminPanel() {
     setMfsDoc(doc);
     setMfsForm(mfsFormFromProviders(doc || {}));
     showToast(`${row.label} saved to platform:mfs-providers (live within 60s).`, 'success');
+  }
+
+  // Live support queue: opening the Reports tab marks this admin Online (heartbeat every
+  // 10s) so customers can actually reach the audio call. Closing the tab / switching away
+  // marks the admin Offline. Nothing is stored in Neon.
+  useEffect(() => {
+    if (tab !== 'reports' || !(isSuper || permissions.includes('support_calls.manage'))) return undefined;
+    let active = true;
+    const beat = async () => {
+      const result = await fetchSupportCallQueue();
+      if (active && result.ok) setQueue(result.data);
+    };
+    void setSupportPresence('online');
+    void beat();
+    const timer = window.setInterval(() => {
+      void setSupportPresence('online');
+      void beat();
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      void setSupportPresence('offline');
+    };
+  }, [tab, isSuper, me?.role?.role]);
+
+  async function pickUpCall(callId) {
+    setBusy(`answer-${callId}`);
+    const result = await answerSupportCall(callId);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not pick up this call.', 'error');
+      return;
+    }
+    showToast(`You are now on invoice ${result.data.call?.invoice_id || ''}.`, 'success');
+    const refreshed = await fetchSupportCallQueue();
+    if (refreshed.ok) setQueue(refreshed.data);
   }
 
   if (loading) {
@@ -1116,6 +1157,73 @@ export default function SuperAdminPanel() {
             <button type="button" onClick={() => void loadReports()} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
               <RefreshCw className="h-3.5 w-3.5" /> {reportsLoading ? 'Loading…' : 'Reload reports'}
             </button>
+          </div>
+
+          <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-cyan-100">Live Support Queue (Audio Only)</p>
+                <p className="text-xs text-cyan-200/70">
+                  এই ট্যাব খোলা থাকলে আপনি <strong>Online</strong> — কাস্টমার “Live Audio Call” চাপলে কল এখানে আসবে।
+                  ট্যাব বন্ধ করলে বা অন্য ট্যাবে গেলে আপনি Offline হয়ে যাবেন।
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-white">Online {Number(queue?.counts?.admins_online) || 0}</span>
+                <span className="rounded-full bg-amber-600 px-3 py-1 text-white">Busy {Number(queue?.counts?.admins_busy) || 0}</span>
+                <span className="rounded-full bg-slate-700 px-3 py-1 text-slate-200">Waiting {Number(queue?.counts?.waiting) || 0}</span>
+                <span className="rounded-full bg-cyan-700 px-3 py-1 text-white">Connected {Number(queue?.counts?.connected) || 0}</span>
+              </div>
+            </div>
+
+            {(queue?.waiting || []).length > 0 && (
+              <div className="mt-3 space-y-2">
+                <p className="text-xs font-bold text-amber-200">Waiting calls</p>
+                {(queue.waiting || []).map((call) => (
+                  <div key={call.call_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                    <p className="text-xs text-amber-100">
+                      <span className="font-mono">{call.invoice_id}</span> · {call.brand_unique_code} · {call.created_at}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void pickUpCall(call.call_id)}
+                      disabled={busy === `answer-${call.call_id}`}
+                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40"
+                    >
+                      {busy === `answer-${call.call_id}` ? 'Connecting…' : 'Pick up'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(queue?.connected || []).length > 0 && (
+              <div className="mt-3 space-y-1">
+                <p className="text-xs font-bold text-cyan-200">Connected now</p>
+                {(queue.connected || []).map((call) => (
+                  <p key={call.call_id} className="text-[11px] text-cyan-100">
+                    <span className="font-mono">{call.invoice_id}</span> ↔ {call.admin_email || 'admin'} (since {call.connected_at})
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {(queue?.admins || []).length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {(queue.admins || []).map((admin) => (
+                  <span
+                    key={admin.email}
+                    className={`rounded-full px-3 py-1 text-[11px] font-semibold ${admin.status === 'online'
+                      ? 'bg-emerald-600 text-white'
+                      : admin.status === 'busy'
+                        ? 'bg-amber-600 text-white'
+                        : 'bg-slate-700 text-slate-300'}`}
+                  >
+                    {admin.email} · {admin.status}{admin.call_id ? ` · ${admin.call_id}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
 
           {reports.length === 0 && (

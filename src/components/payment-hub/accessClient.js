@@ -170,6 +170,41 @@ export const fetchSupportCallQueue = async () => {
   return { ok: response.ok, status: response.status, data: data || {} };
 };
 
+// Marks the signed-in admin Online / Busy / Offline in SupportCallHubObject. Opening the
+// Platform Admin -> Reports tab is what makes the "Live Audio Call" button usable.
+export const setSupportPresence = async (status) => {
+  const token = getBillingSessionToken();
+  const response = await fetch('https://socialagent.site/api/support-call/admin/presence', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      'x-requested-with': 'sa-support',
+    },
+    credentials: 'include',
+    body: JSON.stringify({ status }),
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+};
+
+// `support_calls.manage` holder picks up a waiting call (which invoice they are on).
+export const answerSupportCall = async (callId) => {
+  const token = getBillingSessionToken();
+  const response = await fetch('https://socialagent.site/api/support-call/admin/answer', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      'x-requested-with': 'sa-support',
+    },
+    credentials: 'include',
+    body: JSON.stringify({ call_id: callId }),
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+};
+
 export default {
   fetchAccessMe,
   fetchTeleSalesMembers,
@@ -220,4 +255,6 @@ export default {
   fetchBrandPauseState,
   paymentReportProofUrl,
   fetchSupportCallQueue,
+  setSupportPresence,
+  answerSupportCall,
 };
