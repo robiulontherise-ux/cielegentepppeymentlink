@@ -982,6 +982,7 @@ export async function upsertInfluencer(env, {
 }
 
 export async function setCouponQuota(env, code, maxUses) {
+
   const normalized = normalizeCouponCode(code);
   if (!normalized) return { ok: false, error: 'invalid_code' };
   const value = maxUses === null ? null : Math.max(Math.trunc(Number(maxUses)) || 0, 0);
@@ -991,6 +992,33 @@ export async function setCouponQuota(env, code, maxUses) {
       where upper(coalesce(code, coupon_code)) = upper($1)
       returning id, coalesce(code, coupon_code) as code, max_uses, used_count`,
     [normalized, value],
+  ));
+  return result.rows[0] ? { ok: true, coupon: result.rows[0] } : { ok: false, error: 'coupon_not_found' };
+}
+
+// Super Admin: edit discount / commission / quota / status in ONE statement.
+// The existing `sync_influencer_coupon_percents` trigger keeps the legacy
+// `customer_discount_percent` / `commission_percent` pair identical, so both are set here.
+// No row is ever deleted and `used_count` is never rewritten.
+export async function updateCouponTerms(env, code, { discountPct, commissionPct, maxUses, status }) {
+  const normalized = normalizeCouponCode(code);
+  if (!normalized) return { ok: false, error: 'invalid_code' };
+  const hasQuota = maxUses !== undefined;
+  const quota = hasQuota ? (maxUses === null ? null : Math.max(Math.trunc(Number(maxUses)) || 0, 0)) : null;
+  const couponStatus = status ? normalizeCouponStatus(status) : null;
+  const result = await run(env, (client) => client.query(
+    `update public.influencer_coupons
+        set discount_pct = $2,
+            commission_pct = $3,
+            customer_discount_percent = $2,
+            commission_percent = $3,
+            max_uses = case when $4::boolean then $5::int else max_uses end,
+            status = coalesce($6, status),
+            updated_at = now()
+      where upper(coalesce(code, coupon_code)) = upper($1)
+      returning id, influencer_profile_id, coalesce(code, coupon_code) as code, influencer_email,
+                discount_pct, commission_pct, max_uses, used_count, status, valid_from, valid_until, updated_at`,
+    [normalized, discountPct, commissionPct, hasQuota, quota, couponStatus],
   ));
   return result.rows[0] ? { ok: true, coupon: result.rows[0] } : { ok: false, error: 'coupon_not_found' };
 }

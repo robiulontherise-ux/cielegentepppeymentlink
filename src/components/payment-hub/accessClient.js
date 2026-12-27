@@ -86,6 +86,19 @@ export const updateCouponQuota = (code, maxUses) => accessRequest('/influencers/
   method: 'POST',
   body: { code, max_uses: maxUses },
 });
+// Super Admin only: edit discount_pct / commission_pct / max_uses of ONE coupon.
+// The Worker enforces `discount_pct + commission_pct <= 100` and mirrors `coupon:{CODE}`.
+export const updateInfluencerCouponTerms = (payload) => accessRequest('/influencers/terms', {
+  method: 'PATCH',
+  body: payload,
+});
+
+// Global coupon-box ON/OFF (`platform:billing-settings`).
+export const fetchBillingSettings = () => accessRequest('/billing-settings');
+export const updateBillingSettings = (showCouponBox) => accessRequest('/billing-settings', {
+  method: 'PUT',
+  body: { show_coupon_box: showCouponBox },
+});
 export const fetchSubAdmins = () => accessRequest('/subadmins');
 export const upsertSubAdmin = (payload) => accessRequest('/subadmins', { method: 'POST', body: payload });
 
@@ -124,6 +137,9 @@ export default {
   fetchInfluencers,
   upsertInfluencer,
   updateCouponQuota,
+  updateInfluencerCouponTerms,
+  fetchBillingSettings,
+  updateBillingSettings,
   fetchSubAdmins,
   upsertSubAdmin,
   fetchTeachers,

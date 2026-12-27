@@ -19,6 +19,11 @@ routes = [
   # "Connect Telegram for Service Alert" (Profile -> Brand) + the Alert Bot webhook.
   { pattern = "socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/api/alerts/*", zone_name = "socialagent.site" },
+  # Same-origin proxy to billingworker (`/api/billing/pricing`, `/api/billing/invoices`, ...).
+  # Without this route the Pages SPA answers those paths with HTML and the Service &
+  # Billing tab (invoices, pay-methods, the influencer coupon box) cannot load.
+  { pattern = "socialagent.site/api/billing/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/billing/*", zone_name = "socialagent.site" },
 ]
 
 [vars]
@@ -113,6 +118,13 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 [[services]]
 binding = "CHECKOUT_WORKER"
 service = "checkoutworker"
+
+# billingworker service binding — the same-origin `/api/billing/*` dashboard proxy uses it
+# so invoices, pricing, pay-methods and the influencer coupon box never depend on a
+# same-zone HTTP subrequest (which can answer 522).
+[[services]]
+binding = "BILLING_WORKER"
+service = "billingworker"
 
 [[queues.producers]]
 binding = "BRAND_QUEUE_00"

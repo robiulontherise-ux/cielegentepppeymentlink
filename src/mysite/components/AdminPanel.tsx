@@ -6,6 +6,7 @@ import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
+import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -78,12 +79,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [siteLogo, setSiteLogo] = useState(siteSettings?.site_logo || '');
   const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#6366f1');
   const [textSize, setTextSize] = useState(siteSettings?.text_size || 'normal');
+  const [mobileCols, setMobileCols] = useState<number>(Number(siteSettings?.mobile_cols) || 2);
+  const [desktopCols, setDesktopCols] = useState<number>(Number(siteSettings?.desktop_cols) || 3);
   const [siteNameColor, setSiteNameColor] = useState(siteSettings?.site_name_color || '');
   const [siteNameSize, setSiteNameSize] = useState(siteSettings?.site_name_size || 'normal');
   const [showDefaultHome, setShowDefaultHome] = useState(siteSettings?.show_default_home || false);
   const [defaultHomeContent, setDefaultHomeContent] = useState(siteSettings?.default_home_content || '');
   const [defaultHomeFormatType, setDefaultHomeFormatType] = useState(siteSettings?.default_home_format_type || 'standard');
   const [footerButtons, setFooterButtons] = useState<Array<{ label: string; url_or_page: string; is_external?: boolean }>>(siteSettings?.footer_buttons || []);
+
+  // Client-owned (brand) coupons — BRAND_KV only (`coupons:{brand}`), never Neon.
+  const [brandCoupons, setBrandCoupons] = useState<Array<any>>([]);
+  const [couponForm, setCouponForm] = useState({
+    code: '',
+    type: 'percent',
+    value: '',
+    expires_at: '',
+    max_uses: '',
+  });
+  const [couponBusy, setCouponBusy] = useState('');
 
   // Real-time synchronization of browser tab title and favicon in Admin CMS
   useEffect(() => {
@@ -235,6 +249,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setSiteLogo(siteSettings.site_logo || '');
       setPrimaryColor(siteSettings.primary_color || '#6366f1');
       setTextSize(siteSettings.text_size || 'normal');
+      setMobileCols(Number(siteSettings.mobile_cols) || 2);
+      setDesktopCols(Number(siteSettings.desktop_cols) || 3);
       setSiteNameColor(siteSettings.site_name_color || '');
       setSiteNameSize(siteSettings.site_name_size || 'normal');
       setShowDefaultHome(siteSettings.show_default_home || false);
@@ -253,6 +269,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         site_logo: siteLogo,
         primary_color: primaryColor,
         text_size: textSize,
+        mobile_cols: mobileCols,
+        desktop_cols: desktopCols,
         site_name_color: siteNameColor,
         site_name_size: siteNameSize,
         show_default_home: showDefaultHome,
@@ -269,7 +287,100 @@ ${defaultHomeContent}`
     }
   };
 
+  // -------------------------------------------------------------------------
+  // Client-owned (brand) coupons — BRAND_KV `coupons:{brand}` (no Neon)
+  // -------------------------------------------------------------------------
+  const couponBrandId = siteSettings?.brand_id || '';
+
+  const loadCoupons = async () => {
+    if (!couponBrandId) return;
+    try {
+      const result = await listBrandCoupons({ brandId: couponBrandId });
+      setBrandCoupons(result.coupons || []);
+    } catch (err: any) {
+      showNotice('Coupons could not be loaded: ' + (err?.message || 'KV unavailable'));
+    }
+  };
+
+  useEffect(() => {
+    void loadCoupons();
+    // Reload only when the brand changes; loadCoupons is stable for this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [couponBrandId]);
+
+  const handleSaveCoupon = async () => {
+    if (!couponBrandId) {
+      showNotice('Create the brand/site first, then add coupons.');
+      return;
+    }
+    const code = couponForm.code.trim().toUpperCase();
+    if (!/^[A-Z0-9][A-Z0-9_-]{1,31}$/.test(code)) {
+      showNotice('Use 3-32 letters, digits, _ or - for the coupon code.');
+      return;
+    }
+    const value = Number(couponForm.value);
+    if (!(value > 0)) {
+      showNotice('Enter a discount value above 0.');
+      return;
+    }
+    setCouponBusy('save');
+    try {
+      const result = await saveBrandCoupon({
+        code,
+        type: couponForm.type,
+        value,
+        expires_at: couponForm.expires_at.trim(),
+        max_uses: couponForm.max_uses === '' ? 0 : Number(couponForm.max_uses),
+        enabled: true,
+      }, { brandId: couponBrandId });
+      setBrandCoupons(result.coupons || []);
+      setCouponForm({ code: '', type: 'percent', value: '', expires_at: '', max_uses: '' });
+      showNotice(`Coupon ${code} saved to BRAND_KV (coupons:${result.brand || ''}).`);
+    } catch (err: any) {
+      showNotice('Coupon save failed: ' + (err?.message || 'KV unavailable'));
+    } finally {
+      setCouponBusy('');
+    }
+  };
+
+  const handleToggleCoupon = async (coupon: any) => {
+    if (!couponBrandId) return;
+    setCouponBusy(coupon.code);
+    try {
+      const result = await saveBrandCoupon({
+        code: coupon.code,
+        type: coupon.type,
+        value: coupon.value,
+        expires_at: coupon.expires_at || '',
+        max_uses: coupon.max_uses,
+        enabled: coupon.status === 'off',
+      }, { brandId: couponBrandId });
+      setBrandCoupons(result.coupons || []);
+      showNotice(coupon.status === 'off' ? 'Coupon enabled.' : 'Coupon disabled.');
+    } catch (err: any) {
+      showNotice(err?.message || 'Could not update the coupon.');
+    } finally {
+      setCouponBusy('');
+    }
+  };
+
+  const handleDeleteCoupon = async (code: string) => {
+    if (!couponBrandId) return;
+    if (!(await showConfirm(`Delete coupon ${code}?`))) return;
+    setCouponBusy(code);
+    try {
+      const result = await deleteBrandCoupon(code, { brandId: couponBrandId });
+      setBrandCoupons(result.coupons || []);
+      showNotice('Coupon deleted.');
+    } catch (err: any) {
+      showNotice(err?.message || 'Could not delete the coupon.');
+    } finally {
+      setCouponBusy('');
+    }
+  };
+
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+
     if (disableExternalEffects) {
       showNotice('Image uploads are disabled in shared mode. Paste an existing image URL instead.');
       return;
@@ -292,6 +403,8 @@ ${defaultHomeContent}`
           site_logo: newLogoUrl,
           primary_color: primaryColor,
           text_size: textSize,
+          mobile_cols: mobileCols,
+          desktop_cols: desktopCols,
           site_name_color: siteNameColor,
           site_name_size: siteNameSize,
           show_default_home: showDefaultHome,
@@ -1265,6 +1378,33 @@ ${postContent}`
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Product Grid — Mobile</label>
+                  <select
+                    value={mobileCols}
+                    onChange={(e) => setMobileCols(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value={1}>1 per row</option>
+                    <option value={2}>2 per row (Default)</option>
+                    <option value={3}>3 per row</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Product Grid — Desktop</label>
+                  <select
+                    value={desktopCols}
+                    onChange={(e) => setDesktopCols(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value={2}>2 per row</option>
+                    <option value={3}>3 per row (Default)</option>
+                    <option value={4}>4 per row</option>
+                  </select>
+                </div>
+              </div>
+
               <button
                 onClick={handleSaveSettingsSubmit}
                 className="w-full py-2.5 mt-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-500/20"
@@ -1328,6 +1468,129 @@ ${postContent}`
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Brand (client-owned) coupons — BRAND_KV `coupons:{brand}`, never Neon */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-4">
+              <div>
+                <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-emerald-400" />
+                  স্টোর / কোর্স কুপন (Store Coupons)
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  আপনার নিজের ব্র্যান্ডের কুপন — BRAND_KV <span className="font-mono">coupons:{couponBrandId || 'brand'}</span>।
+                  চেকআউটে সার্ভার-সাইডে ভ্যালিডেট হয়, Neon ব্যবহার হয় না।
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Coupon Code</label>
+                  <input
+                    type="text"
+                    value={couponForm.code}
+                    onChange={(e) => setCouponForm((c) => ({ ...c, code: e.target.value.toUpperCase() }))}
+                    placeholder="SAVE10"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Type</label>
+                  <select
+                    value={couponForm.type}
+                    onChange={(e) => setCouponForm((c) => ({ ...c, type: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm"
+                  >
+                    <option value="percent">Percent (%)</option>
+                    <option value="flat">Flat (৳)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Value</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={couponForm.value}
+                    onChange={(e) => setCouponForm((c) => ({ ...c, value: e.target.value }))}
+                    placeholder="10"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Max Uses (0 = unlimited)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={couponForm.max_uses}
+                    onChange={(e) => setCouponForm((c) => ({ ...c, max_uses: e.target.value }))}
+                    placeholder="0"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Expires At (optional)</label>
+                  <input
+                    type="datetime-local"
+                    value={couponForm.expires_at}
+                    onChange={(e) => setCouponForm((c) => ({ ...c, expires_at: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSaveCoupon()}
+                disabled={couponBusy === 'save'}
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold disabled:opacity-50"
+              >
+                {couponBusy === 'save' ? 'Saving…' : 'Save Coupon (BRAND_KV)'}
+              </button>
+
+              <div className="space-y-2" id="brand-coupon-list">
+                {brandCoupons.map((coupon: any) => (
+                  <div key={coupon.code} className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <p className="font-mono font-bold text-white text-sm">{coupon.code}</p>
+                        <p className="text-[11px] text-slate-400">
+                          {coupon.type === 'percent' ? `${coupon.value}% off` : `৳${coupon.value} off`}
+                          {' · '}used {coupon.used_count}{Number(coupon.max_uses) > 0 ? ` / ${coupon.max_uses}` : ' / ∞'}
+                          {coupon.expires_at ? ` · expires ${coupon.expires_at}` : ''}
+                          {' · '}
+                          <span className={coupon.status === 'off' ? 'text-red-400' : 'text-emerald-400'}>
+                            {coupon.status === 'off' ? 'OFF' : 'ON'}
+                          </span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleCoupon(coupon)}
+                          disabled={couponBusy === coupon.code}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {coupon.status === 'off' ? 'Turn ON' : 'Turn OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCoupon(coupon.code)}
+                          disabled={couponBusy === coupon.code}
+                          className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 disabled:opacity-50"
+                          title="Delete coupon"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {brandCoupons.length === 0 && (
+                  <p className="text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl p-3">
+                    কোনো কুপন নেই। উপরে কোড, টাইপ ও ভ্যালু দিয়ে সেভ করুন।
+                  </p>
+                )}
+              </div>
             </div>
 
             {/* Custom Footer Links & Policy Pages */}

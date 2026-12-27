@@ -27,11 +27,13 @@ export function domainErrorResponse(jsonError, message = 'This domain is not all
  * @returns {{ ok: boolean, status?: number, error?: string, param?: string, host?: string,
  *             server_to_server?: boolean, registered_hosts?: string[] }}
  */
-export async function guardCheckoutRequest(request, env, { brand = null, source = {} } = {}) {
+export async function guardCheckoutRequest(request, env, { brand = null, source = {}, preloadedBrand = null } = {}) {
   const host = hostFromRequest(request);
   const registered = await readRegisteredHosts(env, {
     brandCode: brand?.brandUniqueCode || '',
     clientId: brand?.clientId || '',
+    // The caller already read this record; reuse it instead of two duplicate KV reads.
+    preloaded: preloadedBrand || brand?.raw || null,
   });
 
   // No browser context -> server-to-server; the caller is already authenticated with the
@@ -59,6 +61,7 @@ export async function isAllowedRedirect(env, brand, url) {
   const registered = await readRegisteredHosts(env, {
     brandCode: brand?.brandUniqueCode || '',
     clientId: brand?.clientId || '',
+    preloaded: brand?.raw || null,
   });
   const result = checkReturnUrls({ return_url: raw }, { registeredHosts: registered, allowPlatform: true });
   return result.ok;

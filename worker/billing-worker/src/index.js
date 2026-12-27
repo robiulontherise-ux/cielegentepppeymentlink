@@ -66,6 +66,7 @@ import { withSecretCompat } from '../../shared/secretCompat.js';
 import { normalizeAlertEmail, resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
 import { couponRedeemText, couponValidateText, signCouponRequest } from '../../shared/couponSignature.js';
 import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
+import { readBillingSettings, readCouponMirror, validateMirrorCoupon } from '../../shared/influencerCoupons.js';
 import { signedAiHeaders } from '../../shared/aiSignature.js';
 
 const HTML_HEADERS = {
@@ -202,10 +203,44 @@ async function postAccessWorker(env, path, payload) {
 }
 
 async function validateCoupon(env, { code, clientId, amount, currency }) {
+  const normalized = String(code || '').trim().toUpperCase();
+  // Global ON/OFF (`platform:billing-settings`). OFF rejects every coupon, even one that
+  // is still active in Neon — the Billing page also hides the input box.
+  const { settings } = await readBillingSettings(env);
+  if (!settings.show_coupon_box) {
+    return { ok: false, valid: false, error: 'coupon_box_disabled', source: 'settings', data: {} };
+  }
+  // Hot path: ONE KV read of the `coupon:{CODE}` mirror (< 5 ms), no Neon round-trip.
+  const mirror = await readCouponMirror(env, normalized);
+  if (mirror) {
+    const local = validateMirrorCoupon(mirror, { amount });
+    if (!local.valid) {
+      return { ok: false, valid: false, error: local.error, source: 'kv', data: { coupon: local.coupon } };
+    }
+    return {
+      ok: true,
+      valid: true,
+      error: '',
+      source: 'kv',
+      data: {
+        ok: true,
+        valid: true,
+        code: local.coupon.code,
+        discount_pct: local.coupon.discount_pct,
+        commission_pct: local.coupon.commission_pct,
+        discount_amount: local.discount_amount,
+        payable_amount: local.payable_amount,
+        max_uses: local.coupon.max_uses,
+        used_count: local.coupon.used_count,
+        remaining_uses: local.remaining_uses,
+      },
+    };
+  }
+  // Fallback for a coupon created before the mirror existed: the HMAC-signed route.
   const secret = env?.HMAC_SECRET;
-  if (!secret) return { ok: false, valid: false, error: 'hmac_secret_not_configured', data: {} };
+  if (!secret) return { ok: false, valid: false, error: 'hmac_secret_not_configured', source: 'fallback', data: {} };
   const payload = {
-    code: String(code || '').trim().toUpperCase(),
+    code: normalized,
     client_id: clientId,
     amount: roundMoney(amount),
     currency: String(currency || 'BDT').toUpperCase(),
@@ -217,6 +252,7 @@ async function validateCoupon(env, { code, clientId, amount, currency }) {
     ok: result.ok,
     valid: result.ok && result.data?.valid === true,
     error: result.data?.error || result.error || 'coupon_invalid',
+    source: 'fallback',
     data: result.data || {},
   };
 }
@@ -257,7 +293,11 @@ async function requireDashboardSession(request, env) {
 // ---------- GET /api/pricing ----------
 
 async function handlePricing(request, env) {
-  const [{ pricing, raw, source }, topup] = await Promise.all([readPricing(env), readTopupPackages(env)]);
+  const [{ pricing, raw, source }, topup, billing] = await Promise.all([
+    readPricing(env),
+    readTopupPackages(env),
+    readBillingSettings(env),
+  ]);
   const pricingSignature = await signPricing(pricing, env?.HMAC_SECRET);
   return jsonResponse({
     ok: true,
@@ -268,6 +308,8 @@ async function handlePricing(request, env) {
     services: pricing.services.filter((service) => service.visible !== false),
     combos: Array.isArray(raw?.combos) ? raw.combos : [],
     topup,
+    // Global coupon-box ON/OFF (`platform:billing-settings`). OFF hides the coupon input.
+    show_coupon_box: billing.settings.show_coupon_box,
     pricing_signature: pricingSignature,
     signed: Boolean(pricingSignature),
   });

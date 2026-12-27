@@ -15,6 +15,7 @@
 // No-Code Client Worker renders the same content immediately.
 
 import { assertBrandOwned, jsonError, readKvJson, writeKvJson } from './sectionRuntime.js';
+import { couponKey, normalizeCouponCode, normalizeCouponRecord } from './coupons.js';
 import { readRegisteredHosts } from './domainAllowlist.js';
 import {
   generateWebAgentKey,
@@ -79,6 +80,62 @@ const ROW_BUILDERS = {
   class: normalizeClass,
   live_class: normalizeLiveClass,
 };
+
+// ---------------------------------------------------------------------------
+// Client-owned (brand) coupons — BRAND_KV only, never Neon
+// ---------------------------------------------------------------------------
+//
+//   BRAND_KV coupon:{brand_unique_code}:{CODE}  -> one coupon record
+//   BRAND_KV coupons:{brand_unique_code}        -> the list the Admin Panel renders
+//
+// checkoutworker / apiworker / middle-worker already read `coupon:{brand}:{CODE}` and
+// validate + redeem it server-side, so a coupon saved here is live on every storefront
+// without a deploy. `used_count` is only ever incremented on the paid transition.
+
+function brandCouponIndexKey(brandCode) {
+  return `coupons:${brandCode}`;
+}
+
+async function brandCouponContext(env, auth, brandId) {
+  const owned = await requireBrand(env, auth, brandId);
+  if (owned.response) return owned;
+  const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+  if (!brandCode) {
+    return { response: jsonError(409, 'brand_code_missing', 'This brand has no unique code yet.') };
+  }
+  return { brandId, brandCode, brand: owned.brand };
+}
+
+async function readBrandCoupons(env, brandCode) {
+  const kv = BRAND_KV(env);
+  if (!kv || typeof kv.list !== 'function') return [];
+  try {
+    const listed = await kv.list({ prefix: `coupon:${brandCode}:`, limit: 200 });
+    const keys = (listed?.keys || []).map((entry) => entry.name).filter(Boolean);
+    const values = await Promise.all(keys.map((name) => readKvJson(kv, name, null)));
+    return values
+      .map((value) => normalizeCouponRecord(value))
+      .filter(Boolean)
+      .sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  } catch {
+    return [];
+  }
+}
+
+async function syncBrandCouponIndex(env, brandCode, records) {
+  return writeKvJson(BRAND_KV(env), brandCouponIndexKey(brandCode), {
+    brand: brandCode,
+    coupons: records,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+function couponEnabledInput(body = {}) {
+  const row = body?.row && typeof body.row === 'object' ? body.row : {};
+  if (row.enabled !== undefined) return row.enabled;
+  if (body.enabled !== undefined) return body.enabled;
+  return undefined;
+}
 
 export const SITE_READ_ROUTES = [
   {
@@ -175,6 +232,16 @@ export const SITE_READ_ROUTES = [
     handler: async ({ env }) => {
       const features = await readCategoryFeatures(SITE_KV(env));
       return { ok: true, features, labels: CATEGORY_FEATURE_LABELS, defaults: defaultCategoryFeatures() };
+    },
+  },
+  {
+    method: 'GET',
+    path: '/coupons',
+    handler: async ({ env, auth, query }) => {
+      const ctx = await brandCouponContext(env, auth, String(query.brand_id || '').trim());
+      if (ctx.response) return ctx.response;
+      const coupons = await readBrandCoupons(env, ctx.brandCode);
+      return { ok: true, brand: ctx.brandCode, kv_key: brandCouponIndexKey(ctx.brandCode), coupons };
     },
   },
 ];
@@ -313,6 +380,51 @@ export const SITE_WRITE_ROUTES = [
       const result = await writeCategoryFeatures(SITE_KV(env), { ...body, updated_by: email });
       if (!result.ok) return jsonError(503, 'kv_write_failed', 'The category features could not be saved.');
       return { ok: true, features: result.features, labels: CATEGORY_FEATURE_LABELS };
+    },
+  },
+  {
+    method: 'POST',
+    path: '/coupons',
+    handler: async ({ env, auth, body }) => {
+      const brandId = String(body?.brand_id || body?.row?.brand_id || '').trim();
+      const ctx = await brandCouponContext(env, auth, brandId);
+      if (ctx.response) return ctx.response;
+      const kv = BRAND_KV(env);
+      if (!kv || typeof kv.put !== 'function') {
+        return jsonError(503, 'kv_not_configured', 'The brand store is not configured.');
+      }
+      const op = String(body?.op || 'upsert').toLowerCase();
+      const code = normalizeCouponCode(body?.code || body?.row?.code || '');
+      if (!code) {
+        return jsonError(400, 'invalid_code', 'A valid coupon code is required (A-Z, 0-9, _ and -).');
+      }
+      const key = couponKey(ctx.brandCode, code);
+      if (op === 'delete') {
+        if (typeof kv.delete === 'function') await kv.delete(key).catch(() => {});
+        const remaining = await readBrandCoupons(env, ctx.brandCode);
+        await syncBrandCouponIndex(env, ctx.brandCode, remaining);
+        return { ok: true, deleted: code, coupons: remaining };
+      }
+      const existing = await readKvJson(kv, key, null);
+      const merged = { ...(existing || {}), ...(body?.row || body), code };
+      const enabled = couponEnabledInput(body);
+      if (enabled !== undefined) merged.status = enabled === false || enabled === 'false' ? 'off' : 'active';
+      merged.updated_at = new Date().toISOString();
+      const record = normalizeCouponRecord(merged, code);
+      if (!record) {
+        return jsonError(400, 'invalid_coupon', 'Coupon type must be percent or flat with a value above 0.');
+      }
+      // `used_count` only ever grows on the paid transition — an admin save never resets it.
+      const saved = {
+        ...record,
+        used_count: existing && Number(existing.used_count) > 0 ? Number(existing.used_count) : record.used_count,
+      };
+      if (!(await writeKvJson(kv, key, saved))) {
+        return jsonError(503, 'kv_write_failed', 'The coupon could not be saved.');
+      }
+      const coupons = await readBrandCoupons(env, ctx.brandCode);
+      await syncBrandCouponIndex(env, ctx.brandCode, coupons);
+      return { ok: true, brand: ctx.brandCode, kv_key: brandCouponIndexKey(ctx.brandCode), coupon: saved, coupons };
     },
   },
 ];

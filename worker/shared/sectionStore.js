@@ -837,6 +837,16 @@ function sizeValue(value, fallback = 'medium') {
   return SIZE_VALUES.includes(raw) ? raw : fallback;
 }
 
+// Product / course grid columns. Mobile: 1-3 (default 2), Desktop: 2-4 (default 3).
+// Only these exact integers are stored, so a KV document can never inject a CSS class.
+const MOBILE_GRID_COLS = Object.freeze([1, 2, 3]);
+const DESKTOP_GRID_COLS = Object.freeze([2, 3, 4]);
+
+function gridCols(value, allowed, fallback) {
+  const numeric = Math.trunc(Number(value));
+  return allowed.includes(numeric) ? numeric : fallback;
+}
+
 // Deep-clamps a browser-supplied config object so a KV document can never be unbounded.
 export function sanitizeConfig(value, depth = 0) {
   if (value === null || value === undefined) return null;
@@ -886,6 +896,8 @@ export function normalizeSiteSettings(row = {}) {
     site_name_color: hexColor(source.site_name_color, '#ffffff'),
     site_name_size: sizeValue(source.site_name_size),
     text_size: sizeValue(source.text_size),
+    mobile_cols: gridCols(source.mobile_cols, MOBILE_GRID_COLS, 2),
+    desktop_cols: gridCols(source.desktop_cols, DESKTOP_GRID_COLS, 3),
     show_default_home: flag(source.show_default_home, false),
     default_home_content: text(source.default_home_content, 4000),
     default_home_format_type: lower(source.default_home_format_type, 16) || 'standard',
@@ -925,6 +937,8 @@ export function publicSiteSettings(row = {}) {
     site_name_color: settings.site_name_color,
     site_name_size: settings.site_name_size,
     text_size: settings.text_size,
+    mobile_cols: settings.mobile_cols,
+    desktop_cols: settings.desktop_cols,
     show_default_home: settings.show_default_home,
     default_home_content: settings.default_home_content,
     default_home_format_type: settings.default_home_format_type,

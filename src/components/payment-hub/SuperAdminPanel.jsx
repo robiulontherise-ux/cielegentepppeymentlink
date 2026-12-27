@@ -4,13 +4,16 @@ import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import {
   fetchAccessMe,
+  fetchBillingSettings,
   fetchInfluencers,
   fetchMfsProviders,
   fetchPayMethodConfig,
   fetchPlatformPricing,
   fetchSmsRules,
   fetchSubAdmins,
+  updateBillingSettings,
   updateCouponQuota,
+  updateInfluencerCouponTerms,
   updateMfsProviders,
   updatePayMethodConfig,
   updateServicePrice,
@@ -98,6 +101,9 @@ export default function SuperAdminPanel() {
   const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
   const [quota, setQuota] = useState({ code: '', max_uses: '' });
   const [subAdminForm, setSubAdminForm] = useState({ email: '', permissions: [], status: 'active' });
+  // Global coupon box ON/OFF (`platform:billing-settings`) + per-coupon term edits.
+  const [billingSettings, setBillingSettings] = useState({ show_coupon_box: true });
+  const [couponEdits, setCouponEdits] = useState({});
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -129,6 +135,12 @@ export default function SuperAdminPanel() {
     const result = await fetchInfluencers();
     if (!result.ok) return;
     setInfluencers(Array.isArray(result.data.influencers) ? result.data.influencers : []);
+  }, []);
+
+  const loadBillingSettings = useCallback(async () => {
+    const result = await fetchBillingSettings();
+    if (!result.ok) return;
+    setBillingSettings(result.data.billing_settings || { show_coupon_box: true });
   }, []);
 
   const loadSubAdmins = useCallback(async () => {
@@ -170,8 +182,9 @@ export default function SuperAdminPanel() {
     if (can('qr.manage')) void loadMfsProviders();
     if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
+    if (can('influencers.manage') || can('pricing.edit')) void loadBillingSettings();
     if (can('subadmins.manage')) void loadSubAdmins();
-  }, [me, loadPricing, loadPayMethods, loadMfsProviders, loadSmsRules, loadInfluencers, loadSubAdmins]);
+  }, [me, loadPricing, loadPayMethods, loadMfsProviders, loadSmsRules, loadInfluencers, loadBillingSettings, loadSubAdmins]);
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -276,6 +289,52 @@ export default function SuperAdminPanel() {
     }
     await loadInfluencers();
     showToast('Coupon quota updated (admin only).', 'success');
+  }
+
+  // Super Admin: edit `discount_pct`, `commission_pct`, `max_uses` for ONE coupon.
+  // The Worker rejects discount_pct + commission_pct > 100 and mirrors `coupon:{CODE}`.
+  async function saveCouponTerms(influencer) {
+    const draft = couponEdits[influencer.code] || {};
+    const discount = Number(draft.discount_pct ?? influencer.discount_pct ?? 0);
+    const commission = Number(draft.commission_pct ?? influencer.commission_pct ?? 0);
+    if (!Number.isFinite(discount) || !Number.isFinite(commission) || discount < 0 || commission < 0) {
+      showToast('Discount and commission must be numbers between 0 and 100.', 'error');
+      return;
+    }
+    if (discount + commission > 100) {
+      showToast('discount_pct + commission_pct must be 100 or less.', 'error');
+      return;
+    }
+    const rawQuota = draft.max_uses ?? (influencer.max_uses === null ? '' : influencer.max_uses);
+    const maxUses = String(rawQuota).trim() === '' ? null : Math.max(Math.trunc(Number(rawQuota)) || 0, 0);
+    setBusy(`terms-${influencer.code}`);
+    const result = await updateInfluencerCouponTerms({
+      code: influencer.code,
+      discount_pct: discount,
+      commission_pct: commission,
+      max_uses: maxUses,
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || result.data.error || 'Could not save the coupon terms.', 'error');
+      return;
+    }
+    setCouponEdits((current) => ({ ...current, [influencer.code]: {} }));
+    await loadInfluencers();
+    showToast(`Coupon ${influencer.code} updated + mirrored to KV coupon:${influencer.code}.`, 'success');
+  }
+
+  // Global coupon-box ON/OFF -> `platform:billing-settings` (OFF hides the Billing input).
+  async function toggleCouponBox(next) {
+    setBusy('coupon-box');
+    const result = await updateBillingSettings(next);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || result.data.error || 'Could not update the coupon box.', 'error');
+      return;
+    }
+    setBillingSettings(result.data.billing_settings || { show_coupon_box: next });
+    showToast(next ? 'Coupon box ON — clients can enter coupons.' : 'Coupon box OFF — no coupon input anywhere.', 'success');
   }
 
   async function saveSubAdmin() {
@@ -617,6 +676,27 @@ export default function SuperAdminPanel() {
 
       {tab === 'influencers' && (
         <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+            <div>
+              <p className="text-sm font-bold text-emerald-100">Coupon Box (global ON/OFF)</p>
+              <p className="text-xs text-emerald-200/70">
+                KV <span className="font-mono">platform:billing-settings</span> · OFF হলে Billing পেজে কোনো কুপন ইনপুট বক্স দেখাবে না এবং সার্ভারও কুপন রিজেক্ট করবে।
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void toggleCouponBox(!(billingSettings.show_coupon_box !== false))}
+              disabled={!can('pricing.edit') || busy === 'coupon-box'}
+              className={`rounded-lg px-4 py-2 text-sm font-bold disabled:opacity-40 ${
+                billingSettings.show_coupon_box !== false
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-slate-600 text-slate-300'
+              }`}
+            >
+              {billingSettings.show_coupon_box !== false ? 'ON — hide box' : 'OFF — show box'}
+            </button>
+          </div>
+
           <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:grid-cols-2 lg:grid-cols-5">
             <input
               value={influencerForm.email}
@@ -686,15 +766,74 @@ export default function SuperAdminPanel() {
           </div>
 
           <div className="space-y-2">
-            {influencers.map((influencer) => (
-              <div key={influencer.id || influencer.code} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
-                <p className="font-semibold text-white">{influencer.influencer_email || '—'} · <span className="font-mono">{influencer.code}</span></p>
-                <p className="text-xs text-slate-500">
-                  {influencer.discount_pct}% off · {influencer.commission_pct}% commission · used {influencer.used_count}
-                  {influencer.max_uses === null ? ' / blocked' : ` / ${influencer.max_uses}`} · {influencer.status} · earned BDT {Number(influencer.commission_earned || 0).toFixed(2)}
-                </p>
-              </div>
-            ))}
+            {influencers.map((influencer) => {
+              const draft = couponEdits[influencer.code] || {};
+              const discount = draft.discount_pct ?? influencer.discount_pct;
+              const commission = draft.commission_pct ?? influencer.commission_pct;
+              const maxUses = draft.max_uses ?? (influencer.max_uses === null ? '' : influencer.max_uses);
+              return (
+                <div key={influencer.id || influencer.code} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+                  <p className="font-semibold text-white">{influencer.influencer_email || '—'} · <span className="font-mono">{influencer.code}</span></p>
+                  <p className="text-xs text-slate-500">
+                    {influencer.discount_pct}% off · {influencer.commission_pct}% commission · used {influencer.used_count}
+                    {influencer.max_uses === null ? ' / blocked' : ` / ${influencer.max_uses}`} · {influencer.status} · earned BDT {Number(influencer.commission_earned || 0).toFixed(2)}
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-end gap-2">
+                    <label className="text-[11px] text-slate-400">Discount %
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={discount ?? ''}
+                        onChange={(event) => setCouponEdits((current) => ({
+                          ...current,
+                          [influencer.code]: { ...(current[influencer.code] || {}), discount_pct: event.target.value },
+                        }))}
+                        disabled={!isSuper}
+                        className="mt-1 block w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white disabled:opacity-50"
+                      />
+                    </label>
+                    <label className="text-[11px] text-slate-400">Commission %
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={commission ?? ''}
+                        onChange={(event) => setCouponEdits((current) => ({
+                          ...current,
+                          [influencer.code]: { ...(current[influencer.code] || {}), commission_pct: event.target.value },
+                        }))}
+                        disabled={!isSuper}
+                        className="mt-1 block w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white disabled:opacity-50"
+                      />
+                    </label>
+                    <label className="text-[11px] text-slate-400">Max uses
+                      <input
+                        type="number"
+                        min="0"
+                        value={maxUses ?? ''}
+                        placeholder="blocked"
+                        onChange={(event) => setCouponEdits((current) => ({
+                          ...current,
+                          [influencer.code]: { ...(current[influencer.code] || {}), max_uses: event.target.value },
+                        }))}
+                        disabled={!isSuper}
+                        className="mt-1 block w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-white disabled:opacity-50"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void saveCouponTerms(influencer)}
+                      disabled={!isSuper || busy === `terms-${influencer.code}`}
+                      className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                    >
+                      {busy === `terms-${influencer.code}` ? 'Saving…' : 'Save terms + KV mirror'}
+                    </button>
+                    {!isSuper && <span className="text-[11px] text-amber-300/80">Only a Super Admin can change terms.</span>}
+                  </div>
+                </div>
+              );
+            })}
             {influencers.length === 0 && <p className="text-sm text-slate-500">No influencer coupons yet.</p>}
           </div>
         </div>

@@ -59,6 +59,15 @@ import {
 } from './coupons.js';
 import { readPricing, savePricing, setServicePrice, setServiceVisibility, signPricingCatalog } from './pricing.js';
 import {
+  BILLING_SETTINGS_KV_KEY,
+  incrementCouponMirrorUsage,
+  readBillingSettings,
+  readCouponMirror,
+  saveBillingSettings,
+  validateCouponTerms,
+  writeCouponMirror,
+} from '../../shared/influencerCoupons.js';
+import {
   PAY_METHODS_KV_KEY,
   mergePayMethod,
   normalizePayMethods,
@@ -92,6 +101,7 @@ import {
   revokeTelesales,
   setCouponQuota,
   teacherBrands,
+  updateCouponTerms,
   upsertInfluencer,
   upsertRole,
   upsertTeacher,
@@ -853,6 +863,20 @@ async function handleInfluencerUpsert(request, env) {
     permissions: [],
     grantedByEmail: auth.email,
   });
+  // KV mirror (`coupon:{CODE}`): billingworker then validates the coupon with ONE KV
+  // read (< 5 ms) instead of a Neon round-trip. Neon stays the source of truth.
+  const mirror = result.coupon
+    ? await writeCouponMirror(env, {
+      ...result.coupon,
+      code: result.coupon.code || code,
+      influencer_email: email,
+      discount_pct: discountPct,
+      commission_pct: commissionPct,
+      max_uses: result.coupon.max_uses,
+      used_count: result.coupon.used_count,
+      status: result.coupon.status || couponStatus,
+    })
+    : { ok: false, error: 'no_coupon' };
   return jsonResponse({
     ok: true,
     influencer: {
@@ -861,6 +885,7 @@ async function handleInfluencerUpsert(request, env) {
       influencer_profile_id: result.influencer_profile_id,
       coupon: result.coupon,
     },
+    coupon_kv: mirror.ok ? mirror.coupon : null,
     role: roleView(roleRow),
   }, 201);
 }
@@ -876,7 +901,73 @@ async function handleCouponQuota(request, env) {
   if (!hasQuota) return jsonError(400, 'missing_quota', 'max_uses is required (null blocks the coupon).');
   const result = await setCouponQuota(env, check.code, body.max_uses);
   if (!result.ok) return jsonError(404, result.error, 'This coupon does not exist.');
-  return jsonResponse({ ok: true, coupon: couponRecordView(result.coupon) });
+  const view = couponRecordView(result.coupon);
+  const mirror = await writeCouponMirror(env, view);
+  return jsonResponse({ ok: true, coupon: view, coupon_kv: mirror.ok ? mirror.coupon : null });
+}
+
+// Super Admin only: edit `discount_pct`, `commission_pct`, `max_uses` (and the ON/OFF
+// status) of ONE coupon. `discount_pct + commission_pct <= 100` is enforced server-side
+// and every accepted edit re-writes the KV mirror `coupon:{CODE}`.
+async function handleInfluencerCouponEdit(request, env) {
+  const auth = await requirePermission(request, env, 'influencers.manage');
+  if (auth.error) return auth.error;
+  if (!isSuperAdmin(auth.role)) {
+    return jsonError(403, 'super_admin_required', 'Only a Super Admin can change coupon terms.');
+  }
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const check = validateCouponCode(body.code);
+  if (!check.ok) return jsonError(400, 'invalid_code', 'Use 3-32 uppercase letters, digits or hyphens.');
+  const terms = validateCouponTerms({
+    discount_pct: body.discount_pct,
+    commission_pct: body.commission_pct,
+    max_uses: Object.prototype.hasOwnProperty.call(body, 'max_uses') ? body.max_uses : undefined,
+  });
+  if (!terms.ok) {
+    const message = terms.error === 'pct_total_exceeds_100'
+      ? 'discount_pct + commission_pct must be 100 or less.'
+      : 'Discount and commission must be numbers between 0 and 100.';
+    return jsonError(400, terms.error, message, {
+      discount_pct: terms.discount_pct,
+      commission_pct: terms.commission_pct,
+    });
+  }
+  const status = body.status === undefined ? undefined : String(body.status || '').toLowerCase();
+  const result = await updateCouponTerms(env, check.code, {
+    discountPct: terms.discount_pct,
+    commissionPct: terms.commission_pct,
+    maxUses: Object.prototype.hasOwnProperty.call(body, 'max_uses') ? terms.max_uses : undefined,
+    status: status === 'active' || status === 'paused' || status === 'expired' ? status : undefined,
+  });
+  if (!result.ok) return jsonError(404, result.error, 'This coupon does not exist.');
+  const view = couponRecordView(result.coupon);
+  const mirror = await writeCouponMirror(env, view);
+  return jsonResponse({ ok: true, coupon: view, coupon_kv: mirror.ok ? mirror.coupon : null });
+}
+
+// Global coupon-box ON/OFF (`platform:billing-settings`). OFF hides the coupon input on
+// the Billing page AND makes billingworker reject any coupon code sent by a browser.
+async function handleBillingSettingsGet(request, env) {
+  const auth = await requireAnyPermission(request, env, ['pricing.edit', 'pricing.visibility', 'influencers.manage']);
+  if (auth.error) return auth.error;
+  const { settings, source } = await readBillingSettings(env);
+  return jsonResponse({ ok: true, kv_key: BILLING_SETTINGS_KV_KEY, source, billing_settings: settings });
+}
+
+async function handleBillingSettingsUpdate(request, env) {
+  const auth = await requirePermission(request, env, 'pricing.edit');
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  if (!Object.prototype.hasOwnProperty.call(body, 'show_coupon_box')) {
+    return jsonError(400, 'missing_show_coupon_box', 'show_coupon_box (true/false) is required.');
+  }
+  const saved = await saveBillingSettings(env, { show_coupon_box: body.show_coupon_box });
+  if (!saved.ok) {
+    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The billing settings could not be saved.');
+  }
+  return jsonResponse({ ok: true, kv_key: BILLING_SETTINGS_KV_KEY, billing_settings: saved.settings });
 }
 
 // ---------- sub-admins (exact button permissions) ----------
@@ -1199,7 +1290,17 @@ async function handleCouponRedeem(request, env) {
     currency: body.currency,
   });
   if (!result.ok) return jsonResponse({ ok: false, error: result.error }, 409);
-  return jsonResponse({ ok: true, ...result });
+  // Paid transition: mirror `used_count` (+ conversion counter) so the next checkout
+  // already sees the new quota without touching Neon. A retried PAID callback is
+  // idempotent (`already:true`) and must NOT bump the counter twice.
+  if (result.already === true) return jsonResponse({ ok: true, ...result, coupon_kv: null });
+  const currentMirror = await readCouponMirror(env, body.code);
+  const mirror = await incrementCouponMirrorUsage(
+    env,
+    body.code,
+    currentMirror ? { conversions: currentMirror.conversions + 1 } : {},
+  );
+  return jsonResponse({ ok: true, ...result, coupon_kv: mirror.ok ? mirror.coupon : null });
 }
 
 // ---------- Router ----------
@@ -1274,6 +1375,12 @@ export async function handleRequest(request, env = {}) {
       response = await handleInfluencerUpsert(request, env);
     } else if (method === 'POST' && path === '/api/access/influencers/quota') {
       response = await handleCouponQuota(request, env);
+    } else if ((method === 'PATCH' || method === 'PUT') && path === '/api/access/influencers/terms') {
+      response = await handleInfluencerCouponEdit(request, env);
+    } else if (method === 'GET' && path === '/api/access/billing-settings') {
+      response = await handleBillingSettingsGet(request, env);
+    } else if (method === 'PUT' && path === '/api/access/billing-settings') {
+      response = await handleBillingSettingsUpdate(request, env);
     } else if (method === 'GET' && path === '/api/access/subadmins') {
       response = await handleSubAdminsGet(request, env);
     } else if (method === 'POST' && path === '/api/access/subadmins') {

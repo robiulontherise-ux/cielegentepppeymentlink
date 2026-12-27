@@ -126,7 +126,7 @@ export default function InfluencerDashboard() {
               <p>Discount: <span className="text-white">{coupon.discount_pct}%</span> (admin only)</p>
               <p>Commission: <span className="text-white">{coupon.commission_pct}%</span> (admin only)</p>
               <p>Quota: <span className="text-white">{coupon.max_uses === null ? 'blocked' : coupon.max_uses}</span> (admin only)</p>
-              <p>Used: <span className="text-white">{coupon.used_count}</span> · {coupon.status}</p>
+              <p>Used: <span className="text-white">{coupon.used_count} / {coupon.max_uses === null ? '∞' : coupon.max_uses}</span> · {coupon.status}</p>
             </div>
           </article>
         ))}

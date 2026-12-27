@@ -161,11 +161,27 @@ const Home: React.FC<HomeProps> = ({
               const standardPosts = filteredPosts.filter(p => !p.show_as_landing);
               if (standardPosts.length === 0) return null;
 
-              const gridClasses = standardPosts.length === 1 
-                ? "max-w-md mx-auto" 
-                : standardPosts.length === 2 
-                  ? "grid grid-cols-1 md:grid-cols-2 max-w-4xl mx-auto gap-6" 
-                  : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6";
+              // Grid columns come from site_settings (`mobile_cols` 1-3 / `desktop_cols` 2-4).
+              // Tailwind needs literal class names, so every combination is listed here.
+              const mobileCols = [1, 2, 3].includes(Number(siteSettings?.mobile_cols))
+                ? Number(siteSettings?.mobile_cols)
+                : 2;
+              const desktopCols = [2, 3, 4].includes(Number(siteSettings?.desktop_cols))
+                ? Number(siteSettings?.desktop_cols)
+                : 3;
+              const MOBILE_GRID: Record<number, string> = {
+                1: 'grid-cols-1',
+                2: 'grid-cols-2',
+                3: 'grid-cols-3',
+              };
+              const DESKTOP_GRID: Record<number, string> = {
+                2: 'lg:grid-cols-2',
+                3: 'lg:grid-cols-3',
+                4: 'lg:grid-cols-4',
+              };
+              const gridClasses = standardPosts.length === 1
+                ? "max-w-md mx-auto"
+                : `grid ${MOBILE_GRID[mobileCols]} md:grid-cols-2 ${DESKTOP_GRID[desktopCols]} gap-6`;
 
               return (
                 <div className={gridClasses}>

@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"My Store","tagline":"Fast digital products & services","logoUrl":"","footerNote":"Powered by your brand","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":true,"socialLinks":[{"label":"Support","url":"#support"}],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"My Store","tagline":"Fast digital products & services","logoUrl":"","footerNote":"Powered by your brand","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":true,"socialLinks":[{"label":"Support","url":"#support"}],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -167,6 +167,10 @@ function getThemeDesign(env) {
   const safeColor = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fb);
   const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val) ? val : fb);
   const safeSize = (val, fb) => (val === 'sm' || val === 'md' || val === 'lg' ? val : fb);
+  const safeCols = (val, fb, allowed) => {
+    const numeric = Math.trunc(Number(val));
+    return allowed.includes(numeric) ? numeric : fb;
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
@@ -183,6 +187,8 @@ function getThemeDesign(env) {
     btnSize: safeSize(d.btnSize, 'md'),
     textSize: safeSize(d.textSize, 'md'),
     cardSize: safeSize(d.cardSize, 'md'),
+    mobileCols: safeCols(d.mobileCols, 2, [1, 2, 3]),
+    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
     orderAccessEnabled: d.orderAccessEnabled !== false,
@@ -206,6 +212,8 @@ function themeVars(design) {
     + '--btn-font:' + BUTTON_FONT[design.btnSize] + ';'
     + '--font-base:' + TEXT_FONT[design.textSize] + ';'
     + '--card-min:' + CARD_MIN[design.cardSize] + ';'
+    + '--cols-mobile:' + design.mobileCols + ';'
+    + '--cols-desktop:' + design.desktopCols + ';'
     + '}';
 }
 
@@ -426,7 +434,7 @@ function renderLayout(options) {
     + '.cat{padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.85;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
     + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
-    + '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:18px}'
+    + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
     + 'transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}'
@@ -442,9 +450,9 @@ function renderLayout(options) {
     + '.stock-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px}'
     + '.stock-badge.low{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}'
     + '.stock-badge.out{background:rgba(239,68,68,.14);color:#f87171;border:1px solid rgba(239,68,68,.35)}'
-    // Desktop/mobile responsive grid: fixed aspect ratio thumbnails, 1 column on phones.
-    + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:1fr;gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
-    + '@media (min-width:641px) and (max-width:960px){.grid{grid-template-columns:repeat(2,1fr)}}'
+    // Desktop/mobile responsive grid driven by the mobile_cols / desktop_cols settings.
+    + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
+    + '@media (min-width:641px){.grid{grid-template-columns:repeat(var(--cols-desktop,3),minmax(0,1fr))}}'
 
     + '.btn-primary{display:inline-flex;align-items:center;justify-content:center;background:var(--primary);color:var(--btn-text);border:0;border-radius:var(--radius-btn);padding:var(--btn-padding);font-weight:600;font-size:var(--btn-font);cursor:pointer;transition:transform .2s ease,filter .2s ease}'
     + '.btn-primary:hover{transform:translateY(-1px);filter:brightness(1.06)}'
@@ -557,6 +565,12 @@ function renderAdminHtml(options) {
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
     + adminSizeSelect('textSize', 'Text size', design.textSize)
     + adminSizeSelect('cardSize', 'Card size', design.cardSize)
+    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
+    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
+    + [2, 3, 4].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
     + '<div><label>Order Access label</label><input name="orderAccessLabel" value="' + escHtml(design.orderAccessLabel) + '" /></div>'
     + '<div><label>Order Access URL</label><input name="orderAccessUrl" value="' + escHtml(design.orderAccessUrl) + '" placeholder="https://..." /></div>'
     + '<div><label>Order Access button</label><select name="orderAccessEnabled">'

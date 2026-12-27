@@ -24,6 +24,7 @@ import {
   cancelBillingInvoice,
   createServiceInvoice,
   fetchBillingInvoices,
+  fetchBillingPricing,
   fetchBillingServices,
 } from './billingClient';
 
@@ -64,6 +65,10 @@ export default function ServiceBillingTab({
   const [billingError, setBillingError] = useState('');
   const [cancellingInvoice, setCancellingInvoice] = useState('');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
+  // Global coupon box (`platform:billing-settings`). OFF = the input is never rendered.
+  const [showCouponBox, setShowCouponBox] = useState(false);
+  const [couponCode, setCouponCode] = useState('');
+  const [couponInfo, setCouponInfo] = useState('');
 
   const loadBilling = useCallback(async () => {
     setBillingLoading(true);
@@ -93,6 +98,20 @@ export default function ServiceBillingTab({
   useEffect(() => {
     loadBilling();
   }, [loadBilling]);
+
+  // The coupon input only appears when the Super Admin left `show_coupon_box` ON.
+  useEffect(() => {
+    let alive = true;
+    fetchBillingPricing()
+      .then((result) => {
+        if (!alive) return;
+        setShowCouponBox(result?.data?.show_coupon_box === true);
+      })
+      .catch(() => {
+        if (alive) setShowCouponBox(false);
+      });
+    return () => { alive = false; };
+  }, []);
 
   async function handleCancelInvoice(invoiceNo) {
     setCancellingInvoice(invoiceNo);
@@ -126,9 +145,18 @@ export default function ServiceBillingTab({
     }
     setCreatingInvoice(true);
     try {
-      const result = await createServiceInvoice(selectedFeatures.map((feature) => feature.id));
+      const result = await createServiceInvoice(
+        selectedFeatures.map((feature) => feature.id),
+        showCouponBox ? couponCode : '',
+      );
       if (!result.ok || !result.data?.ok) {
         throw new Error(result.data?.message || 'Unable to create the invoice.');
+      }
+      const applied = result.data?.coupon;
+      if (applied?.code) {
+        setCouponInfo(`Coupon ${applied.code}: -৳${Number(applied.discount_amount || 0).toFixed(2)} · payable ৳${Number(applied.net_paid_amount ?? result.data?.invoice?.amount ?? 0).toFixed(2)}`);
+      } else {
+        setCouponInfo('');
       }
       const payUrl = billingUrl(result.data.pay_url);
       showToast(
@@ -458,6 +486,24 @@ export default function ServiceBillingTab({
               <p className="ms-muted-sm">Select a service to start building your plan.</p>
             )}
           </div>
+          {showCouponBox && (
+            <div className="ms-summary-line" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+              <label htmlFor="sa-coupon" className="ms-muted-sm">Influencer coupon code (optional)</label>
+              <input
+                id="sa-coupon"
+                type="text"
+                value={couponCode}
+                onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
+                placeholder="SAVE10"
+                autoComplete="off"
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+              />
+              {couponInfo && <span className="text-xs text-emerald-400">{couponInfo}</span>}
+              <span className="text-[11px] text-slate-500">
+                The discount is calculated on the server — the browser total is never trusted.
+              </span>
+            </div>
+          )}
           <button
             type="button"
             className="ms-btn ms-btn-indigo-full"

@@ -28,11 +28,13 @@ export function normalizeCouponRecord(raw, code = '') {
   if (!raw || typeof raw !== 'object') return null;
   const normalizedCode = normalizeCouponCode(raw.code || code);
   if (!normalizedCode) return null;
-  const type = COUPON_TYPES.includes(String(raw.type || '').toLowerCase())
-    ? String(raw.type).toLowerCase()
-    : 'fixed';
+  // `flat` is the Admin Panel wording for a fixed-amount coupon; both are stored as `fixed`.
+  const rawType = String(raw.type || '').toLowerCase() === 'flat' ? 'fixed' : String(raw.type || '').toLowerCase();
+  const type = COUPON_TYPES.includes(rawType) ? rawType : 'fixed';
   const value = roundMoney(raw.value);
   if (value <= 0) return null;
+  // `enabled:false` (Admin Panel toggle) is stored as `status:"off"`.
+  const status = raw.enabled === false || String(raw.status || '').toLowerCase() === 'off' ? 'off' : 'active';
   return {
     code: normalizedCode,
     type,
@@ -41,7 +43,7 @@ export function normalizeCouponRecord(raw, code = '') {
     max_discount: roundMoney(raw.max_discount || 0),
     max_uses: Math.max(Math.trunc(Number(raw.max_uses) || 0), 0),
     used_count: Math.max(Math.trunc(Number(raw.used_count) || 0), 0),
-    status: String(raw.status || 'active').toLowerCase() === 'off' ? 'off' : 'active',
+    status,
     expires_at: typeof raw.expires_at === 'string' ? raw.expires_at.trim().slice(0, 40) : '',
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
   };

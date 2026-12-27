@@ -84,8 +84,12 @@ export function fetchBillingInvoices(limit = 100) {
   return billingRequest(`/api/invoices?limit=${limit}`);
 }
 
-export function createServiceInvoice(serviceIds) {
-  return billingRequest('/api/invoices', { method: 'POST', body: { service_ids: serviceIds } });
+export function createServiceInvoice(serviceIds, couponCode = '') {
+  const body = { service_ids: serviceIds };
+  // The coupon code is the ONLY extra field: the Worker re-validates it against the
+  // `coupon:{CODE}` KV mirror and computes the payable amount itself.
+  if (couponCode) body.coupon_code = String(couponCode).trim().toUpperCase();
+  return billingRequest('/api/invoices', { method: 'POST', body });
 }
 
 export function cancelBillingInvoice(invoiceNo) {

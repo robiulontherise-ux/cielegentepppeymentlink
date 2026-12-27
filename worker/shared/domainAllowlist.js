@@ -114,7 +114,11 @@ export function checkReturnUrls(source = {}, { registeredHosts = [], allowPlatfo
 
 // Reads the brand's registered domains from BRAND_KV + the website-service KV. The
 // canonical brand record wins, but every source contributes hostnames.
-export async function readRegisteredHosts(env, { brandCode = '', clientId = '', brandId = '' } = {}) {
+//
+// `preloaded` is the brand record the caller ALREADY read (checkoutworker's
+// readBrandRecord). When it carries hostnames the two duplicate `brand:{code}` reads are
+// skipped, so the Step-2 checkout page stays at 3 KV reads instead of 5.
+export async function readRegisteredHosts(env, { brandCode = '', clientId = '', brandId = '', preloaded = [] } = {}) {
   const readJson = async (kv, key) => {
     if (!kv || typeof kv.get !== 'function' || !key) return null;
     try {
@@ -131,8 +135,10 @@ export async function readRegisteredHosts(env, { brandCode = '', clientId = '', 
   const code = String(brandCode || '').trim();
   const owner = String(clientId || '').trim();
   const brand = String(brandId || '').trim();
+  const seeds = Array.isArray(preloaded) ? preloaded : [preloaded];
+  const seededHosts = collectRegisteredHosts(...seeds);
   const pending = [];
-  if (code) {
+  if (code && !seededHosts.length) {
     pending.push(readJson(brandKv, `brand:${code}`));
     pending.push(readJson(serviceKv, `brand:${code}`));
   }
@@ -142,7 +148,7 @@ export async function readRegisteredHosts(env, { brandCode = '', clientId = '', 
     pending.push(readJson(serviceKv, `section:site:${owner.toLowerCase()}:${brand}:domain`));
   }
   const records = await Promise.all(pending);
-  return collectRegisteredHosts(...records);
+  return [...new Set([...seededHosts, ...collectRegisteredHosts(...records)])];
 }
 
 export default {

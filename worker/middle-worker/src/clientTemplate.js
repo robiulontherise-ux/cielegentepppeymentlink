@@ -30,6 +30,9 @@ export const DEFAULT_DESIGN = Object.freeze({
   btnSize: 'md',
   textSize: 'md',
   cardSize: 'md',
+  // Product grid columns: mobile 1-3 (default 2), desktop 2-4 (default 3).
+  mobileCols: 2,
+  desktopCols: 3,
   orderAccessLabel: 'Order Access',
   orderAccessUrl: '',
   orderAccessEnabled: true,
@@ -75,6 +78,10 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
   const safeHex = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val.trim()) ? val.trim().toLowerCase() : fb);
   const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val.trim()) ? val.trim() : fb);
   const safeSize = (val, fb) => (typeof val === 'string' && SIZE_VALUES.has(val) ? val : fb);
+  const safeCols = (val, fb, allowed) => {
+    const numeric = Math.trunc(Number(val));
+    return allowed.includes(numeric) ? numeric : fb;
+  };
   const safeText = (val, fb, max = 120) => {
     if (typeof val !== 'string') return fb;
     const trimmed = val.trim();
@@ -107,6 +114,8 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     btnSize: safeSize(input.btnSize, fallback.btnSize),
     textSize: safeSize(input.textSize, fallback.textSize),
     cardSize: safeSize(input.cardSize, fallback.cardSize),
+    mobileCols: safeCols(input.mobileCols, fallback.mobileCols || 2, [1, 2, 3]),
+    desktopCols: safeCols(input.desktopCols, fallback.desktopCols || 3, [2, 3, 4]),
     orderAccessLabel: safeText(input.orderAccessLabel, fallback.orderAccessLabel, 40),
     orderAccessUrl: safeHref(input.orderAccessUrl ?? fallback.orderAccessUrl),
     orderAccessEnabled: input.orderAccessEnabled === undefined
@@ -299,6 +308,10 @@ function getThemeDesign(env) {
   const safeColor = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fb);
   const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val) ? val : fb);
   const safeSize = (val, fb) => (val === 'sm' || val === 'md' || val === 'lg' ? val : fb);
+  const safeCols = (val, fb, allowed) => {
+    const numeric = Math.trunc(Number(val));
+    return allowed.includes(numeric) ? numeric : fb;
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
@@ -315,6 +328,8 @@ function getThemeDesign(env) {
     btnSize: safeSize(d.btnSize, 'md'),
     textSize: safeSize(d.textSize, 'md'),
     cardSize: safeSize(d.cardSize, 'md'),
+    mobileCols: safeCols(d.mobileCols, 2, [1, 2, 3]),
+    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
     orderAccessEnabled: d.orderAccessEnabled !== false,
@@ -338,6 +353,8 @@ function themeVars(design) {
     + '--btn-font:' + BUTTON_FONT[design.btnSize] + ';'
     + '--font-base:' + TEXT_FONT[design.textSize] + ';'
     + '--card-min:' + CARD_MIN[design.cardSize] + ';'
+    + '--cols-mobile:' + design.mobileCols + ';'
+    + '--cols-desktop:' + design.desktopCols + ';'
     + '}';
 }
 `;
@@ -562,7 +579,7 @@ function renderLayout(options) {
     + '.cat{padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.85;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
     + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
-    + '.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:18px}'
+    + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
     + 'transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}'
@@ -578,9 +595,9 @@ function renderLayout(options) {
     + '.stock-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px}'
     + '.stock-badge.low{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}'
     + '.stock-badge.out{background:rgba(239,68,68,.14);color:#f87171;border:1px solid rgba(239,68,68,.35)}'
-    // Desktop/mobile responsive grid: fixed aspect ratio thumbnails, 1 column on phones.
-    + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:1fr;gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
-    + '@media (min-width:641px) and (max-width:960px){.grid{grid-template-columns:repeat(2,1fr)}}'
+    // Desktop/mobile responsive grid driven by the mobile_cols / desktop_cols settings.
+    + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
+    + '@media (min-width:641px){.grid{grid-template-columns:repeat(var(--cols-desktop,3),minmax(0,1fr))}}'
 `;
 
 const RUNTIME_SOURCE_LAYOUT_B = String.raw`
@@ -699,6 +716,12 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
     + adminSizeSelect('textSize', 'Text size', design.textSize)
     + adminSizeSelect('cardSize', 'Card size', design.cardSize)
+    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
+    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
+    + [2, 3, 4].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
     + '<div><label>Order Access label</label><input name="orderAccessLabel" value="' + escHtml(design.orderAccessLabel) + '" /></div>'
     + '<div><label>Order Access URL</label><input name="orderAccessUrl" value="' + escHtml(design.orderAccessUrl) + '" placeholder="https://..." /></div>'
     + '<div><label>Order Access button</label><select name="orderAccessEnabled">'

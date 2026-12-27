@@ -122,6 +122,9 @@ export interface SiteSettings {
   site_name_size?: string;
   primary_color: string;
   text_size: string;
+  // Product / course grid columns. Mobile 1-3 (default 2), Desktop 2-4 (default 3).
+  mobile_cols?: 1 | 2 | 3;
+  desktop_cols?: 2 | 3 | 4;
   show_default_home: boolean;
   default_home_content: string;
   default_home_format_type?: 'standard' | 'code';

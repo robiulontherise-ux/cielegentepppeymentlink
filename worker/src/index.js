@@ -1083,9 +1083,11 @@ export default {
 
     // Same-origin dashboard proxy to billingworker (billing.socialagent.site).
     // The HttpOnly session cookie is forwarded; billingworker verifies JWT_Secret.
+    // A service binding is preferred: a Worker subrequest to the same zone can time out
+    // (522), while `BILLING_WORKER.fetch()` always reaches the billing Worker directly.
     if (isBillingPath) {
       const base = String(env?.BILLING_URL || 'https://billing.socialagent.site').replace(/\/+$/, '');
-      const target = `${base}${url.pathname.replace(/^\/api\/billing/, '/api')}${url.search}`;
+      const pathAndQuery = `${url.pathname.replace(/^\/api\/billing/, '/api')}${url.search}`;
       const headers = new Headers();
       const authorization = request.headers.get('authorization');
       if (authorization) headers.set('authorization', authorization);
@@ -1094,8 +1096,11 @@ export default {
       headers.set('x-requested-with', request.headers.get('x-requested-with') || 'sa-billing');
       const method = request.method.toUpperCase();
       const body = method === 'GET' || method === 'HEAD' ? undefined : await request.text();
+      const binding = env?.BILLING_WORKER;
       try {
-        const upstream = await fetch(target, { method, headers, body });
+        const upstream = binding && typeof binding.fetch === 'function'
+          ? await binding.fetch(new Request(`https://billingworker${pathAndQuery}`, { method, headers, body }))
+          : await fetch(`${base}${pathAndQuery}`, { method, headers, body });
         return new Response(await upstream.text(), {
           status: upstream.status,
           headers: {

@@ -273,6 +273,42 @@ export async function listPublicRows(kind, { clientId = '', brandId = '' } = {})
   return { rows: Array.isArray(data.rows) ? data.rows : [] };
 }
 
+// ---------------------------------------------------------------------------
+// Brand (client-owned) coupons — BRAND_KV only
+//   coupon:{brand_unique_code}:{CODE}  one coupon
+//   coupons:{brand_unique_code}        the list (mirror of the per-code records)
+// checkoutworker / apiworker / middle-worker validate + redeem these server-side.
+// ---------------------------------------------------------------------------
+
+export async function listBrandCoupons({ brandId = '', clientId = '' } = {}) {
+  try {
+    const data = await request('read', '/coupons', { query: { brand_id: brandId } });
+    writeMirror('coupons', scopeOf(brandId, clientId), { coupons: data.coupons || [] });
+    return { coupons: Array.isArray(data.coupons) ? data.coupons : [], source: 'kv' };
+  } catch (error) {
+    if (error?.code !== 'network_error' && error?.code !== 'unreachable') throw error;
+    const cached = readMirror('coupons', scopeOf(brandId, clientId), { coupons: [] });
+    return { coupons: Array.isArray(cached?.coupons) ? cached.coupons : [], source: 'mirror' };
+  }
+}
+
+export async function saveBrandCoupon(coupon = {}, { brandId = '', clientId = '' } = {}) {
+  const payload = { ...(coupon || {}), brand_id: brandId || coupon?.brand_id || '' };
+  // A coupon is never faked locally: a failed KV write must surface to the admin.
+  const data = await request('write', '/coupons', { method: 'POST', body: payload });
+  writeMirror('coupons', scopeOf(payload.brand_id, clientId), { coupons: data.coupons || [] });
+  return data;
+}
+
+export async function deleteBrandCoupon(code, { brandId = '', clientId = '' } = {}) {
+  const data = await request('write', '/coupons', {
+    method: 'POST',
+    body: { op: 'delete', code, brand_id: brandId },
+  });
+  writeMirror('coupons', scopeOf(brandId, clientId), { coupons: data.coupons || [] });
+  return data;
+}
+
 export default {
   SiteStoreError,
   getSiteSettings,
@@ -286,4 +322,7 @@ export default {
   saveAgentConfig,
   getPublicSiteSettings,
   listPublicRows,
+  listBrandCoupons,
+  saveBrandCoupon,
+  deleteBrandCoupon,
 };
