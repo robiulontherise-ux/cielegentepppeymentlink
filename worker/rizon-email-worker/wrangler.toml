@@ -1,5 +1,5 @@
 name = "rizon-email-worker"
-main = "src/index.js"
+main = "src/worker-entry.js"
 compatibility_date = "2026-12-22"
 keep_vars = true
 workers_dev = true
@@ -7,10 +7,38 @@ workers_dev = true
 # Receiving: in the Cloudflare dashboard -> Email Routing -> Routing rules, send
 # `rizon@socialagent.site` to this Worker. No zone route is needed for `email()`.
 # The Worker only forwards a signed JSON webhook to billingworker.
+#
+# The two routes below are ONLY the read-only Super Admin "Rizon Payment Mail" API.
+# `socialagent.site/*` (gatewayworker) still answers everything else because Cloudflare
+# always gives the most specific route priority.
+routes = [
+  { pattern = "socialagent.site/api/rizon-mail/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/rizon-mail/*", zone_name = "socialagent.site" },
+]
 
 [vars]
 BILLING_URL = "https://billing.socialagent.site"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+
+# Read-only payment-mail log for the Super Admin dashboard. It records ONLY
+# time / sender / subject / amount / match status — never the raw email or a secret.
+# The verification path (`/internal/pay/email` to billingworker) is unchanged.
+[[durable_objects.bindings]]
+name = "RIZON_MAIL_LOG"
+class_name = "RizonPaymentMailObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RizonPaymentMailObject"]
+
+# Admin RBAC (`invoices.view` / `invoices.audit` / `support_calls.manage`) is resolved
+# by accessmaintainworker through `/internal/support-authorize`.
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
 
 # Required encrypted Secrets (never in this file):
 #   HMAC_SECRET            (byte-identical to billingworker; signs the email webhook)
 #   PAYMENT_WEBHOOK_SECRET (optional; falls back to HMAC_SECRET when absent)
+#   JWT_Secret             (optional; the raw session token is forwarded to
+#                           accessmaintainworker, which verifies it)

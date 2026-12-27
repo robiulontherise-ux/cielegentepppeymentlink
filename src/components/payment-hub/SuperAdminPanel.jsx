@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Loader2, QrCode, RefreshCw, ShieldCheck, Upload } from 'lucide-react';
+import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, QrCode, RefreshCw, Send, ShieldCheck, Upload } from 'lucide-react';
 import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import {
   fetchAccessMe,
   fetchBillingSettings,
+  fetchEmailInboxAttachment,
+  fetchEmailInboxFolders,
+  fetchEmailInboxMessage,
+  fetchEmailInboxMessages,
   fetchInfluencers,
   fetchInfluencerPayoutThreads,
   fetchMfsProviders,
   fetchPayMethodConfig,
   fetchPaymentReports,
   fetchPlatformPricing,
+  fetchRizonPaymentMailStats,
+  fetchRizonPaymentMails,
   fetchSmsRules,
   fetchSubAdmins,
   fetchSupportCallQueue,
@@ -18,7 +24,9 @@ import {
   markInfluencerPaymentDone,
   pauseBrandPayments,
   paymentReportProofUrl,
+  replyEmailInboxMessage,
   sendInfluencerPayoutMessage,
+  setEmailInboxRead,
   setSupportPresence,
   unpauseBrandPayments,
   updateBillingSettings,
@@ -43,7 +51,17 @@ const TABS = [
   ['influencers', 'Influencers'],
   ['payouts', 'Influencer Payout Messages'],
   ['reports', 'Reports (Pause / Unpause)'],
+  // Two SEPARATE email Workers, two SEPARATE tabs (never merged).
+  ['rizonmail', 'Rizon Payment Mail'],
+  ['inbox', 'Email Routing Inbox'],
   ['subadmins', 'Sub-Admins'],
+];
+
+// report@ / info@ / support@ — the only three folders `email-routing-worker` owns.
+const INBOX_FOLDER_META = [
+  ['report', 'report@socialagent.site'],
+  ['info', 'info@socialagent.site'],
+  ['support', 'support@socialagent.site'],
 ];
 
 const MFS_LIMIT_FIELDS = [
@@ -128,10 +146,32 @@ export default function SuperAdminPanel() {
   const [payoutReply, setPayoutReply] = useState({});
   // Live support queue (SupportCallHubObject): presence + Waiting / Connected calls.
   const [queue, setQueue] = useState(null);
+  // Rizon Payment Mail — read-only list from `rizon-email-worker` (separate Worker).
+  const [rizonMails, setRizonMails] = useState([]);
+  const [rizonMailStats, setRizonMailStats] = useState(null);
+  const [rizonMailLoading, setRizonMailLoading] = useState(false);
+  // Email Routing Inbox — report@ / info@ / support@ from `email-routing-worker`.
+  const [inboxFolders, setInboxFolders] = useState(null);
+  const [inboxFolder, setInboxFolder] = useState('report');
+  const [inboxMessages, setInboxMessages] = useState([]);
+  const [inboxUnreadOnly, setInboxUnreadOnly] = useState(false);
+  const [inboxSelected, setInboxSelected] = useState(null);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxReply, setInboxReply] = useState('');
+  const [inboxBusy, setInboxBusy] = useState('');
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
   const can = (key) => isSuper || permissions.includes(key);
+  // Email tabs: Super Admin or an approved RBAC role. The Workers enforce the same
+  // rule server-side (401 without a session, 403 without the permission).
+  const emailView = isSuper
+    || permissions.includes('support_calls.manage')
+    || permissions.includes('invoices.view')
+    || permissions.includes('invoices.audit');
+  const emailReply = isSuper || permissions.includes('support_calls.manage');
+  // Hide the two email tabs from roles that cannot read them; the server still 403s.
+  const visibleTabs = TABS.filter(([key]) => ((key === 'rizonmail' || key === 'inbox') ? emailView : true));
 
   const loadMe = useCallback(async () => {
     const result = await fetchAccessMe();
@@ -207,6 +247,27 @@ export default function SuperAdminPanel() {
     setMfsForm(mfsFormFromProviders(doc || {}));
   }, []);
 
+  const loadRizonMail = useCallback(async () => {
+    setRizonMailLoading(true);
+    const [mails, stats] = await Promise.all([fetchRizonPaymentMails(100), fetchRizonPaymentMailStats()]);
+    setRizonMailLoading(false);
+    if (mails.ok) setRizonMails(Array.isArray(mails.data.messages) ? mails.data.messages : []);
+    if (stats.ok) setRizonMailStats(stats.data);
+  }, []);
+
+  const loadInboxFolders = useCallback(async () => {
+    const result = await fetchEmailInboxFolders();
+    if (result.ok) setInboxFolders(result.data);
+  }, []);
+
+  const loadInboxMessages = useCallback(async (folder, unreadOnly = false) => {
+    setInboxLoading(true);
+    const result = await fetchEmailInboxMessages(folder, { limit: 50, unreadOnly });
+    setInboxLoading(false);
+    if (result.ok) setInboxMessages(Array.isArray(result.data.messages) ? result.data.messages : []);
+    else setInboxMessages([]);
+  }, []);
+
   useEffect(() => {
     void (async () => {
       setLoading(true);
@@ -238,6 +299,17 @@ export default function SuperAdminPanel() {
     loadReports,
     loadSubAdmins,
   ]);
+
+  // The two email tabs live on two SEPARATE Workers; load them only when the tab is
+  // open and the role allows it. The Workers re-check RBAC on every request.
+  useEffect(() => {
+    if (!me?.role || !emailView) return;
+    if (tab === 'rizonmail') void loadRizonMail();
+    if (tab === 'inbox') {
+      void loadInboxFolders();
+      void loadInboxMessages(inboxFolder, inboxUnreadOnly);
+    }
+  }, [tab, me, emailView, inboxFolder, inboxUnreadOnly, loadRizonMail, loadInboxFolders, loadInboxMessages]);
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -554,6 +626,85 @@ export default function SuperAdminPanel() {
     }
   }
 
+  async function openInboxMessage(messageKey) {
+    setInboxBusy(`open-${messageKey}`);
+    const result = await fetchEmailInboxMessage(messageKey, true);
+    setInboxBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not open this email.', 'error');
+      return;
+    }
+    setInboxSelected({
+      ...result.data.message,
+      attachments: Array.isArray(result.data.attachments) ? result.data.attachments : [],
+    });
+    setInboxReply('');
+    setInboxMessages((current) => current.map((entry) => (
+      entry.message_key === messageKey ? { ...entry, unread: false } : entry
+    )));
+    void loadInboxFolders();
+  }
+
+  async function toggleInboxUnread(messageKey, unread) {
+    setInboxBusy(`read-${messageKey}`);
+    const result = await setEmailInboxRead(messageKey, unread);
+    setInboxBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not update the read state.', 'error');
+      return;
+    }
+    setInboxMessages((current) => current.map((entry) => (
+      entry.message_key === messageKey ? { ...entry, unread } : entry
+    )));
+    setInboxSelected((current) => (
+      current && current.message_key === messageKey ? { ...current, unread } : current
+    ));
+    void loadInboxFolders();
+  }
+
+  async function sendInboxReply() {
+    const messageKey = inboxSelected?.message_key;
+    if (!messageKey) return;
+    const body = String(inboxReply || '').trim();
+    if (!body) {
+      showToast('Type a reply first.', 'error');
+      return;
+    }
+    setInboxBusy(`reply-${messageKey}`);
+    const result = await replyEmailInboxMessage(messageKey, { text: body });
+    setInboxBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not send the reply.', 'error');
+      return;
+    }
+    setInboxReply('');
+    setInboxSelected((current) => (
+      current ? { ...current, replied_at: new Date().toISOString() } : current
+    ));
+    showToast(`Reply sent from ${result.data.from || ''} with In-Reply-To threading.`, 'success');
+    void loadInboxFolders();
+  }
+
+  async function downloadInboxAttachment(messageKey, idx, filename) {
+    setInboxBusy(`att-${messageKey}-${idx}`);
+    const result = await fetchEmailInboxAttachment(messageKey, idx);
+    setInboxBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not download this attachment.', 'error');
+      return;
+    }
+    const blob = await result.response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename || 'attachment';
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
   if (loading) {
     return (
       <section className="mt-6 flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-sm text-slate-400">
@@ -580,7 +731,7 @@ export default function SuperAdminPanel() {
       </header>
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {TABS.map(([key, label]) => (
+        {visibleTabs.map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -1281,6 +1432,252 @@ export default function SuperAdminPanel() {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {tab === 'rizonmail' && (
+        <div className="mt-5 space-y-3">
+          {!emailView && (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+              Only a Super Admin or an approved RBAC role can open this inbox.
+            </p>
+          )}
+          {emailView && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/20 bg-sky-500/5 p-4">
+                <div className="flex items-start gap-3">
+                  <span className="rounded-xl bg-sky-500/10 p-2 text-sky-200"><Mail className="h-5 w-5" /></span>
+                  <div>
+                    <p className="text-sm font-bold text-sky-100">Rizon Payment Mail (read-only)</p>
+                    <p className="text-xs text-sky-200/70">
+                      আলাদা Worker <span className="font-mono">rizon-email-worker</span> · <span className="font-mono">rizon@socialagent.site</span>.
+                      পেমেন্ট ভেরিফিকেশন লজিক অপরিবর্তিত — এখানে শুধু সময়, প্রেরক, বিষয় ও ম্যাচ/স্ট্যাটাস দেখা যায়।
+                      কোনো সিক্রেট বা সম্পূর্ণ মেইল বডি দেখানো হয় না।
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => void loadRizonMail()} className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+                  <RefreshCw className="h-3.5 w-3.5" /> {rizonMailLoading ? 'Loading…' : 'Reload mail'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2 text-[11px] font-bold">
+                <span className="rounded-full bg-slate-700 px-3 py-1 text-slate-200">Total {Number(rizonMailStats?.total) || 0}</span>
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-white">Matched {Number(rizonMailStats?.statuses?.matched) || 0}</span>
+                <span className="rounded-full bg-amber-600 px-3 py-1 text-white">Unmatched {Number(rizonMailStats?.statuses?.unmatched) || 0}</span>
+                <span className="rounded-full bg-rose-600 px-3 py-1 text-white">Dropped {Number(rizonMailStats?.statuses?.dropped) || 0}</span>
+                <span className="rounded-full bg-slate-700 px-3 py-1 text-slate-300">Errors {Number(rizonMailStats?.statuses?.error) || 0}</span>
+              </div>
+
+              {!rizonMailLoading && rizonMails.length === 0 && (
+                <p className="rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-sm text-slate-400">
+                  No payment mail recorded yet. A new Rizon / RedotPay receipt at <span className="font-mono">rizon@socialagent.site</span> appears here.
+                </p>
+              )}
+
+              <div className="space-y-2">
+                {rizonMails.map((mail) => {
+                  const status = String(mail.status || '');
+                  const badge = status === 'matched'
+                    ? 'bg-emerald-600 text-white'
+                    : status === 'unmatched'
+                      ? 'bg-amber-600 text-white'
+                      : status === 'dropped'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-slate-700 text-slate-200';
+                  return (
+                    <article key={mail.id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-white">{mail.subject || '(no subject)'}</p>
+                          <p className="text-xs text-slate-500">
+                            {mail.received_at} · {mail.sender_email} · {mail.method || '—'} · USD {Number(mail.amount || 0).toFixed(2)}
+                          </p>
+                        </div>
+                        <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${badge}`}>{status || 'unknown'}</span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        invoice: {mail.invoice_no || '—'} · reason: {mail.reason || '—'} · HTTP {mail.http_status || 0}
+                        {mail.trx_id ? ` · trx ${mail.trx_id}` : ''}
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === 'inbox' && (
+        <div className="mt-5 space-y-3">
+          {!emailView && (
+            <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+              Only a Super Admin or an approved RBAC role can open this inbox.
+            </p>
+          )}
+          {emailView && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
+                <div className="flex items-start gap-3">
+                  <span className="rounded-xl bg-cyan-500/10 p-2 text-cyan-200"><Inbox className="h-5 w-5" /></span>
+                  <div>
+                    <p className="text-sm font-bold text-cyan-100">Email Routing Inbox</p>
+                    <p className="text-xs text-cyan-200/70">
+                      আলাদা Worker <span className="font-mono">email-routing-worker</span> · <span className="font-mono">report@</span> / <span className="font-mono">info@</span> / <span className="font-mono">support@socialagent.site</span>.
+                      প্রতিটি ঠিকানার আলাদা ফোল্ডার, total + unread। বড় body/attachment প্রাইভেট R2-তে; Reply যায়
+                      Cloudflare Email Sending দিয়ে <span className="font-mono">In-Reply-To</span> হেডারসহ।
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { void loadInboxFolders(); void loadInboxMessages(inboxFolder, inboxUnreadOnly); }}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Reload inbox
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {INBOX_FOLDER_META.map(([key, address]) => {
+                  const info = inboxFolders?.folders?.[key] || { total: 0, unread: 0 };
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => { setInboxFolder(key); setInboxSelected(null); }}
+                      className={`rounded-lg px-3 py-2 text-left text-xs font-semibold ${inboxFolder === key ? 'bg-cyan-600 text-white' : 'border border-slate-700 text-slate-300'}`}
+                    >
+                      <span className="block">{address}</span>
+                      <span className="block text-[11px] font-normal opacity-80">
+                        {Number(info.total) || 0} total · {Number(info.unread) || 0} unread
+                      </span>
+                    </button>
+                  );
+                })}
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={inboxUnreadOnly}
+                    onChange={(event) => setInboxUnreadOnly(event.target.checked)}
+                    className="accent-cyan-500"
+                  />
+                  Unread only
+                </label>
+              </div>
+
+              <div className="grid gap-3 lg:grid-cols-[minmax(0,22rem)_1fr]">
+                <div className="space-y-1">
+                  {inboxLoading && <p className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs text-slate-400">Loading…</p>}
+                  {!inboxLoading && inboxMessages.length === 0 && (
+                    <p className="rounded-lg border border-slate-800 bg-slate-900/40 p-3 text-xs text-slate-400">No mail in this folder.</p>
+                  )}
+                  {inboxMessages.map((mail) => (
+                    <button
+                      key={mail.message_key}
+                      type="button"
+                      onClick={() => void openInboxMessage(mail.message_key)}
+                      className={`block w-full rounded-lg border px-3 py-2 text-left ${inboxSelected?.message_key === mail.message_key ? 'border-cyan-500/50 bg-cyan-500/10' : 'border-slate-800 bg-slate-900/50'}`}
+                    >
+                      <p className="truncate text-sm font-semibold text-white">{mail.unread ? '● ' : ''}{mail.subject || '(no subject)'}</p>
+                      <p className="truncate text-[11px] text-slate-500">{mail.sender_email} · {mail.received_at}</p>
+                      <p className="truncate text-[11px] text-slate-400">{mail.preview}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+                  {!inboxSelected && <p className="text-sm text-slate-500">Select an email to read it.</p>}
+                  {inboxSelected && (
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-base font-bold text-white">{inboxSelected.subject || '(no subject)'}</p>
+                          <p className="text-xs text-slate-500">
+                            From {inboxSelected.sender_email} · to {inboxSelected.recipient_email} · {inboxSelected.received_at}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            security: {inboxSelected.security_status} · attachments: {Number(inboxSelected.attachment_count) || 0}
+                            {inboxSelected.replied_at ? ` · replied ${inboxSelected.replied_at}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void toggleInboxUnread(inboxSelected.message_key, !inboxSelected.unread)}
+                            disabled={inboxBusy === `read-${inboxSelected.message_key}`}
+                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] font-semibold text-slate-300 disabled:opacity-40"
+                          >
+                            {inboxSelected.unread ? 'Mark read' : 'Mark unread'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInboxSelected(null)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] font-semibold text-slate-300"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" /> Close
+                          </button>
+                        </div>
+                      </div>
+                      <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-200">{inboxSelected.body?.text || '(empty body)'}</pre>
+                      {inboxSelected.body?.html && (
+                        <details className="mt-2">
+                          <summary className="cursor-pointer text-xs text-cyan-200">View HTML (sandboxed, scripts disabled)</summary>
+                          <iframe title="Email HTML" sandbox="" srcDoc={inboxSelected.body.html} className="mt-2 h-72 w-full rounded-lg border border-slate-800 bg-white" />
+                        </details>
+                      )}
+                      {Array.isArray(inboxSelected.attachments) && inboxSelected.attachments.length > 0 && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {inboxSelected.attachments.map((attachment) => (
+                            <button
+                              key={attachment.idx}
+                              type="button"
+                              onClick={() => void downloadInboxAttachment(inboxSelected.message_key, attachment.idx, attachment.filename)}
+                              disabled={inboxBusy === `att-${inboxSelected.message_key}-${attachment.idx}`}
+                              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                            >
+                              <Paperclip className="h-3.5 w-3.5" />
+                              {attachment.filename} ({Math.round((Number(attachment.size) || 0) / 1024)} KB)
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                        <p className="text-xs font-bold text-white">Reply from {inboxSelected.recipient_email}</p>
+                        <p className="text-[11px] text-slate-500">
+                          Cloudflare Email Sending · In-Reply-To: {inboxSelected.message_id || '—'}
+                          {inboxSelected.replied_at ? ` · last reply ${inboxSelected.replied_at}` : ''}
+                        </p>
+                        <textarea
+                          rows={4}
+                          value={inboxReply}
+                          onChange={(event) => setInboxReply(event.target.value)}
+                          disabled={!emailReply}
+                          placeholder="Type your reply…"
+                          className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-50"
+                        />
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void sendInboxReply()}
+                            disabled={!emailReply || inboxBusy === `reply-${inboxSelected.message_key}`}
+                            className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            {inboxBusy === `reply-${inboxSelected.message_key}` ? 'Sending…' : 'Send reply'}
+                          </button>
+                          {!emailReply && (
+                            <span className="text-[11px] text-amber-300/80">support_calls.manage is required to reply.</span>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 

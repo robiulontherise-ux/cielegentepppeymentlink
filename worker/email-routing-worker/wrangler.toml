@@ -1,0 +1,62 @@
+name = "email-routing-worker"
+main = "src/worker-entry.js"
+compatibility_date = "2026-12-21"
+keep_vars = true
+
+# Inbound mail stays on Cloudflare Email Routing (no zone route needed for `email()`).
+# The same Worker now also serves the auth-gated Super Admin inbox API. These two
+# patterns are the ONLY new routes; `socialagent.site/*` (gatewayworker) still answers
+# everything else because Cloudflare always gives the most specific route priority.
+routes = [
+  { pattern = "socialagent.site/api/email-inbox/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/email-inbox/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+INBOX_DOMAIN = "socialagent.site"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+
+# Existing per-sender mailbox (created from the dashboard). Kept EXACTLY as-is so the
+# historical rows stay reachable and the legacy store never changes behaviour.
+[[durable_objects.bindings]]
+name = "EMAIL_MAILBOX"
+class_name = "EmailMailbox"
+
+# New inbox index: one DO (`email-inbox`) with SQLite metadata, per-folder totals and
+# unread counts. Raw MIME, parsed body and attachments live in the PRIVATE R2 bucket
+# below (no public domain / r2.dev URL), never in Neon.
+[[durable_objects.bindings]]
+name = "EMAIL_INBOX"
+class_name = "EmailInboxObject"
+
+# EmailMailbox is the existing live class; EmailInboxObject is the new inbox index.
+# This Worker was last deployed with Cloudflare's declarative `exports` flow, so the
+# classes are declared here (not with [[migrations]]) exactly like worker/wrangler.toml.
+[exports.EmailMailbox]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.EmailInboxObject]
+type = "durable-object"
+storage = "sqlite"
+
+# Private bucket: inbox/<folder>/<yyyy>/<mm>/<id>.eml + .json + attachments.
+[[r2_buckets]]
+binding = "EMAIL_INBOX_BUCKET"
+bucket_name = "socialagent-email-inbox"
+
+# Cloudflare Email Sending (reply from report@ / info@ / support@ with In-Reply-To +
+# References headers).
+[[send_email]]
+name = "EMAIL"
+
+# Admin RBAC (`invoices.view` / `invoices.audit` / `support_calls.manage`) is resolved
+# by accessmaintainworker through the HMAC/JWT `/internal/support-authorize` hop.
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
+
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret  (>= 32 chars, byte-identical to authworker; optional here because the raw
+#                session token is forwarded to accessmaintainworker, which verifies it)
+# - HMAC_SECRET (>= 32 chars, byte-identical to accessmaintainworker; signs the hop)

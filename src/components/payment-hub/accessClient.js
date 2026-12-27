@@ -205,6 +205,73 @@ export const answerSupportCall = async (callId) => {
   return { ok: response.ok, status: response.status, data: data || {} };
 };
 
+// ---------- Email Routing Inbox + Rizon Payment Mail (Super Admin) ----------
+// Two SEPARATE Workers: `email-routing-worker` (report@ / info@ / support@) and
+// `rizon-email-worker` (rizon@ payment verification log). Both are same-origin and
+// reuse the authworker session JWT; the Workers enforce RBAC and answer 401 / 403.
+const EMAIL_INBOX_BASE = String(import.meta?.env?.VITE_EMAIL_INBOX_WORKER_URL || 'https://socialagent.site/api/email-inbox').replace(/\/+$/, '');
+const RIZON_MAIL_BASE = String(import.meta?.env?.VITE_RIZON_MAIL_WORKER_URL || 'https://socialagent.site/api/rizon-mail').replace(/\/+$/, '');
+
+async function emailWorkerRequest(base, path, options = {}) {
+  const headers = { 'x-requested-with': 'sa-email' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+  const response = await fetch(`${base}${path}`, {
+    method: options.method || 'GET',
+    headers,
+    credentials: 'include',
+    body,
+  });
+  if (options.raw === true) return { ok: response.ok, status: response.status, response };
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchEmailInboxFolders = () => emailWorkerRequest(EMAIL_INBOX_BASE, '/admin/folders');
+
+export const fetchEmailInboxMessages = (folder, { limit = 50, unreadOnly = false, before = '' } = {}) => {
+  const params = new URLSearchParams({ folder: String(folder || ''), limit: String(Number(limit) || 50) });
+  if (unreadOnly) params.set('unread', '1');
+  if (before) params.set('before', before);
+  return emailWorkerRequest(EMAIL_INBOX_BASE, `/admin/messages?${params.toString()}`);
+};
+
+export const fetchEmailInboxMessage = (messageKey, markRead = true) => emailWorkerRequest(
+  EMAIL_INBOX_BASE,
+  `/admin/messages/${encodeURIComponent(messageKey)}${markRead ? '' : '?mark_read=0'}`,
+);
+
+export const setEmailInboxRead = (messageKey, unread) => emailWorkerRequest(
+  EMAIL_INBOX_BASE,
+  `/admin/messages/${encodeURIComponent(messageKey)}/read`,
+  { method: 'POST', body: { unread } },
+);
+
+export const replyEmailInboxMessage = (messageKey, payload) => emailWorkerRequest(
+  EMAIL_INBOX_BASE,
+  `/admin/messages/${encodeURIComponent(messageKey)}/reply`,
+  { method: 'POST', body: payload },
+);
+
+// Auth-gated private R2 download (bearer/cookie stays in the fetch, never in an <a href>).
+export const fetchEmailInboxAttachment = (messageKey, idx) => emailWorkerRequest(
+  EMAIL_INBOX_BASE,
+  `/admin/messages/${encodeURIComponent(messageKey)}/attachments/${Number(idx) || 0}`,
+  { raw: true },
+);
+
+export const fetchRizonPaymentMails = (limit = 100) => emailWorkerRequest(
+  RIZON_MAIL_BASE,
+  `/admin/messages?limit=${Number(limit) || 100}`,
+);
+
+export const fetchRizonPaymentMailStats = () => emailWorkerRequest(RIZON_MAIL_BASE, '/admin/stats');
+
 export default {
   fetchAccessMe,
   fetchTeleSalesMembers,
@@ -257,4 +324,12 @@ export default {
   fetchSupportCallQueue,
   setSupportPresence,
   answerSupportCall,
+  fetchEmailInboxFolders,
+  fetchEmailInboxMessages,
+  fetchEmailInboxMessage,
+  setEmailInboxRead,
+  replyEmailInboxMessage,
+  fetchEmailInboxAttachment,
+  fetchRizonPaymentMails,
+  fetchRizonPaymentMailStats,
 };
