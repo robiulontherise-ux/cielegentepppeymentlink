@@ -319,7 +319,11 @@ export async function processJob(env, job = {}) {
 // Routes
 // ---------------------------------------------------------------------------
 
-async function handleHealth() {
+async function handleHealth(env = {}) {
+  // `hmac_secret` is reported as a boolean (never the value): the platform hops
+  // (apiworker / checkoutworker / custom-web-ai-worker) sign with HMAC_SECRET, so a
+  // missing secret is a real outage and must be visible in /health.
+  const hmac = String(env?.HMAC_SECRET || env?.hmac_secret || '').trim();
   return jsonResponse({
     ok: true,
     service: SERVICE_NAME,
@@ -327,6 +331,8 @@ async function handleHealth() {
     queue: true,
     neon: false,
     storage: 'kv+durable-objects+queues',
+    hmac_secret: hmac.length >= 32,
+    brand_proxy_secret: 'kv webagent:proxy:{brand}',
     queues: {
       voice: AI_VOICE_QUEUE,
       text: AI_TEXT_QUEUE,
@@ -648,7 +654,7 @@ export async function handleRequest(request, env = {}) {
 
   let response;
   if (method === 'GET' && path === '/health') {
-    response = await handleHealth();
+    response = await handleHealth(env);
   } else if (method === 'GET' && path === '/credits') {
     response = await handleCreditsRead(request, env);
   } else if (method === 'POST' && path === '/internal/ai/credits/topup') {

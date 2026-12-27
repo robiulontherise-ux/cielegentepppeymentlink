@@ -15,7 +15,8 @@ import { buildClientWorkerSource, DEFAULT_DESIGN } from '../middle-worker/src/cl
 import customWeb from '../custom-web-ai-worker/src/index.js';
 import { handleRequest as checkoutRequest } from '../checkout-worker/src/index.js';
 import apiWorker from '../api-worker/src/index.js';
-import { generateWebAgentKey, normalizeWebAgentRecord } from '../shared/webAgentKey.js';
+import { generateWebAgentKey, generateWebAgentProxySecret, normalizeWebAgentRecord } from '../shared/webAgentKey.js';
+import { readAiSignatureHeaders, verifyAiRequest } from '../shared/aiSignature.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BRAND = '12-000700';
@@ -230,6 +231,90 @@ test('custom-web-ai-worker: API key + Origin allowlist (403 domain_not_allowed) 
   assert.equal(allowedBody.reply, 'হ্যালো!');
   assert.equal(allowed.headers.get('access-control-allow-origin'), 'https://shop.example');
 });
+test('custom-web-ai-worker: without HMAC_SECRET the brand proxy secret signs the AI hop', async () => {
+  const generated = await generateWebAgentKey();
+  const proxySecret = generateWebAgentProxySecret();
+  const record = normalizeWebAgentRecord({
+    public_id: generated.public_id,
+    brand_unique_code: BRAND,
+    client_id: CLIENT,
+    brand_id: BRAND_ID,
+    key_hash: generated.key_hash,
+    status: 'active',
+    registered_hostnames: ['shop.example'],
+  });
+  const kv = makeKv({
+    [`webagent:key:${generated.public_id}`]: record,
+    [`webagent:proxy:${BRAND}`]: { brand_unique_code: BRAND, secret: proxySecret },
+    [`brand:${BRAND}`]: { brand_unique_code: BRAND, client_id: CLIENT, brand_id: BRAND_ID, status: 'on' },
+  });
+
+  const seen = [];
+  const env = {
+    // Deliberately NO HMAC_SECRET: a Custom Website deployment may only carry the
+    // per-brand `webagent:proxy:{brand}` secret.
+    BRAND_KV: kv,
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: kv,
+    AI_WORKER: {
+      async fetch(request) {
+        const url = new URL(request.url);
+        const raw = await request.text();
+        const headers = readAiSignatureHeaders(request);
+        const verified = await verifyAiRequest(proxySecret, { ...headers, body: raw });
+        seen.push({ path: url.pathname, verified: verified.ok, action: headers.action });
+        if (!verified.ok) return jsonResponse({ ok: false, error: verified.error }, 401);
+        if (url.pathname.endsWith('/credits/status')) {
+          return jsonResponse({ ok: true, service_on: true, credits: { credits: 3000 } });
+        }
+        return jsonResponse({ ok: true, reply: 'হ্যালো!', products: [] });
+      },
+    },
+  };
+
+  const health = await customWeb.fetch(new Request('https://socialagent.site/api/web-agent/health'), env);
+  const healthBody = await health.json();
+  assert.equal(healthBody.hmac_secret, false, 'health reports the missing platform secret');
+  assert.equal(healthBody.brand_proxy_secret, 'kv webagent:proxy:{brand}');
+
+  const response = await customWeb.fetch(new Request('https://socialagent.site/api/web-agent/message', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://shop.example' },
+    body: JSON.stringify({ key: generated.public_id, text: 'দাম কত?' }),
+  }), env);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).reply, 'হ্যালো!');
+  assert.deepEqual(seen.map((entry) => entry.verified), [true, true], 'both hops are signed with the brand proxy secret');
+  assert.deepEqual(seen.map((entry) => entry.action), ['credits_status', 'web_message']);
+});
+
+test('custom-web-ai-worker: no secret at all is a 503 (never an unsigned hop)', async () => {
+  const generated = await generateWebAgentKey();
+  const record = normalizeWebAgentRecord({
+    public_id: generated.public_id,
+    brand_unique_code: BRAND,
+    client_id: CLIENT,
+    brand_id: BRAND_ID,
+    key_hash: generated.key_hash,
+    status: 'active',
+    registered_hostnames: ['shop.example'],
+  });
+  const kv = makeKv({ [`webagent:key:${generated.public_id}`]: record });
+  let hops = 0;
+  const env = {
+    BRAND_KV: kv,
+    AI_WORKER: { async fetch() { hops += 1; return jsonResponse({ ok: true }); } },
+  };
+  const response = await customWeb.fetch(new Request('https://socialagent.site/api/web-agent/message', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://shop.example' },
+    body: JSON.stringify({ key: generated.public_id, text: 'hi' }),
+  }), env);
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error, 'ai_worker_unavailable');
+  assert.equal(hops, 0, 'the AI worker is never called without a signature');
+});
+
+
 
 test('checkoutworker: a browser return_url on a foreign domain is 403 domain_not_allowed', async () => {
   const kv = makeKv({

@@ -12,7 +12,9 @@
 //   3. the AI service is ON and the wallet has credits,
 //   4. the per-key + IP rate limit is not exceeded.
 // Valid requests are forwarded to `socialagent-ai-worker` through the `AI_WORKER`
-// service binding, HMAC-signed with the shared HMAC_SECRET.
+// service binding, HMAC-signed with the shared HMAC_SECRET — or, when that secret is
+// intentionally not present, with the brand's own `webagent:proxy:{brand}` secret
+// (see resolveAiSecret), which the AI worker accepts for that brand only.
 
 import {
   DOMAIN_ERROR,
@@ -29,6 +31,7 @@ import {
   sha256Hex,
   webAgentHashRecordKey,
   webAgentKeyRecordKey,
+  webAgentProxyRecordKey,
 } from '../../shared/webAgentKey.js';
 import { widgetScript } from './widget.js';
 
@@ -113,15 +116,35 @@ function withCors(response, record, request) {
   return new Response(response.body, { status: response.status, headers: merged });
 }
 
+// Resolves the secret used to sign the AI hop.
+//
+//   1. The platform `HMAC_SECRET` when this Worker has it (byte-identical to
+//      apiworker / checkoutworker), or
+//   2. the brand's own `webagent:proxy:{brand}` secret — created together with the
+//      `sa_web_...` key — which socialagent-ai-worker accepts for that brand only.
+//
+// So a Custom Website works even when the global secret is deliberately NOT copied
+// into this Worker, and a missing secret is reported instead of silently failing.
+export async function resolveAiSecret(env, brand) {
+  const global = String(env?.HMAC_SECRET || env?.hmac_secret || '').trim();
+  if (global.length >= 32) return { secret: global, source: 'hmac' };
+  const key = webAgentProxyRecordKey(brand);
+  if (!key) return { secret: '', source: '' };
+  const record = await readKvJson(env?.BRAND_KV, key, null);
+  const perBrand = String(record?.secret || '').trim();
+  return perBrand.length >= 32 ? { secret: perBrand, source: 'brand_proxy' } : { secret: '', source: '' };
+}
+
 // Forwards a signed request to socialagent-ai-worker (service binding only).
 export async function callAiWorker(env, path, action, payload) {
   const target = env?.AI_WORKER;
-  const secret = env?.HMAC_SECRET;
+  const brand = String(payload?.brand || '').trim();
+  const { secret, source } = await resolveAiSecret(env, brand);
   if (!target || typeof target.fetch !== 'function' || !secret) {
-    return { ok: false, status: 503, error: 'ai_worker_unavailable', data: {} };
+    return { ok: false, status: 503, error: 'ai_worker_unavailable', data: { secret_source: source } };
   }
   const body = JSON.stringify(payload || {});
-  const headers = await signedAiHeaders(secret, { action, brand: payload?.brand || '', body });
+  const headers = await signedAiHeaders(secret, { action, brand, body });
   try {
     const response = await target.fetch(new Request(`https://socialagent-ai-worker${path}`, {
       method: 'POST',
@@ -283,12 +306,17 @@ async function handleVoice(request, env) {
 }
 
 async function handleHealth(env) {
+  const hmac = String(env?.HMAC_SECRET || env?.hmac_secret || '').trim();
   return jsonResponse({
     ok: true,
     service: SERVICE_NAME,
     neon: false,
     storage: 'kv+service-binding',
     ai_worker: Boolean(env?.AI_WORKER),
+    // Boolean only (never the value). `false` means this Worker has neither the platform
+    // HMAC_SECRET nor the brand proxy secret yet -> /message and /voice answer 503.
+    hmac_secret: hmac.length >= 32,
+    brand_proxy_secret: 'kv webagent:proxy:{brand}',
     time: new Date().toISOString(),
   });
 }
