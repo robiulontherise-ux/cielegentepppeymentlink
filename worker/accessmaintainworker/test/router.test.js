@@ -166,6 +166,21 @@ test('PUT /api/access/mfs-providers rejects an unknown provider without touching
   assert.equal(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.has('platform:mfs-providers'), false);
 });
 
+test('POST /api/access/influencers rejects discount_pct + commission_pct above 100', async () => {
+  const env = baseEnv(accessDb({ role: roleRow('super_admin', [], 'active', 'admin@example.com') }));
+  const response = await handleRequest(
+    request('/api/access/influencers', {
+      method: 'POST',
+      token: authToken('admin@example.com'),
+      body: { email: 'new-influencer@example.com', code: 'SAVE60', discount_pct: 60, commission_pct: 60 },
+    }),
+    env,
+  );
+  assert.equal(response.status, 400);
+  const json = await response.json();
+  assert.equal(json.error, 'pct_total_exceeds_100');
+});
+
 test('an influencer cannot edit max_uses / discount_pct / commission_pct (403 admin_only_field)', async () => {
   const env = baseEnv(accessDb({ role: roleRow('influencer', [], 'active', 'inf@example.com') }));
   const response = await handleRequest(

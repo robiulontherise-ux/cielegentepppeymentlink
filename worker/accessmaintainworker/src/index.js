@@ -830,14 +830,35 @@ async function handleInfluencerUpsert(request, env) {
   const email = normalizeEmail(body.email);
   if (!email) return jsonError(400, 'invalid_email', 'Enter the influencer account email.');
   const status = String(body.status || 'active').toLowerCase() === 'suspended' ? 'suspended' : 'active';
+  // The coupon row follows the influencer status. Defined here so the KV mirror below never
+  // references an out-of-scope identifier when a RETURNING clause omits `status`.
+  const couponStatus = status === 'suspended' ? 'paused' : 'active';
   let code = '';
   if (body.code) {
     const check = validateCouponCode(body.code);
     if (!check.ok) return jsonError(400, 'invalid_code', 'Use 3-32 uppercase letters, digits or hyphens.');
     code = check.code;
   }
-  const discountPct = clampPercent(body.discount_pct, DEFAULT_DISCOUNT_PCT);
-  const commissionPct = clampPercent(body.commission_pct, DEFAULT_COMMISSION_PCT);
+  // Same rule as the Super Admin edit route: discount_pct + commission_pct <= 100.
+  const terms = validateCouponTerms({
+    discount_pct: body.discount_pct === undefined || body.discount_pct === null
+      ? DEFAULT_DISCOUNT_PCT
+      : body.discount_pct,
+    commission_pct: body.commission_pct === undefined || body.commission_pct === null
+      ? DEFAULT_COMMISSION_PCT
+      : body.commission_pct,
+  });
+  if (!terms.ok) {
+    const message = terms.error === 'pct_total_exceeds_100'
+      ? 'discount_pct + commission_pct must be 100 or less.'
+      : 'Discount and commission must be numbers between 0 and 100.';
+    return jsonError(400, terms.error, message, {
+      discount_pct: terms.discount_pct,
+      commission_pct: terms.commission_pct,
+    });
+  }
+  const discountPct = terms.discount_pct;
+  const commissionPct = terms.commission_pct;
   const hasQuota = Object.prototype.hasOwnProperty.call(body, 'max_uses');
   const maxUses = hasQuota
     ? (body.max_uses === null ? null : Math.max(Math.trunc(Number(body.max_uses)) || 0, 0))

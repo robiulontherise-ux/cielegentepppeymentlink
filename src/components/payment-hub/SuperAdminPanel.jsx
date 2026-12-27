@@ -258,12 +258,19 @@ export default function SuperAdminPanel() {
   }
 
   async function addInfluencer() {
+    const discount = Number(influencerForm.discount_pct) || 10;
+    const commission = Number(influencerForm.commission_pct) || 40;
+    // Same server-side rule (`discount_pct + commission_pct <= 100`) checked up front.
+    if (discount < 0 || commission < 0 || discount + commission > 100) {
+      showToast('discount_pct + commission_pct must be 100 or less.', 'error');
+      return;
+    }
     setBusy('influencer-add');
     const payload = {
       email: influencerForm.email,
       code: influencerForm.code,
-      discount_pct: Number(influencerForm.discount_pct) || 10,
-      commission_pct: Number(influencerForm.commission_pct) || 40,
+      discount_pct: discount,
+      commission_pct: commission,
       status: 'active',
     };
     if (String(influencerForm.max_uses).trim() !== '') payload.max_uses = Number(influencerForm.max_uses);
