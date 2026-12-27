@@ -9,10 +9,11 @@ preview_urls = true
 routes = [
   { pattern = "api.socialagent.site/*", zone_name = "socialagent.site" },
   # TikTok OAuth callback + webhook live on the main hostname (the URL registered with
-  # the TikTok app). These two patterns take precedence over the Pages site for exactly
-  # these paths.
+  # the TikTok app). `/webhooks/*` is a wildcard because an exact-path route does not
+  # reliably match POST on a Pages custom domain; apiworker already handles Meta and
+  # Telegram webhooks under the same prefix.
   { pattern = "socialagent.site/api/social/*", zone_name = "socialagent.site" },
-  { pattern = "socialagent.site/webhooks/tiktok", zone_name = "socialagent.site" },
+  { pattern = "socialagent.site/webhooks/*", zone_name = "socialagent.site" },
 ]
 
 [vars]
