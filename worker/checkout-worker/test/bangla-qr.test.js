@@ -131,6 +131,8 @@ test('GET /api/bangla-qr/config exposes only enabled types and enabled MFS logos
   assert.equal(personal.download_qr, true);
   assert.equal(business.limits.unlimited, true);
   assert.equal(business.limits.daily_amount_limit, 0);
+  // The QR screen shows the client's enabled wallet logos (7 first-phase wallets ON).
+  assert.equal(body.mfs_providers.length, 7);
   assert.ok(body.mfs_providers.every((entry) => entry.provider));
   assert.equal(body.lock_minutes, 10);
 });

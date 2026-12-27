@@ -607,6 +607,21 @@ PAY_WRITE_ROUTES.push({
     const entry = config[qrType];
     if (body?.enabled !== undefined) entry.enabled = body.enabled === true || body.enabled === 'true';
 
+    if (qrType === 'business_bangla_qr') {
+      // NO Trade License is ever asked for. Enabling Business Bangla QR requires the
+      // mandatory disclaimer: the merchant takes full responsibility for over-limit,
+      // tax and blocked-MFS-account consequences — Social Agent takes none.
+      const accepted = body?.disclaimer_accepted === true || body?.disclaimer_accepted === 'true';
+      if (accepted) {
+        entry.disclaimer_accepted = true;
+        entry.disclaimer_accepted_at = new Date().toISOString();
+      }
+      if (entry.enabled === true && entry.disclaimer_accepted !== true) {
+        return jsonError(400, 'disclaimer_required', 'Business Bangla QR চালু করতে বাধ্যতামূলক ডিসক্লেইমার চেকবক্সে টিক দিতে হবে (কোনো Trade License লাগবে না)।');
+      }
+      entry.limits = resolveQrLimits({ qrType: 'business_bangla_qr' });
+    }
+
     if (qrType === 'personal_bangla_qr') {
       const source = normalizeLimitSource(body?.limit_source || entry.limit_source);
       const custom = {};

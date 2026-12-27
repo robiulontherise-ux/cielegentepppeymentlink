@@ -24,7 +24,3 @@ export async function requestNoCodeTelegramLink(_brandId?: string): Promise<{ ur
 export async function verifyNoCodeTelegram(_token: string): Promise<NoCodeAuthSession | null> {
   throw new Error('Preview mode: Telegram login is disabled locally.');
 }
-
-export function startNoCodeGoogleLogin(_callbackUrl?: string): void {
-  // No-op in local preview mode
-}

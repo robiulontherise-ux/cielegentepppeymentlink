@@ -24,6 +24,7 @@ import {
 import {
   BIG4_PROVIDER_IDS,
   DEFAULT_MFS_PROVIDER_CONFIG,
+  FIRST_PHASE_PROVIDER_IDS,
   MFS_PROVIDER_IDS,
   enabledMfsProviderIds,
   isMfsProviderEnabled,
@@ -61,9 +62,10 @@ function pay(state, phone, amount, trxId, now = NOW, providers = null) {
   }, now);
 }
 
-test('platform defaults: exactly the Big 4 are enabled, the other six stay editable', () => {
+test('platform defaults: exactly the 7 first-phase wallets are ON with their exact limits', () => {
   const doc = publicMfsProviders(null);
-  assert.deepEqual(doc.enabled_ids, [...BIG4_PROVIDER_IDS]);
+  assert.deepEqual(doc.enabled_ids, [...FIRST_PHASE_PROVIDER_IDS]);
+  assert.deepEqual([...FIRST_PHASE_PROVIDER_IDS], [...BIG4_PROVIDER_IDS]);
   assert.equal(doc.providers.length, MFS_PROVIDER_IDS.length);
   assert.deepEqual(
     doc.providers.filter((entry) => entry.enabled).map((entry) => [
@@ -78,22 +80,27 @@ test('platform defaults: exactly the Big 4 are enabled, the other six stay edita
       ['nagad', 50000, 50, 300000, 250],
       ['upay', 50000, 50, 300000, 1000],
       ['rocket', 50000, 50, 300000, 100],
+      ['tap', 50000, 1000, 300000, 6000],
+      ['mcash', 50000, 25, 200000, 50],
+      ['cellfin', 30000, 20, 100000, 50],
     ],
   );
-  for (const id of ['tap', 'mcash', 'cellfin', 'pathao_pay', 'ok_wallet', 'islamic_wallet']) {
+  for (const id of ['pathao_pay', 'ok_wallet', 'islamic_wallet']) {
     assert.equal(DEFAULT_MFS_PROVIDER_CONFIG[id].enabled, false);
     assert.equal(isMfsProviderEnabled(null, id), false);
   }
 });
 
-test('an admin PUT can enable tap/mCash and they appear in enabledMfsProviderIds()', () => {
+test('an admin PUT can change limits and toggle providers without a deploy', () => {
   const merged = mergeMfsProviders(null, {
-    providers: { tap: { enabled: true, daily_count_limit: 7 }, mcash: { enabled: true } },
+    providers: { tap: { daily_count_limit: 7 }, pathao_pay: { enabled: true } },
   });
   assert.equal(merged.ok, true);
-  assert.deepEqual(enabledMfsProviderIds(merged.providers), [...BIG4_PROVIDER_IDS, 'tap', 'mcash']);
+  assert.deepEqual(enabledMfsProviderIds(merged.providers), [...FIRST_PHASE_PROVIDER_IDS, 'pathao_pay']);
   assert.equal(merged.providers.providers.tap.daily_count_limit, 7);
-  assert.equal(merged.providers.providers.tap.monthly_amount_limit, 1000000);
+  // mCash amounts stay editable; untouched values fall back to the platform default.
+  assert.equal(merged.providers.providers.mcash.daily_amount_limit, 50000);
+  assert.equal(merged.providers.providers.tap.monthly_amount_limit, 300000);
   assert.equal(mergeMfsProviders(null, { provider: 'not_a_wallet' }).ok, false);
 });
 

@@ -474,6 +474,12 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                     placeholder="123456789:ABCDefgh..."
                     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
                   />
+                  <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                    <span className="font-semibold text-emerald-300">গাইড:</span> Telegram-এ{' '}
+                    <code className="text-slate-300">@BotFather</code> → <code className="text-slate-300">/newbot</code> →
+                    Bot Token কপি করে এখানে পেস্ট করুন। একই টোকেন অন্য কোথাও ব্যবহার করবেন না;
+                    এটি ব্যক্তিগত OTP লগইনের জন্য নয়।
+                  </p>
                 </div>
               )}
 

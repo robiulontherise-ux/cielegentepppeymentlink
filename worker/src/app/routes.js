@@ -17,6 +17,9 @@
 
 import { readSmsRules, smsRuleForCountry } from '../../shared/smsRules.js';
 import { publicMfsProviders, readMfsProviders } from '../../shared/mfsProviders.js';
+import { readBrandRecord } from '../../shared/brandStore.js';
+import { readBrandPause } from '../../shared/brandPause.js';
+import { brandServiceView } from '../../shared/brandService.js';
 import {
   MFS_DEVICE_MAX_PER_BRAND,
   normalizeDeviceBrandId,
@@ -89,11 +92,47 @@ export async function handleAppRoutes(request, env, deps) {
       devices = [];
     }
     const mfs = await readMfsProviders(env);
+    // Brand-wise live service state: the yearly Personal MFS total comes from
+    // ClientMfsObject, and the service expiry / ON-OFF / pause state comes from
+    // BRAND_KV only. Neither path ever reads Neon.
+    const brandIds = (Array.isArray(brands) ? brands : []).map(brandKey);
+    let statuses = {};
+    try {
+      statuses = await deviceService.readBrandStatuses(env, { clientId, brandIds });
+    } catch {
+      statuses = {};
+    }
+    const brandServices = await Promise.all((Array.isArray(brands) ? brands : []).map(async (brand) => {
+      const code = String(brand?.brand_unique_code || '').trim();
+      const id = brandKey(brand);
+      if (!id) return null;
+      let record = null;
+      let pause = null;
+      if (code) {
+        record = await readBrandRecord(env, code).catch(() => null);
+        pause = await readBrandPause(env, code).catch(() => null);
+      }
+      const service = brandServiceView({
+        brandId: id,
+        brand: {
+          ...(record?.raw && typeof record.raw === 'object' ? record.raw : {}),
+          brand_unique_code: code,
+          status: record?.status || brand?.status,
+        },
+        pause,
+      });
+      return {
+        brand_id: id,
+        personal_mfs: statuses?.[id]?.personal_mfs || null,
+        service,
+      };
+    }));
     return json(buildBootstrapPayload({
       brands,
       devices,
       smsRules: sms.rules,
       mfsProviders: publicMfsProviders(mfs.providers),
+      brandServices: brandServices.filter(Boolean),
     }));
   }
 

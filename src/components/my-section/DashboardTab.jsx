@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Globe, Smartphone } from 'lucide-react';
 
 // Bangladesh MFS limits. These are the PLATFORM DEFAULTS (`platform:mfs-providers`,
-// first phase = Big 4 only). The live values always come from the Durable Object
+// first phase = 7 wallets ON). The live values always come from the Durable Object
 // (ClientMfsObject) through `/api/app/bootstrap` — this table is only the fallback and
 // the source of the progress-bar denominators.
 export const PROVIDER_LIMITS = {
@@ -10,16 +10,23 @@ export const PROVIDER_LIMITS = {
   nagad: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 },
   upay: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 1000, monthlyAmt: 300000 },
   rocket: { dailyCount: 50, dailyAmt: 50000, monthlyCount: 100, monthlyAmt: 300000 },
+  cellfin: { dailyCount: 20, dailyAmt: 30000, monthlyCount: 50, monthlyAmt: 100000 },
+  tap: { dailyCount: 1000, dailyAmt: 50000, monthlyCount: 6000, monthlyAmt: 300000 },
+  mcash: { dailyCount: 25, dailyAmt: 50000, monthlyCount: 50, monthlyAmt: 200000 },
   // Disabled by default in the first phase (Super Admin can switch them ON later).
-  tap: { dailyCount: 100, dailyAmt: 100000, monthlyCount: 1000, monthlyAmt: 1000000 },
-  mcash: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 200, monthlyAmt: 150000 },
-  cellfin: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
   pathao_pay: { dailyCount: 50, dailyAmt: 25000, monthlyCount: 300, monthlyAmt: 200000 },
   ok_wallet: { dailyCount: 50, dailyAmt: 30000, monthlyCount: 300, monthlyAmt: 200000 },
   islamic_wallet: { dailyCount: 20, dailyAmt: 25000, monthlyCount: 100, monthlyAmt: 100000 },
 };
 
-export const BIG4_PROVIDER_IDS = ['bkash', 'nagad', 'upay', 'rocket'];
+export const FIRST_PHASE_PROVIDER_IDS = ['bkash', 'nagad', 'upay', 'rocket', 'tap', 'mcash', 'cellfin'];
+
+// Backwards-compatible alias (older builds imported BIG4_PROVIDER_IDS).
+export const BIG4_PROVIDER_IDS = FIRST_PHASE_PROVIDER_IDS;
+
+// Yearly Personal MFS auto-lock (৳3,00,000 warning / ৳4,00,000 permanent disable).
+export const PERSONAL_MFS_WARNING_LIMIT = 300000;
+export const PERSONAL_MFS_YEARLY_LIMIT = 400000;
 
 export const DEFAULT_LIMITS = { dailyCount: 100, dailyAmt: 50000, monthlyCount: 250, monthlyAmt: 300000 };
 
@@ -43,9 +50,9 @@ export const PROVIDER_NOTES = {
   nagad: 'Nagad: ৳50,000 / 50 daily · ৳3,00,000 / 250 monthly',
   upay: 'Upay: ৳50,000 / 50 daily · ৳3,00,000 / 1,000 monthly',
   rocket: 'Rocket: ৳50,000 / 50 daily · ৳3,00,000 / 100 monthly',
-  tap: 'TAP: disabled by default — enable it in Super Admin → MFS Providers',
-  mcash: 'mCash: disabled by default — enable it in Super Admin → MFS Providers',
-  cellfin: 'CellFin: disabled by default — enable it in Super Admin → MFS Providers',
+  cellfin: 'CellFin: ৳30,000 / 20 daily · ৳1,00,000 / 50 monthly',
+  tap: 'TAP: ৳50,000 / 1,000 daily · ৳3,00,000 / 6,000 monthly',
+  mcash: 'mCash: ৳50,000 / 25 daily · ৳2,00,000 / 50 monthly (amount editable in Super Admin)',
   pathao_pay: 'Pathao Pay: disabled by default — enable it in Super Admin → MFS Providers',
   ok_wallet: 'OK Wallet: disabled by default — enable it in Super Admin → MFS Providers',
   islamic_wallet: 'Islamic Wallet: disabled by default — enable it in Super Admin → MFS Providers',
@@ -107,6 +114,8 @@ function formatMoney(value) {
 export default function DashboardTab({ devices = [], gatewayNumbers = [], brands = [], providerLimitsConfig = null }) {
   const [platform, setPlatform] = useState(null);
   const [liveDevices, setLiveDevices] = useState([]);
+  // Per-brand KV + DO service state: yearly Personal MFS total + permanent lock.
+  const [brandServices, setBrandServices] = useState([]);
   const [loaded, setLoaded] = useState(false);
 
   // Live used/limit (amount + count) and the active 1st/2nd number come from the
@@ -122,6 +131,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
         if (!active || !data) return;
         setPlatform(data.mfs_providers || null);
         setLiveDevices(Array.isArray(data.devices) ? data.devices : []);
+        setBrandServices(Array.isArray(data.brand_services) ? data.brand_services : []);
       })
       .catch(() => {})
       .finally(() => {
@@ -273,6 +283,65 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
           </div>
         )}
       </div>
+
+      {brandServices.length > 0 && (
+        <div className="ms-block">
+          <h2 className="ms-heading-lg">Yearly Personal MFS (৳4,00,000 Auto-Lock)</h2>
+          <p className="ms-muted-xs">
+            Personal MFS + Personal Bangla QR মিলিয়ে এই বছরের মোট (Business Bangla QR ও লোকাল
+            গেটওয়ে এতে গুনবে না)। ৳3,00,000 হলে হলুদ ওয়ার্নিং + একবার Telegram alert;
+            ৳4,00,000 হলে শুধু Personal MFS স্থায়ীভাবে বন্ধ হবে — Business Bangla QR চালু থাকবে।
+            হিসাব সম্পূর্ণ KV + Durable Object-এ, Neon-এ নয়।
+          </p>
+          <div className="ms-stack-sm">
+            {brandServices.map((entry) => {
+              const p = entry.personal_mfs || {};
+              const total = Number(p.yearly_personal_mfs_total) || 0;
+              const limit = Number(p.yearly_limit) || PERSONAL_MFS_YEARLY_LIMIT;
+              const warningLimit = Number(p.warning_limit) || PERSONAL_MFS_WARNING_LIMIT;
+              const percent = limit > 0 ? Math.min(total / limit * 100, 100) : 0;
+              const disabled = p.permanently_disabled === true;
+              const warning = !disabled && total >= warningLimit;
+              const service = entry.service || {};
+              return (
+                <div key={entry.brand_id} className="ms-device-status-row" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div className="ms-row-left">
+                    <div className="ms-icon-chip"><Globe size={19} /></div>
+                    <div>
+                      <p className="ms-strong-white">{brandNameOf(entry.brand_id)}</p>
+                      <p className="ms-muted-xs">
+                        ৳{formatMoney(total)} / ৳{formatMoney(limit)}
+                        {disabled
+                          ? ' · Personal MFS বন্ধ (স্থায়ী)'
+                          : (warning ? ' · ⚠️ লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন' : '')}
+                      </p>
+                      {service.effective_expires_at ? (
+                        <p className="ms-muted-xs">
+                          Service expiry: {String(service.effective_expires_at).slice(0, 10)}
+                          {Number(service.expiry_extension_ms) > 0
+                            ? ` (+${Math.round(Number(service.expiry_extension_ms) / 60000)} min pause extension)`
+                            : ''}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div style={{ minWidth: 220, flex: 1 }}>
+                    <div className="ms-progress-track">
+                      <div
+                        className={`ms-progress-fill ${disabled || warning ? 'danger' : 'ok'}`}
+                        style={{ width: `${percent}%` }}
+                      />
+                    </div>
+                    <span className={`ms-progress-label ${disabled || warning ? 'danger' : ''}`}>
+                      {percent.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="ms-block">
         <h2 className="ms-heading-lg">Gateway Tracker (Live Amount &amp; Count)</h2>

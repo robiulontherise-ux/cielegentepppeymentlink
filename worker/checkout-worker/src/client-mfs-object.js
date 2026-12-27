@@ -16,8 +16,11 @@ import {
   addPendingInvoice as addPendingInvoiceToState,
   consumeSms,
   createClientMfsState,
+  normalizeMethodGroup,
+  personalMfsView,
   publicBrandStatus,
   recordHeartbeat,
+  recordPersonalMfsPayment as recordPersonalMfsPaymentInState,
   registerDevice as registerDeviceInState,
   removeDevice as removeDeviceFromState,
   sanitizeClientMfsState,
@@ -32,10 +35,11 @@ import {
   verifyMfsSignature,
 } from './mfs-signature.js';
 import { verifyJwt } from './jwt.js';
-import { markInvoicePaid } from './invoice.js';
+import { markInvoicePaid, readInvoice } from './invoice.js';
 import { runFulfillment } from './fulfillment.js';
 import { pushInvoiceLive } from './live-sync.js';
 import { readMfsProviders } from '../../shared/mfsProviders.js';
+import { resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
 
 const STATE_KEY = 'client_mfs';
 const SECRET_KEY = 'hmac_secret';
@@ -336,14 +340,86 @@ export class ClientMfsObject extends DurableObject {
     return { ok: true, locked: Boolean(lock), lock };
   }
 
+  // ---------- brand-wise yearly Personal MFS ledger (৳4,00,000 lock) ----------
+
+  async personalMfsStatus({ brandId = '', now = Date.now() } = {}) {
+    const state = await this.loadState();
+    const brand = state.brands?.[String(brandId || '').trim()] || null;
+    return { ok: true, brand_id: brandId, personal_mfs: personalMfsView(brand, now) };
+  }
+
+  // Trusted RPC (called from settleMatch / the HMAC `/internal/mfs/*` bridge). Only a
+  // `method_group: 'personal'` payment grows the yearly total; `business_qr` is a no-op.
+  async recordPersonalMfsPayment({
+    clientId = '',
+    brandId = '',
+    invoiceNo = '',
+    amount = 0,
+    methodGroup = 'personal',
+  } = {}) {
+    const now = Date.now();
+    const state = await this.loadState();
+    const result = recordPersonalMfsPaymentInState(state, {
+      brandId,
+      invoiceNo,
+      amount,
+      methodGroup,
+      now,
+    });
+    if (!result.ok) return { ok: false, error: result.error || 'invalid_payment' };
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    // Exactly ONE Telegram alert at ৳3,00,000 ("connect a local merchant gateway first").
+    if (result.warning) {
+      await this.sendPersonalMfsWarning({ clientId, brandId, total: result.personal_mfs.yearly_personal_mfs_total })
+        .catch(() => ({ ok: false }));
+    }
+    return {
+      ok: true,
+      counted: result.counted === true,
+      warning: result.warning === true,
+      disabled: result.disabled === true,
+      personal_mfs: result.personal_mfs,
+    };
+  }
+
+  // Reads the client's own contact record (`client:{client_id}:contact`) and sends the
+  // warning through the Alert Bot. Never throws: a failed alert must never roll back a
+  // confirmed payment.
+  async sendPersonalMfsWarning({ clientId = '', brandId = '', total = 0 } = {}) {
+    const kv = this.env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+    const id = String(clientId || '').trim();
+    if (!kv || !id || typeof kv.get !== 'function') return { ok: false, error: 'not_configured' };
+    let contact = {};
+    try {
+      const raw = await kv.get(`client:${id}:contact`);
+      contact = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+    } catch {
+      contact = {};
+    }
+    const target = resolveAlertTarget(contact, this.env);
+    if (target.channel !== 'telegram' || !target.chat_id) return { ok: false, error: 'no_telegram_target' };
+    const text = `⚠️ ${brandId || 'আপনার ব্র্যান্ড'}: এই বছরের Personal MFS মোট ৳${Number(total || 0).toLocaleString('en-US')} `
+      + 'ছাড়িয়েছে (সীমা ৳৪,০০,০০০)। ৳৪,০০,০০০ হলে Personal MFS স্থায়ীভাবে বন্ধ হয়ে যাবে — '
+      + 'আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন। Business Bangla QR চালু থাকবে।';
+    return sendTelegramAlert(this.env, { chatId: target.chat_id, text });
+  }
+
   // Marks the invoice paid in BRAND_KV (which also syncs BrandInvoiceObject and
   // pushes the order to the customer's DO), broadcasts `Paid!` and fulfills once.
+  //
+  // `method_group: 'personal'` also grows the brand's yearly `yearly_personal_mfs_total`
+  // inside this Durable Object (৳3,00,000 warning, ৳4,00,000 permanent lock). A
+  // `business_qr` invoice never touches that counter.
   async settleMatch(match, context = {}) {
     const brandCode = String(context.brand_id || context.brand_unique_code || '').trim();
     const invoiceNo = String(match.invoice_no || '').trim();
+    // The invoice carries its own `method_group`; fall back to the caller's hint.
+    const existing = brandCode && invoiceNo ? await readInvoice(this.env, brandCode, invoiceNo) : null;
+    const group = normalizeMethodGroup(existing?.method_group || context.method_group || '');
     const patch = {
       trx_id: match.trx_id,
-      paid_via: 'personal_mfs',
+      paid_via: group === 'business_qr' ? 'business_qr' : 'personal_mfs',
       paid_via_mode: match.verify_mode || '',
       paid_amount: match.amount,
       sender_number: String(context.sender_phone || '').slice(0, 32),
@@ -352,6 +428,17 @@ export class ClientMfsObject extends DurableObject {
     if (brandCode && invoiceNo) {
       const paid = await markInvoicePaid(this.env, brandCode, invoiceNo, patch);
       invoice = paid.invoice || null;
+    }
+    // Yearly Personal MFS ledger — only the personal method group is counted, and the
+    // write is idempotent by invoice_no (a repeated SMS can never double count).
+    if (group === 'personal') {
+      await this.recordPersonalMfsPayment({
+        clientId: context.client_id || invoice?.client_id || brandCode,
+        brandId: brandCode,
+        invoiceNo,
+        amount: match.amount,
+        methodGroup: 'personal',
+      }).catch(() => ({ ok: false }));
     }
     this.broadcastInvoice(invoiceNo, {
       type: 'paid',

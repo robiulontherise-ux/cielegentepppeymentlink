@@ -7,10 +7,14 @@
 //   monthly_amount_limit -> BDT per Asia/Dhaka month    (0 = unlimited)
 //   monthly_count_limit  -> transactions per Dhaka month(0 = unlimited)
 //
-// First phase: ONLY the Big 4 are enabled (bkash, nagad, upay, rocket). The other six
-// (tap, mcash, cellfin, pathao_pay, ok_wallet, islamic_wallet) stay visible in the
-// Super Admin panel as `enabled: false` so they can be switched on later without a
-// deploy. Numbers themselves live in ClientMfsObject (checkoutworker), never here.
+// First phase: SEVEN wallets are enabled — bkash, nagad, upay, rocket, cellfin, tap
+// and mcash. The remaining three (pathao_pay, ok_wallet, islamic_wallet) stay visible
+// in the Super Admin panel as `enabled: false` so they can be switched on later without
+// a deploy. Numbers themselves live in ClientMfsObject (checkoutworker), never here.
+//
+// Every limit below is editable from Super Admin -> MFS Providers (`qr.manage`), which
+// writes this same KV key, so a limit change (including the mCash amount) is live within
+// 60 seconds without a deploy. 0 = unlimited.
 //
 // No secret is ever stored in this document: it is public configuration that the
 // dashboard, the checkout page and the Durable Object all read.
@@ -31,8 +35,21 @@ export const MFS_PROVIDER_IDS = Object.freeze([
   'islamic_wallet',
 ]);
 
-// The only providers enabled in the first phase.
-export const BIG4_PROVIDER_IDS = Object.freeze(['bkash', 'nagad', 'upay', 'rocket']);
+// The only providers enabled in the first phase (all seven ON). Kept in the canonical
+// `MFS_PROVIDER_IDS` order so `enabledMfsProviderIds()` and the Super Admin panel agree.
+export const FIRST_PHASE_PROVIDER_IDS = Object.freeze([
+  'bkash',
+  'nagad',
+  'upay',
+  'rocket',
+  'tap',
+  'mcash',
+  'cellfin',
+]);
+
+// Backwards-compatible alias: earlier builds referenced the "Big 4" list. The first
+// phase is now seven wallets, so this keeps the old name pointing at the same seven.
+export const BIG4_PROVIDER_IDS = FIRST_PHASE_PROVIDER_IDS;
 
 export const MFS_PROVIDER_LABELS = Object.freeze({
   bkash: 'bKash',
@@ -48,15 +65,16 @@ export const MFS_PROVIDER_LABELS = Object.freeze({
 });
 
 // Official Bangladesh wallet limits (BDT / transaction counts) for the first phase.
+// All seven are ON; every value is editable from Super Admin (mCash amount included).
 export const DEFAULT_MFS_PROVIDER_CONFIG = Object.freeze({
   bkash: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 100, monthly_amount_limit: 300000, monthly_count_limit: 250 },
   nagad: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 250 },
   upay: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 1000 },
   rocket: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 100 },
+  cellfin: { enabled: true, daily_amount_limit: 30000, daily_count_limit: 20, monthly_amount_limit: 100000, monthly_count_limit: 50 },
+  tap: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 1000, monthly_amount_limit: 300000, monthly_count_limit: 6000 },
+  mcash: { enabled: true, daily_amount_limit: 50000, daily_count_limit: 25, monthly_amount_limit: 200000, monthly_count_limit: 50 },
   // Disabled by default — editable from Super Admin Panel (MFS Providers tab).
-  tap: { enabled: false, daily_amount_limit: 100000, daily_count_limit: 100, monthly_amount_limit: 1000000, monthly_count_limit: 1000 },
-  mcash: { enabled: false, daily_amount_limit: 25000, daily_count_limit: 50, monthly_amount_limit: 150000, monthly_count_limit: 200 },
-  cellfin: { enabled: false, daily_amount_limit: 25000, daily_count_limit: 50, monthly_amount_limit: 200000, monthly_count_limit: 300 },
   pathao_pay: { enabled: false, daily_amount_limit: 25000, daily_count_limit: 50, monthly_amount_limit: 200000, monthly_count_limit: 300 },
   ok_wallet: { enabled: false, daily_amount_limit: 30000, daily_count_limit: 50, monthly_amount_limit: 200000, monthly_count_limit: 300 },
   islamic_wallet: { enabled: false, daily_amount_limit: 25000, daily_count_limit: 20, monthly_amount_limit: 100000, monthly_count_limit: 100 },
@@ -225,6 +243,7 @@ export async function saveMfsProviders(env, doc, now = new Date()) {
 export default {
   MFS_PROVIDERS_KV_KEY,
   MFS_PROVIDER_IDS,
+  FIRST_PHASE_PROVIDER_IDS,
   BIG4_PROVIDER_IDS,
   MFS_PROVIDER_LABELS,
   DEFAULT_MFS_PROVIDER_CONFIG,

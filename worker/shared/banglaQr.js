@@ -1,16 +1,33 @@
 // Bangla QR (Personal / Business) rules — pure module, no Cloudflare import.
 //
-// Two separate QR types:
-//   personal_bangla_qr : limit source Nagad / CellFin / Custom (Asia/Dhaka day+month)
-//   business_bangla_qr : no personal daily/monthly limit (Unlimited)
+// Two separate QR types, each with its own `method_group`:
+//   personal_bangla_qr : method_group 'personal'     — limit source Nagad / CellFin /
+//                        Custom (Asia/Dhaka day+month) + counted in the brand's
+//                        yearly ৳4,00,000 Personal MFS total.
+//   business_bangla_qr : method_group 'business_qr'  — no personal daily/monthly limit
+//                        (Unlimited) and NEVER counted in the yearly Personal MFS total.
+//                        Needs NO Trade License: only a mandatory disclaimer checkbox.
 //
-// Both types use the same BEFORE-SCAN 10-minute sender-number lock:
-// the customer submits their own sender number before scanning/downloading, the
-// `(brand_id, qr_type, sender_number)` triple is locked for 10 minutes and a second
-// request for the same number is rejected until the lock expires or is cancelled.
+// Both types share ONE Android SMS forwarder and the same BEFORE-SCAN 10-minute
+// sender-number lock: the customer submits their own sender number before scanning /
+// downloading, the `(brand_id, qr_type, sender_number)` triple is locked for 10 minutes
+// and a second request for the same number is rejected until the lock expires or is
+// cancelled. The SAME sender number can never sit in `personal` and `business_qr` at the
+// same time (`number_in_other_group`), so two live QR payments can never race.
+//
+// Backup verification: when the customer paid without a lock (or the 10 minutes expired,
+// or they paid from another number) the invoice's TrxID mode (`trx_id + amount`) still
+// marks it paid — see `verify_trx_id` in client-mfs-core.js.
 
 export const BANGLA_QR_TYPES = Object.freeze(['personal_bangla_qr', 'business_bangla_qr']);
 export const BANGLA_QR_LOCK_MS = 10 * 60 * 1000;
+
+// Which yearly/limit bucket each QR type belongs to. `business_qr` is Unlimited and is
+// never added to `yearly_personal_mfs_total`.
+export const BANGLA_QR_METHOD_GROUP = Object.freeze({
+  personal_bangla_qr: 'personal',
+  business_bangla_qr: 'business_qr',
+});
 
 export const BANGLA_QR_LIMIT_PRESETS = Object.freeze({
   nagad: Object.freeze({
@@ -53,6 +70,12 @@ function limitValue(value) {
 export function normalizeQrType(value) {
   const key = text(value, 40).toLowerCase();
   return BANGLA_QR_TYPES.includes(key) ? key : '';
+}
+
+// `personal` | `business_qr` | '' — the yearly-total bucket of a QR type.
+export function methodGroupForQrType(value) {
+  const type = normalizeQrType(value);
+  return type ? BANGLA_QR_METHOD_GROUP[type] : '';
 }
 
 export function normalizeLimitSource(value) {
@@ -110,6 +133,7 @@ export function normalizeBanglaQrConfig(raw) {
   return {
     personal_bangla_qr: {
       enabled: personal.enabled === true,
+      method_group: BANGLA_QR_METHOD_GROUP.personal_bangla_qr,
       qr_image_url: text(personal.qr_image_url, 500),
       limit_source: personalSource,
       limits: resolveQrLimits({
@@ -121,7 +145,12 @@ export function normalizeBanglaQrConfig(raw) {
     },
     business_bangla_qr: {
       enabled: business.enabled === true,
+      method_group: BANGLA_QR_METHOD_GROUP.business_bangla_qr,
       qr_image_url: text(business.qr_image_url, 500),
+      // Business Bangla QR needs NO Trade License — only this mandatory disclaimer.
+      // Stored as `true` once the merchant accepted it (checked server-side on enable).
+      disclaimer_accepted: business.disclaimer_accepted === true,
+      disclaimer_accepted_at: text(business.disclaimer_accepted_at, 40),
       limits: resolveQrLimits({ qrType: 'business_bangla_qr' }),
       updated_at: text(business.updated_at, 40),
     },
@@ -142,9 +171,13 @@ export function publicBanglaQrConfig(raw, { mfsProviders = null } = {}) {
     const entry = config[type];
     return {
       type,
+      method_group: entry.method_group,
       enabled: entry.enabled === true && Boolean(entry.qr_image_url),
       qr_image_url: entry.qr_image_url,
       limits: entry.limits,
+      // Business Bangla QR: no Trade License, only the mandatory disclaimer checkbox.
+      disclaimer_required: type === 'business_bangla_qr',
+      disclaimer_accepted: entry.disclaimer_accepted === true,
       download_qr: true,
       copy_address: false,
       lock_minutes: BANGLA_QR_LOCK_MS / 60000,
@@ -212,6 +245,21 @@ export function acquireQrLock(state, {
       state,
     };
   }
+  // The same sender number can never be live in `personal` and `business_qr` at once:
+  // a lock of the OTHER QR type for the same brand + number blocks this one.
+  for (const [otherKey, lock] of Object.entries(locks)) {
+    if (!isLockActive(lock, now)) continue;
+    if (String(lock.brand_id || '') !== brand) continue;
+    if (normalizeSenderNumber(lock.sender_number) !== number) continue;
+    if (normalizeQrType(lock.qr_type) === type) continue;
+    return {
+      ok: false,
+      error: 'number_in_other_group',
+      duplicate: true,
+      lock: { ...lock, key: otherKey },
+      state,
+    };
+  }
   const lock = {
     brand_id: brand,
     qr_type: type,
@@ -235,10 +283,12 @@ export function releaseQrLock(state, { brandId = '', qrType = '', senderNumber =
 export default {
   BANGLA_QR_TYPES,
   BANGLA_QR_LOCK_MS,
+  BANGLA_QR_METHOD_GROUP,
   BANGLA_QR_LIMIT_PRESETS,
   BANGLA_QR_LIMIT_SOURCES,
   BANGLA_QR_LIMIT_FIELDS,
   normalizeQrType,
+  methodGroupForQrType,
   normalizeLimitSource,
   resolveQrLimits,
   normalizeSenderNumber,

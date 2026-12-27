@@ -51,6 +51,8 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [banglaQr, setBanglaQr] = useState(null);
   const [banglaQrBusy, setBanglaQrBusy] = useState("");
   const [banglaQrDraft, setBanglaQrDraft] = useState({});
+  // Per-brand KV + DO state: `yearly_personal_mfs_total / 400000` + permanent lock.
+  const [brandServices, setBrandServices] = useState([]);
   const [additionalNumbers, setAdditionalNumbers] = useState([]);
   const [dailyLimit, setDailyLimit] = useState("50000");
   const [monthlyLimit, setMonthlyLimit] = useState("300000");
@@ -88,6 +90,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
         });
         setAvailableDevices(Array.from(devSet));
         setMfsConfig(data.mfs_providers || null);
+        setBrandServices(Array.isArray(data.brand_services) ? data.brand_services : []);
         const live = {};
         for (const device of Array.isArray(data.devices) ? data.devices : []) {
           for (const number of Array.isArray(device?.numbers) ? device.numbers : []) {
@@ -175,6 +178,8 @@ export default function GatewaySettings({ brands, isAdmin }) {
     const entry = banglaQr?.[qrType] || { enabled: false, qr_image_url: "", limit_source: "nagad", limits: {} };
     const limits = entry.limits || {};
     const isPersonal = qrType === "personal_bangla_qr";
+    const isBusiness = qrType === "business_bangla_qr";
+    const disclaimerAccepted = entry.disclaimer_accepted === true;
     const busyKey = banglaQrBusy.startsWith(qrType);
     return (
       <div key={qrType} className="rounded-xl border border-slate-800 bg-[#0f1523] p-4 space-y-3">
@@ -187,12 +192,30 @@ export default function GatewaySettings({ brands, isAdmin }) {
             <input
               type="checkbox"
               checked={entry.enabled === true}
-              onChange={(event) => void saveBanglaQr(qrType, { enabled: event.target.checked })}
+              disabled={isBusiness && !disclaimerAccepted && entry.enabled !== true}
+              onChange={(event) => void saveBanglaQr(qrType, isBusiness
+                ? { enabled: event.target.checked, disclaimer_accepted: disclaimerAccepted }
+                : { enabled: event.target.checked })}
               className="accent-emerald-500"
             />
             {entry.enabled ? "ON" : "OFF"}
           </label>
         </div>
+
+        {isBusiness && (
+          <label className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 text-[11px] leading-relaxed text-amber-200/90">
+            <input
+              type="checkbox"
+              checked={disclaimerAccepted}
+              onChange={(event) => void saveBanglaQr(qrType, { disclaimer_accepted: event.target.checked })}
+              className="mt-0.5 accent-amber-500"
+            />
+            <span>
+              বাধ্যতামূলক ডিসক্লেইমার: লিমিট অতিক্রম, কর বা MFS অ্যাকাউন্ট ব্লক হলে সম্পূর্ণ দায়
+              মার্চেন্টের — Social Agent কোনো দায় নেবে না। (কোনো Trade License আপলোড লাগবে না)
+            </span>
+          </label>
+        )}
 
         {isPersonal ? (
           <div className="grid gap-2 sm:grid-cols-2">
@@ -958,9 +981,46 @@ export default function GatewaySettings({ brands, isAdmin }) {
                       </button>)}
                   </div>
 
+                  {(() => {
+                    const service = brandServices.find((entry) => String(entry.brand_id) === String(selectedBrandId)) || null;
+                    const p = service?.personal_mfs || null;
+                    if (!p) return null;
+                    const total = Number(p.yearly_personal_mfs_total) || 0;
+                    const limit = Number(p.yearly_limit) || 400000;
+                    const warningLimit = Number(p.warning_limit) || 300000;
+                    const percent = limit > 0 ? Math.min(total / limit * 100, 100) : 0;
+                    const disabled = p.permanently_disabled === true;
+                    const warning = !disabled && total >= warningLimit;
+                    return (
+                      <div className={`rounded-xl border p-4 ${disabled ? 'border-rose-500/40 bg-rose-500/5' : (warning ? 'border-amber-500/40 bg-amber-500/5' : 'border-slate-800 bg-[#0f1523]')}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-bold text-white">Yearly Personal MFS (৳{limit.toLocaleString('en-US')})</p>
+                          <span className={`rounded-full px-3 py-1 text-xs font-bold ${disabled ? 'bg-rose-500 text-white' : (warning ? 'bg-amber-400 text-slate-950' : 'bg-slate-700 text-slate-200')}`}>
+                            {disabled ? 'PERMANENTLY DISABLED' : (warning ? 'WARNING' : 'ACTIVE')}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-300">
+                          ৳{total.toLocaleString('en-US')} / ৳{limit.toLocaleString('en-US')} · Business Bangla QR ও লোকাল গেটওয়ে এতে গুনবে না
+                        </p>
+                        <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div className={`h-full ${disabled || warning ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${percent}%` }} />
+                        </div>
+                        {disabled ? (
+                          <p className="mt-2 text-[11px] text-rose-300">
+                            Personal MFS স্থায়ীভাবে বন্ধ ({p.disabled_at ? String(p.disabled_at).slice(0, 10) : 'cap reached'})। Business Bangla QR ও লোকাল গেটওয়ে চালু আছে।
+                          </p>
+                        ) : (warning ? (
+                          <p className="mt-2 text-[11px] text-amber-300">
+                            ৳{warningLimit.toLocaleString('en-US')} ছাড়িয়েছে — আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন।
+                          </p>
+                        ) : null)}
+                      </div>
+                    );
+                  })()}
+
                   <div className="grid gap-3 lg:grid-cols-2">
                     {renderBanglaQrCard("personal_bangla_qr", "Personal Bangla QR", "Nagad / CellFin / Custom limit · 10-min number lock")}
-                    {renderBanglaQrCard("business_bangla_qr", "Business Bangla QR", "Unlimited · 10-min number lock")}
+                    {renderBanglaQrCard("business_bangla_qr", "Business Bangla QR", "Unlimited · 10-min number lock · yearly total-এ গুনবে না")}
                   </div>
                 </div> : activeCategory === "Merchant" ? <div className="space-y-4">
                   <div className="flex items-center gap-2">

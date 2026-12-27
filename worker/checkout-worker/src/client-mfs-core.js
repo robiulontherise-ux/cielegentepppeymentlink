@@ -28,6 +28,13 @@ export const TRX_VERIFY_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_PENDING_INVOICES = 200;
 export const MAX_SMS_BUFFER = 200;
 export const MAX_USED_TRX = 500;
+// Brand-wise yearly Personal MFS auto-lock (Bangladesh law: ৳4,00,000 / year for a
+// personal MFS account). At ৳3,00,000 the dashboard shows a yellow warning + ONE
+// Telegram alert; at ৳4,00,000 ONLY `method_group: 'personal'` is permanently disabled
+// (Business Bangla QR + local merchant gateways keep working).
+export const PERSONAL_MFS_WARNING_LIMIT = 300000;
+export const PERSONAL_MFS_YEARLY_LIMIT = 400000;
+export const MAX_COUNTED_PERSONAL_INVOICES = 1000;
 // Bangladesh has no DST: Asia/Dhaka is a fixed UTC+6, so the daily/monthly reset is a
 // constant offset (no Intl/tz database needed inside a Durable Object).
 export const DHAKA_OFFSET_MINUTES = 360;
@@ -73,6 +80,15 @@ export function normalizeProvider(value) {
   return PROVIDER_RE.test(id) ? id : '';
 }
 
+// `personal` (7 MFS + Personal Bangla QR) vs `business_qr` (Business Bangla QR only).
+// Anything else is '' and is treated as "no yearly bucket".
+export const METHOD_GROUPS = Object.freeze(['personal', 'business_qr']);
+
+export function normalizeMethodGroup(value) {
+  const key = String(value ?? '').trim().toLowerCase();
+  return METHOD_GROUPS.includes(key) ? key : '';
+}
+
 export function normalizePhone(value) {
   const digits = String(value ?? '').replace(/\D/g, '');
   return PHONE_RE.test(digits) ? digits : '';
@@ -98,6 +114,11 @@ export function dayKey(now = Date.now()) {
 
 export function monthKey(now = Date.now()) {
   return timezoneMonthKey(now);
+}
+
+// Asia/Dhaka calendar year (UTC+6) — the reset boundary of `yearly_personal_mfs_total`.
+export function yearKey(now = Date.now(), offsetMinutes = DHAKA_OFFSET_MINUTES) {
+  return new Date(Number(now) + offsetMinutes * 60 * 1000).toISOString().slice(0, 4);
 }
 
 function limitValue(value) {
@@ -214,6 +235,8 @@ function sanitizePending(raw) {
     verify_trx_id: raw.verify_trx_id === true,
     provider: normalizeProvider(raw.provider),
     sender_phone: normalizePhone(raw.sender_phone),
+    // 'personal' | 'business_qr' — decides the yearly bucket + the permanent-disable rule.
+    method_group: normalizeMethodGroup(raw.method_group),
   };
 }
 
@@ -228,6 +251,126 @@ function sanitizeSms(raw) {
     amount,
     trx_id: trxId,
     received_at: Number(raw.received_at) || 0,
+  };
+}
+
+// ---------- brand-wise yearly Personal MFS ledger ----------
+//
+// Stored per brand inside this Durable Object (ZERO Neon). `yearly_personal_mfs_total`
+// only grows for `method_group: 'personal'` payments; Business Bangla QR and local
+// merchant gateways never touch it. The counter rolls over on the Asia/Dhaka new year,
+// but `permanently_disabled` survives every rollover (it is a legal lock, not a limit).
+
+function sanitizePersonalMfs(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const counted = Array.isArray(source.counted_invoices)
+    ? source.counted_invoices.filter((item) => typeof item === 'string' && item).slice(-MAX_COUNTED_PERSONAL_INVOICES)
+    : [];
+  return {
+    year_key: typeof source.year_key === 'string' ? source.year_key.slice(0, 4) : '',
+    yearly_total: amountValue(source.yearly_total),
+    warning_alerted_at: Number(source.warning_alerted_at) || 0,
+    permanently_disabled: source.permanently_disabled === true,
+    disabled_at: typeof source.disabled_at === 'string' ? source.disabled_at.slice(0, 40) : '',
+    counted_invoices: counted,
+  };
+}
+
+// Display view. A new Dhaka year shows 0 without writing storage; the next personal
+// payment persists the reset. `permanently_disabled` is never cleared by a year change.
+export function personalMfsView(brand, now = Date.now()) {
+  const ledger = sanitizePersonalMfs(brand?.personal_mfs);
+  const currentYear = yearKey(now);
+  const rolledOver = ledger.year_key !== currentYear;
+  const total = rolledOver ? 0 : ledger.yearly_total;
+  const disabled = ledger.permanently_disabled === true;
+  return {
+    year_key: currentYear,
+    yearly_personal_mfs_total: total,
+    yearly_limit: PERSONAL_MFS_YEARLY_LIMIT,
+    warning_limit: PERSONAL_MFS_WARNING_LIMIT,
+    remaining: Math.max(Math.round((PERSONAL_MFS_YEARLY_LIMIT - total) * 100) / 100, 0),
+    warning: !disabled && total >= PERSONAL_MFS_WARNING_LIMIT,
+    permanently_disabled: disabled,
+    disabled_at: ledger.disabled_at,
+    // The personal method group is OFF as soon as the yearly cap is reached.
+    personal_disabled: disabled,
+  };
+}
+
+export function isPersonalMfsDisabled(brand) {
+  return brand?.personal_mfs?.permanently_disabled === true;
+}
+
+// Adds ONE paid personal invoice to the brand's yearly total. Idempotent by invoice_no,
+// so a repeated SMS / webhook can never double count. Returns `warning: true` exactly
+// once (the caller sends the single Telegram alert) and `disabled: true` the moment the
+// ৳4,00,000 cap is crossed.
+export function recordPersonalMfsPayment(state, {
+  brandId = '',
+  invoiceNo = '',
+  amount = 0,
+  methodGroup = 'personal',
+  now = Date.now(),
+} = {}) {
+  const { brandId: brand, state: current, brand: currentBrand } = ensureBrand(state, brandId);
+  if (!brand) return { ok: false, error: 'invalid_brand', state: current, counted: false };
+  const group = normalizeMethodGroup(methodGroup);
+  const ledger = sanitizePersonalMfs(currentBrand.personal_mfs);
+  const currentYear = yearKey(now);
+  const rolledOver = ledger.year_key !== currentYear;
+  const base = rolledOver
+    ? { ...ledger, year_key: currentYear, yearly_total: 0, warning_alerted_at: 0, counted_invoices: [] }
+    : ledger;
+
+  // Only the personal method group counts. business_qr / local gateway -> no-op.
+  if (group !== 'personal') {
+    return {
+      ok: true,
+      error: '',
+      counted: false,
+      state: withBrand(current, brand, { ...currentBrand, personal_mfs: base }),
+      personal_mfs: personalMfsView({ ...currentBrand, personal_mfs: base }, now),
+      warning: false,
+      disabled: base.permanently_disabled === true,
+    };
+  }
+
+  const invoice = normalizeId(invoiceNo, 128);
+  const value = amountValue(amount);
+  if (!invoice || value <= 0) return { ok: false, error: 'invalid_payment', state: current, counted: false };
+  if (base.counted_invoices.includes(invoice)) {
+    return {
+      ok: true,
+      error: '',
+      counted: false,
+      state: withBrand(current, brand, { ...currentBrand, personal_mfs: base }),
+      personal_mfs: personalMfsView({ ...currentBrand, personal_mfs: base }, now),
+      warning: false,
+      disabled: base.permanently_disabled === true,
+    };
+  }
+
+  const total = Math.round((base.yearly_total + value) * 100) / 100;
+  const warning = !base.warning_alerted_at && total >= PERSONAL_MFS_WARNING_LIMIT;
+  const disabled = base.permanently_disabled === true || total >= PERSONAL_MFS_YEARLY_LIMIT;
+  const nextLedger = {
+    ...base,
+    yearly_total: total,
+    warning_alerted_at: warning ? now : base.warning_alerted_at,
+    permanently_disabled: disabled,
+    disabled_at: disabled && !base.permanently_disabled ? new Date(now).toISOString() : base.disabled_at,
+    counted_invoices: [...base.counted_invoices, invoice].slice(-MAX_COUNTED_PERSONAL_INVOICES),
+  };
+  const nextBrand = { ...currentBrand, personal_mfs: nextLedger };
+  return {
+    ok: true,
+    error: '',
+    counted: true,
+    state: withBrand(current, brand, nextBrand),
+    personal_mfs: personalMfsView(nextBrand, now),
+    warning,
+    disabled,
   };
 }
 
@@ -253,6 +396,8 @@ function sanitizeBrandState(raw) {
     sms_buffer: Array.isArray(raw?.sms_buffer) ? raw.sms_buffer.map(sanitizeSms).filter(Boolean).slice(-MAX_SMS_BUFFER) : [],
     used_trx: Array.isArray(raw?.used_trx) ? raw.used_trx.filter((item) => typeof item === 'string').slice(-MAX_USED_TRX) : [],
     phone_locks: phoneLocks,
+    // Brand-wise yearly Personal MFS ledger (`yearly_personal_mfs_total` etc.).
+    personal_mfs: sanitizePersonalMfs(raw?.personal_mfs),
   };
 }
 
@@ -501,20 +646,26 @@ export function selectProviderNumber(brand, providerId, { now = Date.now(), prov
     return { provider: '', provider_enabled: false, number: '', slot: 0, active_number: '', active_slot: 0, limit_reached: false, reason: 'invalid_provider', numbers: [] };
   }
   const enabled = isProviderEnabledFor(providers, provider);
+  // ৳4,00,000 reached -> ONLY the personal method group is permanently off, so no
+  // personal number is offered any more (Business Bangla QR keeps working).
+  const personalDisabled = isPersonalMfsDisabled(brand);
   const numbers = providerNumbers(brand, provider, now).map((row) => ({
     ...numberLimitStatus(row, providers, now),
     device_id: row.device_id,
   }));
-  const active = enabled ? numbers.find((row) => !row.limit_reached) || null : null;
+  const active = enabled && !personalDisabled ? numbers.find((row) => !row.limit_reached) || null : null;
   return {
     provider,
-    provider_enabled: enabled,
+    provider_enabled: enabled && !personalDisabled,
+    personal_mfs_disabled: personalDisabled,
     number: active?.number || '',
     slot: active?.slot || 0,
     active_number: active?.number || '',
     active_slot: active?.slot || 0,
-    limit_reached: enabled && numbers.length > 0 && !active,
-    reason: !enabled ? 'provider_disabled' : (numbers.length && !active ? 'limit_reached' : ''),
+    limit_reached: enabled && !personalDisabled && numbers.length > 0 && !active,
+    reason: personalDisabled
+      ? 'personal_mfs_disabled'
+      : (!enabled ? 'provider_disabled' : (numbers.length && !active ? 'limit_reached' : '')),
     numbers,
   };
 }
@@ -588,6 +739,8 @@ export function publicBrandStatus(state, { brandId, now = Date.now(), windowMs =
     pending_invoices: brand.pending.length,
     providers: providerViews,
     limit_reached: enabledProviders.length > 0 && enabledProviders.every((entry) => entry.limit_reached),
+    // Brand-wise yearly Personal MFS view (`yearly_personal_mfs_total / 400000`).
+    personal_mfs: personalMfsView(brand, now),
   };
 }
 
@@ -607,6 +760,7 @@ export function addPendingInvoice(state, invoice, now = Date.now()) {
     verify_trx_id: invoice?.verify_trx_id === true,
     provider: invoice?.provider,
     sender_phone: invoice?.sender_phone,
+    method_group: invoice?.method_group,
   });
   if (!brandId || !pending) return { ok: false, error: 'invalid_invoice', state: current, matched: null };
 
@@ -765,9 +919,14 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
     return { matched: false, reason: limited.reason, state: withBrand(current, brand, limited.brand) };
   }
   const workingBrand = limited.brand;
+  // ৳4,00,000 reached -> only `method_group: 'personal'` is permanently disabled. A
+  // business_qr invoice (Unlimited) can still be matched by the same SMS forwarder.
+  const personalDisabled = isPersonalMfsDisabled(workingBrand);
+  const groupAllowed = (item) => !personalDisabled || normalizeMethodGroup(item.method_group) !== 'personal';
 
   const phoneMatch = workingBrand.pending
     .filter((item) => item.verify_phone
+      && groupAllowed(item)
       && now - item.created_at <= PHONE_VERIFY_WINDOW_MS
       && item.payable_amount <= parsed.amount
       && item.provider === parsed.provider
@@ -779,6 +938,7 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
 
   const trxMatch = workingBrand.pending
     .filter((item) => item.verify_trx_id
+      && groupAllowed(item)
       && now - item.created_at <= TRX_VERIFY_WINDOW_MS
       && item.payable_amount <= parsed.amount)
     .sort((a, b) => a.created_at - b.created_at)[0];

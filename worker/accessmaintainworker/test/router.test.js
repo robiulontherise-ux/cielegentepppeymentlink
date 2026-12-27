@@ -78,7 +78,7 @@ test('a super_admin can list sub-admins and the permission keys', async () => {
   assert.equal(response.status, 200);
   const json = await response.json();
   assert.equal(json.ok, true);
-  assert.equal(json.permission_keys.length, 8);
+  assert.equal(json.permission_keys.length, 9);
 });
 
 // `platform:mfs-providers` — Super Admin / Sub-Admin (`qr.manage`) ON/OFF + limits.
@@ -92,7 +92,7 @@ test('a sub_admin without qr.manage cannot read the MFS providers', async () => 
   assert.equal((await response.json()).error, 'permission_denied');
 });
 
-test('GET /api/access/mfs-providers returns the Big 4 enabled and six disabled', async () => {
+test('GET /api/access/mfs-providers returns the 7 first-phase wallets ON and three OFF', async () => {
   const env = baseEnv(accessDb({ role: roleRow('super_admin', [], 'active', 'admin@example.com') }));
   const response = await handleRequest(
     request('/api/access/mfs-providers', { token: authToken('admin@example.com') }),
@@ -103,14 +103,19 @@ test('GET /api/access/mfs-providers returns the Big 4 enabled and six disabled',
   assert.equal(json.ok, true);
   assert.equal(json.kv_key, 'platform:mfs-providers');
   assert.equal(json.source, 'fallback');
-  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket']);
+  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket', 'tap', 'mcash', 'cellfin']);
   assert.equal(json.providers.providers.length, 10);
   const bkash = json.providers.providers.find((entry) => entry.provider === 'bkash');
   assert.deepEqual(
     [bkash.daily_amount_limit, bkash.daily_count_limit, bkash.monthly_amount_limit, bkash.monthly_count_limit],
     [50000, 100, 300000, 250],
   );
-  assert.equal(json.providers.providers.find((entry) => entry.provider === 'tap').enabled, false);
+  const mcash = json.providers.providers.find((entry) => entry.provider === 'mcash');
+  assert.deepEqual(
+    [mcash.enabled, mcash.daily_amount_limit, mcash.daily_count_limit, mcash.monthly_amount_limit, mcash.monthly_count_limit],
+    [true, 50000, 25, 200000, 50],
+  );
+  assert.equal(json.providers.providers.find((entry) => entry.provider === 'pathao_pay').enabled, false);
 });
 
 test('PUT /api/access/mfs-providers saves an ON/OFF + limits change into KV', async () => {
@@ -131,7 +136,7 @@ test('PUT /api/access/mfs-providers saves an ON/OFF + limits change into KV', as
   assert.equal(saved.status, 200);
   const json = await saved.json();
   assert.equal(json.ok, true);
-  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket', 'tap']);
+  assert.deepEqual(json.providers.enabled_ids, ['bkash', 'nagad', 'upay', 'rocket', 'tap', 'mcash', 'cellfin']);
   const bkash = json.providers.providers.find((entry) => entry.provider === 'bkash');
   assert.equal(bkash.daily_amount_limit, 40000);
   assert.equal(bkash.monthly_count_limit, 200);

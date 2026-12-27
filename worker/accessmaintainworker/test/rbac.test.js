@@ -25,6 +25,7 @@ test('permission, field and action keys match the production dashboard', () => {
     'subadmins.manage',
     'invoices.view',
     'invoices.audit',
+    'support_calls.manage',
   ]);
   // 18 invoice fields + authenticity_type for gadget orders.
   assert.equal(INVOICE_FIELDS.length, 19);

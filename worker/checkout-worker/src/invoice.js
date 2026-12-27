@@ -198,6 +198,7 @@ export function publicInvoice(invoice) {
     customer_email: invoice.customer_email || '',
     customer_phone: invoice.customer_phone || '',
     ref: invoice.ref || '',
+    method_group: invoice.method_group || '',
     created_at: invoice.created_at || '',
     paid_at: invoice.paid_at || '',
     links: {
@@ -242,6 +243,7 @@ export async function registerPendingInvoice(env, invoice) {
       verify_trx_id: invoice.verify_trx_id === true || brand.verifyTrxId === true,
       provider: invoice.provider || (Array.isArray(brand.mfs?.providers) ? brand.mfs.providers[0] : '') || '',
       sender_phone: invoice.sender_phone || '',
+      method_group: invoice.method_group || '',
     });
     return { ok: true, ...result };
   } catch {

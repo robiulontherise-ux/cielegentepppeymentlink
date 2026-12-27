@@ -125,7 +125,13 @@ export function mergeDevices(ruleRows = [], statusByBrand = {}) {
   ));
 }
 
-export function buildBootstrapPayload({ brands = [], devices = [], smsRules = null, mfsProviders = null } = {}) {
+export function buildBootstrapPayload({
+  brands = [],
+  devices = [],
+  smsRules = null,
+  mfsProviders = null,
+  brandServices = [],
+} = {}) {
   const brandList = (Array.isArray(brands) ? brands : []).map(brandView).filter(Boolean);
   const deviceList = Array.isArray(devices) ? devices : [];
   return {
@@ -136,6 +142,10 @@ export function buildBootstrapPayload({ brands = [], devices = [], smsRules = nu
     // `platform:mfs-providers` — which wallets are ON and their four limits. Public
     // configuration only (never a secret), used by GatewaySettings / DashboardTab.
     mfs_providers: mfsProviders,
+    // Per-brand live service state from ClientMfsObject (KV + DO, never Neon):
+    //   { brand_id, personal_mfs: { yearly_personal_mfs_total, yearly_limit,
+    //     warning_limit, warning, permanently_disabled, disabled_at } }
+    brand_services: Array.isArray(brandServices) ? brandServices : [],
     ...buildBootstrapMessage({ brandCount: brandList.length, deviceCount: deviceList.length }),
   };
 }

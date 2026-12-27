@@ -38,6 +38,7 @@ import {
   mfsDeviceSignatureText,
 } from '../../shared/mfsDevice.js';
 import { normalizeMfsTimestamp, smsSigningText, verifyMfsSignature } from './mfs-signature.js';
+import { normalizeMethodGroup } from './client-mfs-core.js';
 import {
   DEFAULT_FIELDS,
   publicPaylink,
@@ -47,11 +48,12 @@ import {
 } from './paylink.js';
 import {
   normalizeBanglaQrConfig,
+  methodGroupForQrType,
   normalizeQrType,
   normalizeSenderNumber,
   publicBanglaQrConfig,
 } from '../../shared/banglaQr.js';
-import { readMfsProviders } from '../../shared/mfsProviders.js';
+import { publicMfsProviders, readMfsProviders } from '../../shared/mfsProviders.js';
 import { PAYMENT_PAUSED_MESSAGE, readBrandPause } from '../../shared/brandPause.js';
 import { normalizePayMethods, PAY_METHODS_KV_KEY } from '../../shared/payMethods.js';
 import { buildPaymentGuides } from '../../shared/supportGuides.js';
@@ -357,6 +359,17 @@ async function handleInvoiceCreate(request, env) {
     // Personal MFS verification modes: the paylink wins, then the brand defaults.
     verify_phone: paylink.verify_phone === true || brand.verifyPhone === true,
     verify_trx_id: paylink.verify_trx_id === true || brand.verifyTrxId === true,
+    // Which yearly bucket this invoice belongs to:
+    //   'personal'    -> 7 MFS + Personal Bangla QR (counts in yearly_personal_mfs_total)
+    //   'business_qr' -> Business Bangla QR only (Unlimited, never counted)
+    // An explicit `method_group` / `qr_type` on the paylink wins; otherwise an invoice
+    // that needs phone/TrxID verification is a personal-MFS invoice.
+    method_group: normalizeMethodGroup(body.value.method_group || body.value.qr_method_group || '')
+      || methodGroupForQrType(body.value.qr_type || paylink.qr_type || '')
+      || normalizeMethodGroup(paylink.method_group || '')
+      || ((paylink.verify_phone === true || paylink.verify_trx_id === true || brand.verifyPhone === true || brand.verifyTrxId === true)
+        ? 'personal'
+        : ''),
     provider: paylink.provider || (Array.isArray(brand.mfs?.providers) ? brand.mfs.providers[0] : '') || '',
     sender_phone: paylink.sender_phone || '',
     item_type: paylink.item_type || '',
@@ -1420,10 +1433,13 @@ async function handleBanglaQrConfig(request, env) {
   if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand is not registered.');
   const raw = await readBrandKvJson(env, `${BANGLA_QR_KV_PREFIX}${brandCode}`);
   const { providers } = await readMfsProviders(env);
+  // `publicMfsProviders()` is the public ARRAY shape `publicBanglaQrConfig` expects
+  // (`{ providers: [{ provider, label, enabled }], enabled_ids }`). Passing the internal
+  // keyed object here used to silently drop every logo (`mfs_providers: []`).
   return jsonResponse({
     ok: true,
     brand_unique_code: brandCode,
-    ...publicBanglaQrConfig(raw, { mfsProviders: providers }),
+    ...publicBanglaQrConfig(raw, { mfsProviders: publicMfsProviders(providers) }),
   });
 }
 
@@ -1479,7 +1495,7 @@ async function handleBanglaQrLock(request, env) {
     limits: entry.limits,
     lock: result.lock,
     lock_minutes: 10,
-    mfs_providers: publicBanglaQrConfig(raw, { mfsProviders: providers }).mfs_providers,
+    mfs_providers: publicBanglaQrConfig(raw, { mfsProviders: publicMfsProviders(providers) }).mfs_providers,
   }, 201);
 }
 
