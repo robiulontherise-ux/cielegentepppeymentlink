@@ -13,6 +13,7 @@ routes = [
   # `https://api.socialagent.site/webhooks/meta/{webhook_code}` and
   # `.../webhooks/telegram/{webhook_code}` — the wildcard keeps both hostnames working.
   { pattern = "socialagent.site/api/social/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/social/*", zone_name = "socialagent.site" },
   { pattern = "socialagent.site/webhooks/*", zone_name = "socialagent.site" },
 ]
 
