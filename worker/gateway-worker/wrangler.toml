@@ -11,9 +11,14 @@ preview_urls = true
 # customer hostname resolves through the Cloudflare for SaaS fallback origin
 # `cname.socialagent.site` (Custom Domain + Fallback Origin, configured in the dashboard),
 # which lands on this Worker as a request whose URL hostname is the customer hostname.
+#
+# `cname.socialagent.site/*` is the "Worker as fallback origin" route: without it the
+# fallback origin has no origin to fetch and every custom hostname answers 522. The
+# request keeps the customer Host header, so the KV `hostname` lookup below still runs.
 routes = [
   { pattern = "socialagent.site/*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/*", zone_name = "socialagent.site" },
+  { pattern = "cname.socialagent.site/*", zone_name = "socialagent.site" },
 ]
 
 [vars]

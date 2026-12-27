@@ -1257,6 +1257,23 @@ export default {
     if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
       try { return await logout(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign out.' }, 503); }
     }
+    // GET /api/auth/health — booleans only (never a secret value), so the blueprint's
+    // global health matrix can verify bindings + configured secrets without a session.
+    if (request.method === 'GET' && url.pathname === '/api/auth/health') {
+      return json({
+        ok: true,
+        service: 'authworker',
+        neon: 'hyperdrive',
+        kv: Boolean(env?.BRAND_KV && env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV),
+        durable_objects: Boolean(env?.AUTH_VERIFY_OBJECT && env?.BRAND_ALLOCATOR && env?.NOCODE_AUTH_OBJECT),
+        queues: Boolean(env?.BRAND_QUEUE_00 && env?.BRAND_QUEUE_09),
+        r2: Boolean(env?.BRAND_LOGOS && env?.profileinfobint),
+        jwt_secret: typeof env?.JWT_Secret === 'string' && env.JWT_Secret.length >= 32,
+        telegram_auth_bot: Boolean(env?.TELEGRAM_AUTH_BOT_TOKEN && env?.TELEGRAM_WEBHOOK_SECRET),
+        telegram_alert_bot: Boolean(env?.TELEGRAM_ALERT_BOT_TOKEN && env?.TELEGRAM_ALERT_WEBHOOK_SECRET),
+        time: new Date().toISOString(),
+      });
+    }
     return new Response('Not found', { status: 404 });
   },
 };
