@@ -93,6 +93,8 @@ test('the three new queues + the shared DLQ use the documented limits', () => {
   assert.equal(EXAM_EVAL_DLQ, 'notify-dlq');
   assert.equal(BILLING_NOTIFY_MAX_CONCURRENCY, 5);
   assert.equal(ORDER_NOTIFY_MAX_CONCURRENCY, 10);
+  assert.equal(ORDER_NOTIFY_MAX_RETRIES, 3);
+});
 
 test('billing activation job keeps the invoice, amount and per-service rows (plan only)', () => {
   assert.equal(isPlanInvoice({ kind: 'plan' }), true);
@@ -262,7 +264,4 @@ test('order consumer acks (never retries) when the merchant switched it OFF mean
   await handleOrderNotifyQueue(batch, env);
   assert.equal(batch.messages[0].acked, true);
   assert.equal(mails.length, 0);
-});
-
-  assert.equal(ORDER_NOTIFY_MAX_RETRIES, 3);
 });
