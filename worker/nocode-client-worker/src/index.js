@@ -1509,6 +1509,7 @@ function agentWidgetScript(cfgJson) {
     + 'box.querySelector("#sa-ai-top span").textContent=C.name;'
     + 'var hist=[];'
     + 'function b(t,w){var d=document.createElement("div");d.className="sa-m "+(w==="u"?"sa-u":"sa-b");d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}'
+    + 'function av(u,t){var d=document.createElement("div");d.className="sa-m sa-u";var a=document.createElement("audio");a.controls=true;a.src=u;a.style.maxWidth="190px";d.appendChild(a);if(t){var p=document.createElement("div");p.textContent=t;d.appendChild(p);}log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}'
     + 'function cards(ps){if(!ps||!ps.length)return;var h=document.createElement("div");h.className="sa-m sa-b";'
     + 'for(var i=0;i<ps.length;i++){var p=ps[i],c=document.createElement("div");c.className="sa-c";'
     + 'if(p.image){var im=document.createElement("img");im.src=p.image;im.alt=p.name;c.appendChild(im);}'
@@ -1528,7 +1529,7 @@ function agentWidgetScript(cfgJson) {
     + 'rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};'
     + 'rec.onstop=function(){mic.classList.remove("rec");s.getTracks().forEach(function(t){t.stop();});'
     + 'var bl=new Blob(chunks,{type:rec.mimeType||"audio/webm"}),rd=new FileReader();'
-    + 'rd.onloadend=function(){b("🎙️ Voice note…","u");post("/__sa_ai/voice",{audio_base64:String(rd.result||""),mime_type:bl.type}).then(function(d){if(d&&d.transcript)b("“"+d.transcript+"”","u");b((d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।","b");if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});};'
+    + 'rd.onloadend=function(){av(URL.createObjectURL(bl),"🎙️ Voice note…");post("/__sa_ai/voice",{audio_base64:String(rd.result||""),mime_type:bl.type}).then(function(d){if(d&&d.transcript)b("“"+d.transcript+"”","u");b((d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।","b");if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});};'
     + 'rd.readAsDataURL(bl);};rec.start();mic.classList.add("rec");}).catch(function(){b("Microphone permission denied.","b");});});'
     + '})();';
 }
