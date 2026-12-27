@@ -6,11 +6,18 @@ import {
   fetchAccessMe,
   fetchBillingSettings,
   fetchInfluencers,
+  fetchInfluencerPayoutThreads,
   fetchMfsProviders,
   fetchPayMethodConfig,
+  fetchPaymentReports,
   fetchPlatformPricing,
   fetchSmsRules,
   fetchSubAdmins,
+  markInfluencerPaymentDone,
+  pauseBrandPayments,
+  paymentReportProofUrl,
+  sendInfluencerPayoutMessage,
+  unpauseBrandPayments,
   updateBillingSettings,
   updateCouponQuota,
   updateInfluencerCouponTerms,
@@ -31,6 +38,8 @@ const TABS = [
   ['sms', 'SMS Rules (Country-wise)'],
   ['categories', 'Customer Portal Features'],
   ['influencers', 'Influencers'],
+  ['payouts', 'Influencer Payout Messages'],
+  ['reports', 'Reports (Pause / Unpause)'],
   ['subadmins', 'Sub-Admins'],
 ];
 
@@ -104,6 +113,16 @@ export default function SuperAdminPanel() {
   // Global coupon box ON/OFF (`platform:billing-settings`) + per-coupon term edits.
   const [billingSettings, setBillingSettings] = useState({ show_coupon_box: true });
   const [couponEdits, setCouponEdits] = useState({});
+  // Editable Bangla QR guide (`platform:pay-methods` -> `bangla_qr_guide_text`).
+  const [banglaGuide, setBanglaGuide] = useState('');
+  // Payment reports (support-report-worker) + per-brand pause state.
+  const [reports, setReports] = useState([]);
+  const [reportBrands, setReportBrands] = useState({});
+  const [reportsLoading, setReportsLoading] = useState(false);
+  // Influencer payout threads (single InfluencerChatObject).
+  const [payoutThreads, setPayoutThreads] = useState([]);
+  const [payoutDrafts, setPayoutDrafts] = useState({});
+  const [payoutReply, setPayoutReply] = useState({});
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -129,6 +148,22 @@ export default function SuperAdminPanel() {
     if (!result.ok) return;
     setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
     setPlatformBillingBrand(String(result.data.platform_billing_brand_id || ''));
+    setBanglaGuide(String(result.data.bangla_qr_guide_text || ''));
+  }, []);
+
+  const loadReports = useCallback(async () => {
+    setReportsLoading(true);
+    const result = await fetchPaymentReports();
+    setReportsLoading(false);
+    if (!result.ok) return;
+    setReports(Array.isArray(result.data.reports) ? result.data.reports : []);
+    setReportBrands(result.data.brands && typeof result.data.brands === 'object' ? result.data.brands : {});
+  }, []);
+
+  const loadPayoutThreads = useCallback(async () => {
+    const result = await fetchInfluencerPayoutThreads();
+    if (!result.ok) return;
+    setPayoutThreads(Array.isArray(result.data.threads) ? result.data.threads : []);
   }, []);
 
   const loadInfluencers = useCallback(async () => {
@@ -183,8 +218,21 @@ export default function SuperAdminPanel() {
     if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
     if (can('influencers.manage') || can('pricing.edit')) void loadBillingSettings();
+    if (can('influencers.manage') || can('support_calls.manage')) void loadPayoutThreads();
+    if (can('invoices.view') || can('invoices.audit') || can('support_calls.manage')) void loadReports();
     if (can('subadmins.manage')) void loadSubAdmins();
-  }, [me, loadPricing, loadPayMethods, loadMfsProviders, loadSmsRules, loadInfluencers, loadBillingSettings, loadSubAdmins]);
+  }, [
+    me,
+    loadPricing,
+    loadPayMethods,
+    loadMfsProviders,
+    loadSmsRules,
+    loadInfluencers,
+    loadBillingSettings,
+    loadPayoutThreads,
+    loadReports,
+    loadSubAdmins,
+  ]);
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -343,6 +391,81 @@ export default function SuperAdminPanel() {
     setBillingSettings(result.data.billing_settings || { show_coupon_box: next });
     showToast(next ? 'Coupon box ON — clients can enter coupons.' : 'Coupon box OFF — no coupon input anywhere.', 'success');
   }
+  // Editable Bangla QR guide -> `platform:pay-methods.bangla_qr_guide_text`.
+  // Rizon / RedotPay guides are hardcoded in the Worker and never editable here.
+  async function saveBanglaGuide() {
+    setBusy('bangla-guide');
+    const result = await updatePayMethodConfig({ bangla_qr_guide_text: banglaGuide });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the Bangla QR guide.', 'error');
+      return;
+    }
+    setBanglaGuide(String(result.data.bangla_qr_guide_text || ''));
+    showToast('Bangla QR guide saved to platform:pay-methods.', 'success');
+  }
+
+  async function toggleBrandPause(brand, pause) {
+    setBusy(`pause-${brand}`);
+    const result = pause ? await pauseBrandPayments(brand) : await unpauseBrandPayments(brand);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not update the brand pause state.', 'error');
+      return;
+    }
+    await loadReports();
+    const added = Number(result.data.added_ms) || 0;
+    showToast(
+      pause
+        ? `Brand ${brand} paused. New payments are blocked.`
+        : `Brand ${brand} unpaused${added ? ` · ${Math.round(added / 60000)} minute(s) added back to the expiry` : ''}.`,
+      'success',
+    );
+  }
+
+  async function sendPayoutReply(influencerId) {
+    const text = String(payoutReply[influencerId] || '').trim();
+    if (!text) {
+      showToast('Type a message first.', 'error');
+      return;
+    }
+    setBusy(`payout-msg-${influencerId}`);
+    const result = await sendInfluencerPayoutMessage({ influencer_id: influencerId, text });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not send the message.', 'error');
+      return;
+    }
+    setPayoutReply((current) => ({ ...current, [influencerId]: '' }));
+    await loadPayoutThreads();
+    showToast('Message sent to the influencer thread.', 'success');
+  }
+
+  async function markPayoutDone(influencerId) {
+    const draft = payoutDrafts[influencerId] || {};
+    const amount = Number(draft.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showToast('Enter the paid amount.', 'error');
+      return;
+    }
+    setBusy(`payout-done-${influencerId}`);
+    const result = await markInfluencerPaymentDone({
+      influencer_id: influencerId,
+      amount,
+      currency: String(draft.currency || 'BDT'),
+      notes: String(draft.notes || ''),
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the payout.', 'error');
+      return;
+    }
+    setPayoutDrafts((current) => ({ ...current, [influencerId]: { amount: '', currency: 'BDT', notes: '' } }));
+    await loadPayoutThreads();
+    showToast('Payment Done saved to payout_history — the influencer sees it live.', 'success');
+  }
+
+
 
   async function saveSubAdmin() {
     setBusy('subadmin-add');
@@ -510,6 +633,32 @@ export default function SuperAdminPanel() {
               >
                 {busy === 'billing-brand' ? 'Saving…' : 'Save billing brand'}
               </button>
+            </div>
+          </div>
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+            <p className="font-semibold text-white">Bangla QR Guide (editable)</p>
+            <p className="mt-1 text-xs text-slate-400">
+              পেমেন্ট পেজের <strong>Bangla QR</strong> Guide বাটনে এই লেখাটি দেখাবে — KV{' '}
+              <span className="font-mono">platform:pay-methods.bangla_qr_guide_text</span>. Rizon ও RedotPay-এর Guide
+              হার্ডকোডেড, এখান থেকে বদলানো যায় না।
+            </p>
+            <textarea
+              rows={2}
+              value={banglaGuide}
+              onChange={(event) => setBanglaGuide(event.target.value)}
+              disabled={!can('qr.manage')}
+              className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-50"
+            />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void saveBanglaGuide()}
+                disabled={!can('qr.manage') || busy === 'bangla-guide'}
+                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {busy === 'bangla-guide' ? 'Saving…' : 'Save Bangla QR guide'}
+              </button>
+              <span className="text-xs text-slate-500">Live on the payment page immediately (60s KV cache).</span>
             </div>
           </div>
           {payMethods.map((method) => (
@@ -842,6 +991,184 @@ export default function SuperAdminPanel() {
               );
             })}
             {influencers.length === 0 && <p className="text-sm text-slate-500">No influencer coupons yet.</p>}
+          </div>
+        </div>
+      )}
+
+      {tab === 'payouts' && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/20 bg-violet-500/5 p-4">
+            <div>
+              <p className="text-sm font-bold text-violet-100">Influencer Payout Messages</p>
+              <p className="text-xs text-violet-200/70">
+                একটিই <span className="font-mono">InfluencerChatObject</span> — ২-মুখী চ্যাট + <span className="font-mono">payout_history</span>।
+                <strong> Payment Done</strong> শুধু Super Admin চাপতে পারে; তারিখ-সময়, অ্যামাউন্ট ও নোট সেই DO-তে সেভ হয় এবং ইনফ্লুয়েন্সার লাইভ দেখে।
+              </p>
+            </div>
+            <button type="button" onClick={() => void loadPayoutThreads()} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+              <RefreshCw className="h-3.5 w-3.5" /> Reload threads
+            </button>
+          </div>
+
+          {payoutThreads.length === 0 && (
+            <p className="rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-sm text-slate-400">
+              No payout message yet. An influencer’s “Request Payout” button creates the thread.
+            </p>
+          )}
+
+          {payoutThreads.map((thread) => {
+            const influencerId = thread.influencer_id;
+            const draft = payoutDrafts[influencerId] || { amount: '', currency: 'BDT', notes: '' };
+            const history = Array.isArray(thread.payout_history) ? thread.payout_history : [];
+            return (
+              <article key={influencerId} className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold text-white">{influencerId}</p>
+                  <p className="text-xs text-slate-500">{thread.message_count} message(s) · {thread.updated_at || ''}</p>
+                </div>
+                {thread.last_message && (
+                  <p className="mt-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-300">
+                    <strong className="text-slate-400">{thread.last_message.from}:</strong> {thread.last_message.text}
+                  </p>
+                )}
+                {history.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {history.map((entry) => (
+                      <p key={entry.id} className="text-xs text-emerald-200/80">
+                        Paid {entry.currency} {Number(entry.amount).toFixed(2)} · {entry.paid_at} · {entry.notes || 'no note'} · by {entry.by_email}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <input
+                    value={payoutReply[influencerId] || ''}
+                    onChange={(event) => setPayoutReply((current) => ({ ...current, [influencerId]: event.target.value }))}
+                    placeholder="Reply / send address or QR"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void sendPayoutReply(influencerId)}
+                    disabled={busy === `payout-msg-${influencerId}`}
+                    className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                  >
+                    {busy === `payout-msg-${influencerId}` ? 'Sending…' : 'Send message'}
+                  </button>
+                </div>
+                <div className="mt-2 grid gap-2 sm:grid-cols-[7rem_6rem_1fr_auto]">
+                  <input
+                    type="number"
+                    min="0"
+                    value={draft.amount}
+                    onChange={(event) => setPayoutDrafts((current) => ({
+                      ...current,
+                      [influencerId]: { ...draft, amount: event.target.value },
+                    }))}
+                    placeholder="Amount"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                  <input
+                    value={draft.currency}
+                    onChange={(event) => setPayoutDrafts((current) => ({
+                      ...current,
+                      [influencerId]: { ...draft, currency: event.target.value.toUpperCase() },
+                    }))}
+                    placeholder="BDT"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                  <input
+                    value={draft.notes}
+                    onChange={(event) => setPayoutDrafts((current) => ({
+                      ...current,
+                      [influencerId]: { ...draft, notes: event.target.value },
+                    }))}
+                    placeholder="Notes (TrxID / method)"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void markPayoutDone(influencerId)}
+                    disabled={!isSuper || busy === `payout-done-${influencerId}`}
+                    className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                  >
+                    {busy === `payout-done-${influencerId}` ? 'Saving…' : 'Payment Done'}
+                  </button>
+                </div>
+                {!isSuper && <p className="mt-1 text-[11px] text-amber-300/80">Only a Super Admin can mark a payout as paid.</p>}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === 'reports' && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+            <div>
+              <p className="text-sm font-bold text-amber-100">Customer Payment Reports</p>
+              <p className="text-xs text-amber-200/70">
+                এক ইনভয়েসে সর্বোচ্চ ১টি রিপোর্ট। ৩টি ভিন্ন ইনভয়েসে রিপোর্ট এলে ব্র্যান্ড অটো-পজ হয়; Unpause করলে
+                paused সময়টুকু <span className="font-mono">expiry_extension_ms</span>-এ যোগ হয়ে বাকি মেয়াদ অক্ষত থাকে।
+                প্রুফ ফাইল প্রাইভেট R2 (<span className="font-mono">socialagent-dispute-proofs</span>) থেকে শুধু এই auth-gated লিংকে খোলে।
+              </p>
+            </div>
+            <button type="button" onClick={() => void loadReports()} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+              <RefreshCw className="h-3.5 w-3.5" /> {reportsLoading ? 'Loading…' : 'Reload reports'}
+            </button>
+          </div>
+
+          {reports.length === 0 && (
+            <p className="rounded-lg border border-slate-800 bg-slate-900/40 p-4 text-sm text-slate-400">
+              No payment report yet.
+            </p>
+          )}
+
+          <div className="space-y-2">
+            {reports.map((report) => {
+              const brand = report.brand_unique_code;
+              const state = reportBrands[brand] || {};
+              const paused = state.payment_paused === true;
+              return (
+                <article key={report.report_id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-white">{report.invoice_id}</p>
+                      <p className="text-xs text-slate-500">
+                        {brand} · {report.created_at} · shard {report.shard} · {report.proof ? `${report.proof.type} ${Math.round(Number(report.proof.size || 0) / 1024)} KB` : 'no proof'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${paused ? 'bg-rose-600 text-white' : 'bg-slate-700 text-slate-200'}`}>
+                        {paused ? 'PAYMENT PAUSED' : 'active'}
+                      </span>
+                      {report.proof && (
+                        <a
+                          href={paymentReportProofUrl(report.report_id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                        >
+                          View proof
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void toggleBrandPause(brand, !paused)}
+                        disabled={!can('support_calls.manage') || busy === `pause-${brand}`}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 ${paused ? 'bg-emerald-600' : 'bg-rose-600'}`}
+                      >
+                        {busy === `pause-${brand}` ? 'Saving…' : (paused ? 'Unpause brand' : 'Pause brand')}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    distinct reported invoices: {Number(state.distinct_reported_invoices) || 0} · expiry extension:{' '}
+                    {Math.round((Number(state.expiry_extension_ms) || 0) / 60000)} min
+                  </p>
+                </article>
+              );
+            })}
           </div>
         </div>
       )}

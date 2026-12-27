@@ -38,6 +38,26 @@ async function postJson(path, body, token) {
   return data;
 }
 
+const PENDING_BILLING_KEY = 'sa_pending_billing';
+const BILLING_TARGET = '/dashboard?section=payment&sub=Service%20%26%20Billing';
+
+// A logged-out visitor who picks a plan on this page lands on Dashboard ->
+// Billing & Service right after login/signup (not on the Profile tab).
+function dashboardTarget() {
+  try {
+    if (window.localStorage.getItem(PENDING_BILLING_KEY) === '1') {
+      window.localStorage.removeItem(PENDING_BILLING_KEY);
+      return BILLING_TARGET;
+    }
+    const next = new URLSearchParams(window.location.search).get('next') || '';
+    // Same-origin path only (never `//host` or an absolute URL).
+    if (next.startsWith('/') && !next.startsWith('//')) return next;
+  } catch {
+    // ignore storage / URL errors
+  }
+  return '/dashboard';
+}
+
 export default function EmailLogin() {
   const navigate = useNavigate();
   const [category, setCategory] = useState('ecommerce');
@@ -74,7 +94,7 @@ export default function EmailLogin() {
       .then((data) => {
         if (active && data?.user?.email) {
           setCurrentUser(data.user);
-          navigate('/dashboard', { replace: true });
+          navigate(dashboardTarget(), { replace: true });
         }
       })
       .catch(() => {});
@@ -115,7 +135,7 @@ export default function EmailLogin() {
           setCurrentUser(data.user);
           setMode(null);
           setNotice('Signed in with Telegram.');
-          navigate('/dashboard', { replace: true });
+          navigate(dashboardTarget(), { replace: true });
           return;
         }
         if (data.status === 'expired' || response.status === 401 || response.status === 410) {
@@ -182,7 +202,7 @@ export default function EmailLogin() {
       setPassword('');
       setMode(null);
       setNotice('You are signed in successfully.');
-      navigate('/dashboard', { replace: true });
+      navigate(dashboardTarget(), { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -235,7 +255,7 @@ export default function EmailLogin() {
         setCurrentUser(data.user || { email: normalizedEmail });
         setMode(null);
         setNotice('You are signed in successfully.');
-        navigate('/dashboard', { replace: true });
+        navigate(dashboardTarget(), { replace: true });
       }
     } catch (err) {
       setError(err.message);
@@ -267,7 +287,7 @@ export default function EmailLogin() {
       setMode(null);
       setStep('done');
       setNotice(intent === 'reset' ? 'Password updated and you are signed in.' : 'Your account is ready and you are signed in.');
-      navigate('/dashboard', { replace: true });
+      navigate(dashboardTarget(), { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -450,7 +470,7 @@ export default function EmailLogin() {
             </div>
             <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}</div>
             <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
-            <button type="button" className="continue-button" onClick={() => openAuth('signup')}>এই setup দিয়ে শুরু করুন · {formatBdt(totalBdt)} ({formatUsd(totalUsd)}) / মাস</button>
+            <button type="button" className="continue-button" onClick={() => { try { window.localStorage.setItem(PENDING_BILLING_KEY, '1'); } catch { /* ignore */ } openAuth('signup'); }}>এই setup দিয়ে শুরু করুন · {formatBdt(totalBdt)} ({formatUsd(totalUsd)}) / মাস</button>
           </div>
 
           {category === 'digital' && <EdTechMediaPricing variant="landing" />}

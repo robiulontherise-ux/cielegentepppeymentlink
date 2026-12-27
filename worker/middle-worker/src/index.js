@@ -34,9 +34,12 @@ import {
   buildRealtimeKitRoomRequest,
   buildStreamDirectUploadRequest,
   buildTeacherJoinClaims,
+  CALL_RETRY_POLICY,
   creditQuota,
+  EDTECH_MEDIA_PRESET,
   emptyRoomState,
   integrationState,
+  LINE_BUSY_MESSAGE,
   listenerQueuePosition,
   normalizeCurriculum,
   normalizeEdtechQuota,
@@ -51,6 +54,7 @@ import {
   signTeacherJoinToken,
   teacherJoinUrl,
   verifyTeacherJoinToken,
+  withCallRetry,
 } from './edtech.js';
 import {
   applyStockDecrement,
@@ -1224,9 +1228,13 @@ export async function handleAdminLiveRoom(request, env) {
       message: 'Add REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID and REALTIMEKIT_API_TOKEN to enable SFU live classes.',
       required_env: ['REALTIMEKIT_ACCOUNT_ID', 'REALTIMEKIT_APP_ID', 'REALTIMEKIT_API_TOKEN'],
       quota: view,
+      media: EDTECH_MEDIA_PRESET,
+      retry: CALL_RETRY_POLICY,
     }, 200, request, env);
   }
-  try {
+  // Concurrent / 429 / 5xx answers are retried 3 times with a 2 second gap; the admin
+  // UI keeps showing a Loading state until then. Only a real failure shows "লাইন ব্যস্ত".
+  const created = await withCallRetry(async () => {
     const response = await fetch(requestSpec.url, {
       method: 'POST',
       headers: requestSpec.headers,
@@ -1234,24 +1242,45 @@ export async function handleAdminLiveRoom(request, env) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.success !== true) {
-      return json({ ok: false, message: data.errors?.[0]?.message || 'Live room could not be created.' }, 502, request, env);
+      const error = new Error(data?.errors?.[0]?.message || 'Live room could not be created.');
+      error.status = response.status;
+      throw error;
     }
-    const result = data.result || {};
-    const used = await writeEdtechQuota(
-      env,
-      check.brandCode,
-      addQuotaUsage(quota, { live_minutes: durationMins }),
-    );
+    return data.result || {};
+  }, { attempts: CALL_RETRY_POLICY.attempts, delayMs: CALL_RETRY_POLICY.delay_ms });
+
+  if (!created.ok) {
+    if (created.busy) {
+      return json({
+        ok: false,
+        code: 'line_busy',
+        message: LINE_BUSY_MESSAGE,
+        retry: { attempts: created.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
+        quota: view,
+      }, 503, request, env);
+    }
     return json({
-      ok: true,
-      configured: true,
-      meeting_id: result.id || result.meeting_id || '',
-      join_url: result.join_link || result.link || result.url || '',
-      quota: quotaView(used, packages),
-    }, 201, request, env);
-  } catch (error) {
-    return json({ ok: false, message: String(error?.message || 'Live room creation failed.') }, 502, request, env);
+      ok: false,
+      message: String(created.error?.message || 'Live room creation failed.'),
+      retry: { attempts: created.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
+    }, 502, request, env);
   }
+
+  const result = created.value;
+  const used = await writeEdtechQuota(
+    env,
+    check.brandCode,
+    addQuotaUsage(quota, { live_minutes: durationMins }),
+  );
+  return json({
+    ok: true,
+    configured: true,
+    meeting_id: result.id || result.meeting_id || '',
+    join_url: result.join_link || result.link || result.url || '',
+    quota: quotaView(used, packages),
+    media: EDTECH_MEDIA_PRESET,
+    retry: { attempts: created.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
+  }, 201, request, env);
 }
 
 // Drag-and-drop save for subjects / serial lessons.
@@ -2703,6 +2732,8 @@ export async function handleAdminTeacherJoinLink(request, env) {
     expires_at: new Date(built.claims.exp * 1000).toISOString(),
     speaker_max: presence.speaker_max,
     speaker_full: presence.speaker_full,
+    media: EDTECH_MEDIA_PRESET,
+    retry: CALL_RETRY_POLICY,
   }, 201, request, env);
 }
 
@@ -2731,6 +2762,8 @@ export async function handleLiveJoin(request, env, url) {
     name: claims.name || '',
     queue_position: queuePosition,
     presence,
+    media: EDTECH_MEDIA_PRESET,
+    retry: CALL_RETRY_POLICY,
     expires_at: new Date(claims.exp * 1000).toISOString(),
   }, 200, request, env);
 }

@@ -1,0 +1,61 @@
+name = "support-report-worker"
+main = "src/worker-entry.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Same-origin API for the admin dashboard + the public Report page. No new hostname.
+routes = [
+  { pattern = "socialagent.site/api/support/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/support/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+SUPPORT_HOST = "socialagent.site"
+# Dashboard + the embedded checkout page may both POST a report.
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site,https://checkout.socialagent.site"
+# Sharding: report-shard-1 .. report-shard-N, a new shard every 500 reports.
+REPORT_SHARD_LIMIT = "500"
+# 3 distinct valid invoices -> brand payment_paused = true.
+PAUSE_REPORT_THRESHOLD = "3"
+# Proof upload cap (jpg/png/webp/pdf only, magic-byte checked).
+MAX_PROOF_BYTES = "5242880"
+# Public page that verifies the report and starts the audio-only support call.
+SUPPORT_CALL_URL = "https://socialagent.site/api/support-call/page"
+
+# Invoice records (`invoice:{brand}:{invoice_no}` + `invoice_lookup:{invoice_no}`) and
+# the `brand:pause:{brand}` mirror checkoutworker reads before a new payment.
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Private dispute-proof bucket. NO public domain / r2.dev URL: a proof is only readable
+# through the auth-gated `/api/support/admin/reports/:id/proof` endpoint.
+[[r2_buckets]]
+binding = "DISPUTE_PROOFS"
+bucket_name = "socialagent-dispute-proofs"
+
+[[durable_objects.bindings]]
+name = "REPORT_INDEX"
+class_name = "ReportIndexObject"
+
+[[durable_objects.bindings]]
+name = "REPORT_SHARD"
+class_name = "ReportShardObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReportIndexObject", "ReportShardObject"]
+
+# Admin RBAC (`support_calls.manage` / `invoices.view`) is resolved by
+# accessmaintainworker through `/internal/support-authorize` (HMAC-signed).
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
+
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret  (>= 32 chars, byte-identical to authworker; verifies admin sessions)
+# - HMAC_SECRET (>= 32 chars, byte-identical to accessmaintainworker; signs the
+#                `/internal/support-authorize` hop and the support-call-worker lookup)

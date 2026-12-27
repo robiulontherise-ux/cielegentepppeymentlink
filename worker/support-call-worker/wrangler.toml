@@ -1,0 +1,45 @@
+name = "support-call-worker"
+main = "src/worker-entry.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Completely separate from the EdTech live class (`nocode-middle-worker`):
+# own Worker, own route, own SUPPORT_REALTIMEKIT_* secrets, audio-only preset.
+routes = [
+  { pattern = "socialagent.site/api/support-call/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/support-call/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+SUPPORT_CALL_HOST = "socialagent.site"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site,https://checkout.socialagent.site"
+
+# Live queue + admin presence (WebSocket hibernation). Nothing is stored in Neon.
+[[durable_objects.bindings]]
+name = "SUPPORT_CALL_HUB"
+class_name = "SupportCallHubObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SupportCallHubObject"]
+
+# A report must exist before the Live Audio Call button unlocks
+# (`/api/support/internal/report-status`, HMAC-signed).
+[[services]]
+binding = "REPORT_WORKER"
+service = "support-report-worker"
+
+# `support_calls.manage` RBAC (`/internal/support-authorize`, HMAC-signed).
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
+
+# Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - JWT_Secret  (>= 32 chars, byte-identical to authworker; verifies admin sessions)
+# - HMAC_SECRET (>= 32 chars, byte-identical to accessmaintainworker / support-report-worker)
+# - SUPPORT_REALTIMEKIT_ACCOUNT_ID, SUPPORT_REALTIMEKIT_APP_ID, SUPPORT_REALTIMEKIT_API_TOKEN
+#   (and optionally SUPPORT_REALTIMEKIT_ORG_ID). When they are missing the Worker is
+#   fail-closed: 503 support_call_not_configured, no fake room is ever created.

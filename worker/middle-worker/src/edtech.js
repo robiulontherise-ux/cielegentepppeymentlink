@@ -560,3 +560,83 @@ export function integrationState(env = {}) {
   };
 }
 
+// ---------- Live class retry + media presets ----------
+//
+// EdTech live class keeps Camera + Audio + Screen Share enabled (a full RealtimeKit
+// SFU room), while the separate `support-call-worker` uses an audio-only preset.
+// A concurrent / 429 / 5xx answer from RealtimeKit is retried 3 times with a 2 second
+// gap; only then the page shows "লাইন ব্যস্ত, কিছুক্ষণ পর চেষ্টা করুন".
+
+export const CALL_RETRY_POLICY = Object.freeze({ attempts: 3, delay_ms: 2000 });
+
+export const EDTECH_MEDIA_PRESET = Object.freeze({
+  audio: true,
+  video: true,
+  screen_share: true,
+  preset_name: 'group_call_host',
+  audio_only: false,
+});
+
+export const SUPPORT_MEDIA_PRESET = Object.freeze({
+  audio: true,
+  video: false,
+  screen_share: false,
+  preset_name: 'audio_only',
+  audio_only: true,
+});
+
+export const LINE_BUSY_MESSAGE = 'লাইন ব্যস্ত, কিছুক্ষণ পর চেষ্টা করুন।';
+
+export function isRetryableCallStatus(status) {
+  const code = Number(status);
+  return code === 409 || code === 429 || (code >= 500 && code <= 599);
+}
+
+export function isRetryableCallError(error) {
+  if (!error) return false;
+  if (typeof error === 'object') {
+    if (isRetryableCallStatus(error.status)) return true;
+    const message = String(error.message || error.error || '').toLowerCase();
+    return message.includes('concurrent') || message.includes('rate limit') || message.includes('timeout');
+  }
+  const message = String(error).toLowerCase();
+  return message.includes('concurrent') || message.includes('rate limit') || message.includes('timeout');
+}
+
+// Same contract as support-call-worker: only retryable failures are retried, and
+// `busy: true` means every attempt failed with a retryable error.
+export async function withCallRetry(fn, {
+  attempts = CALL_RETRY_POLICY.attempts,
+  delayMs = CALL_RETRY_POLICY.delay_ms,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  isRetryable = isRetryableCallError,
+} = {}) {
+  const max = Math.max(Math.trunc(Number(attempts)) || 1, 1);
+  const gap = Math.max(Math.trunc(Number(delayMs)) || 0, 0);
+  const errors = [];
+  for (let attempt = 1; attempt <= max; attempt += 1) {
+    try {
+      const value = await fn(attempt);
+      return { ok: true, value, attempts: attempt, errors };
+    } catch (error) {
+      errors.push({ attempt, message: String(error?.message || error || 'failed'), status: error?.status || 0 });
+      if (attempt >= max || !isRetryable(error)) {
+        return { ok: false, attempts: attempt, errors, busy: isRetryable(error) && attempt >= max, error };
+      }
+      if (gap) await sleep(gap);
+    }
+  }
+  return { ok: false, attempts: max, errors, busy: true };
+}
+
+export default {
+  CALL_RETRY_POLICY,
+  EDTECH_MEDIA_PRESET,
+  SUPPORT_MEDIA_PRESET,
+  LINE_BUSY_MESSAGE,
+  isRetryableCallStatus,
+  isRetryableCallError,
+  withCallRetry,
+};
+
+

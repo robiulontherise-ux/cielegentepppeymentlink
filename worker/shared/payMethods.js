@@ -7,6 +7,8 @@
 // page rendering). The QR binary lives in R2 `SITE_ASSETS`; only its public URL
 // is stored in KV. No secret is ever stored or returned here.
 
+import { buildPaymentGuides, normalizeBanglaQrGuide } from './supportGuides.js';
+
 export const PAY_METHODS_KV_KEY = 'platform:pay-methods';
 export const PAY_METHOD_KEYS = Object.freeze(['bangla_qr', 'nagad', 'rizon', 'redotpay']);
 export const QR_ONLY_METHODS = Object.freeze(['bangla_qr', 'nagad']);
@@ -69,6 +71,9 @@ export function normalizePayMethods(raw) {
     // The Super Admin's own `Social Agent Billing` brand. An SMS for this brand is
     // routed to billingworker, never to a client's Personal MFS matcher.
     platform_billing_brand_id: text(source.platform_billing_brand_id, 80),
+    // Editable Bangla QR guide shown by the payment page Guide button. Rizon and
+    // RedotPay guides are hardcoded in shared/supportGuides.js.
+    bangla_qr_guide_text: normalizeBanglaQrGuide(source.bangla_qr_guide_text),
     updated_at: text(source.updated_at, 40),
   };
 }
@@ -78,6 +83,7 @@ export function normalizePayMethods(raw) {
 // copy button there.
 export function publicPayMethods(raw) {
   const config = normalizePayMethods(raw);
+  const guides = buildPaymentGuides(config);
   return PAY_METHOD_KEYS.map((method) => {
     const entry = config.methods[method];
     return {
@@ -90,6 +96,8 @@ export function publicPayMethods(raw) {
       copy_address: ADDRESS_METHODS.includes(method) && Boolean(entry.address || entry.account_id),
       copy_amount: true,
       download_qr: true,
+      // Guide copy for the payment page (Bangla QR editable, Rizon/RedotPay hardcoded).
+      guide: guides[method] || null,
     };
   });
 }
@@ -117,6 +125,9 @@ export function mergePayMethod(raw, method, patch = {}) {
       platform_billing_brand_id: patch.platform_billing_brand_id === undefined
         ? config.platform_billing_brand_id
         : text(patch.platform_billing_brand_id, 80),
+      bangla_qr_guide_text: patch.bangla_qr_guide_text === undefined
+        ? config.bangla_qr_guide_text
+        : normalizeBanglaQrGuide(patch.bangla_qr_guide_text),
       updated_at: next.updated_at,
     },
   };

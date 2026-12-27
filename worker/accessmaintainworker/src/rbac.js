@@ -29,6 +29,9 @@ export const PERMISSION_KEYS = Object.freeze([
   'subadmins.manage',
   'invoices.view',
   'invoices.audit',
+  // Live support queue + payment reports (Reports tab, Pause / Unpause a brand).
+  // A Super Admin can grant it to a specific Admin / Sub-Admin.
+  'support_calls.manage',
 ]);
 
 // All 18 invoice fields from the repo + `authenticity_type` for gadget orders.

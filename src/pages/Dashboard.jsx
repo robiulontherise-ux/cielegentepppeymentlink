@@ -58,6 +58,23 @@ const COUNTRIES = [
 
 const EMPTY_PROFILE = { name: '', telegramCountryIso: '', telegramDialCode: '', telegramNumber: '', avatarUrl: '' };
 
+// Deep link support: `/dashboard?section=payment&sub=Service%20%26%20Billing` opens
+// that tab right away. A logged-out visitor who picks a plan on /login is sent here
+// after login/signup (see EmailLogin.jsx `dashboardTarget()`).
+function readInitialDashboardTab() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const section = String(params.get('section') || '').toLowerCase();
+    const sub = String(params.get('sub') || '').trim();
+    if (section === 'payment' && PAYMENT_SECTION_TABS.has(sub)) return { section: 'payment', sub };
+    if (section === 'site' && MY_SITE_SECTION_TABS.has(sub)) return { section: 'site', sub };
+    if (section === 'my' && (sub === 'Profile' || MY_SECTION_TABS.has(sub))) return { section: 'my', sub };
+  } catch {
+    // ignore a malformed URL
+  }
+  return { section: 'my', sub: 'Profile' };
+}
+
 async function requestJson(path, options = {}) {
   const response = await fetch(path, {
     credentials: 'same-origin',
@@ -87,8 +104,8 @@ export default function Dashboard() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [photoPreview, setPhotoPreview] = useState('');
-  const [activeSection, setActiveSection] = useState('my');
-  const [activeSubSection, setActiveSubSection] = useState('Profile');
+  const [activeSection, setActiveSection] = useState(() => readInitialDashboardTab().section);
+  const [activeSubSection, setActiveSubSection] = useState(() => readInitialDashboardTab().sub);
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
 
   useEffect(() => {

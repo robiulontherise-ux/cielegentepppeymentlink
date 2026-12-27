@@ -99,6 +99,18 @@ const STYLES = `
       .links { margin-top:1rem; font-size:.78rem; }
       .links a { color:var(--sa-accent); }
       .report-panel { margin-top:.8rem; padding:.75rem; border:1px dashed var(--sa-border); border-radius:.6rem; font-size:.8rem; }
+      .report-form textarea { min-height:4rem; }
+      .report-form input[type="file"] { padding:.45rem; font-size:.78rem; }
+      .report-result { margin-top:.7rem; font-size:.8rem; line-height:1.6; }
+      .report-result.ok { color:var(--sa-accent); }
+      .report-result.err { color:#fca5a5; }
+      .live-call-btn { display:block; margin-top:.7rem; text-align:center; text-decoration:none;
+        background:#0e7490; color:#ecfeff; border:1px solid #0891b2; border-radius:.7rem; padding:.7rem 1rem; font-weight:700; }
+      .guide-row { display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.6rem; }
+      .guide-row button { padding:.45rem .7rem; font-size:.76rem; }
+      .guide-box { margin-top:.55rem; padding:.7rem .8rem; border:1px solid var(--sa-border); border-radius:.6rem;
+        font-size:.8rem; line-height:1.65; color:var(--sa-text); background:rgba(8,145,178,.08); }
+      .guide-box strong { display:block; margin-bottom:.25rem; color:var(--sa-accent); }
       .paid-badge { display:flex; align-items:center; gap:.6rem; margin:1rem 0; font-size:1.1rem; font-weight:800; color:var(--sa-accent); }
       .complete-badge { font-size:.68rem; letter-spacing:.06em; text-transform:uppercase; background:rgba(16,185,129,.16);
         border:1px solid var(--sa-accent); border-radius:999px; padding:.12rem .5rem; }
@@ -351,7 +363,7 @@ function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase }) {
 // active gateways and the Personal MFS status. "Continue" performs ZERO API/KV calls
 // and only flips ?step=gateways. The single `GET /api/mfs/status` call happens the
 // first time the customer selects a Personal MFS gateway.
-export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initialStep, assetsBase, action = {} }) {
+export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initialStep, assetsBase, action = {}, guides = {}, support = {} }) {
   const publicData = invoice.public;
   const gateways = brand.public?.active_gateways || [];
   const personalMfsOnline = mfs?.online === true;
@@ -449,6 +461,33 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
     ? `<div class="cancel-line" id="sa-cancel-box">You can cancel this invoice within 15 minutes. <span id="sa-cancel-timer"></span> <button id="sa-cancel" type="button">Cancel invoice</button></div>`
     : '';
 
+  // Guide buttons: `bangla_qr` text is Super-Admin editable (`platform:pay-methods`
+  // -> `bangla_qr_guide_text`), `rizon` / `redotpay` are hardcoded Bangla lines.
+  const guideEntries = ['bangla_qr', 'rizon', 'redotpay']
+    .map((method) => guides?.[method])
+    .filter((entry) => entry && Array.isArray(entry.lines) && entry.lines.length);
+  const guideHtml = guideEntries.length
+    ? `<div class="report-panel"><p><strong>Guide</strong> — কীভাবে পেমেন্ট করবেন দেখে নিন।</p>
+        <div class="guide-row">${guideEntries.map((entry) => `<button type="button" data-guide="${escapeHtml(entry.method)}">${escapeHtml(entry.label)}</button>`).join('')}</div>
+        ${guideEntries.map((entry) => `<div class="guide-box" id="sa-guide-${escapeHtml(entry.method)}" hidden><strong>${escapeHtml(entry.label)}</strong>${entry.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}</div>`).join('')}
+      </div>`
+    : '';
+
+  const reportUrl = String(support?.report_url || 'https://socialagent.site/api/support/report');
+  const callPageUrl = String(support?.call_page_url || '');
+  const reportFormHtml = `<div id="sa-report-panel" class="report-panel" hidden>
+        <p>পেমেন্টে সমস্যা হচ্ছে? ইনভয়েস <strong>${escapeHtml(publicData.invoice_no)}</strong> রিপোর্ট করুন। প্রুফ স্ক্রিনশট (JPG/PNG/WebP/PDF, সর্বোচ্চ ৫ MB) যোগ করতে পারেন।</p>
+        <form id="sa-report-form" class="report-form" data-report-url="${escapeHtml(reportUrl)}" data-call-page-url="${escapeHtml(callPageUrl)}" data-invoice="${escapeHtml(publicData.invoice_no)}" data-brand="${escapeHtml(publicData.brand_unique_code)}">
+          <label for="sa-report-description">সমস্যার বর্ণনা (কমপক্ষে ১০ অক্ষর)</label>
+          <textarea id="sa-report-description" maxlength="2000" required placeholder="যেমন: টাকা কেটেছে কিন্তু অর্ডার কনফার্ম হয়নি"></textarea>
+          <label for="sa-report-proof">প্রুফ স্ক্রিনশট (ঐচ্ছিক)</label>
+          <input id="sa-report-proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" />
+          <div class="actions"><button id="sa-report-submit" class="primary" type="submit" style="margin-top:.6rem">Submit report</button></div>
+          <div id="sa-report-result" class="report-result"></div>
+          <a id="sa-live-call" class="live-call-btn" href="${escapeHtml(callPageUrl || '#')}" hidden>Live Audio Call</a>
+        </form>
+      </div>`;
+
   const body = `<main>
       ${renderSeal(brand.public?.badge_enabled === true)}
       ${stepBar(initial === 'gateways' ? 3 : 2)}
@@ -466,16 +505,12 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
       ${couponHtml}
       <p id="sa-quote-error" class="error" hidden></p>
       ${cancelHtml}
+      ${guideHtml}
       <div class="actions">
         <button id="sa-report" type="button">Report</button>
         <button id="sa-continue" class="primary" type="button" style="margin-top:0">Continue</button>
       </div>
-      <div id="sa-report-panel" class="report-panel" hidden>
-        <p>Something looks wrong with this payment? Report invoice
-          <strong>${escapeHtml(publicData.invoice_no)}</strong> to
-          <a href="mailto:support@socialagent.site?subject=${encodeURIComponent(`Report invoice ${publicData.invoice_no}`)}">support@socialagent.site</a>.
-        </p>
-      </div>
+      ${reportFormHtml}
       <section id="sa-gateways"${initial === 'gateways' ? '' : ' hidden'}>
         <h2>Choose a payment method</h2>
         ${renderGatewayGroups(gateways, { personalMfsOnline, assetsBase })}
@@ -727,6 +762,95 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
 
         document.getElementById('sa-continue').addEventListener('click', function () { showGateways(true); });
         document.getElementById('sa-report').addEventListener('click', function () { report.hidden = !report.hidden; });
+
+        // Guide buttons: Bangla QR (Super-Admin editable text) / Rizon / RedotPay.
+        var guideButtons = document.querySelectorAll('[data-guide]');
+        for (var gi = 0; gi < guideButtons.length; gi += 1) {
+          guideButtons[gi].addEventListener('click', function (event) {
+            var method = event.currentTarget.getAttribute('data-guide');
+            var boxes = document.querySelectorAll('.guide-box');
+            for (var bi = 0; bi < boxes.length; bi += 1) boxes[bi].hidden = true;
+            var target = document.getElementById('sa-guide-' + method);
+            if (target) target.hidden = false;
+          });
+        }
+
+        // Public report form: invoice + description + optional proof (<=5MB) goes to
+        // support-report-worker. A successful submit unlocks the Live Audio Call button.
+        var reportForm = document.getElementById('sa-report-form');
+        if (reportForm) {
+          reportForm.addEventListener('submit', function (event) {
+            event.preventDefault();
+            var resultBox = document.getElementById('sa-report-result');
+            var submitBtn = document.getElementById('sa-report-submit');
+            var fileInput = document.getElementById('sa-report-proof');
+            var description = String(document.getElementById('sa-report-description').value || '').trim();
+            var invoiceNo = reportForm.getAttribute('data-invoice') || '';
+            var brandCode = reportForm.getAttribute('data-brand') || '';
+            var endpoint = reportForm.getAttribute('data-report-url') || '';
+            if (description.length < 10) {
+              resultBox.className = 'report-result err';
+              resultBox.textContent = 'কমপক্ষে ১০ অক্ষরে সমস্যাটি লিখুন।';
+              return;
+            }
+            var file = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+            if (file && file.size > 5 * 1024 * 1024) {
+              resultBox.className = 'report-result err';
+              resultBox.textContent = 'প্রুফ ফাইল ৫ MB-এর মধ্যে হতে হবে।';
+              return;
+            }
+            function send(proofDataUrl) {
+              submitBtn.disabled = true;
+              resultBox.className = 'report-result';
+              resultBox.textContent = 'Submitting...';
+              fetch(endpoint, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                credentials: 'omit',
+                body: JSON.stringify({
+                  invoice_id: invoiceNo,
+                  brand_unique_code: brandCode,
+                  description: description,
+                  proof: proofDataUrl || '',
+                  proof_name: file ? file.name : '',
+                }),
+              }).then(function (response) {
+                return response.json().catch(function () { return {}; }).then(function (payload) {
+                  return { ok: response.ok, data: payload || {} };
+                });
+              }).then(function (outcome) {
+                submitBtn.disabled = false;
+                if (!outcome.ok || !outcome.data.ok) {
+                  resultBox.className = 'report-result err';
+                  resultBox.textContent = outcome.data.message || 'রিপোর্ট জমা দেওয়া যায়নি।';
+                  return;
+                }
+                resultBox.className = 'report-result ok';
+                resultBox.textContent = outcome.data.duplicate
+                  ? 'এই ইনভয়েস আগেই রিপোর্ট করা হয়েছে। সাপোর্ট টিম এটি দেখছে।'
+                  : 'রিপোর্ট জমা হয়েছে। এখন Live Audio Call করতে পারেন।';
+                var liveBtn = document.getElementById('sa-live-call');
+                var callUrl = (outcome.data.live_call && outcome.data.live_call.url) || reportForm.getAttribute('data-call-page-url') || '';
+                if (liveBtn && callUrl) {
+                  liveBtn.href = callUrl;
+                  liveBtn.hidden = false;
+                }
+              }).catch(function () {
+                submitBtn.disabled = false;
+                resultBox.className = 'report-result err';
+                resultBox.textContent = 'নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।';
+              });
+            }
+            if (!file) { send(''); return; }
+            var reader = new FileReader();
+            reader.onload = function () { send(String(reader.result || '')); };
+            reader.onerror = function () {
+              resultBox.className = 'report-result err';
+              resultBox.textContent = 'প্রুফ ফাইল পড়া যায়নি।';
+            };
+            reader.readAsDataURL(file);
+          });
+        }
 
         var gatewayButtons = document.querySelectorAll('[data-gw]');
         for (var g = 0; g < gatewayButtons.length; g += 1) {

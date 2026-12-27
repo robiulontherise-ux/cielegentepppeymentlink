@@ -109,6 +109,67 @@ export const revokeTeacher = (payload) => accessRequest('/teachers/revoke', { me
 export const fetchTeacherMe = () => accessRequest('/teacher/me');
 export const createTeacherJoinLink = (payload) => accessRequest('/teacher/join-link', { method: 'POST', body: payload });
 
+// ---------- Influencer payout messaging (single InfluencerChatObject) ----------
+export const fetchInfluencerChat = () => accessRequest('/influencer/chat');
+export const sendInfluencerChat = (text) => accessRequest('/influencer/chat', { method: 'POST', body: { text } });
+export const requestInfluencerPayout = (payload = {}) => accessRequest('/influencer/payout/request', {
+  method: 'POST',
+  body: payload,
+});
+export const fetchInfluencerPayoutThreads = () => accessRequest('/influencer-payouts');
+export const sendInfluencerPayoutMessage = (payload) => accessRequest('/influencer-payouts/message', {
+  method: 'POST',
+  body: payload,
+});
+export const markInfluencerPaymentDone = (payload) => accessRequest('/influencer-payouts/payment-done', {
+  method: 'POST',
+  body: payload,
+});
+
+// ---------- Payment reports + brand Pause / Unpause (support-report-worker) ----------
+// `socialagent.site/api/support/*` is a different Worker from `/api/access/*`, so these
+// calls go to the absolute support base with the same session JWT.
+const SUPPORT_BASE = String(import.meta?.env?.VITE_SUPPORT_WORKER_URL || 'https://socialagent.site/api/support').replace(/\/+$/, '');
+
+async function supportRequest(path, options = {}) {
+  const headers = { 'x-requested-with': 'sa-support' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+  const response = await fetch(`${SUPPORT_BASE}${path}`, {
+    method: options.method || 'GET',
+    headers,
+    credentials: 'include',
+    body,
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchPaymentReports = (brand = '', limit = 100) => supportRequest(
+  `/admin/reports?limit=${Number(limit) || 100}${brand ? `&brand=${encodeURIComponent(brand)}` : ''}`,
+);
+export const pauseBrandPayments = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/pause`, { method: 'POST' });
+export const unpauseBrandPayments = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/unpause`, { method: 'POST' });
+export const fetchBrandPauseState = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/pause-state`);
+// Auth-gated private R2 read: the Worker streams the proof only for an approved role.
+export const paymentReportProofUrl = (reportId) => `${SUPPORT_BASE}/admin/reports/${encodeURIComponent(reportId)}/proof`;
+
+// Live support queue (support-call-worker) — Waiting / Connected / Admin presence.
+export const fetchSupportCallQueue = async () => {
+  const token = getBillingSessionToken();
+  const response = await fetch('https://socialagent.site/api/support-call/admin/queue', {
+    headers: token ? { authorization: `Bearer ${token}`, 'x-requested-with': 'sa-support' } : { 'x-requested-with': 'sa-support' },
+    credentials: 'include',
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+};
+
 export default {
   fetchAccessMe,
   fetchTeleSalesMembers,
@@ -147,4 +208,16 @@ export default {
   revokeTeacher,
   fetchTeacherMe,
   createTeacherJoinLink,
+  fetchInfluencerChat,
+  sendInfluencerChat,
+  requestInfluencerPayout,
+  fetchInfluencerPayoutThreads,
+  sendInfluencerPayoutMessage,
+  markInfluencerPaymentDone,
+  fetchPaymentReports,
+  pauseBrandPayments,
+  unpauseBrandPayments,
+  fetchBrandPauseState,
+  paymentReportProofUrl,
+  fetchSupportCallQueue,
 };

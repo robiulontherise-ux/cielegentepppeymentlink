@@ -13,10 +13,10 @@
 
 import { readBrandRecord } from '../../shared/brandStore.js';
 import { incrementCouponUsage } from '../../shared/coupons.js';
-import { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, orderKey } from './invoice-keys.js';
+import { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey } from './invoice-keys.js';
 import { markBrandInvoicePaid, clientMfsStub, syncBrandInvoice } from './brand-invoices.js';
 
-export { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, orderKey };
+export { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey };
 
 const DEFAULT_INVOICE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const DEFAULT_PAYLINK_TTL_SECONDS = 365 * 24 * 60 * 60;
@@ -49,6 +49,11 @@ export async function saveInvoice(env, invoice, { sync = true } = {}) {
   if (!kv) return { ok: false, error: 'brand_kv_not_configured' };
   const ttl = invoiceTtlSeconds(env);
   await kv.put(invoiceKey(invoice.brand_unique_code, invoice.invoice_no), JSON.stringify(invoice), {
+    expirationTtl: ttl,
+  });
+  // `invoice_lookup:{invoice_no} -> brand_unique_code` lets support-report-worker
+  // validate a customer-typed invoice id (the Report page never asks for a brand).
+  await kv.put(invoiceLookupKey(invoice.invoice_no), invoice.brand_unique_code, {
     expirationTtl: ttl,
   });
   if (invoice.order_id) {

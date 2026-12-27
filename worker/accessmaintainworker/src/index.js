@@ -22,7 +22,7 @@ import {
   saveSmsRules,
 } from '../../shared/smsRules.js';
 import { couponRedeemText, couponValidateText, signCouponRequest, verifyCouponRequest } from '../../shared/couponSignature.js';
-import { currentTimestamp, hmacSha256Hex } from '../../shared/checkoutSignature.js';
+import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import { clientIdFromPayload, extractToken, verifyJwt } from './jwt.js';
 import { dbConfigured } from './db.js';
 import {
@@ -76,6 +76,7 @@ import {
   qrAssetKey,
   siteAssetsBase,
 } from './paymethods.js';
+import { normalizeBanglaQrGuide } from '../../shared/supportGuides.js';
 import {
   MFS_PROVIDERS_KV_KEY,
   mergeMfsProviders,
@@ -113,6 +114,7 @@ import {
   teacherJoinUrl,
   TEACHER_JOIN_ROLES,
 } from '../../middle-worker/src/edtech.js';
+import { payoutSummaryText } from './influencer-chat-core.js';
 
 function jsonResponse(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -646,6 +648,7 @@ async function handlePayMethodsGet(request, env) {
     kv_key: PAY_METHODS_KV_KEY,
     methods: config.methods,
     platform_billing_brand_id: config.platform_billing_brand_id || '',
+    bangla_qr_guide_text: config.bangla_qr_guide_text,
     public: publicPayMethods(config),
   });
 }
@@ -656,10 +659,29 @@ async function handlePayMethodsUpdate(request, env) {
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
   const current = await readKvJson(env, PAY_METHODS_KV_KEY);
+  // The editable Bangla QR guide can be saved on its own (no method patch).
+  if (!body.method && body.bangla_qr_guide_text !== undefined && body.platform_billing_brand_id === undefined) {
+    const config = normalizePayMethods(current);
+    config.bangla_qr_guide_text = normalizeBanglaQrGuide(body.bangla_qr_guide_text);
+    config.updated_at = new Date().toISOString();
+    if (!(await writeKvJson(env, PAY_METHODS_KV_KEY, config))) {
+      return jsonError(503, 'kv_not_configured', 'The payment method store is not configured.');
+    }
+    return jsonResponse({
+      ok: true,
+      methods: config.methods,
+      platform_billing_brand_id: config.platform_billing_brand_id || '',
+      bangla_qr_guide_text: config.bangla_qr_guide_text,
+      public: publicPayMethods(config),
+    });
+  }
   // The Super Admin's own billing brand can be saved on its own (no method patch).
   if (!body.method && body.platform_billing_brand_id !== undefined) {
     const config = normalizePayMethods(current);
     config.platform_billing_brand_id = String(body.platform_billing_brand_id || '').trim().slice(0, 80);
+    if (body.bangla_qr_guide_text !== undefined) {
+      config.bangla_qr_guide_text = normalizeBanglaQrGuide(body.bangla_qr_guide_text);
+    }
     config.updated_at = new Date().toISOString();
     if (!(await writeKvJson(env, PAY_METHODS_KV_KEY, config))) {
       return jsonError(503, 'kv_not_configured', 'The payment method store is not configured.');
@@ -668,6 +690,7 @@ async function handlePayMethodsUpdate(request, env) {
       ok: true,
       methods: config.methods,
       platform_billing_brand_id: config.platform_billing_brand_id,
+      bangla_qr_guide_text: config.bangla_qr_guide_text,
       public: publicPayMethods(config),
     });
   }
@@ -677,6 +700,7 @@ async function handlePayMethodsUpdate(request, env) {
     address: body.address,
     account_id: body.account_id,
     platform_billing_brand_id: body.platform_billing_brand_id,
+    bangla_qr_guide_text: body.bangla_qr_guide_text,
   });
   if (!merged.ok) return jsonError(400, merged.error, 'Choose a valid payment method.');
   if (!(await writeKvJson(env, PAY_METHODS_KV_KEY, merged.config))) {
@@ -686,6 +710,7 @@ async function handlePayMethodsUpdate(request, env) {
     ok: true,
     methods: merged.config.methods,
     platform_billing_brand_id: merged.config.platform_billing_brand_id || '',
+    bangla_qr_guide_text: merged.config.bangla_qr_guide_text,
     public: publicPayMethods(merged.config),
   });
 }
@@ -1238,6 +1263,218 @@ async function handleInfluencerMe(request, env) {
   });
 }
 
+// ---------- influencer payout messaging (single InfluencerChatObject) ----------
+
+function influencerChatStub(env) {
+  return env.INFLUENCER_CHAT.get(env.INFLUENCER_CHAT.idFromName('influencer-chat'));
+}
+
+async function requireInfluencerSession(request, env) {
+  const session = await requireSession(request, env);
+  if (session.error) return session;
+  const role = await findRole(env, session.email);
+  if (!isInfluencer(role)) {
+    return { error: jsonError(403, 'role_required', 'This email is not an active influencer.') };
+  }
+  return { ...session, role };
+}
+
+// GET /api/access/influencer/chat — ONLY the caller's own thread (JWT `sub`).
+async function handleInfluencerChatGet(request, env) {
+  const session = await requireInfluencerSession(request, env);
+  if (session.error) return session.error;
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const result = await influencerChatStub(env).thread({ influencerId: session.email });
+  return jsonResponse({ ok: true, influencer_id: session.email, thread: result?.thread || null });
+}
+
+// POST /api/access/influencer/chat — 2-way message (influencer side).
+async function handleInfluencerChatSend(request, env) {
+  const session = await requireInfluencerSession(request, env);
+  if (session.error) return session.error;
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const message = String(body.text || '').trim();
+  if (!message) return jsonError(400, 'empty_message', 'Type a message first.');
+  const result = await influencerChatStub(env).send({
+    influencerId: session.email,
+    from: 'influencer',
+    body: message,
+  });
+  if (!result?.ok) return jsonError(400, result?.error || 'message_failed', 'The message could not be sent.');
+  return jsonResponse({ ok: true, thread: result.thread, message: result.message }, 201);
+}
+
+// POST /api/access/influencer/payout/request — `Request Payout` button. Sends the
+// influencer's own earnings summary + nSave / USDT / MFS address into the live chat.
+async function handleInfluencerPayoutRequest(request, env) {
+  const session = await requireInfluencerSession(request, env);
+  if (session.error) return session.error;
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const body = (await readJson(request)) || {};
+  const rows = await influencerDashboard(env, session.email);
+  const totals = { buyers: 0, net_sales: 0, commission_earned: 0 };
+  for (const row of rows) {
+    totals.buyers += Number(row.conversions) || 0;
+    totals.net_sales += Number(row.net_sales) || 0;
+    totals.commission_earned += Number(row.commission_earned) || 0;
+  }
+  const summary = {
+    currency: String(rows[0]?.currency || 'BDT').slice(0, 8),
+    commission_earned: roundMoney(totals.commission_earned),
+    net_sales: roundMoney(totals.net_sales),
+    buyers: totals.buyers,
+    nsave: String(body.nsave || '').trim().slice(0, 200),
+    usdt: String(body.usdt || '').trim().slice(0, 200),
+    mfs: String(body.mfs || '').trim().slice(0, 200),
+  };
+  const result = await influencerChatStub(env).send({
+    influencerId: session.email,
+    from: 'influencer',
+    kind: 'payout_request',
+    body: payoutSummaryText(summary),
+    summary,
+  });
+  if (!result?.ok) return jsonError(400, result?.error || 'payout_request_failed', 'The payout request could not be sent.');
+  return jsonResponse({ ok: true, summary, thread: result.thread, message: result.message }, 201);
+}
+
+// GET /api/access/influencer/chat/ws?token= — live thread for the influencer only.
+async function handleInfluencerChatSocket(request, env, url) {
+  const token = String(url.searchParams.get('token') || '').trim();
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const fake = new Request(request.url, { headers: { authorization: `Bearer ${token}` } });
+  const session = await requireInfluencerSession(fake, env);
+  if (session.error) return session.error;
+  const target = new URL(request.url);
+  target.searchParams.set('role', 'influencer');
+  target.searchParams.delete('token');
+  const headers = new Headers(request.headers);
+  headers.set('x-chat-influencer', session.email);
+  return influencerChatStub(env).fetch(new Request(target.toString(), { headers, method: 'GET' }));
+}
+
+// GET /api/access/influencer-payouts — admin list (influencers.manage or support_calls.manage).
+async function handleInfluencerPayoutThreads(request, env) {
+  const auth = await requireAnyPermission(request, env, ['influencers.manage', 'support_calls.manage']);
+  if (auth.error) return auth.error;
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const result = await influencerChatStub(env).threads({ limit: 100 });
+  return jsonResponse({ ok: true, threads: result?.threads || [], is_super_admin: isSuperAdmin(auth.role) });
+}
+
+// POST /api/access/influencer-payouts/message — admin reply in one thread.
+async function handleInfluencerPayoutMessage(request, env) {
+  const auth = await requireAnyPermission(request, env, ['influencers.manage', 'support_calls.manage']);
+  if (auth.error) return auth.error;
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const influencerId = normalizeEmail(body.influencer_id);
+  const message = String(body.text || '').trim();
+  if (!influencerId) return jsonError(400, 'invalid_email', 'Choose a valid influencer.');
+  if (!message) return jsonError(400, 'empty_message', 'Type a message first.');
+  const result = await influencerChatStub(env).send({
+    influencerId,
+    from: 'admin',
+    body: message,
+    byEmail: auth.email,
+  });
+  if (!result?.ok) return jsonError(400, result?.error || 'message_failed', 'The message could not be sent.');
+  return jsonResponse({ ok: true, thread: result.thread, message: result.message }, 201);
+}
+
+// POST /api/access/influencer-payouts/payment-done — SUPER ADMIN ONLY.
+// Saves paid_at + amount + notes into the DO's payout_history and pushes the status.
+async function handleInfluencerPayoutDone(request, env) {
+  const session = await requireSession(request, env);
+  if (session.error) return session.error;
+  const role = await safeFindRole(env, session.email);
+  if (!isSuperAdmin(role)) {
+    return jsonError(403, 'super_admin_required', 'Only a Super Admin can mark a payout as paid.');
+  }
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const influencerId = normalizeEmail(body.influencer_id);
+  const amount = Number(body.amount);
+  if (!influencerId) return jsonError(400, 'invalid_email', 'Choose a valid influencer.');
+  if (!Number.isFinite(amount) || amount <= 0) return jsonError(400, 'invalid_amount', 'Enter the paid amount.');
+  const result = await influencerChatStub(env).paymentDone({
+    influencerId,
+    amount,
+    currency: String(body.currency || 'BDT'),
+    notes: String(body.notes || ''),
+    byEmail: session.email,
+  });
+  if (!result?.ok) return jsonError(400, result?.error || 'payment_failed', 'The payout could not be saved.');
+  return jsonResponse({ ok: true, payout: result.payout, thread: result.thread }, 201);
+}
+
+// GET /api/access/influencer-payouts/ws?token= — live admin chat.
+async function handleInfluencerPayoutSocket(request, env, url) {
+  const token = String(url.searchParams.get('token') || '').trim();
+  if (!env.INFLUENCER_CHAT) return jsonError(503, 'chat_not_configured', 'The payout chat is not configured.');
+  const fake = new Request(request.url, { headers: { authorization: `Bearer ${token}` } });
+  const auth = await requireAnyPermission(fake, env, ['influencers.manage', 'support_calls.manage']);
+  if (auth.error) return auth.error;
+  const target = new URL(request.url);
+  target.searchParams.set('role', 'admin');
+  target.searchParams.delete('token');
+  return influencerChatStub(env).fetch(new Request(target.toString(), { headers: request.headers, method: 'GET' }));
+}
+
+// ---------- internal: support RBAC (support-report-worker / support-call-worker) ----------
+
+async function handleSupportAuthorize(request, env) {
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const permission = String(body.permission || '').trim();
+  const email = normalizeEmail(body.email);
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '').trim().toLowerCase();
+  const stamp = Number(ts);
+  if (!permission) return jsonError(400, 'invalid_request', 'permission is required.');
+
+  // Path 1: HMAC-signed hop (support-report-worker / support-call-worker with HMAC_SECRET).
+  const secret = String(env.HMAC_SECRET || '');
+  if (secret && email && signature && Number.isInteger(stamp)
+    && Math.abs(Math.floor(Date.now() / 1000) - stamp) <= 300) {
+    const expected = await hmacSha256Hex(secret, `support-authorize|${email}|${permission}|${ts}`);
+    if (timingSafeEqualHex(expected, signature)) {
+      const signedRole = await safeFindRole(env, email);
+      return jsonResponse({
+        ok: true,
+        allowed: hasPermission(signedRole, permission),
+        role: signedRole?.role || null,
+        permission,
+        email,
+      });
+    }
+  }
+
+  // Path 2: the caller forwards the raw session JWT (service-binding only route, so
+  // `/internal/*` is never reachable from the public internet) and THIS Worker verifies
+  // it. No new secret is required on the support Workers.
+  const token = String(body.token || '').trim();
+  if (token && env.JWT_Secret) {
+    const payload = await verifyJwt(token, env.JWT_Secret);
+    if (!payload) return jsonError(401, 'unauthorized', 'The forwarded session is not valid.');
+    const tokenEmail = normalizeEmail(payload.sub);
+    const tokenRole = await safeFindRole(env, tokenEmail);
+    return jsonResponse({
+      ok: true,
+      allowed: hasPermission(tokenRole, permission),
+      role: tokenRole?.role || null,
+      permission,
+      email: tokenEmail,
+    });
+  }
+
+  return jsonError(401, 'invalid_signature', 'The support authorization request is not signed.');
+}
+
 async function handleInfluencerCouponUpdate(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
@@ -1420,6 +1657,24 @@ export async function handleRequest(request, env = {}) {
       response = await handleInfluencerMe(request, env);
     } else if ((method === 'PATCH' || method === 'PUT') && path === '/api/access/influencer/coupon') {
       response = await handleInfluencerCouponUpdate(request, env);
+    } else if (method === 'GET' && path === '/api/access/influencer/chat') {
+      response = await handleInfluencerChatGet(request, env);
+    } else if (method === 'POST' && path === '/api/access/influencer/chat') {
+      response = await handleInfluencerChatSend(request, env);
+    } else if (method === 'POST' && path === '/api/access/influencer/payout/request') {
+      response = await handleInfluencerPayoutRequest(request, env);
+    } else if (method === 'GET' && path === '/api/access/influencer/chat/ws') {
+      response = await handleInfluencerChatSocket(request, env, url);
+    } else if (method === 'GET' && path === '/api/access/influencer-payouts') {
+      response = await handleInfluencerPayoutThreads(request, env);
+    } else if (method === 'POST' && path === '/api/access/influencer-payouts/message') {
+      response = await handleInfluencerPayoutMessage(request, env);
+    } else if (method === 'POST' && path === '/api/access/influencer-payouts/payment-done') {
+      response = await handleInfluencerPayoutDone(request, env);
+    } else if (method === 'GET' && path === '/api/access/influencer-payouts/ws') {
+      response = await handleInfluencerPayoutSocket(request, env, url);
+    } else if (method === 'POST' && path === '/internal/support-authorize') {
+      response = await handleSupportAuthorize(request, env);
     } else if (method === 'POST' && path === '/internal/coupons/validate') {
       response = await handleCouponValidate(request, env);
     } else if (method === 'POST' && path === '/internal/coupons/redeem') {
@@ -1431,6 +1686,8 @@ export async function handleRequest(request, env = {}) {
     response = dbFailure(error);
   }
 
+  // A 101 WebSocket upgrade must be returned untouched (wrapping its body would break it).
+  if (response.status === 101) return response;
   return path.startsWith('/api/') || path.startsWith('/internal/') ? withCors(response, request, env) : response;
 }
 

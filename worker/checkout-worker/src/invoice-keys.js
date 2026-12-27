@@ -6,6 +6,9 @@
 
 export const INVOICE_PREFIX = 'invoice:';
 export const ORDER_PREFIX = 'order:';
+// Global invoice -> brand lookup (no brand in the URL). Written on every new invoice so
+// support-report-worker can validate a customer-typed invoice id without Neon.
+export const INVOICE_LOOKUP_PREFIX = 'invoice_lookup:';
 
 export function invoiceKey(brandCode, invoiceNo) {
   return `${INVOICE_PREFIX}${brandCode}:${invoiceNo}`;
@@ -13,4 +16,8 @@ export function invoiceKey(brandCode, invoiceNo) {
 
 export function orderKey(brandCode, orderId) {
   return `${ORDER_PREFIX}${brandCode}:${orderId}`;
+}
+
+export function invoiceLookupKey(invoiceNo) {
+  return `${INVOICE_LOOKUP_PREFIX}${invoiceNo}`;
 }

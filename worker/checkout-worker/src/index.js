@@ -52,6 +52,9 @@ import {
   publicBanglaQrConfig,
 } from '../../shared/banglaQr.js';
 import { readMfsProviders } from '../../shared/mfsProviders.js';
+import { PAYMENT_PAUSED_MESSAGE, readBrandPause } from '../../shared/brandPause.js';
+import { normalizePayMethods, PAY_METHODS_KV_KEY } from '../../shared/payMethods.js';
+import { buildPaymentGuides } from '../../shared/supportGuides.js';
 import {
   createInvoiceNo,
   publicInvoice,
@@ -106,6 +109,27 @@ export function htmlResponse(body, status = 200, headers = {}) {
 
 function assetsBase(env) {
   return String(env?.ASSETS_BASE_URL || 'https://socialagent.site').replace(/\/+$/, '');
+}
+
+// Public base of the support-report-worker / support-call-worker API
+// (`socialagent.site/api/support*`). The checkout page embeds these absolute URLs
+// because it is served from `checkout.socialagent.site`.
+function supportBase(env, path) {
+  const base = String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, '');
+  return `${base}${path}`;
+}
+
+// `platform:pay-methods` (Super Admin QR/address config + the editable Bangla QR guide).
+async function readPayMethodConfig(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.get !== 'function') return normalizePayMethods(null);
+  try {
+    const raw = await kv.get(PAY_METHODS_KV_KEY);
+    if (!raw) return normalizePayMethods(null);
+    return normalizePayMethods(JSON.parse(raw));
+  } catch {
+    return normalizePayMethods(null);
+  }
 }
 
 async function resolveCustomer(request, env, brandCode, ctParam = '') {
@@ -238,8 +262,12 @@ async function handleInvoiceCreate(request, env) {
   const brand = await readBrandRecord(env, brandCode);
   if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
   if (brand.status === 'off') return jsonError(403, 'service_suspended', 'This brand is not accepting payments right now.');
-
-  // Browser calls must come from (and return to) the brand's registered domain.
+  // 3 distinct customer reports -> support-report-worker paused the brand. New payments
+  // are blocked with a clean Bangla message until an admin Unpauses it.
+  const pause = await readBrandPause(env, brandCode);
+  if (pause.payment_paused) {
+    return jsonError(403, 'payment_paused', PAYMENT_PAUSED_MESSAGE, { payment_paused: true, paused_at: pause.paused_at });
+  }
   const guard = await guardCheckoutRequest(request, env, { brand, source: body.value });
   if (!guard.ok) {
     return jsonError(403, guard.error, 'This domain is not allowed for this brand.', { param: guard.param || '' });
@@ -569,6 +597,16 @@ async function handleCheckoutPage(request, env, parsed) {
       { 'x-brand-status': 'off' },
     );
   }
+  // Auto-paused after 3 distinct customer reports (support-report-worker). The page
+  // shows the Bangla message instead of a payment form; an admin Unpause restores it.
+  const brandPause = await readBrandPause(env, brand.brandUniqueCode);
+  if (brandPause.payment_paused) {
+    return htmlResponse(
+      renderErrorPage(403, 'Payments Paused', PAYMENT_PAUSED_MESSAGE),
+      403,
+      { 'x-brand-status': brandStatus, 'x-payment-paused': '1' },
+    );
+  }
   if (!env?.HMAC_SECRET) {
     return htmlResponse(
       renderErrorPage(503, 'Checkout Unavailable', 'Signing is not configured on this checkout host.'),
@@ -730,7 +768,7 @@ async function handleCheckoutPage(request, env, parsed) {
     });
   }
 
-  const [mfs, web, social] = await Promise.all([
+  const [mfs, web, social, payMethodDoc] = await Promise.all([
     readMfsStatus(env, brand.brandUniqueCode, Date.now(), brand.clientId),
     buildWebUrl(env, env.HMAC_SECRET, {
       brandUniqueCode: brand.brandUniqueCode,
@@ -744,6 +782,7 @@ async function handleCheckoutPage(request, env, parsed) {
       payableAmount: invoice.payable_amount,
       ts: invoice.social_ts || currentTimestamp(),
     }),
+    readPayMethodConfig(env),
   ]);
 
   const body = renderStep2Page({
@@ -755,6 +794,11 @@ async function handleCheckoutPage(request, env, parsed) {
     initialStep: signature.step,
     assetsBase: assetsBase(env),
     action: { channel: parsed.channel, sig: signature.sig, ts: signature.ts },
+    guides: buildPaymentGuides(payMethodDoc),
+    support: {
+      report_url: supportBase(env, '/api/support/report'),
+      call_page_url: supportBase(env, `/api/support-call/page?invoice_id=${encodeURIComponent(invoice.invoice_no)}`),
+    },
   });
   return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
     'x-checkout-mode': parsed.channel,

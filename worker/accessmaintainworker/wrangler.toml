@@ -1,5 +1,5 @@
 name = "accessmaintainworker"
-main = "src/index.js"
+main = "src/worker-entry.js"
 compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
 keep_vars = true
@@ -42,6 +42,16 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 [[r2_buckets]]
 binding = "SITE_ASSETS"
 bucket_name = "mecopay-brand-logos"
+
+# InfluencerChatObject — ONE Durable Object for every influencer payout thread
+# (2-way chat + payout_history). WebSocket hibernation, no Neon table.
+[[durable_objects.bindings]]
+name = "INFLUENCER_CHAT"
+class_name = "InfluencerChatObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["InfluencerChatObject"]
 
 # Service bindings: coupon validation for billingworker + the client's permanent
 # Durable Object for TeleSales call history.
