@@ -43,7 +43,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
   const [saving, setSaving] = useState(false);
 
   const [telegramEnabled, setTelegramEnabled] = useState(true);
-  const [telegramBotUsername, setTelegramBotUsername] = useState('@Mecopay_bot');
+  const [telegramBotUsername, setTelegramBotUsername] = useState('@SocialAgentBot');
   const [telegramChatId, setTelegramChatId] = useState('');
 
   const [emailEnabled, setEmailEnabled] = useState(true);
@@ -81,7 +81,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
     try {
       const settings = await payApi.getNotifications(selectedBrandId);
       setTelegramEnabled(settings.telegram_enabled !== false);
-      setTelegramBotUsername(settings.telegram_bot_username || '@Mecopay_bot');
+      setTelegramBotUsername(settings.telegram_bot_username || '@SocialAgentBot');
       setTelegramChatId(settings.telegram_chat_id || '');
       setEmailEnabled(settings.email_notification_enabled !== false);
       setOrderNotifyEmail(settings.order_notification_email === true);
@@ -193,7 +193,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
               type="text"
               value={telegramBotUsername}
               onChange={(event) => setTelegramBotUsername(event.target.value)}
-              placeholder="@Mecopay_bot"
+              placeholder="@SocialAgentBot"
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
             />
             <input

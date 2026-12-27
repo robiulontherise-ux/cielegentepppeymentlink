@@ -191,7 +191,7 @@ export default function DigitalServiceTelegram({ brands = [], user, sharedContex
             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm font-mono focus:outline-none focus:border-blue-500"
           />
           <p className="text-[11px] text-slate-500">
-            Group ID সেভ করতে “Save” চাপুন। Bot username: <span className="text-blue-300 font-mono">@Mecopay_bot</span>
+            Group ID সেভ করতে “Save” চাপুন। Bot username: <span className="text-blue-300 font-mono">@SocialAgentBot</span>
           </p>
         </div>
 

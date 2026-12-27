@@ -1,12 +1,18 @@
 // Delivers an AI reply back to the channel that received it, using the brand's OWN
-// credentials from the Social Custom Agent config (`section:site:{client}:{brand}:agent_social`).
+// encrypted BYOK credentials from `social:config:{brand_code}` in BRAND_KV.
 //
 // Nothing is hardcoded and no token is ever logged. A delivery failure never fails the
 // queue job (the reply is already stored for the dashboard).
+//
+// Legacy compatibility: a brand that saved the old Social Custom Agent form still has
+// `section:site:{client}:{brand}:agent_social`; it is used only when the new BYOK record
+// has no credential for that channel.
 
 import { readKvJson } from '../../shared/sectionRuntime.js';
+import { decryptSecret, normalizeSocialConfig, socialConfigKey } from '../../shared/socialAgent.js';
+import { telegramSendMessage } from '../../shared/telegramBot.js';
 
-export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'whatsapp', 'telegram', 'tiktok', 'web']);
+export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'whatsapp', 'telegram', 'web']);
 
 export function normalizeChannel(value) {
   const channel = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
@@ -14,10 +20,10 @@ export function normalizeChannel(value) {
   if (channel === 'ig' || channel === 'instagram_dm') return 'instagram';
   if (channel === 'wa' || channel === 'whatsapp_cloud') return 'whatsapp';
   if (channel === 'tg') return 'telegram';
-  if (channel === 'tt' || channel === 'tiktok_dm') return 'tiktok';
   return SOCIAL_CHANNELS.includes(channel) ? channel : 'web';
 }
 
+// Legacy dashboard document (kept read-only for existing brands).
 export async function readSocialAgentConfig(env, { clientId = '', brandId = '' } = {}) {
   if (!clientId || !brandId) return {};
   const document = await readKvJson(
@@ -26,6 +32,24 @@ export async function readSocialAgentConfig(env, { clientId = '', brandId = '' }
     null,
   );
   return document && typeof document.config === 'object' ? document.config : {};
+}
+
+// New BYOK record: decrypts only the credential the reply channel needs.
+export async function readBrandSocialConfig(env, { brandCode = '' } = {}) {
+  const brand = String(brandCode || '').trim();
+  if (!brand) return {};
+  const stored = await readKvJson(env?.BRAND_KV, socialConfigKey(brand), null);
+  const config = normalizeSocialConfig(stored, brand);
+  const channels = config.channels;
+  return {
+    messengerPageToken: await decryptSecret(env, channels.messenger.page_access_token),
+    instagramPageToken: await decryptSecret(env, channels.instagram.page_access_token),
+    metaPageToken: await decryptSecret(env, channels.messenger.page_access_token)
+      || await decryptSecret(env, channels.instagram.page_access_token),
+    whatsappAccessToken: await decryptSecret(env, channels.whatsapp.access_token),
+    whatsappPhoneId: channels.whatsapp.phone_number_id || '',
+    telegramBotToken: await decryptSecret(env, channels.telegram.bot_token),
+  };
 }
 
 // Reply + real product cards (name, real price, server-signed link) as plain text.
@@ -52,84 +76,20 @@ async function postJson(url, body, headers = {}) {
   }
 }
 
-// ---------- TikTok Business Messaging (brand's own OAuth token) ----------
-
-export function tiktokTokenKey(brandCode) {
-  return `social:tiktok:${String(brandCode || '').trim()}`;
-}
-
-export async function readTikTokToken(env, brandCode) {
-  const kv = env?.BRAND_KV;
-  const brand = String(brandCode || '').trim();
-  if (!kv || typeof kv.get !== 'function' || !brand) return null;
-  try {
-    const raw = await kv.get(tiktokTokenKey(brand));
-    const record = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
-    return record && typeof record === 'object' ? record : null;
-  } catch {
-    return null;
-  }
-}
-
-async function refreshTikTokToken(env, brandCode, record) {
-  const clientKey = String(env?.TIKTOK_CLIENT_KEY || '').trim();
-  const clientSecret = String(env?.TIKTOK_CLIENT_SECRET || '').trim();
-  const refreshToken = String(record?.refresh_token || '').trim();
-  if (!clientKey || !clientSecret || !refreshToken) return null;
-  try {
-    const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_key: clientKey,
-        client_secret: clientSecret,
-        grant_type: 'refresh_token',
-        refresh_token: refreshToken,
-      }).toString(),
-    });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.access_token) return null;
-    const next = {
-      ...record,
-      access_token: data.access_token,
-      refresh_token: data.refresh_token || refreshToken,
-      expires_at: Date.now() + (Number(data.expires_in) || 86400) * 1000,
-      updated_at: new Date().toISOString(),
-    };
-    if (env?.BRAND_KV && typeof env.BRAND_KV.put === 'function') {
-      await env.BRAND_KV.put(tiktokTokenKey(brandCode), JSON.stringify(next));
-    }
-    return next;
-  } catch {
-    return null;
-  }
-}
-
-export async function sendTikTokReply(env, { brandCode = '', recipient = '', text = '' } = {}) {
-  const to = String(recipient || '').trim();
-  const body = String(text || '').trim();
-  if (!to || !body) return { ok: false, error: 'not_deliverable' };
-  let record = await readTikTokToken(env, brandCode);
-  if (!record?.access_token) return { ok: false, error: 'tiktok_token_missing' };
-  if (Number(record.expires_at) && Number(record.expires_at) <= Date.now() + 60 * 1000) {
-    record = await refreshTikTokToken(env, brandCode, record);
-    if (!record?.access_token) return { ok: false, error: 'tiktok_refresh_failed' };
-  }
-  const endpoint = String(env?.TIKTOK_MESSAGE_API || 'https://open.tiktokapis.com/v2/business/message/send/');
-  return postJson(endpoint, {
-    recipient_id: to,
-    message: { type: 'text', text: body },
-  }, { authorization: `Bearer ${record.access_token}` });
-}
-
 export async function sendSocialReply(env, { channel = 'web', recipient = '', text = '', config = {}, brandCode = '' } = {}) {
   const target = normalizeChannel(channel);
   const body = String(text || '').trim();
   const to = String(recipient || '').trim();
   if (!body || !to || target === 'web') return { ok: false, error: 'not_deliverable' };
 
+  // BYOK record wins; the legacy dashboard document fills only a missing channel token.
+  const byok = await readBrandSocialConfig(env, { brandCode });
+  const legacy = config && typeof config === 'object' ? config : {};
+
   if (target === 'messenger' || target === 'instagram') {
-    const token = String(config.metaPageToken || '').trim();
+    const token = String(
+      (target === 'messenger' ? byok.messengerPageToken : byok.instagramPageToken) || byok.metaPageToken || legacy.metaPageToken || '',
+    ).trim();
     if (!token) return { ok: false, error: 'meta_token_missing' };
     return postJson(`https://graph.facebook.com/v21.0/me/messages?access_token=${encodeURIComponent(token)}`, {
       recipient: { id: to },
@@ -139,31 +99,22 @@ export async function sendSocialReply(env, { channel = 'web', recipient = '', te
   }
 
   if (target === 'whatsapp') {
-    const token = String(config.whatsappAccessToken || '').trim();
-    const phoneId = String(config.whatsappPhoneId || '').trim();
+    const token = String(byok.whatsappAccessToken || legacy.whatsappAccessToken || '').trim();
+    const phoneId = String(byok.whatsappPhoneId || legacy.whatsappPhoneId || '').trim();
     if (!token || !phoneId) return { ok: false, error: 'whatsapp_config_missing' };
     return postJson(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
       messaging_product: 'whatsapp',
       to,
       type: 'text',
       text: { body },
-    });
+    }, { authorization: `Bearer ${token}` });
   }
 
   if (target === 'telegram') {
-    const token = String(config.telegramBotToken || '').trim();
+    const token = String(byok.telegramBotToken || legacy.telegramBotToken || '').trim();
     if (!token) return { ok: false, error: 'telegram_token_missing' };
-    return postJson(`https://api.telegram.org/bot${token}/sendMessage`, {
-      chat_id: to,
-      text: body,
-      disable_web_page_preview: false,
-    });
-  }
-
-  if (target === 'tiktok') {
-    // Brand's own OAuth token in BRAND_KV (`social:tiktok:{brand}`); refreshed with the
-    // brand's refresh_token when it is about to expire.
-    return sendTikTokReply(env, { brandCode, recipient: to, text: body });
+    // 429 `retry_after` is honoured once by the helper, so a busy bot never drops a reply.
+    return telegramSendMessage(token, { chatId: to, text: body });
   }
 
   return { ok: false, error: 'unsupported_channel' };
@@ -173,9 +124,7 @@ export default {
   SOCIAL_CHANNELS,
   normalizeChannel,
   readSocialAgentConfig,
+  readBrandSocialConfig,
   composeSocialText,
   sendSocialReply,
-  readTikTokToken,
-  sendTikTokReply,
-  tiktokTokenKey,
 };

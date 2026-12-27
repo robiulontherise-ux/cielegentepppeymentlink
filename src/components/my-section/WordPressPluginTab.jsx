@@ -35,7 +35,7 @@ export default function WordPressPluginTab({ showToast }) {
               <span className="ms-badge-emerald-outline">Mixed-Cart Blocker Included</span>
             </div>
             <h3 className="ms-heading-md ms-flex-head">
-              <Plug size={20} className="ms-text-blue" /> MecoPay WooCommerce Plugin
+              <Plug size={20} className="ms-text-blue" /> Social Agent WooCommerce Plugin
             </h3>
             <p className="ms-muted-xs ms-mt-xs">
               আপনার ওয়ার্ডপ্রেস সাইটে পেমেন্ট গেটওয়ে যুক্ত করতে final plugin ZIP ডাউনলোড করুন। এতে invoice_no mapping, চার product webhook handling, digital delivery link এবং বাধ্যতামূলক HMAC signature verification রয়েছে। WooCommerce Payment Settings-এ API Key ও Webhook Signing Secret সেট করুন।

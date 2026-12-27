@@ -2,13 +2,13 @@ import JSZip from 'jszip';
 
 export const WORDPRESS_PLUGIN_PHP_CODE = `<?php
 /**
- * Plugin Name: MecoPay Smart Dual-Gateway for WooCommerce
- * Plugin URI: https://mecopay.space
- * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD courier automation and instant digital delivery portal. Fully synchronized with MecoPay API Worker & Edge Functions.
+ * Plugin Name: Social Agent Smart Dual-Gateway for WooCommerce
+ * Plugin URI: https://socialagent.site
+ * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD courier automation and instant digital delivery portal. Fully synchronized with Social Agent API Worker & Edge Functions.
  * Version: 2.7.0
- * Author: MecoPay
- * Author URI: https://mecopay.space
- * Text Domain: mecopay-gateway
+ * Author: Social Agent
+ * Author URI: https://socialagent.site
+ * Text Domain: socialagent-gateway
  * Domain Path: /languages
  * Requires at least: 5.4
  * Requires PHP: 7.4
@@ -18,20 +18,20 @@ if (!defined('ABSPATH')) {
     exit; // Exit if accessed directly
 }
 
-add_action('plugins_loaded', 'mecopay_init_smart_gateway_class', 0);
+add_action('plugins_loaded', 'socialagent_init_smart_gateway_class', 0);
 
-function mecopay_init_smart_gateway_class() {
+function socialagent_init_smart_gateway_class() {
     if (!class_exists('WC_Payment_Gateway')) {
         return;
     }
 
-    class WC_Gateway_MecoPay extends WC_Payment_Gateway {
+    class WC_Gateway_Social Agent extends WC_Payment_Gateway {
 
         public function __construct() {
-            $this->id                 = 'mecopay';
-            $this->icon               = 'https://raw.githubusercontent.com/mecopay/assets/main/logo.png';
+            $this->id                 = 'socialagent';
+            $this->icon               = 'https://socialagent.site/assets/aistudio/image-Photoroom__67__e509f24d.png';
             $this->has_fields         = false;
-            $this->method_title       = 'MecoPay Dual-Gateway';
+            $this->method_title       = 'Social Agent Dual-Gateway';
             $this->method_description = 'Accept Personal MFS (TrxID) & Merchant Gateways (OTP/PIN) with Smart Cart Detection, Instant Digital Delivery & Courier Tracking.';
 
             $this->supports = array(
@@ -42,7 +42,7 @@ function mecopay_init_smart_gateway_class() {
             $this->init_form_fields();
             $this->init_settings();
 
-            $this->title          = $this->get_option('title', 'bKash / Nagad / Rocket / Cards (MecoPay)');
+            $this->title          = $this->get_option('title', 'bKash / Nagad / Rocket / Cards (Social Agent)');
             $this->description    = $this->get_option('description', 'Pay securely via bKash, Nagad, Rocket, Upay, or Cards.');
             $this->enabled        = $this->get_option('enabled', 'yes');
             $this->api_key        = trim($this->get_option('api_key', ''));
@@ -51,7 +51,7 @@ function mecopay_init_smart_gateway_class() {
 
             // Actions & Webhooks
             add_action('woocommerce_update_options_payment_gateways_' . $this->id, array($this, 'process_admin_options'));
-            add_action('woocommerce_api_mecopay_webhook', array($this, 'handle_webhook'));
+            add_action('woocommerce_api_socialagent_webhook', array($this, 'handle_webhook'));
             add_action('woocommerce_thankyou_' . $this->id, array($this, 'thankyou_page'));
             add_action('woocommerce_order_details_after_order_table', array($this, 'display_order_details_access'), 20);
 
@@ -65,51 +65,51 @@ function mecopay_init_smart_gateway_class() {
         public function init_form_fields() {
             $this->form_fields = array(
                 'enabled' => array(
-                    'title'   => __('Enable/Disable', 'mecopay-gateway'),
+                    'title'   => __('Enable/Disable', 'socialagent-gateway'),
                     'type'    => 'checkbox',
-                    'label'   => __('Enable MecoPay Gateway', 'mecopay-gateway'),
+                    'label'   => __('Enable Social Agent Gateway', 'socialagent-gateway'),
                     'default' => 'yes'
                 ),
                 'title' => array(
-                    'title'       => __('Method Title', 'mecopay-gateway'),
+                    'title'       => __('Method Title', 'socialagent-gateway'),
                     'type'        => 'text',
-                    'description' => __('Payment method title visible to customers on Checkout.', 'mecopay-gateway'),
-                    'default'     => __('bKash / Nagad / Cards (MecoPay)', 'mecopay-gateway'),
+                    'description' => __('Payment method title visible to customers on Checkout.', 'socialagent-gateway'),
+                    'default'     => __('bKash / Nagad / Cards (Social Agent)', 'socialagent-gateway'),
                     'desc_tip'    => true,
                 ),
                 'description' => array(
-                    'title'       => __('Description', 'mecopay-gateway'),
+                    'title'       => __('Description', 'socialagent-gateway'),
                     'type'        => 'textarea',
-                    'description' => __('Payment instructions visible to customers.', 'mecopay-gateway'),
-                    'default'     => __('Pay instantly using Personal MFS or Automatic Merchant Gateway.', 'mecopay-gateway'),
+                    'description' => __('Payment instructions visible to customers.', 'socialagent-gateway'),
+                    'default'     => __('Pay instantly using Personal MFS or Automatic Merchant Gateway.', 'socialagent-gateway'),
                 ),
                 'api_key' => array(
-                    'title'       => __('MecoPay Live API Key', 'mecopay-gateway'),
+                    'title'       => __('Social Agent Live API Key', 'socialagent-gateway'),
                     'type'        => 'password',
-                    'description' => __('Find your unique API Key in MecoPay Dashboard > Brand Settings.', 'mecopay-gateway'),
+                    'description' => __('Find your unique API Key in Social Agent Dashboard > Brand Settings.', 'socialagent-gateway'),
                     'default'     => '',
                     'placeholder' => 'mp_live_...',
                     'desc_tip'    => true,
                 ),
                 'api_endpoint' => array(
-                    'title'       => __('API Worker Endpoint', 'mecopay-gateway'),
+                    'title'       => __('API Worker Endpoint', 'socialagent-gateway'),
                     'type'        => 'text',
-                    'description' => __('MecoPay Cloudflare Worker Checkout URL.', 'mecopay-gateway'),
+                    'description' => __('Social Agent Cloudflare Worker Checkout URL.', 'socialagent-gateway'),
                     'default'     => 'https://api.socialagent.site/v1/create-checkout',
                     'placeholder' => 'https://api.socialagent.site/v1/create-checkout',
                     'desc_tip'    => true,
                 ),
                 'webhook_secret' => array(
-                    'title'       => __('Webhook Signing Secret (Required)', 'mecopay-gateway'),
+                    'title'       => __('Webhook Signing Secret (Required)', 'socialagent-gateway'),
                     'type'        => 'password',
-                    'description' => __('Required. Store the same backend HMAC-SHA256 secret used by MecoPay to sign X-MecoPay-Signature.', 'mecopay-gateway'),
+                    'description' => __('Required. Store the same backend HMAC-SHA256 secret used by Social Agent to sign X-Social Agent-Signature.', 'socialagent-gateway'),
                     'default'     => '',
                     'desc_tip'    => true,
                 ),
                 'advance_amount' => array(
-                    'title'       => __('Physical Advance Amount', 'mecopay-gateway'),
+                    'title'       => __('Physical Advance Amount', 'socialagent-gateway'),
                     'type'        => 'number',
-                    'description' => __('Enter advance fee to charge online for physical products (e.g. 150 TK delivery fee). Set 0 for 100% Cash On Delivery (Just Form).', 'mecopay-gateway'),
+                    'description' => __('Enter advance fee to charge online for physical products (e.g. 150 TK delivery fee). Set 0 for 100% Cash On Delivery (Just Form).', 'socialagent-gateway'),
                     'default'     => '150',
                     'desc_tip'    => true,
                 )
@@ -137,16 +137,16 @@ function mecopay_init_smart_gateway_class() {
             }
 
             if ($digital_count > 1) {
-                wc_add_notice(__('ডিজিটাল ফাইল ও পাসকোড সুরক্ষার স্বার্থে একবারে ১টির বেশি ডিজিটাল প্রোডাক্ট অর্ডার করা যাবে না।', 'mecopay-gateway'), 'error');
+                wc_add_notice(__('ডিজিটাল ফাইল ও পাসকোড সুরক্ষার স্বার্থে একবারে ১টির বেশি ডিজিটাল প্রোডাক্ট অর্ডার করা যাবে না।', 'socialagent-gateway'), 'error');
             }
 
             if ($digital_count > 0 && $physical_count > 0) {
-                wc_add_notice(__('মিক্সড কার্ট নিষিদ্ধ: ডিজিটাল ও ফিজিক্যাল প্রোডাক্ট একসাথে অর্ডার করা যাবে না। অনুগ্রহ করে আলাদা অর্ডার সম্পন্ন করুন।', 'mecopay-gateway'), 'error');
+                wc_add_notice(__('মিক্সড কার্ট নিষিদ্ধ: ডিজিটাল ও ফিজিক্যাল প্রোডাক্ট একসাথে অর্ডার করা যাবে না। অনুগ্রহ করে আলাদা অর্ডার সম্পন্ন করুন।', 'socialagent-gateway'), 'error');
             }
         }
 
         /**
-         * Process Order Payment: Dispatches payload to MecoPay API Worker (/v1/create-checkout)
+         * Process Order Payment: Dispatches payload to Social Agent API Worker (/v1/create-checkout)
          */
         public function process_payment($order_id) {
             $order = wc_get_order($order_id);
@@ -155,7 +155,7 @@ function mecopay_init_smart_gateway_class() {
             }
 
             if (empty($this->api_key)) {
-                wc_add_notice(__('MecoPay API Key কনফিগার করা নেই। অনুগ্রহ করে ওয়ার্ডপ্রেস অ্যাডমিন প্যানেল থেকে MecoPay সেটিংস চেক করুন।', 'mecopay-gateway'), 'error');
+                wc_add_notice(__('Social Agent API Key কনফিগার করা নেই। অনুগ্রহ করে ওয়ার্ডপ্রেস অ্যাডমিন প্যানেল থেকে Social Agent সেটিংস চেক করুন।', 'socialagent-gateway'), 'error');
                 return array('result' => 'fail', 'redirect' => '');
             }
 
@@ -236,7 +236,7 @@ function mecopay_init_smart_gateway_class() {
                 }
             }
 
-            // ৩. MecoPay API Worker-এ কল পাঠানো
+            // ৩. Social Agent API Worker-এ কল পাঠানো
             $api_url = !empty($this->api_endpoint) ? $this->api_endpoint : 'https://api.socialagent.site/v1/create-checkout';
 
             $response = wp_remote_post($api_url, array(
@@ -250,7 +250,7 @@ function mecopay_init_smart_gateway_class() {
             ));
 
             if (is_wp_error($response)) {
-                wc_add_notice(__('MecoPay কানেকশন ত্রুটি: ', 'mecopay-gateway') . $response->get_error_message(), 'error');
+                wc_add_notice(__('Social Agent কানেকশন ত্রুটি: ', 'socialagent-gateway') . $response->get_error_message(), 'error');
                 return array('result' => 'fail', 'redirect' => '');
             }
 
@@ -260,7 +260,7 @@ function mecopay_init_smart_gateway_class() {
             // invoice_no is the canonical invoice number.
             $invoice_no = $body['invoice_no'] ?? '';
             if (!empty($invoice_no)) {
-                $order->update_meta_data('_mecopay_invoice_no', sanitize_text_field($invoice_no));
+                $order->update_meta_data('_socialagent_invoice_no', sanitize_text_field($invoice_no));
                 $order->save();
             }
 
@@ -284,14 +284,14 @@ function mecopay_init_smart_gateway_class() {
                 );
             }
 
-            $error_message = $body['error'] ?? __('চেকআউট সেশন তৈরি করা সম্ভব হয়নি (স্ট্যাটাস: ' . $status_code . ')। অনুগ্রহ করে পুনরায় চেষ্টা করুন।', 'mecopay-gateway');
+            $error_message = $body['error'] ?? __('চেকআউট সেশন তৈরি করা সম্ভব হয়নি (স্ট্যাটাস: ' . $status_code . ')। অনুগ্রহ করে পুনরায় চেষ্টা করুন।', 'socialagent-gateway');
             wc_add_notice($error_message, 'error');
             return array('result' => 'fail', 'redirect' => '');
         }
 
         /**
-         * Webhook Handler: Real-time sync with MecoPay Edge Functions / Supabase
-         * Listens to: https://your-site.com/?wc-api=mecopay_webhook
+         * Webhook Handler: Real-time sync with Social Agent Edge Functions / Supabase
+         * Listens to: https://your-site.com/?wc-api=socialagent_webhook
          */
         public function handle_webhook() {
             $input = file_get_contents('php://input');
@@ -303,7 +303,7 @@ function mecopay_init_smart_gateway_class() {
             }
 
             // বাধ্যতামূলক HMAC-SHA256 signature যাচাই—সফল না হলে payment update হবে না।
-            $signature = $_SERVER['HTTP_X_MECOPAY_SIGNATURE'] ?? $_SERVER['HTTP_X_SIGNATURE'] ?? '';
+            $signature = $_SERVER['HTTP_X_SOCIALAGENT_SIGNATURE'] ?? $_SERVER['HTTP_X_SIGNATURE'] ?? '';
             if (empty($this->webhook_secret) || empty($signature)) {
                 wp_send_json(array('status' => 'error', 'message' => 'Webhook secret or signature is missing'), 401);
                 exit;
@@ -331,7 +331,7 @@ function mecopay_init_smart_gateway_class() {
                 // দুটো identifier থাকলে দুটোই একই order-এ match হতে হবে; একটি থাকলে সেই identifier-ই যথেষ্ট।
                 if (!empty($order_id) && !empty($invoice)) {
                     $order = wc_get_order($order_id);
-                    if (!$order || (string) $order->get_meta('_mecopay_invoice_no') !== (string) $invoice) {
+                    if (!$order || (string) $order->get_meta('_socialagent_invoice_no') !== (string) $invoice) {
                         $order = null;
                     }
                 } elseif (!empty($order_id)) {
@@ -340,7 +340,7 @@ function mecopay_init_smart_gateway_class() {
                     $invoice_orders = wc_get_orders(array(
                         'limit'      => 1,
                         'type'       => 'shop_order',
-                        'meta_key'   => '_mecopay_invoice_no',
+                        'meta_key'   => '_socialagent_invoice_no',
                         'meta_value' => sanitize_text_field($invoice),
                     ));
                     $order = !empty($invoice_orders) ? $invoice_orders[0] : null;
@@ -370,47 +370,47 @@ function mecopay_init_smart_gateway_class() {
                     $order->payment_complete($trx_id !== 'N/A' ? $trx_id : '');
 
                     if (!empty($invoice)) {
-                        $order->update_meta_data('_mecopay_invoice_no', sanitize_text_field($invoice));
+                        $order->update_meta_data('_socialagent_invoice_no', sanitize_text_field($invoice));
                     }
                     if ($trx_id !== 'N/A') {
-                        $order->update_meta_data('_mecopay_trx_id', sanitize_text_field($trx_id));
+                        $order->update_meta_data('_socialagent_trx_id', sanitize_text_field($trx_id));
                     }
                     if (!empty($channel)) {
-                        $order->update_meta_data('_mecopay_channel', sanitize_text_field($channel));
+                        $order->update_meta_data('_socialagent_channel', sanitize_text_field($channel));
                     }
                     if ($is_digital && !empty($passcode)) {
-                        $order->update_meta_data('_mecopay_passcode', sanitize_text_field($passcode));
+                        $order->update_meta_data('_socialagent_passcode', sanitize_text_field($passcode));
                     }
                     if ($is_digital && !empty($fb_group)) {
-                        $order->update_meta_data('_mecopay_fb_group', esc_url_raw($fb_group));
+                        $order->update_meta_data('_socialagent_fb_group', esc_url_raw($fb_group));
                     }
                     if ($is_digital && !empty($drive_link)) {
-                        $order->update_meta_data('_mecopay_drive_link', esc_url_raw($drive_link));
+                        $order->update_meta_data('_socialagent_drive_link', esc_url_raw($drive_link));
                     }
                     if ($is_digital && !empty($telegram_link)) {
-                        $order->update_meta_data('_mecopay_telegram_link', esc_url_raw($telegram_link));
+                        $order->update_meta_data('_socialagent_telegram_link', esc_url_raw($telegram_link));
                     }
                     if ($amount_paid > 0) {
-                        $order->update_meta_data('_mecopay_advance_paid', sanitize_text_field($amount_paid));
+                        $order->update_meta_data('_socialagent_advance_paid', sanitize_text_field($amount_paid));
                     }
                     if ($cod_due !== null) {
-                        $order->update_meta_data('_mecopay_cod_due', sanitize_text_field($cod_due));
+                        $order->update_meta_data('_socialagent_cod_due', sanitize_text_field($cod_due));
                     }
                     if (!empty($tracking_code)) {
-                        $order->update_meta_data('_mecopay_courier_tracking', sanitize_text_field($tracking_code));
+                        $order->update_meta_data('_socialagent_courier_tracking', sanitize_text_field($tracking_code));
                     }
                     if (!empty($tracking_url)) {
-                        $order->update_meta_data('_mecopay_courier_url', esc_url_raw($tracking_url));
+                        $order->update_meta_data('_socialagent_courier_url', esc_url_raw($tracking_url));
                     }
                     if (!empty($courier_provider)) {
-                        $order->update_meta_data('_mecopay_courier_provider', sanitize_text_field($courier_provider));
+                        $order->update_meta_data('_socialagent_courier_provider', sanitize_text_field($courier_provider));
                     }
 
                     $order->save();
 
                     // সুস্পষ্ট অর্ডার নোট যুক্ত করা
                     $note = sprintf(
-                        __('MecoPay পেমেন্ট সফলভাবে ভেরিফাইড হয়েছে। ইনভয়েস: %s, TrxID: %s, মেথড: %s', 'mecopay-gateway'),
+                        __('Social Agent পেমেন্ট সফলভাবে ভেরিফাইড হয়েছে। ইনভয়েস: %s, TrxID: %s, মেথড: %s', 'socialagent-gateway'),
                         !empty($invoice) ? $invoice : 'N/A',
                         $trx_id,
                         $channel
@@ -418,7 +418,7 @@ function mecopay_init_smart_gateway_class() {
                     $order->add_order_note($note);
 
                     if (!empty($passcode)) {
-                        $order->add_order_note(sprintf(__('ডিজিটাল এক্সেস পাসকোড: %s', 'mecopay-gateway'), $passcode));
+                        $order->add_order_note(sprintf(__('ডিজিটাল এক্সেস পাসকোড: %s', 'socialagent-gateway'), $passcode));
                     }
 
                     wp_send_json(array_merge(
@@ -472,7 +472,7 @@ function mecopay_init_smart_gateway_class() {
                 $courier  = $payload['courier'] ?? array();
                 if (!empty($order_id) && !empty($invoice)) {
                     $order = wc_get_order($order_id);
-                    if (!$order || (string) $order->get_meta('_mecopay_invoice_no') !== (string) $invoice) {
+                    if (!$order || (string) $order->get_meta('_socialagent_invoice_no') !== (string) $invoice) {
                         $order = null;
                     }
                 } elseif (!empty($order_id)) {
@@ -481,7 +481,7 @@ function mecopay_init_smart_gateway_class() {
                     $invoice_orders = wc_get_orders(array(
                         'limit'      => 1,
                         'type'       => 'shop_order',
-                        'meta_key'   => '_mecopay_invoice_no',
+                        'meta_key'   => '_socialagent_invoice_no',
                         'meta_value' => sanitize_text_field($invoice),
                     ));
                     $order = !empty($invoice_orders) ? $invoice_orders[0] : null;
@@ -493,14 +493,14 @@ function mecopay_init_smart_gateway_class() {
                     $provider      = strtoupper($courier['provider'] ?? ($payload['courier_provider'] ?? ($payload['provider'] ?? 'STEADFAST')));
                     $tracking_url  = $courier['tracking_url'] ?? ($payload['tracking_url'] ?? '');
 
-                    $order->update_meta_data('_mecopay_courier_tracking', sanitize_text_field($tracking_code));
-                    $order->update_meta_data('_mecopay_courier_provider', sanitize_text_field($provider));
+                    $order->update_meta_data('_socialagent_courier_tracking', sanitize_text_field($tracking_code));
+                    $order->update_meta_data('_socialagent_courier_provider', sanitize_text_field($provider));
                     if (!empty($tracking_url)) {
-                        $order->update_meta_data('_mecopay_courier_url', esc_url_raw($tracking_url));
+                        $order->update_meta_data('_socialagent_courier_url', esc_url_raw($tracking_url));
                     }
                     $order->save();
 
-                    $order->add_order_note(sprintf(__('স্বয়ংক্রিয়ভাবে %s কুরিয়ারে পার্সেল বুক করা হয়েছে। ট্র্যাকিং কোড: %s', 'mecopay-gateway'), $provider, $tracking_code));
+                    $order->add_order_note(sprintf(__('স্বয়ংক্রিয়ভাবে %s কুরিয়ারে পার্সেল বুক করা হয়েছে। ট্র্যাকিং কোড: %s', 'socialagent-gateway'), $provider, $tracking_code));
 
                     wp_send_json(array(
                         'status' => 'success',
@@ -530,7 +530,7 @@ function mecopay_init_smart_gateway_class() {
          * Customer Thank You Page Details (Payment Success Page)
          */
         public function thankyou_page($order_id) {
-            $this->render_mecopay_success_card($order_id, 'thankyou');
+            $this->render_socialagent_success_card($order_id, 'thankyou');
         }
 
         /**
@@ -541,29 +541,29 @@ function mecopay_init_smart_gateway_class() {
                 $order = wc_get_order($order);
             }
             if ($order) {
-                $this->render_mecopay_success_card($order->get_id(), 'my_account');
+                $this->render_socialagent_success_card($order->get_id(), 'my_account');
             }
         }
 
         /**
          * Render High-Fidelity Success Card for Digital Delivery & Courier Tracking
          */
-        private function render_mecopay_success_card($order_id, $context = 'thankyou') {
+        private function render_socialagent_success_card($order_id, $context = 'thankyou') {
             $order = wc_get_order($order_id);
             if (!$order) return;
 
-            $invoice       = $order->get_meta('_mecopay_invoice_no');
-            $trx_id        = $order->get_meta('_mecopay_trx_id');
-            $channel       = $order->get_meta('_mecopay_channel');
-            $passcode      = $order->get_meta('_mecopay_passcode');
-            $fb_group      = $order->get_meta('_mecopay_fb_group');
-            $drive_link    = $order->get_meta('_mecopay_drive_link');
-            $telegram_link = $order->get_meta('_mecopay_telegram_link');
-            $tracking_code = $order->get_meta('_mecopay_courier_tracking');
-            $provider      = $order->get_meta('_mecopay_courier_provider');
-            $tracking_url  = $order->get_meta('_mecopay_courier_url');
+            $invoice       = $order->get_meta('_socialagent_invoice_no');
+            $trx_id        = $order->get_meta('_socialagent_trx_id');
+            $channel       = $order->get_meta('_socialagent_channel');
+            $passcode      = $order->get_meta('_socialagent_passcode');
+            $fb_group      = $order->get_meta('_socialagent_fb_group');
+            $drive_link    = $order->get_meta('_socialagent_drive_link');
+            $telegram_link = $order->get_meta('_socialagent_telegram_link');
+            $tracking_code = $order->get_meta('_socialagent_courier_tracking');
+            $provider      = $order->get_meta('_socialagent_courier_provider');
+            $tracking_url  = $order->get_meta('_socialagent_courier_url');
 
-            // কেবল MecoPay পেমেন্ট বা ট্র্যাকিং থাকলে কার্ড শো হবে
+            // কেবল Social Agent পেমেন্ট বা ট্র্যাকিং থাকলে কার্ড শো হবে
             if (empty($invoice) && empty($trx_id) && empty($tracking_code)) {
                 return;
             }
@@ -575,7 +575,7 @@ function mecopay_init_smart_gateway_class() {
                     <div style="display: flex; align-items: center; gap: 10px;">
                         <span style="display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; background: #22c55e; color: #fff; border-radius: 50%; font-size: 18px; font-weight: bold;">✓</span>
                         <div>
-                            <h3 style="color: #14532d; margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.2px;">MecoPay পেমেন্ট ভেরিফাইড</h3>
+                            <h3 style="color: #14532d; margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.2px;">Social Agent পেমেন্ট ভেরিফাইড</h3>
                             <p style="color: #166534; margin: 2px 0 0 0; font-size: 13px;">আপনার অর্ডারটি সফলভাবে গৃহীত ও নিশ্চিত করা হয়েছে।</p>
                         </div>
                     </div>
@@ -660,16 +660,16 @@ function mecopay_init_smart_gateway_class() {
 }
 
 // Register Gateway in WooCommerce
-add_filter('woocommerce_payment_gateways', 'mecopay_add_smart_gateway_class');
-function mecopay_add_smart_gateway_class($gateways) {
-    $gateways[] = 'WC_Gateway_MecoPay';
+add_filter('woocommerce_payment_gateways', 'socialagent_add_smart_gateway_class');
+function socialagent_add_smart_gateway_class($gateways) {
+    $gateways[] = 'WC_Gateway_Social Agent';
     return $gateways;
 }
 `;
 
-export const WORDPRESS_PLUGIN_README = `=== MecoPay Smart Dual-Gateway for WooCommerce ===
-Contributors: mecopay
-Tags: mecopay, bkash, nagad, rocket, upay, payment gateway, bangladesh, courier, steadfast, pathao
+export const WORDPRESS_PLUGIN_README = `=== Social Agent Smart Dual-Gateway for WooCommerce ===
+Contributors: socialagent
+Tags: socialagent, bkash, nagad, rocket, upay, payment gateway, bangladesh, courier, steadfast, pathao
 Requires at least: 5.4
 Tested up to: 6.7
 Requires PHP: 7.4
@@ -679,35 +679,35 @@ License: GPLv2 or later
 Accept Personal MFS (TrxID) & Merchant Gateways (OTP/PIN) with Smart Cart Detection, Instant Digital Delivery & Courier Tracking in Bangladesh.
 
 == Description ==
-MecoPay Smart Dual-Gateway allows WooCommerce stores in Bangladesh to accept payments seamlessly:
+Social Agent Smart Dual-Gateway allows WooCommerce stores in Bangladesh to accept payments seamlessly:
 - Automatic Cart Scanning: Identifies digital products and physical products.
 - Single Digital Order Guard & Mixed-Cart Protection built-in.
 - Advance Delivery Charge support for Physical Products (charges advance fee online, leaves rest as COD).
 - Instant Digital Delivery Portal: Automatically provides Facebook Group VIP Passcodes, Google Drive download buttons, and Telegram invites on Thank-you and My Account Order pages.
 - Courier Auto-Tracking: Shows Steadfast/Pathao tracking codes and parcel status in customer's order history.
 - Real-time Webhook Synchronization for zero-waste Edge Function invocations.
-- Fully compatible with MecoPay Cloudflare API Worker (/v1/create-checkout).
+- Fully compatible with Social Agent Cloudflare API Worker (/v1/create-checkout).
 
 == Installation ==
-1. Upload \`mecopay-woocommerce.zip\` via WordPress Admin > Plugins > Add New > Upload Plugin.
+1. Upload \`socialagent-woocommerce.zip\` via WordPress Admin > Plugins > Add New > Upload Plugin.
 2. Activate the plugin.
-3. Go to WooCommerce > Settings > Payments > MecoPay Dual-Gateway.
-4. Enter your MecoPay Live API Key from your MecoPay Dashboard > Brand Settings.
+3. Go to WooCommerce > Settings > Payments > Social Agent Dual-Gateway.
+4. Enter your Social Agent Live API Key from your Social Agent Dashboard > Brand Settings.
 5. Set the same HMAC-SHA256 secret in Webhook Signing Secret (Required); never expose it in frontend code.
-6. Configure your MecoPay webhook payload URL as: https://your-site.com/?wc-api=mecopay_webhook
-7. Save changes. The plugin rejects every webhook with a missing or invalid X-MecoPay-Signature.
+6. Configure your Social Agent webhook payload URL as: https://your-site.com/?wc-api=socialagent_webhook
+7. Save changes. The plugin rejects every webhook with a missing or invalid X-Social Agent-Signature.
 `;
 
 /**
- * Generates and downloads a clean mecopay-woocommerce.zip file directly in the browser
+ * Generates and downloads a clean socialagent-woocommerce.zip file directly in the browser
  */
 export async function downloadWordPressPluginZip() {
   const zip = new JSZip();
 
   // Create folder inside zip
-  const folder = zip.folder('mecopay-woocommerce');
+  const folder = zip.folder('socialagent-woocommerce');
   if (folder) {
-    folder.file('mecopay-gateway.php', WORDPRESS_PLUGIN_PHP_CODE);
+    folder.file('socialagent-gateway.php', WORDPRESS_PLUGIN_PHP_CODE);
     folder.file('readme.txt', WORDPRESS_PLUGIN_README);
   }
 
@@ -716,7 +716,7 @@ export async function downloadWordPressPluginZip() {
 
   const link = document.createElement('a');
   link.href = downloadUrl;
-  link.download = 'mecopay-woocommerce.zip';
+  link.download = 'socialagent-woocommerce.zip';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

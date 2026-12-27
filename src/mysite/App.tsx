@@ -80,7 +80,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   // Dynamic Browser Tab Title & Favicon Synchronizer
   const updateBrowserTabAndFavicon = useCallback((titleName?: string, logoUrl?: string, primaryColor?: string, postTitle?: string) => {
     const effectiveName = titleName?.trim() || '';
-    if (!effectiveName || effectiveName === 'Store' || effectiveName === 'MecoPay Store') return;
+    if (!effectiveName || effectiveName === 'Store' || effectiveName === 'Social Agent Store') return;
 
     // Set tab title: if user is viewing a post, show "Post Title | Site Name", otherwise "Site Name"
     const cleanPostTitle = (postTitle && !['untitled', 'untitled post'].includes(postTitle.trim().toLowerCase()))
@@ -239,9 +239,9 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         const paramCustomDomain = params.get('custom_domain') || '';
         const currentDomain = window.location.hostname;
         let subdomain = paramSubdomain.trim().toLowerCase();
-        if (!subdomain && currentDomain.endsWith('.mecopay.space')) {
-          const raw = currentDomain.replace('.mecopay.space', '');
-          if (raw && raw !== 'www' && raw !== 'mecopay.space') subdomain = raw;
+        if (!subdomain && currentDomain.endsWith('.socialagent.site')) {
+          const raw = currentDomain.replace('.socialagent.site', '');
+          if (raw && raw !== 'www' && raw !== 'socialagent.site') subdomain = raw;
         }
         try {
           const result = await getPublicSiteSettings({
@@ -263,7 +263,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         if (settingsData.domain && !builderUser && typeof window !== 'undefined' && window.self === window.top) {
           const currentHost = window.location.hostname.toLowerCase().trim();
           const targetDomain = settingsData.domain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-          if (targetDomain && currentHost !== targetDomain && currentHost.endsWith('.mecopay.space')) {
+          if (targetDomain && currentHost !== targetDomain && currentHost.endsWith('.socialagent.site')) {
             window.location.replace(`https://${targetDomain}${window.location.pathname}${window.location.search}`);
             return;
           }
@@ -872,7 +872,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         onClose={() => setAuthModalOpen(false)}
       />
       
-      {/* Toast Notification Banner (prevents native browser alerts displaying mecopay.pages.dev) */}
+      {/* Toast Notification Banner (prevents native browser alerts displaying socialagent.site) */}
       {toast && (
         <div
           className="fixed bottom-6 right-6 z-[100000] max-w-md flex items-center justify-between gap-3 px-4 py-3 rounded-xl shadow-2xl backdrop-blur-md border animate-in fade-in slide-in-from-bottom-3 duration-200"

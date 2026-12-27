@@ -132,7 +132,7 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
         client_id: ownerId,
         brand_id: brandId,
         owner_email: user?.email || null,
-        subdomain: `${subdomain.trim().toLowerCase()}.mecopay.space`,
+        subdomain: `${subdomain.trim().toLowerCase()}.socialagent.site`,
         project_type: 'create',
         site_type: siteType === 'edtech' ? 'digital' : 'ecommerce',
         site_name: brands.find((b: any) => b.id === selectedBrand)?.name || 'My No-Code Site',
@@ -152,7 +152,7 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
       setActiveView('no_code');
     } catch (error: any) {
       console.error("Error saving site_settings:", error);
-      showToast(`Failed to initialize website creation: ${error.message || 'Unknown KV error'}.`, "error");
+      showToast(`Failed to initialize website creation: ${error.message || 'Unknown storage error'}.`, "error");
     } finally {
       setIsLoading(false);
     }
@@ -276,7 +276,7 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
                       className="w-full bg-slate-950 border border-r-0 border-slate-700 text-white rounded-l-lg px-4 py-3 focus:outline-none focus:border-cyan-500 transition-colors"
                     />
                     <div className="bg-slate-800 border border-l-0 border-slate-700 text-slate-400 px-4 py-3 rounded-r-lg whitespace-nowrap">
-                      .mecopay.space
+                      .socialagent.site
                     </div>
                   </div>
                 </div>
@@ -319,11 +319,11 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
               <div>
                 <h2 className="text-xl font-bold text-white flex items-center gap-2">
                   <Box className="w-5 h-5 text-fuchsia-400" />
-                  App Hosting & BaaS (MecoPay Cloud Infrastructure)
+                  App Hosting & BaaS (Social Agent Cloud Infrastructure)
                 </h2>
                 <p className="text-xs text-slate-400 mt-1 max-w-2xl">
                   Allow clients to upload their compiled frontend projects (React, Next.js, HTML/JS ZIP files).
-                  They get a unique project ID to connect with your BaaS, and their uploaded files will be served via MecoPay Global Edge Network.
+                  They get a unique project ID to connect with your BaaS, and their uploaded files will be served via Social Agent Global Edge Network.
                 </p>
               </div>
               <button
@@ -345,7 +345,7 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
 
                 <h3 className="text-lg font-bold text-white mb-2 relative z-10">Upload Compiled Frontend</h3>
                 <p className="text-sm text-slate-400 mb-6 relative z-10 max-w-sm">
-                  Clients upload their `dist` or `out` folder as a ZIP file. The system stores it in Supabase Storage.
+                  Clients upload their `dist` or `out` folder as a ZIP file. The system stores it in secure file storage.
                 </p>
 
                 <div className="border-2 border-dashed border-slate-700 bg-slate-800/50 rounded-xl p-8 text-center relative z-10 flex flex-col items-center justify-center hover:bg-slate-800/80 hover:border-fuchsia-500/50 transition-all cursor-pointer">
@@ -376,11 +376,11 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
             <div className="bg-fuchsia-950/30 border border-fuchsia-900/50 rounded-2xl p-5">
               <h4 className="text-sm font-bold text-fuchsia-300 mb-2">Site Data API (For Clients)</h4>
               <p className="text-xs text-fuchsia-200/70 mb-4">
-                Client apps store their data in Cloudflare KV through the Site Section Workers — no database, no keys in the browser.
+                Client apps store their data in secure storage through the Site Section service — no database, no keys in the browser.
               </p>
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
                 <pre className="text-xs text-slate-300 overflow-x-auto">
-{`// Example Client Next.js Connection (KV, same-origin session cookie)
+{`// Example Client Next.js Connection (same-origin session cookie)
 const res = await fetch('/api/site/write/posts', {
   method: 'POST',
   credentials: 'same-origin',
@@ -407,7 +407,7 @@ const { row } = await res.json()`}
       <div className="mb-10">
         <h1 className="text-3xl font-bold text-white mb-3">Website Builder Hub</h1>
         <p className="text-slate-400 max-w-2xl text-lg">
-          Choose how you want to build your platform. Use our lightning-fast No-Code builder powered by MecoPay Cloud, or upload your own custom backend infrastructure.
+          Choose how you want to build your platform. Use our lightning-fast No-Code builder powered by Social Agent Cloud, or upload your own custom backend infrastructure.
         </p>
       </div>
       <div className="grid md:grid-cols-2 gap-6">
@@ -423,7 +423,7 @@ const { row } = await res.json()`}
             Build No-Code Website
           </h2>
           <p className="text-slate-400 mb-6 line-clamp-3">
-            Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global MecoPay Edge Network for infinite scalability.
+            Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global Social Agent Edge Network for infinite scalability.
           </p>
           <div className="flex items-center text-cyan-400 font-medium group-hover:gap-2 transition-all">
             Start Building <ArrowRight className="w-4 h-4 ml-1" />
@@ -442,10 +442,10 @@ const { row } = await res.json()`}
             WooCommerce, Laravel & All Custom Websites
           </div>
           <h2 className="text-2xl font-bold text-white mb-3">
-            Hosting + MecoPay Cloud VPS
+            Hosting + Social Agent Cloud VPS
           </h2>
           <p className="text-slate-400 mb-6 line-clamp-3 text-sm leading-relaxed">
-            Already have a WooCommerce, WordPress, Laravel, or custom backend? Deploy your code on our high-speed MecoPay Dedicated Hosting + Cloud VPS infrastructure with instant SSL and global CDN.
+            Already have a WooCommerce, WordPress, Laravel, or custom backend? Deploy your code on our high-speed Social Agent Dedicated Hosting + Cloud VPS infrastructure with instant SSL and global CDN.
           </p>
           <div className="flex items-center text-blue-400 font-medium group-hover:gap-2 transition-all text-sm">
             Deploy on Cloud VPS <ArrowRight className="w-4 h-4 ml-1" />
@@ -470,7 +470,7 @@ const { row } = await res.json()`}
 
             <div>
               <h3 className="text-lg font-bold text-white">
-                MecoPay High-Speed Hosting + Cloud VPS
+                Social Agent High-Speed Hosting + Cloud VPS
               </h3>
               <p className="text-xs text-amber-400 font-medium mt-0.5">
                 WooCommerce, WordPress, Laravel & All Custom Websites
@@ -482,7 +482,7 @@ const { row } = await res.json()`}
                 প্রিয় মার্চেন্ট,
               </p>
               <p>
-                খুব দ্রুতই আমাদের <strong>MecoPay Dedicated Hosting + Cloud VPS</strong> সার্ভিস পুরোদমে চালু হতে যাচ্ছে।
+                খুব দ্রুতই আমাদের <strong>Social Agent Dedicated Hosting + Cloud VPS</strong> সার্ভিস পুরোদমে চালু হতে যাচ্ছে।
               </p>
               <p className="text-xs text-slate-300">
                 খুব শীঘ্রই আপনি সরাসরি আপনার WooCommerce, WordPress, Laravel সহ যেকোনো কাস্টম সাইটের জিপ ফাইল এখানে ডিপ্লয় করতে পারবেন এবং ডেডিকেটেড হাই-স্পিড সার্ভারের সুবিধা উপভোগ করতে পারবেন।

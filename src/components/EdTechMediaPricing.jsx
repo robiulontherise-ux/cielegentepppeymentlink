@@ -61,10 +61,10 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             EdTech Hosting &amp; Live Class Pricing
           </p>
           <h3 id="edtech-media-heading" className="mt-1 text-lg font-bold text-white sm:text-xl">
-            Recorded Class (Cloudflare Stream) ও Live Class (RealtimeKit SFU) ক্যালকুলেটর
+            Recorded Class (Secure Video CDN) ও Live Class (Live Video SFU) ক্যালকুলেটর
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            ১ ডলার = ৳{USD_TO_BDT_RATE} (দশমিক হলে +১ রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—Cloudflare Stream নিজেই YouTube-এর মতো Auto Quality বানায়।
+            ১ ডলার = ৳{USD_TO_BDT_RATE} (দশমিক হলে +১ রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—Secure Video CDN নিজেই YouTube-এর মতো Auto Quality বানায়।
           </p>
         </div>
         <div className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">
@@ -141,12 +141,12 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             </div>
             <p className="mt-2 text-[11px] text-slate-400">
               মোট ওয়াচ ডেলিভারি: <strong className="font-mono text-slate-200">{calc.recordedWatchMins.toLocaleString()} মিনিট</strong> ·
-              Cloudflare খরচ <span className="font-mono">{formatUsd(CLOUDFLARE_MEDIA_RATES.cf.streamDeliveryPerMinUsd * 1000)}/1k min</span> ·
+              Media খরচ <span className="font-mono">{formatUsd(CLOUDFLARE_MEDIA_RATES.cf.streamDeliveryPerMinUsd * 1000)}/1k min</span> ·
               ক্লায়েন্ট রেট <span className="font-mono text-emerald-300">{formatBdt(usdToBdt(CLOUDFLARE_MEDIA_RATES.client.streamDeliveryPerMinUsd * 1000))}/1k min</span>
             </p>
           </div>
 
-          {/* Live Class (RealtimeKit SFU / Broadcast) */}
+          {/* Live Class (Live Video SFU / Broadcast) */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
               <Radio size={16} className="text-emerald-400" />
@@ -291,7 +291,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
                 </div>
               )}
               <div className="flex items-center justify-between gap-2 border-t border-slate-800 pt-2 font-semibold text-slate-200">
-                <span>Cloudflare Base Cost</span>
+                <span>Base Media Cost</span>
                 <span className="font-mono text-amber-300">
                   {formatUsd(calc.totalCfUsd)} ({formatBdt(calc.totalCfBdt)})
                 </span>
@@ -371,7 +371,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             <span>YouTube-এর মতো Auto Quality</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            ভিডিও একবার Cloudflare Stream-এ আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। Cloudflare ফ্রিতেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।
+            ভিডিও একবার Secure Video CDN-এ আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। আমাদের প্ল্যাটফর্মেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।
           </p>
         </div>
 
@@ -381,14 +381,14 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             <span>ল্যাগ হবে কি না?</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            Cloudflare-এর ৩৩৫+ গ্লোবাল Edge নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <strong>&lt;50ms</strong>। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।
+            আমাদের ৩৩৫+ গ্লোবাল Edge নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <strong>&lt;50ms</strong>। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
             <ShieldCheck size={15} />
-            <span>RealtimeKit SFU ও নিরাপত্তা</span>
+            <span>Live Video SFU ও নিরাপত্তা</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
             একসাথে ২০+ জন লাইভ ভিডিও কলে কথা বলা, স্ক্রিন শেয়ার, পোল, চ্যাট ও স্টেজ রিকোয়েস্ট সাপোর্ট করে। Signed Token ছাড়া কোনো স্টুডেন্ট ভিডিও দেখতে বা লাইভে জয়েন করতে পারবে না।
@@ -397,13 +397,13 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
-        <span className="inline-flex items-center gap-1"><Activity size={11} /> Cloudflare Stream Ingress/Encoding: Free</span>
+        <span className="inline-flex items-center gap-1"><Activity size={11} /> Secure Video CDN Ingress/Encoding: Free</span>
         <span>·</span>
         <span>Stream Storage: $5 / 1,000 min/mo</span>
         <span>·</span>
         <span>Stream Delivery: $1 / 1,000 min</span>
         <span>·</span>
-        <span>RealtimeKit A/V: $0.002/min (10k free/mo)</span>
+        <span>Live A/V: $0.002/min (10k free/mo)</span>
       </div>
     </section>
   );

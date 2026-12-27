@@ -379,7 +379,7 @@ export default function SuperAdminPanel() {
       return;
     }
     await loadPayMethods();
-    showToast('Real QR image uploaded to R2.', 'success');
+    showToast('Real QR image uploaded.', 'success');
   }
 
   async function addInfluencer() {
@@ -453,7 +453,7 @@ export default function SuperAdminPanel() {
     }
     setCouponEdits((current) => ({ ...current, [influencer.code]: {} }));
     await loadInfluencers();
-    showToast(`Coupon ${influencer.code} updated + mirrored to KV coupon:${influencer.code}.`, 'success');
+    showToast(`Coupon ${influencer.code} updated + mirrored to coupon:${influencer.code}.`, 'success');
   }
 
   // Global coupon-box ON/OFF -> `platform:billing-settings` (OFF hides the Billing input).
@@ -833,7 +833,7 @@ export default function SuperAdminPanel() {
           <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
             <p className="font-semibold text-white">Bangla QR Guide (editable)</p>
             <p className="mt-1 text-xs text-slate-400">
-              পেমেন্ট পেজের <strong>Bangla QR</strong> Guide বাটনে এই লেখাটি দেখাবে — KV{' '}
+              পেমেন্ট পেজের <strong>Bangla QR</strong> Guide বাটনে এই লেখাটি দেখাবে — Storage{' '}
               <span className="font-mono">platform:pay-methods.bangla_qr_guide_text</span>. Rizon ও RedotPay-এর Guide
               হার্ডকোডেড, এখান থেকে বদলানো যায় না।
             </p>
@@ -853,7 +853,7 @@ export default function SuperAdminPanel() {
               >
                 {busy === 'bangla-guide' ? 'Saving…' : 'Save Bangla QR guide'}
               </button>
-              <span className="text-xs text-slate-500">Live on the payment page immediately (60s KV cache).</span>
+              <span className="text-xs text-slate-500">Live on the payment page immediately (60s cache).</span>
             </div>
           </div>
           {payMethods.map((method) => (
@@ -956,7 +956,7 @@ export default function SuperAdminPanel() {
         <div className="mt-5 space-y-3">
           <p className="text-sm text-slate-400">
             Country-wise SMS forwarder rule (<code>platform:sms-rules</code>). Every new device copies
-            this rule into Neon. The webhook must be the live
+            this rule into the database. The webhook must be the live
             <code> /api/sms-forwarder</code> URL — an <code>anon_key</code> is never stored.
           </p>
           <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
@@ -1031,7 +1031,7 @@ export default function SuperAdminPanel() {
             <div>
               <p className="text-sm font-bold text-emerald-100">Coupon Box (global ON/OFF)</p>
               <p className="text-xs text-emerald-200/70">
-                KV <span className="font-mono">platform:billing-settings</span> · OFF হলে Billing পেজে কোনো কুপন ইনপুট বক্স দেখাবে না এবং সার্ভারও কুপন রিজেক্ট করবে।
+                Storage <span className="font-mono">platform:billing-settings</span> · OFF হলে Billing পেজে কোনো কুপন ইনপুট বক্স দেখাবে না এবং সার্ভারও কুপন রিজেক্ট করবে।
               </p>
             </div>
             <button
@@ -1178,7 +1178,7 @@ export default function SuperAdminPanel() {
                       disabled={!isSuper || busy === `terms-${influencer.code}`}
                       className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
                     >
-                      {busy === `terms-${influencer.code}` ? 'Saving…' : 'Save terms + KV mirror'}
+                      {busy === `terms-${influencer.code}` ? 'Saving…' : 'Save terms + sync'}
                     </button>
                     {!isSuper && <span className="text-[11px] text-amber-300/80">Only a Super Admin can change terms.</span>}
                   </div>
@@ -1305,7 +1305,7 @@ export default function SuperAdminPanel() {
               <p className="text-xs text-amber-200/70">
                 এক ইনভয়েসে সর্বোচ্চ ১টি রিপোর্ট। ৩টি ভিন্ন ইনভয়েসে রিপোর্ট এলে ব্র্যান্ড অটো-পজ হয়; Unpause করলে
                 paused সময়টুকু <span className="font-mono">expiry_extension_ms</span>-এ যোগ হয়ে বাকি মেয়াদ অক্ষত থাকে।
-                প্রুফ ফাইল প্রাইভেট R2 (<span className="font-mono">socialagent-dispute-proofs</span>) থেকে শুধু এই auth-gated লিংকে খোলে।
+                প্রুফ ফাইল প্রাইভেট স্টোরেজ (<span className="font-mono">socialagent-dispute-proofs</span>) থেকে শুধু এই auth-gated লিংকে খোলে।
               </p>
             </div>
             <button type="button" onClick={() => void loadReports()} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
@@ -1525,8 +1525,8 @@ export default function SuperAdminPanel() {
                     <p className="text-sm font-bold text-cyan-100">Email Routing Inbox</p>
                     <p className="text-xs text-cyan-200/70">
                       আলাদা Worker <span className="font-mono">email-routing-worker</span> · <span className="font-mono">report@</span> / <span className="font-mono">info@</span> / <span className="font-mono">support@socialagent.site</span>.
-                      প্রতিটি ঠিকানার আলাদা ফোল্ডার, total + unread। বড় body/attachment প্রাইভেট R2-তে; Reply যায়
-                      Cloudflare Email Sending দিয়ে <span className="font-mono">In-Reply-To</span> হেডারসহ।
+                      প্রতিটি ঠিকানার আলাদা ফোল্ডার, total + unread। বড় body/attachment প্রাইভেট স্টোরেজে; Reply যায়
+                      Email Service দিয়ে <span className="font-mono">In-Reply-To</span> হেডারসহ।
                     </p>
                   </div>
                 </div>
@@ -1646,7 +1646,7 @@ export default function SuperAdminPanel() {
                       <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
                         <p className="text-xs font-bold text-white">Reply from {inboxSelected.recipient_email}</p>
                         <p className="text-[11px] text-slate-500">
-                          Cloudflare Email Sending · In-Reply-To: {inboxSelected.message_id || '—'}
+                          Email Service · In-Reply-To: {inboxSelected.message_id || '—'}
                           {inboxSelected.replied_at ? ` · last reply ${inboxSelected.replied_at}` : ''}
                         </p>
                         <textarea

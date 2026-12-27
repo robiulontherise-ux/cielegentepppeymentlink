@@ -166,7 +166,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       const image = await readFileAsDataUrl(file);
       const data = await payApi.saveBanglaQr({ brand_id: selectedBrandId, qr_type: qrType, image_base64: image });
       setBanglaQr(data?.config || null);
-      showToast("QR uploaded to R2.", "success");
+      showToast("QR uploaded successfully.", "success");
     } catch (e) {
       showToast(e?.message || "Could not upload the QR image.", "error");
     } finally {
@@ -675,7 +675,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       { label: "Checkout API Username", key: "checkoutUsername", placeholder: "Payoneer Checkout API username", required: true },
       { label: "Payment API Token", key: "paymentApiToken", type: "password", placeholder: "Payoneer Checkout payment token", required: true },
       { label: "Store Code / Division", key: "division", placeholder: "Payoneer store division code", required: true },
-      { label: "Notification URL", key: "notificationUrl", type: "url", placeholder: "https://api.mecopay.space/api/webhooks/payoneer", required: false }
+      { label: "Notification URL", key: "notificationUrl", type: "url", placeholder: "https://api.socialagent.site/api/webhooks/payoneer", required: false }
     ],
     cryptomus: [
       { label: "Merchant UUID", key: "merchantId", placeholder: "Cryptomus merchant UUID", required: true },
@@ -1090,7 +1090,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
               {(() => {
       const provider = internationalProviders.find((item) => item.id === selectedInternationalProvider);
       const fields = internationalFieldConfig[selectedInternationalProvider] || [];
-      const webhookEndpoint = `https://api.mecopay.space/api/webhooks/${selectedInternationalProvider}`;
+      const webhookEndpoint = `https://api.socialagent.site/api/webhooks/${selectedInternationalProvider}`;
       return <>
                     <div className="flex items-center gap-3 mb-6">
                       <img src={provider?.logoUrl} alt={provider?.name} className="h-9 max-w-[120px] object-contain" />
@@ -1118,10 +1118,10 @@ export default function GatewaySettings({ brands, isAdmin }) {
                       </div>
 
                       <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4">
-                        <div className="text-sm font-bold text-cyan-200 mb-1">MecoPay Webhook URL — provider dashboard-এ বসাবেন</div>
-                        <div className="text-xs text-cyan-100/80 mb-3">Client এই URL নিজের provider account-এর Webhooks / Callback / Notification settings-এ যোগ করবে। Client-এর নিজের webhook URL এখানে দেওয়ার দরকার নেই; provider event আগে MecoPay-তে আসবে, তারপর MecoPay client website-এ configured merchant webhook পাঠাবে।</div>
+                        <div className="text-sm font-bold text-cyan-200 mb-1">Social Agent Webhook URL — provider dashboard-এ বসাবেন</div>
+                        <div className="text-xs text-cyan-100/80 mb-3">Client এই URL নিজের provider account-এর Webhooks / Callback / Notification settings-এ যোগ করবে। Client-এর নিজের webhook URL এখানে দেওয়ার দরকার নেই; provider event আগে Social Agent-তে আসবে, তারপর Social Agent client website-এ configured merchant webhook পাঠাবে।</div>
                         <code className="block rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-emerald-300 break-all">{webhookEndpoint}</code>
-                        <div className="text-[11px] text-slate-400 mt-2">Provider dashboard-এ payment completed/succeeded এবং refund/failed events enable করুন। Secret/signature verification MecoPay backend-এ হবে।</div>
+                        <div className="text-[11px] text-slate-400 mt-2">Provider dashboard-এ payment completed/succeeded এবং refund/failed events enable করুন। Secret/signature verification Social Agent backend-এ হবে।</div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

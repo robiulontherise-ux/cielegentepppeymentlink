@@ -310,7 +310,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
         <body>
           <div class="header">
             <div>
-              <h1 class="title">${inv.brand?.name || "MecoPay Merchant"}</h1>
+              <h1 class="title">${inv.brand?.name || "Social Agent Merchant"}</h1>
               <div class="subtitle">Invoice #${inv.id}</div>
             </div>
             <div style="text-align: right;">

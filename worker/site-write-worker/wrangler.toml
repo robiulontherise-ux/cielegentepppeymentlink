@@ -21,6 +21,11 @@ ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
 id = "01699c50a3a441f5bed029bc009cfe80"
 
+# Meta Ads auto-rule cron (every 30 minutes). It only touches brands whose config has
+# `enabled` + `auto_rules` ON and that are listed in `meta_ads:enabled_brands`.
+[triggers]
+crons = ["*/30 * * * *"]
+
 # Brand records (`brand:CLIENT_ID:BRAND_ID`) used for tenant isolation.
 [[kv_namespaces]]
 binding = "BRAND_KV"

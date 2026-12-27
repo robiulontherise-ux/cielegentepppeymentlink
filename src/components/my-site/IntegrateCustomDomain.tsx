@@ -196,7 +196,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
     // 100% Matching Rule with Brand's Primary Website
     if (!hasBrandWebsite) {
       showToast(
-        `Brand "${selectedBrand.name}" has no Primary Website set! Please configure it first in Your MecoPay > Brands.`,
+        `Brand "${selectedBrand.name}" has no Primary Website set! Please configure it first in Your Social Agent > Brands.`,
         'error'
       );
       return;
@@ -237,7 +237,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
         || `${(selectedBrand.name || user.id)
           .toLowerCase()
           .replace(/[^a-z0-9]/g, '')
-          .slice(0, 10)}.mecopay.space`;
+          .slice(0, 10)}.socialagent.site`;
 
       await saveSiteSettings({
         ...(existing.settings || {}),
@@ -447,7 +447,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
           <div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                Brand Primary Website (Your MecoPay):
+                Brand Primary Website (Your Social Agent):
               </span>
               <span className="text-xs font-bold text-white bg-slate-800 px-2 py-0.5 rounded-md">
                 {selectedBrand?.name || 'Selected Brand'}
@@ -459,7 +459,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
               ) : (
                 <span className="text-amber-400 flex items-center gap-1 font-sans text-xs">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  Not configured in Your MecoPay &gt; Brands. Please enter Primary Website URL first!
+                  Not configured in Your Social Agent &gt; Brands. Please enter Primary Website URL first!
                 </span>
               )}
             </p>
@@ -496,7 +496,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
           </div>
           <h4 className="text-sm font-bold text-white mb-1">Website Fast CDN</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Global MecoPay High-Speed edge caching serves your store at lightning speed with 99.99% uptime.
+            Global Social Agent High-Speed edge caching serves your store at lightning speed with 99.99% uptime.
           </p>
         </div>
 
@@ -530,7 +530,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
             </span>
             <p className="text-lg font-bold text-white mt-1 font-mono">
               {currentSubdomain ? (
-                currentSubdomain.includes('.') ? currentSubdomain : `${currentSubdomain}.mecopay.space`
+                currentSubdomain.includes('.') ? currentSubdomain : `${currentSubdomain}.socialagent.site`
               ) : (
                 <span className="text-slate-500 text-sm">Will be linked automatically</span>
               )}
@@ -568,14 +568,14 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
         </div>
 
         <p className="text-sm text-slate-400 mb-6">
-          Enter your website domain (e.g. <span className="text-slate-300 font-mono">yourbrand.com</span>). MecoPay
+          Enter your website domain (e.g. <span className="text-slate-300 font-mono">yourbrand.com</span>). Social Agent
           নিরাপত্তা নিশ্চিত করতে এটি অবশ্যই{' '}
-          <strong className="text-white">Your MecoPay &gt; Brands</strong>-এর প্রাইমারি ওয়েবসাইটের সাথে ১০০% একই হতে হবে।
+          <strong className="text-white">Your Social Agent &gt; Brands</strong>-এর প্রাইমারি ওয়েবসাইটের সাথে ১০০% একই হতে হবে।
         </p>
         {isSharedMode && (
           <div className="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <span>Shared mode can read and save this client brand&apos;s <code className="font-mono">site_settings</code> row after the active grant is revalidated. Cloudflare provisioning, DNS/SSL verification, KV sync, and CDN purge are disabled here because their Edge Functions do not verify this grant.</span>
+            <span>Shared mode can read and save this client brand&apos;s <code className="font-mono">site_settings</code> row after the active grant is revalidated. Automatic domain provisioning, DNS/SSL verification, storage sync, and CDN purge are disabled here because the shared grant does not cover them.</span>
           </div>
         )}
 
@@ -681,10 +681,10 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                 <div className="bg-slate-900/70 p-3 rounded-lg border border-slate-800">
                   <div className="font-semibold text-emerald-400 flex items-center gap-1.5 mb-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    No-Code ওয়েবসাইট (MecoPay হোস্টেড):
+                    No-Code ওয়েবসাইট (Social Agent হোস্টেড):
                   </div>
                   <p className="text-slate-400">
-                    কোনো Origin URL দেওয়ার প্রয়োজন নেই (<strong>সম্পূর্ণ খালি রাখুন</strong>)। MecoPay-এর নিজস্ব হাই-স্পিড ইনফ্রাস্ট্রাকচার থেকেই সরাসরি আপনার ব্র্যান্ডের ওয়েবসাইট লাইভ পরিচালিত হয়।
+                    কোনো Origin URL দেওয়ার প্রয়োজন নেই (<strong>সম্পূর্ণ খালি রাখুন</strong>)। Social Agent-এর নিজস্ব হাই-স্পিড ইনফ্রাস্ট্রাকচার থেকেই সরাসরি আপনার ব্র্যান্ডের ওয়েবসাইট লাইভ পরিচালিত হয়।
                   </p>
                 </div>
 
@@ -694,7 +694,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                     কাস্টম সাইট (WordPress, WooCommerce, Custom Site):
                   </div>
                   <p className="text-slate-400">
-                    ক্রেতা বা ভিজিটররা যখন আপনার ব্র্যান্ডের ডোমেইনে (<strong className="text-white">{selectedBrand?.name || 'আপনার ব্র্যান্ড'}</strong>) প্রবেশ করবে, MecoPay সিস্টেম সেই ট্রাফিক আপনার মূল হোস্টিং সার্ভারে পাঠাতে এই <strong>Origin URL</strong> ব্যবহার করে (যেমন: আপনার cPanel হোস্টিং ডোমেইন বা সার্ভার লিংক)।
+                    ক্রেতা বা ভিজিটররা যখন আপনার ব্র্যান্ডের ডোমেইনে (<strong className="text-white">{selectedBrand?.name || 'আপনার ব্র্যান্ড'}</strong>) প্রবেশ করবে, Social Agent সিস্টেম সেই ট্রাফিক আপনার মূল হোস্টিং সার্ভারে পাঠাতে এই <strong>Origin URL</strong> ব্যবহার করে (যেমন: আপনার cPanel হোস্টিং ডোমেইন বা সার্ভার লিংক)।
                   </p>
                 </div>
               </div>
@@ -718,7 +718,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                 </span>
               ) : (
                 <span className="text-slate-500">
-                  Origin URL খালি থাকলে নো-কোড MecoPay ইন্টারনাল রাউটিং সক্রিয় থাকবে।
+                  Origin URL খালি থাকলে নো-কোড Social Agent ইন্টারনাল রাউটিং সক্রিয় থাকবে।
                 </span>
               )}
             </div>
@@ -767,7 +767,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                 <div>
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                      MecoPay Edge &amp; SSL Status:
+                      Social Agent Edge &amp; SSL Status:
                     </span>
                     {domainStatus === 'active' ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
@@ -783,7 +783,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                   </div>
                   <p className="text-xs text-slate-400 mt-1">
                     {domainStatus === 'active'
-                      ? `Your custom domain ${customDomain} is fully secured with TLS 1.3 and routed via MecoPay Enterprise Edge Engine.`
+                      ? `Your custom domain ${customDomain} is fully secured with TLS 1.3 and routed via Social Agent Enterprise Edge Engine.`
                       : `Add the CNAME record below, then click Verify to activate your free automated SSL certificate.`}
                   </p>
                 </div>
@@ -828,7 +828,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
       <div className="bg-slate-900/30 border border-slate-800/80 rounded-2xl p-6">
         <h3 className="text-sm font-bold text-white uppercase tracking-wider mb-4 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-emerald-400" />
-          DNS Records Configuration (Point to MecoPay)
+          DNS Records Configuration (Point to Social Agent)
         </h3>
         <p className="text-xs text-slate-400 mb-4 leading-relaxed">
           Log in to your Domain provider (Namecheap, GoDaddy etc.) and add this CNAME record. All SSL
@@ -864,10 +864,10 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                 </td>
                 <td className="py-3 font-mono text-white">
                   <span className="inline-flex items-center gap-1.5">
-                    cname.mecopay.space
+                    cname.socialagent.site
                     <button
                       type="button"
-                      onClick={() => copyToClipboard('cname.mecopay.space', 'cname_val')}
+                      onClick={() => copyToClipboard('cname.socialagent.site', 'cname_val')}
                       className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
                       title="Copy Target"
                     >
@@ -881,7 +881,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
           </table>
         </div>
 
-        {/* MecoPay Business Email DNS Records */}
+        {/* Social Agent Business Email DNS Records */}
         <div className="border-t border-slate-800/80 pt-5 mt-6">
           <div className="flex items-center justify-between mb-3">
             <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
@@ -924,10 +924,10 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                   </td>
                   <td className="py-2.5 font-mono text-white font-semibold">
                     <span className="inline-flex items-center gap-1.5">
-                      mx1.mecopay.space
+                      mx1.socialagent.site
                       <button
                         type="button"
-                        onClick={() => copyToClipboard('mx1.mecopay.space', 'mx_val')}
+                        onClick={() => copyToClipboard('mx1.socialagent.site', 'mx_val')}
                         className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
                         title="Copy Target"
                       >
@@ -967,10 +967,10 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                   </td>
                   <td className="py-2.5 font-mono text-slate-300">
                     <span className="inline-flex items-center gap-1.5">
-                      v=spf1 include:relay.mecopay.space ~all
+                      v=spf1 include:relay.socialagent.site ~all
                       <button
                         type="button"
-                        onClick={() => copyToClipboard('v=spf1 include:relay.mecopay.space ~all', 'txt_val')}
+                        onClick={() => copyToClipboard('v=spf1 include:relay.socialagent.site ~all', 'txt_val')}
                         className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
                         title="Copy Value"
                       >
@@ -1030,7 +1030,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
                   : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
               }`}
             >
-              MecoPay No-Code Website
+              Social Agent No-Code Website
             </button>
           </div>
 
@@ -1038,8 +1038,8 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
             {activeTab === 'wordpress' && (
               <p>
                 <strong>WordPress / WooCommerce:</strong> You do not need to purchase separate SSL or WAF plugins. Once
-                your domain CNAME points to MecoPay, your site benefits from MecoPay Shield DDoS bot protection and fast
-                static caching automatically. Install the MecoPay WooCommerce plugin from Payments Hub to enable Dual
+                your domain CNAME points to Social Agent, your site benefits from Social Agent Shield DDoS bot protection and fast
+                static caching automatically. Install the Social Agent WooCommerce plugin from Payments Hub to enable Dual
                 Gateway checkout.
               </p>
             )}
@@ -1052,7 +1052,7 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
             )}
             {activeTab === 'nocode' && (
               <p>
-                <strong>MecoPay No-Code Website:</strong> Hosted directly on our global edge network. Subdomain এবং
+                <strong>Social Agent No-Code Website:</strong> Hosted directly on our global edge network. Subdomain এবং
                 Custom Domain উভয়ই আপনার একই ব্র্যান্ড রো-তে সিঙ্ক হয়ে থাকে। কাস্টম ডোমেইন পয়েন্ট করার সাথে সাথে এটি
                 অটোমেটিক এসএসএল সার্টিফিকেটসহ লাইভ হয়ে যাবে।
               </p>

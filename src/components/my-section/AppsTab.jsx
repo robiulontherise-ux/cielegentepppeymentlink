@@ -172,7 +172,7 @@ export default function AppsTab({
       }
       setNewDeviceInput('');
       await loadBootstrap();
-      showToast('ডিভাইস Neon + ClientMfsObject-এ সেভ হয়েছে।', 'success');
+      showToast('ডিভাইস সফলভাবে সেভ হয়েছে।', 'success');
     } catch {
       showToast('Unable to save the device.', 'error');
     } finally {
@@ -224,7 +224,7 @@ export default function AppsTab({
       <div>
         <h2 className="ms-heading-lg ms-flex-head ms-mb-xs">
           <Smartphone size={26} className="ms-text-emerald" />
-          MecoPay Sync App (Android)
+          Social Agent Sync App (Android)
         </h2>
         <p className="ms-muted-sm">অ্যান্ড্রয়েড অ্যাপ ডাউনলোড, লাইভ সিঙ্ক তথ্য এবং ডিভাইস ম্যানেজমেন্ট।</p>
       </div>
@@ -233,7 +233,7 @@ export default function AppsTab({
         <div>
           <span className="ms-badge-emerald-outline">Official Android App v2.5</span>
           <h3 className="ms-subheading ms-flex-head ms-mt-sm">
-            <Smartphone size={18} className="ms-text-emerald" /> MecoPay Sync App
+            <Smartphone size={18} className="ms-text-emerald" /> Social Agent Sync App
           </h3>
           <p className="ms-muted-xs">
             আপনার মোবাইল থেকে পেমেন্ট ভেরিফাই করতে অ্যাপটি ডাউনলোড করুন। নিচের সেটআপ গাইড অনুযায়ী অ্যাপ কনফিগার করুন।
@@ -422,7 +422,7 @@ export default function AppsTab({
                 className="ms-regen-btn"
                 onClick={handleRegenerateHmac}
                 disabled={secretBusy}
-                title="Rotate in authworker (Neon + Durable Object)"
+                title="Rotate the device key"
               >
                 <RefreshCw size={12} /> {secretBusy ? 'Regenerating…' : 'Regenerate'}
               </button>

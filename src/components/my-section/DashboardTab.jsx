@@ -291,7 +291,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
             Personal MFS + Personal Bangla QR মিলিয়ে এই বছরের মোট (Business Bangla QR ও লোকাল
             গেটওয়ে এতে গুনবে না)। ৳3,00,000 হলে হলুদ ওয়ার্নিং + একবার Telegram alert;
             ৳4,00,000 হলে শুধু Personal MFS স্থায়ীভাবে বন্ধ হবে — Business Bangla QR চালু থাকবে।
-            হিসাব সম্পূর্ণ KV + Durable Object-এ, Neon-এ নয়।
+            হিসাব সম্পূর্ণ আমাদের সুরক্ষিত স্টোরেজে থাকে।
           </p>
           <div className="ms-stack-sm">
             {brandServices.map((entry) => {

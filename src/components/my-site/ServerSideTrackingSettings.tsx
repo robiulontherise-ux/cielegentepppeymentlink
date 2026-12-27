@@ -457,7 +457,7 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
             Server-Side Tracking (Direct Edge CAPI)
           </h2>
           <p className="text-sm text-slate-400 mt-1">
-            Bypass browser ad-blockers and iOS privacy restrictions with MecoPay Server-Side Tracking Engine.
+            Bypass browser ad-blockers and iOS privacy restrictions with Social Agent Server-Side Tracking Engine.
           </p>
         </div>
       </div>

@@ -434,7 +434,7 @@ export default function TeleSalesAccessPanel({ brands }) {
             <History className="h-4 w-4 text-cyan-300" />
             <div>
               <h3 className="font-bold text-white">Tele Sales Call History</h3>
-              <p className="text-xs text-slate-500">Stored inside the client's permanent Durable Object — no Neon query on read/write.</p>
+              <p className="text-xs text-slate-500">Stored in the client's secure storage — no external query on read/write.</p>
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

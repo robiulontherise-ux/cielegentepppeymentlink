@@ -40,6 +40,7 @@ const MY_SITE_SECTION_TABS = new Set([
   'Server Side Tracking',
   'Web Custom Agent',
   'Social Custom Agent',
+  'Meta Ads Control',
 ]);
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
@@ -208,7 +209,7 @@ export default function Dashboard() {
       });
       setProfile((current) => ({ ...current, avatarUrl: result.avatarUrl || '/api/auth/profile/avatar' }));
       setPhotoPreview('');
-      setMessage('প্রোফাইল ছবি R2-তে সংরক্ষণ হয়েছে।');
+      setMessage('প্রোফাইল ছবি সংরক্ষণ হয়েছে।');
     } catch (requestError) {
       if (requestError.status === 401) navigate('/login', { replace: true });
       else setError(requestError.message);
@@ -248,7 +249,7 @@ export default function Dashboard() {
       id: 'site',
       label: 'Site',
       fullLabel: 'My site section',
-      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent'],
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Meta Ads Control'],
     },
   ];
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];

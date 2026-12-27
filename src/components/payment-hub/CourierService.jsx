@@ -230,7 +230,7 @@ export default function CourierService({ brands = [], user, sharedContext }) {
         }).catch((err) => console.warn("Worker KV sync error:", err));
         showToast("Courier automation settings saved & real-time webhook dispatched!", "success");
       } else {
-        showToast("Courier automation settings saved. External webhook and Edge KV sync are disabled in shared mode.", "success");
+        showToast("Courier automation settings saved. External webhook sync is disabled in shared mode.", "success");
       }
     } catch (err) {
       console.error(err);
@@ -760,7 +760,7 @@ export default function CourierService({ brands = [], user, sharedContext }) {
                     <span className="text-sm font-bold text-white">Auto Courier Booking on "Advance Pay" Orders</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                    অন থাকলে: কাস্টমার অগ্রিম টাকা পরিশোধ করলেই MecoPay ব্যাকগ্রাউন্ডে স্বয়ংক্রিয়ভাবে কুরিয়ার পার্সেল বুকিং করে ফেলবে।
+                    অন থাকলে: কাস্টমার অগ্রিম টাকা পরিশোধ করলেই Social Agent ব্যাকগ্রাউন্ডে স্বয়ংক্রিয়ভাবে কুরিয়ার পার্সেল বুকিং করে ফেলবে।
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
@@ -784,7 +784,7 @@ export default function CourierService({ brands = [], user, sharedContext }) {
                     <span className="text-sm font-bold text-white">Auto Courier Booking on 100% Full COD</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                    অন থাকলে: WordPress বা কাস্টম সাইট থেকে ১০০% COD ফর্ম সাবমিট হওয়ামাত্রই MecoPay স্বয়ংক্রিয়ভাবে কুরিয়ার বুকিং সম্পন্ন করবে। (অফ থাকলে আপনি ম্যানুয়ালি বুক করবেন)।
+                    অন থাকলে: WordPress বা কাস্টম সাইট থেকে ১০০% COD ফর্ম সাবমিট হওয়ামাত্রই Social Agent স্বয়ংক্রিয়ভাবে কুরিয়ার বুকিং সম্পন্ন করবে। (অফ থাকলে আপনি ম্যানুয়ালি বুক করবেন)।
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">

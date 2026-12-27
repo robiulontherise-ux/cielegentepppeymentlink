@@ -210,7 +210,7 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
       setBrands((prev) => isUpdate
         ? prev.map((item) => (String(item.id) === String(editingId) ? savedBrand : item))
         : [...prev, savedBrand]);
-      showToast(isUpdate ? 'Brand updated in KV.' : 'Brand queued for database creation.', 'success');
+      showToast(isUpdate ? 'Brand updated.' : 'Brand queued for database creation.', 'success');
       setShowModal(false);
       setEditingId(null);
     } catch (error) {

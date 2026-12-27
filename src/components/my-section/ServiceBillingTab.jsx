@@ -513,7 +513,7 @@ export default function ServiceBillingTab({
             {creatingInvoice ? 'Creating invoice…' : 'Request this plan'}
           </button>
           <p className="ms-summary-disclaimer">
-            1 USD = ৳{USD_TO_BDT_RATE} (rounded up to whole BDT). Cloudflare Stream &amp; RealtimeKit usage charges apply based on verified consumption.
+            1 USD = ৳{USD_TO_BDT_RATE} (rounded up to whole BDT). Video &amp; Live usage charges apply based on verified consumption.
           </p>
         </aside>
       </div>

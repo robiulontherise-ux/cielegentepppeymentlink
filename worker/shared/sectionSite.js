@@ -14,9 +14,25 @@
 // BRAND_KV (`posts_index:{brand}:{category}` + `post:{brand}:{category}:{slug}`) so the
 // No-Code Client Worker renders the same content immediately.
 
-import { assertBrandOwned, jsonError, readKvJson, writeKvJson } from './sectionRuntime.js';
+import { assertBrandOwned, deleteKvKey, jsonError, readKvJson, writeKvJson } from './sectionRuntime.js';
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from './coupons.js';
 import { readRegisteredHosts } from './domainAllowlist.js';
+import {
+  applyMetaAdsAction,
+  applyMetaAdsConfigInput,
+  emptyMetaAdsConfig,
+  evaluateAutoRules,
+  metaAdsCacheKey,
+  metaAdsLogKey,
+  normalizeDatePreset,
+  publicMetaAdsView,
+  readMetaAdsCache,
+  readMetaAdsConfig,
+  readMetaAdsLog,
+  saveMetaAdsConfig,
+  setEnabledBrand,
+  syncMetaAdsInsights,
+} from './metaAds.js';
 import {
   generateWebAgentKey,
   generateWebAgentProxySecret,
@@ -135,6 +151,30 @@ function couponEnabledInput(body = {}) {
   if (row.enabled !== undefined) return row.enabled;
   if (body.enabled !== undefined) return body.enabled;
   return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Meta Ads Control (Meta ONLY) — BRAND_KV only, never returns the access token
+// ---------------------------------------------------------------------------
+
+async function metaAdsContext(env, auth, brandId) {
+  const owned = await requireBrand(env, auth, brandId);
+  if (owned.response) return owned;
+  const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+  if (!brandCode) {
+    return { response: jsonError(409, 'brand_code_missing', 'This brand has no unique code yet.') };
+  }
+  return { brandId, brandCode, brand: owned.brand };
+}
+
+async function metaAdsSnapshot(env, brandCode, config, datePreset) {
+  const cached = await readMetaAdsCache(env, brandCode);
+  const preset = normalizeDatePreset(datePreset);
+  if (cached && String(cached.date_preset || '') === preset && cached.fetched_at) {
+    const age = Date.now() - (Date.parse(String(cached.fetched_at)) || 0);
+    if (age >= 0 && age < 5 * 60 * 1000) return { ok: true, snapshot: cached, cached: true };
+  }
+  return syncMetaAdsInsights(env, { brandCode, config, datePreset: preset });
 }
 
 export const SITE_READ_ROUTES = [
@@ -799,6 +839,27 @@ export const SITE_BUILDER_READ_ROUTES = [
   },
   {
     method: 'GET',
+    path: '/meta-ads',
+    handler: async ({ env, auth, query }) => {
+      const ctx = await metaAdsContext(env, auth, String(query.brand_id || '').trim());
+      if (ctx.response) return ctx.response;
+      const config = await readMetaAdsConfig(env, ctx.brandCode);
+      const [insights, log] = await Promise.all([
+        readMetaAdsCache(env, ctx.brandCode),
+        readMetaAdsLog(env, ctx.brandCode),
+      ]);
+      return {
+        ok: true,
+        brand: ctx.brandCode,
+        config: publicMetaAdsView(config),
+        insights: insights || null,
+        log,
+        meta_only: true,
+      };
+    },
+  },
+  {
+    method: 'GET',
     path: '/web-agent-key',
     handler: async ({ env, auth, clientId, query }) => readWebAgentKeyView(env, auth, {
       clientId,
@@ -1081,7 +1142,129 @@ async function saveWebAgentKey(context, { rotate = false } = {}) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Meta Ads Control — write handlers
+// ---------------------------------------------------------------------------
+
+async function saveMetaAdsSettings({ env, auth, body }) {
+  const brandId = String(body?.brand_id || '').trim();
+  const ctx = await metaAdsContext(env, auth, brandId);
+  if (ctx.response) return ctx.response;
+  const existing = await readMetaAdsConfig(env, ctx.brandCode);
+  const input = body?.config && typeof body.config === 'object' ? body.config : body;
+  let applied;
+  try {
+    applied = await applyMetaAdsConfigInput(env, existing, input);
+  } catch (error) {
+    if (String(error?.message || '').includes('encryption_secret_missing')) {
+      return jsonError(503, 'encryption_secret_missing', 'Secure credential storage is not configured.');
+    }
+    throw error;
+  }
+  if (!applied.ok) {
+    return jsonError(400, applied.error, 'Ad Account ID must look like act_1234567890.');
+  }
+  const saved = await saveMetaAdsConfig(env, {
+    ...applied.config,
+    brand_code: ctx.brandCode,
+    client_id: auth.clientId,
+    brand_id: brandId,
+  });
+  if (!saved) return jsonError(503, 'kv_write_failed', 'The Meta Ads settings could not be saved.');
+  await setEnabledBrand(env, ctx.brandCode, saved.enabled);
+  return { ok: true, brand: ctx.brandCode, config: publicMetaAdsView(saved) };
+}
+
+async function disconnectMetaAds({ env, auth, body }) {
+  const brandId = String(body?.brand_id || '').trim();
+  const ctx = await metaAdsContext(env, auth, brandId);
+  if (ctx.response) return ctx.response;
+  const cleared = {
+    ...emptyMetaAdsConfig(ctx.brandCode),
+    client_id: auth.clientId,
+    brand_id: brandId,
+  };
+  const saved = await saveMetaAdsConfig(env, cleared);
+  if (!saved) return jsonError(503, 'kv_write_failed', 'The Meta Ads settings could not be cleared.');
+  await setEnabledBrand(env, ctx.brandCode, false);
+  await deleteKvKey(BRAND_KV(env), metaAdsCacheKey(ctx.brandCode));
+  await deleteKvKey(BRAND_KV(env), metaAdsLogKey(ctx.brandCode));
+  return { ok: true, brand: ctx.brandCode, config: publicMetaAdsView(saved), disconnected: true };
+}
+
+async function metaAdsInsightsRoute({ env, auth, body }) {
+  const brandId = String(body?.brand_id || '').trim();
+  const ctx = await metaAdsContext(env, auth, brandId);
+  if (ctx.response) return ctx.response;
+  const config = await readMetaAdsConfig(env, ctx.brandCode);
+  if (!config.ad_account_id) return jsonError(409, 'ad_account_id_missing', 'Save an Ad Account ID first.');
+  const result = await metaAdsSnapshot(env, ctx.brandCode, config, body?.date_preset);
+  if (!result.ok) return jsonError(502, result.error || 'graph_request_failed', 'Meta did not answer this insights request.');
+  return {
+    ok: true,
+    brand: ctx.brandCode,
+    config: publicMetaAdsView(config),
+    insights: result.snapshot,
+    cached: result.cached === true,
+    log: await readMetaAdsLog(env, ctx.brandCode),
+  };
+}
+
+async function metaAdsToggleRoute({ env, auth, body, action }) {
+  const brandId = String(body?.brand_id || '').trim();
+  const ctx = await metaAdsContext(env, auth, brandId);
+  if (ctx.response) return ctx.response;
+  const config = await readMetaAdsConfig(env, ctx.brandCode);
+  if (!config.access_token) return jsonError(409, 'access_token_missing', 'Save a System User access token first.');
+  const objectId = String(body?.object_id || '').trim();
+  if (!objectId) return jsonError(400, 'object_id_missing', 'An object id is required.');
+  const result = await applyMetaAdsAction(env, {
+    brandCode: ctx.brandCode,
+    config,
+    objectId,
+    objectType: body?.object_type,
+    action,
+    reason: 'manual',
+    source: 'manual',
+    name: body?.name || '',
+  });
+  if (!result.ok) return jsonError(502, result.error || 'graph_action_failed', 'Meta rejected this action.');
+  const next = { ...config, last_action_at: new Date().toISOString() };
+  if (action === 'pause') next.last_pause_at = next.last_action_at;
+  await saveMetaAdsConfig(env, next);
+  return { ok: true, brand: ctx.brandCode, action: result.action, object_id: result.object_id, log: await readMetaAdsLog(env, ctx.brandCode) };
+}
+
+async function metaAdsDryRunRoute({ env, auth, body }) {
+  const brandId = String(body?.brand_id || '').trim();
+  const ctx = await metaAdsContext(env, auth, brandId);
+  if (ctx.response) return ctx.response;
+  const config = await readMetaAdsConfig(env, ctx.brandCode);
+  let snapshot = await readMetaAdsCache(env, ctx.brandCode);
+  if (!snapshot && config.ad_account_id && config.access_token) {
+    const synced = await metaAdsSnapshot(env, ctx.brandCode, config, body?.date_preset);
+    if (synced.ok) snapshot = synced.snapshot;
+  }
+  const plan = evaluateAutoRules({ config, snapshot: snapshot || {}, now: Date.now() });
+  return {
+    ok: true,
+    brand: ctx.brandCode,
+    dry_run: true,
+    config: publicMetaAdsView(config),
+    insights: snapshot || null,
+    would_toggle: plan.actions,
+    skipped: plan.skipped,
+    cooldown: plan.cooldown === true,
+  };
+}
+
 export const SITE_BUILDER_WRITE_ROUTES = [
+  { method: 'POST', path: '/meta-ads/config', handler: saveMetaAdsSettings },
+  { method: 'POST', path: '/meta-ads/disconnect', handler: disconnectMetaAds },
+  { method: 'POST', path: '/meta-ads/insights', handler: metaAdsInsightsRoute },
+  { method: 'POST', path: '/meta-ads/pause', handler: async (context) => metaAdsToggleRoute({ ...context, action: 'pause' }) },
+  { method: 'POST', path: '/meta-ads/resume', handler: async (context) => metaAdsToggleRoute({ ...context, action: 'resume' }) },
+  { method: 'POST', path: '/meta-ads/dry-run', handler: metaAdsDryRunRoute },
   { method: 'POST', path: '/settings', handler: saveSettingsDocument },
   { method: 'POST', path: '/posts', handler: async (context) => saveBuilderRow(context, 'posts') },
   { method: 'POST', path: '/site-categories', handler: async (context) => saveBuilderRow(context, 'categories') },

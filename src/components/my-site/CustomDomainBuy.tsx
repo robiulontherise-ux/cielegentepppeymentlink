@@ -52,7 +52,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
           Custom Domain Buy
         </h2>
         <p className="text-slate-400 text-sm mt-1">
-          Search, register, and automatically link premium custom domains directly to your MecoPay store.
+          Search, register, and automatically link premium custom domains directly to your Social Agent store.
         </p>
       </div>
 
@@ -69,7 +69,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
             আপাতত আপনি যেকোনো ডোমেইন প্রোভাইডার (যেমন: Namecheap, GoDaddy, Porkbun) থেকে ডোমেইন কিনে সহজে CNAME দিয়ে কানেক্ট করতে পারেন।
           </p>
           <p className="text-slate-300">
-            আপনার যদি ডুয়াল কারেন্সি কার্ড না থাকে বা ডোমেইন কিনতে সমস্যা হয়, তবে সরাসরি আমাদের সাথে যোগাযোগ করুন: <a href="mailto:support@mecopay.space" className="text-amber-300 underline font-semibold">support@mecopay.space</a> — আমাদের টিম আপনার নামে ডোমেইন কিনে সেটআপ করে দেবে।
+            আপনার যদি ডুয়াল কারেন্সি কার্ড না থাকে বা ডোমেইন কিনতে সমস্যা হয়, তবে সরাসরি আমাদের সাথে যোগাযোগ করুন: <a href="mailto:support@socialagent.site" className="text-amber-300 underline font-semibold">support@socialagent.site</a> — আমাদের টিম আপনার নামে ডোমেইন কিনে সেটআপ করে দেবে।
           </p>
         </div>
       </div>
@@ -191,7 +191,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
           </div>
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>Automated 1-Click DNS Connection to MecoPay</span>
+            <span>Automated 1-Click DNS Connection to Social Agent</span>
           </div>
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -199,7 +199,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
           </div>
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span>DDoS & Bot Mitigation by MecoPay Shield</span>
+            <span>DDoS & Bot Mitigation by Social Agent Shield</span>
           </div>
         </div>
       </div>
@@ -224,7 +224,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
                 ডোমেইন রেজিস্ট্রেশন নোটিশ {targetDomain ? `(${targetDomain})` : ''}
               </h3>
               <p className="text-xs text-amber-400 font-medium mt-0.5">
-                MecoPay Automated Domain Service
+                Social Agent Automated Domain Service
               </p>
             </div>
 
@@ -244,10 +244,10 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
                 <span className="font-mono text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
                   <Mail className="w-4 h-4 text-emerald-400" />
-                  support@mecopay.space
+                  support@socialagent.site
                 </span>
                 <a
-                  href="mailto:support@mecopay.space?subject=Need help purchasing custom domain"
+                  href="mailto:support@socialagent.site?subject=Need help purchasing custom domain"
                   className="px-3 py-1 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold rounded text-xs transition-all"
                 >
                   ইমেইল করুন

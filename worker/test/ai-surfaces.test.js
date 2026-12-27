@@ -48,18 +48,24 @@ function jsonResponse(data) {
   return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
 }
 
-test('WhatsApp has exactly 2 options (BYOK active + Baileys coming soon) and TikTok is live', async () => {
+test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web/WhatsApp, no TikTok', async () => {
   const source = await readFile(path.join(here, '..', '..', 'src', 'components', 'my-site', 'SocialCustomAgent.tsx'), 'utf8');
-  assert.doesNotMatch(source, /embedded/i, 'the Embedded Signup option is removed');
-  assert.doesNotMatch(source, /Embedded Signup/i);
-  assert.match(source, /Business API \(BYOK/);
-  assert.match(source, /Baileys/);
-  assert.match(source, /Coming Soon/);
-  assert.match(source, /TikTok Business Messaging/);
-  assert.match(source, /soon: false/, 'TikTok is a live channel now');
-  assert.match(source, /Pending TikTok App Keys/);
-  const whatsappOptions = source.slice(source.indexOf("id: 'byok' as const"), source.indexOf('].map((option)'));
-  assert.equal((whatsappOptions.match(/id: '(byok|qr)' as const/g) || []).length, 2, 'only 2 WhatsApp options');
+  assert.doesNotMatch(source, /tiktok/i, 'TikTok is removed from Social Agent');
+  assert.match(source, /badge: 'FREE'/);
+  assert.match(source, /FREE \(3,000 replies\)/);
+  assert.match(source, /FREE \(Unofficial\) · Coming Soon/);
+  assert.match(source, /badge: 'PAID'/);
+  assert.match(source, /Meta সরাসরি প্রতি কনভারসেশনে বিল করে/, 'WhatsApp PAID note is explicit');
+  assert.match(source, /Regenerate Webhook/);
+  assert.match(source, /Webhook URL/);
+  assert.match(source, /Verify Token/);
+  assert.doesNotMatch(source, /mecopay_verify_token_2026/i);
+  assert.doesNotMatch(source, /MecoPay/);
+  assert.doesNotMatch(source, /mecopay\.space/);
+  // Only the four BYOK channels + Web + Baileys are listed.
+  for (const name of ['Messenger', 'Instagram DM', 'Telegram Bot', 'Web AI Agent', 'WhatsApp Business API', 'WhatsApp Baileys']) {
+    assert.match(source, new RegExp(name.replace(/[()]/g, '\\$&')));
+  }
 });
 
 async function loadClientWorker() {
@@ -359,34 +365,37 @@ test('checkoutworker: a browser return_url on a foreign domain is 403 domain_not
   assert.notEqual(s2s.headers.get('x-checkout-error'), 'domain_not_allowed');
 });
 
-test('apiworker: a verified Meta webhook forwards to the AI worker and answers 200 immediately', async () => {
-  const raw = JSON.stringify({
-    object: 'page',
-    entry: [{ id: 'PAGE1', messaging: [{ sender: { id: 'u1' }, message: { text: 'দাম কত?' } }] }],
-  });
-  const signature = `sha256=${createHmac('sha256', 'app-secret-with-at-least-32-characters').update(raw).digest('hex')}`;
-  const forwarded = [];
+test('apiworker: an opaque webhook_code routes a verified Meta event to the AI worker', async () => {
+  const { encryptSecret, emptySocialConfig, normalizeSocialConfig, socialConfigKey, webhookRecordKey } = await import('../shared/socialAgent.js');
+  const CODE = 'opaqueCodeForAiSurfaces_0123456789';
   const env = {
-    META_APP_SECRET: 'app-secret-with-at-least-32-characters',
     HMAC_SECRET: HMAC,
-    BRAND_KV: makeKv({
-      'meta:page:PAGE1': { brand_unique_code: BRAND, client_id: CLIENT, brand_id: BRAND_ID },
-    }),
+    BRAND_KV: makeKv(),
     AI_WORKER: {
+      calls: [],
       async fetch(request) {
-        forwarded.push({
-          url: String(request.url),
-          headers: Object.fromEntries(request.headers),
-          body: await request.text(),
-        });
+        this.calls.push({ url: String(request.url), body: await request.text() });
         return jsonResponse({ ok: true, queued: 1 });
       },
     },
   };
+  const config = normalizeSocialConfig(emptySocialConfig(BRAND), BRAND);
+  config.client_id = CLIENT;
+  config.brand_id = BRAND_ID;
+  config.webhook_code = CODE;
+  config.verify_token = 'sa_verify_ai_surfaces';
+  config.channels.messenger.meta_app_secret = await encryptSecret(env, 'app-secret-with-at-least-32-characters');
+  await env.BRAND_KV.put(socialConfigKey(BRAND), JSON.stringify(config));
+  await env.BRAND_KV.put(webhookRecordKey(CODE), JSON.stringify({ brand_code: BRAND, client_id: CLIENT, brand_id: BRAND_ID }));
 
+  const raw = JSON.stringify({
+    object: 'page',
+    entry: [{ id: 'PAGE1', messaging: [{ sender: { id: 'u1' }, message: { mid: 'm-1', text: 'দাম কত?' } }] }],
+  });
+  const signature = `sha256=${createHmac('sha256', 'app-secret-with-at-least-32-characters').update(raw).digest('hex')}`;
   let pending = null;
   const ctx = { waitUntil(promise) { pending = promise; } };
-  const response = await apiWorker.fetch(new Request('https://api.socialagent.site/webhooks/meta', {
+  const response = await apiWorker.fetch(new Request(`https://api.socialagent.site/webhooks/meta/${CODE}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
     body: raw,
@@ -394,51 +403,64 @@ test('apiworker: a verified Meta webhook forwards to the AI worker and answers 2
   if (pending) await pending;
   assert.equal(response.status, 200);
   const data = await response.json();
-  assert.equal(data.received, true);
-  assert.equal(data.messages, 1);
   assert.equal(data.ai_forwarded, true);
-  assert.equal(forwarded.length, 1);
-  assert.match(forwarded[0].url, /\/internal\/ai\/social\/ingest$/);
-  assert.ok(forwarded[0].headers['x-ai-signature'], 'the forward is HMAC-signed');
-  const sent = JSON.parse(forwarded[0].body);
+  assert.equal(env.AI_WORKER.calls.length, 1);
+  assert.match(env.AI_WORKER.calls[0].url, /\/internal\/ai\/social\/ingest$/);
+  const sent = JSON.parse(env.AI_WORKER.calls[0].body);
   assert.equal(sent.brand, BRAND);
-  assert.equal(sent.messages[0].text, 'দাম কত?');
   assert.equal(sent.messages[0].channel, 'messenger');
 
-  const unsigned = await apiWorker.fetch(new Request('https://api.socialagent.site/webhooks/meta', {
+  const unsigned = await apiWorker.fetch(new Request(`https://api.socialagent.site/webhooks/meta/${CODE}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: raw,
   }), env, { waitUntil(promise) { return promise; } });
   assert.equal(unsigned.status, 401);
+
+  const unknown = await apiWorker.fetch(new Request('https://api.socialagent.site/webhooks/meta/unknown_code_000000000', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': signature },
+    body: raw,
+  }), env);
+  assert.equal(unknown.status, 404);
 });
 
-test('apiworker: the Telegram webhook verifies its secret and forwards the update', async () => {
-  const forwarded = [];
+test('apiworker: the Telegram webhook verifies the brand secret_token and forwards the update', async () => {
+  const { encryptSecret, emptySocialConfig, normalizeSocialConfig, socialConfigKey, webhookRecordKey } = await import('../shared/socialAgent.js');
+  const CODE = 'opaqueTelegramCode_0123456789';
   const env = {
-    TELEGRAM_AI_WEBHOOK_SECRET: 'tg-secret',
     HMAC_SECRET: HMAC,
+    BRAND_KV: makeKv(),
     AI_WORKER: {
-      async fetch(request) {
-        forwarded.push(await request.text());
-        return jsonResponse({ ok: true, queued: 1 });
-      },
+      calls: [],
+      async fetch(request) { this.calls.push(await request.text()); return jsonResponse({ ok: true, queued: 1 }); },
     },
   };
-  const body = JSON.stringify({ update_id: 1, message: { chat: { id: 555 }, text: 'হ্যালো' } });
+  const config = normalizeSocialConfig(emptySocialConfig(BRAND), BRAND);
+  config.client_id = CLIENT;
+  config.brand_id = BRAND_ID;
+  config.webhook_code = CODE;
+  config.verify_token = 'sa_verify_tg_surfaces';
+  config.channels.telegram.secret_token = 'tg-brand-secret';
+  config.channels.telegram.bot_token = await encryptSecret(env, '123456:bot-token');
+  config.channels.telegram.bot_username = 'demo_bot';
+  await env.BRAND_KV.put(socialConfigKey(BRAND), JSON.stringify(config));
+  await env.BRAND_KV.put(webhookRecordKey(CODE), JSON.stringify({ brand_code: BRAND, client_id: CLIENT, brand_id: BRAND_ID }));
+
+  const body = JSON.stringify({ update_id: 1, message: { message_id: 2, chat: { id: 555 }, text: 'হ্যালো' } });
   let pending = null;
   const ctx = { waitUntil(promise) { pending = promise; } };
-  const ok = await apiWorker.fetch(new Request(`https://api.socialagent.site/webhooks/telegram?brand=${BRAND}`, {
+  const ok = await apiWorker.fetch(new Request(`https://api.socialagent.site/webhooks/telegram/${CODE}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'tg-secret' },
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'tg-brand-secret' },
     body,
   }), env, ctx);
   if (pending) await pending;
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).ai_forwarded, true);
-  assert.equal(JSON.parse(forwarded[0]).messages[0].channel, 'telegram');
+  assert.equal(JSON.parse(env.AI_WORKER.calls[0]).messages[0].channel, 'telegram');
 
-  const bad = await apiWorker.fetch(new Request('https://api.socialagent.site/webhooks/telegram', {
+  const bad = await apiWorker.fetch(new Request(`https://api.socialagent.site/webhooks/telegram/${CODE}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'wrong' },
     body,

@@ -6,6 +6,7 @@ import IntegrateCustomDomain from './IntegrateCustomDomain';
 import ServerSideTrackingSettings from './ServerSideTrackingSettings';
 import WebCustomAgent from './WebCustomAgent';
 import SocialCustomAgent from './SocialCustomAgent';
+import MetaAdsControl from './MetaAdsControl';
 import { setSiteSectionUser } from './siteBridge';
 import '../payment-hub/payment-hub.css';
 import './my-site.css';
@@ -79,6 +80,8 @@ export default function MySiteWorkspace({ activeSubSection, user }) {
     content = <WebCustomAgent user={user} brands={brands} />;
   } else if (activeSubSection === 'Social Custom Agent') {
     content = <SocialCustomAgent user={user} brands={brands} />;
+  } else if (activeSubSection === 'Meta Ads Control') {
+    content = <MetaAdsControl user={user} brands={brands} />;
   }
 
   return (

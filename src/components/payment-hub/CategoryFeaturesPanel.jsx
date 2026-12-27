@@ -62,7 +62,7 @@ export default function CategoryFeaturesPanel() {
     try {
       const result = await saveCategoryFeatures(features || {});
       setFeatures(result.features || features);
-      showToast('Customer portal category features saved to KV.', 'success');
+      showToast('Customer portal category features saved.', 'success');
     } catch (error) {
       showToast(error?.message || 'Category features could not be saved.', 'error');
     } finally {
@@ -84,10 +84,10 @@ export default function CategoryFeaturesPanel() {
         <div className="flex items-start gap-3">
           <span className="rounded-lg bg-cyan-500/10 p-2 text-cyan-200"><ShieldCheck className="h-4 w-4" /></span>
           <div>
-            <p className="text-sm font-semibold text-white">Customer Portal buttons (KV `platform:category-features`)</p>
+            <p className="text-sm font-semibold text-white">Customer Portal buttons</p>
             <p className="text-xs text-slate-400">
               Off = the button is hidden in the customer portal and removed from the API response.
-              Stored in KV only — no Neon call.
+              Stored securely — no external database call.
             </p>
           </div>
         </div>

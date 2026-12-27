@@ -43,8 +43,8 @@ export const LazyAuthModal: React.FC<LazyAuthModalProps> = ({
     let domainName = params.get('subdomain') || params.get('custom_domain');
     if (!domainName) {
       let currentHost = window.location.hostname;
-      if (currentHost.endsWith('.mecopay.space')) {
-         domainName = currentHost.replace('.mecopay.space', '');
+      if (currentHost.endsWith('.socialagent.site')) {
+         domainName = currentHost.replace('.socialagent.site', '');
       } else {
          domainName = currentHost;
       }

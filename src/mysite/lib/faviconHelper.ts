@@ -39,8 +39,8 @@ export function updateDocumentTitle(title: string | null | undefined, fallback =
   if (typeof document === 'undefined') return;
   const raw = title?.trim() || fallback?.trim() || '';
 
-  // Purge stale 'Store' or 'MecoPay Store'
-  if (raw === 'Store' || raw === 'MecoPay Store') {
+  // Purge stale 'Store' or 'Social Agent Store'
+  if (raw === 'Store' || raw === 'Social Agent Store') {
     try {
       localStorage.removeItem('cached_site_name');
       localStorage.removeItem('mysite_cached_title');

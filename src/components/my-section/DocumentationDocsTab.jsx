@@ -54,7 +54,7 @@ export default function DocumentationDocsTab({ showToast }) {
   const getWebhookFileName = () => {
     switch (webhookFrameworkTab) {
       case 'laravel':
-        return 'app/Http/Controllers/MecoPayWebhookController.php';
+        return 'app/Http/Controllers/Social AgentWebhookController.php';
       case 'php':
         return 'webhook.php (Core PHP)';
       case 'nodejs':
@@ -62,7 +62,7 @@ export default function DocumentationDocsTab({ showToast }) {
       case 'python':
         return 'views_webhook.py (Django / Flask)';
       default:
-        return 'MecoPayWebhookController.php';
+        return 'Social AgentWebhookController.php';
     }
   };
 
@@ -106,7 +106,7 @@ export default function DocumentationDocsTab({ showToast }) {
             <Sparkles className="w-3.5 h-3.5" /> Official API Release v2.5 • Zero-Waste Engine
           </div>
           <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-            MecoPay Multi-Product & Developer Docs
+            Social Agent Multi-Product & Developer Docs
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 max-w-xl leading-relaxed">
             Laravel, Raw PHP, Node.js, Python এবং কাস্টম ওয়েবসাইটের জন্য Digital, Physical Advance ও 100% Full COD ইন্টিগ্রেশন স্পেসিফিকেশন।
@@ -394,7 +394,7 @@ export default function DocumentationDocsTab({ showToast }) {
                   <span>সার্ভিস ইন্টিগ্রেশন নোট (Digital Products):</span>
                 </div>
                 <p className="text-slate-400 leading-relaxed text-[11px]">
-                  ডিজিটাল পণ্যের ক্ষেত্রে ক্লায়েন্টের ওয়েবসাইটে গ্রাহক ইতিমধ্যে লগইন বা রেজিস্টার্ড অবস্থায় থাকতে পারেন। MecoPay কোর গেটওয়েতে নাম, ফোন বা ইমেইল পাঠানো বাধ্যতামূলক নয়। তবে আপনার ব্র্যান্ডে যদি <strong>SMS / WhatsApp / Email সার্ভিস</strong> সক্রিয় করা থাকে, তবে সেই সার্ভিসগুলোর মাধ্যমে সফল ডেলিভারি নিশ্চিত করতে সংশ্লিষ্ট ফিল্ডগুলো পাঠাতে হবে। কোনো সার্ভিস সক্রিয় না থাকলে এগুলো ছাড়া শুধু <code>order_id</code>, <code>amount</code> ও <code>success_url</code> পাঠালেই চলবে।
+                  ডিজিটাল পণ্যের ক্ষেত্রে ক্লায়েন্টের ওয়েবসাইটে গ্রাহক ইতিমধ্যে লগইন বা রেজিস্টার্ড অবস্থায় থাকতে পারেন। Social Agent কোর গেটওয়েতে নাম, ফোন বা ইমেইল পাঠানো বাধ্যতামূলক নয়। তবে আপনার ব্র্যান্ডে যদি <strong>SMS / WhatsApp / Email সার্ভিস</strong> সক্রিয় করা থাকে, তবে সেই সার্ভিসগুলোর মাধ্যমে সফল ডেলিভারি নিশ্চিত করতে সংশ্লিষ্ট ফিল্ডগুলো পাঠাতে হবে। কোনো সার্ভিস সক্রিয় না থাকলে এগুলো ছাড়া শুধু <code>order_id</code>, <code>amount</code> ও <code>success_url</code> পাঠালেই চলবে।
                 </p>
               </div>
             </div>
@@ -479,7 +479,7 @@ export default function DocumentationDocsTab({ showToast }) {
                     <tr>
                       <td className="p-3 font-mono text-amber-300">customer_address</td>
                       <td className="p-3"><span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 text-[10px] font-semibold">ঐচ্ছিক (কুরিয়ার সার্ভিস নির্ভর)</span></td>
-                      <td className="p-3 text-slate-300">গ্রাহকের সম্পূর্ণ ডেলিভারি ঠিকানা। আপনি যদি MecoPay ড্যাশবোর্ডে <strong>অটো কুরিয়ার বুকিং (Auto Courier / 1-Click Booking)</strong> সার্ভিস অন রাখেন, তবে কুরিয়ার সিস্টেমে পার্সেল বুক করার জন্য গ্রাহকের সম্পূর্ণ ঠিকানা পাঠানো <strong>আবশ্যক</strong>। অটো কুরিয়ার সার্ভিস ব্যবহার না করলে এটি না পাঠালেও চলবে।</td>
+                      <td className="p-3 text-slate-300">গ্রাহকের সম্পূর্ণ ডেলিভারি ঠিকানা। আপনি যদি Social Agent ড্যাশবোর্ডে <strong>অটো কুরিয়ার বুকিং (Auto Courier / 1-Click Booking)</strong> সার্ভিস অন রাখেন, তবে কুরিয়ার সিস্টেমে পার্সেল বুক করার জন্য গ্রাহকের সম্পূর্ণ ঠিকানা পাঠানো <strong>আবশ্যক</strong>। অটো কুরিয়ার সার্ভিস ব্যবহার না করলে এটি না পাঠালেও চলবে।</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-mono text-amber-300">customer_phone</td>
@@ -669,7 +669,7 @@ export default function DocumentationDocsTab({ showToast }) {
                     <tr>
                       <td className="p-3 font-mono text-emerald-300">customer_address</td>
                       <td className="p-3"><span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 text-[10px] font-semibold">ঐচ্ছিক (কুরিয়ার সার্ভিস নির্ভর)</span></td>
-                      <td className="p-3 text-slate-300">গ্রাহকের পূর্ণ ডেলিভারি ঠিকানা। ক্লায়েন্ট যদি MecoPay ড্যাশবোর্ডে <strong>অটো কুরিয়ার বুকিং (Auto Courier / 1-Click Booking)</strong> সার্ভিস সক্রিয় রাখেন, তবে কুরিয়ার সিস্টেমে পার্সেল বুক করার জন্য গ্রাহকের সম্পূর্ণ ঠিকানা পাঠানো <strong>আবশ্যক</strong>। কুরিয়ার সার্ভিস ব্যবহার না করলে এটি না পাঠালেও চলবে।</td>
+                      <td className="p-3 text-slate-300">গ্রাহকের পূর্ণ ডেলিভারি ঠিকানা। ক্লায়েন্ট যদি Social Agent ড্যাশবোর্ডে <strong>অটো কুরিয়ার বুকিং (Auto Courier / 1-Click Booking)</strong> সার্ভিস সক্রিয় রাখেন, তবে কুরিয়ার সিস্টেমে পার্সেল বুক করার জন্য গ্রাহকের সম্পূর্ণ ঠিকানা পাঠানো <strong>আবশ্যক</strong>। কুরিয়ার সার্ভিস ব্যবহার না করলে এটি না পাঠালেও চলবে।</td>
                     </tr>
                     <tr>
                       <td className="p-3 font-mono text-emerald-300">customer_phone</td>
@@ -697,7 +697,7 @@ export default function DocumentationDocsTab({ showToast }) {
                   <span>সার্ভিস ইন্টিগ্রেশন নোট (100% COD / Just Form):</span>
                 </div>
                 <p className="text-slate-400 leading-relaxed text-[11px]">
-                  ১০০% ক্যাশ অন ডেলিভারি (Just Form) অর্ডারের ক্ষেত্রে গ্রাহক ক্লায়েন্টের ওয়েবসাইটে ইতিমধ্যে নাম, ফোন ও ঠিকানা ইনপুট দিয়ে থাকেন। আপনি যদি MecoPay ড্যাশবোর্ডের মাধ্যমে <strong>অটো কুরিয়ার বুকিং</strong> করতে চান, তবে কুরিয়ার পার্সেল বুকিং নিশ্চিত করতে গ্রাহকের সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠানো আবশ্যক। একইভাবে <strong>SMS, WhatsApp বা Email নোটিফিকেশন</strong> সক্রিয় থাকলে সংশ্লিষ্ট নম্বর ও ইমেইল পাঠাবেন। সার্ভিসগুলো বন্ধ থাকলে এগুলোর কোনোটিই বাধ্যতামূলক নয়।
+                  ১০০% ক্যাশ অন ডেলিভারি (Just Form) অর্ডারের ক্ষেত্রে গ্রাহক ক্লায়েন্টের ওয়েবসাইটে ইতিমধ্যে নাম, ফোন ও ঠিকানা ইনপুট দিয়ে থাকেন। আপনি যদি Social Agent ড্যাশবোর্ডের মাধ্যমে <strong>অটো কুরিয়ার বুকিং</strong> করতে চান, তবে কুরিয়ার পার্সেল বুকিং নিশ্চিত করতে গ্রাহকের সম্পূর্ণ ঠিকানা ও মোবাইল নম্বর পাঠানো আবশ্যক। একইভাবে <strong>SMS, WhatsApp বা Email নোটিফিকেশন</strong> সক্রিয় থাকলে সংশ্লিষ্ট নম্বর ও ইমেইল পাঠাবেন। সার্ভিসগুলো বন্ধ থাকলে এগুলোর কোনোটিই বাধ্যতামূলক নয়।
                 </p>
               </div>
             </div>
@@ -740,7 +740,7 @@ export default function DocumentationDocsTab({ showToast }) {
                     ফ্রন্টএন্ড ফর্ম / Buy Now
                   </div>
                   <p className="text-slate-400 leading-relaxed text-[11px]">
-                    গ্রাহক যখন সাইটে কোনো প্রোডাক্টে "অর্ডার করুন" চাপেন, ফ্রন্টএন্ড থেকে প্রোডাক্টের প্রয়োজনীয় তথ্য বা কার্ট ডেটা আপনার ব্যাকএন্ড কন্ট্রোলারে যায়; MecoPay payment payload-এ কেবল client-এর <code>order_id</code> পাঠানো বাধ্যতামূলক।
+                    গ্রাহক যখন সাইটে কোনো প্রোডাক্টে "অর্ডার করুন" চাপেন, ফ্রন্টএন্ড থেকে প্রোডাক্টের প্রয়োজনীয় তথ্য বা কার্ট ডেটা আপনার ব্যাকএন্ড কন্ট্রোলারে যায়; Social Agent payment payload-এ কেবল client-এর <code>order_id</code> পাঠানো বাধ্যতামূলক।
                   </p>
                 </div>
                 <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
@@ -749,13 +749,13 @@ export default function DocumentationDocsTab({ showToast }) {
                     ব্যাকএন্ড কন্ট্রোলার
                   </div>
                   <p className="text-slate-400 leading-relaxed text-[11px]">
-                    কন্ট্রোলার প্রোডাক্টের ধরণ ও কারেন্সি রিড করে স্বয়ংক্রিয়ভাবে MecoPay API Worker এর <code>/v1/create-checkout</code> এ পে-লোড পাঠিয়ে <code>checkout_url</code> পায়।
+                    কন্ট্রোলার প্রোডাক্টের ধরণ ও কারেন্সি রিড করে স্বয়ংক্রিয়ভাবে Social Agent API Worker এর <code>/v1/create-checkout</code> এ পে-লোড পাঠিয়ে <code>checkout_url</code> পায়।
                   </p>
                 </div>
                 <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
                   <div className="font-bold text-emerald-400 flex items-center gap-1.5">
                     <span className="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center text-[10px]">৪</span>
-                    MecoPay চেকআউট
+                    Social Agent চেকআউট
                   </div>
                   <p className="text-slate-400 leading-relaxed text-[11px]">
                     পে-লোডে BDT থাকলে চেকআউটে <strong>৳</strong> ও বিকাশ/নগদ/কার্ড আসে; USD থাকলে <strong>$</strong> ও ইন্টারন্যাশনাল কার্ড আসে; আর কারেন্সি না দিলে গেটওয়ে সেটিং থেকে অটো শো হয়!
@@ -939,13 +939,13 @@ HEADERS:
   Content-Type: application/json`}
               </pre>
               <p className="text-[11px] text-slate-400">
-                * কোনো Brand ID আলাদা পাস করার দরকার নেই—API Key থেকেই MecoPay Server Engine সংশ্লিষ্ট ব্র্যান্ড শনাক্ত করে নেবে।
+                * কোনো Brand ID আলাদা পাস করার দরকার নেই—API Key থেকেই Social Agent Server Engine সংশ্লিষ্ট ব্র্যান্ড শনাক্ত করে নেবে।
               </p>
               <div className="bg-blue-950/30 border border-blue-500/30 rounded-2xl p-4 space-y-2 text-xs text-slate-300">
                 <h4 className="font-bold text-blue-300">Payment-create Controller Credential Setup</h4>
                 <p>Dashboard-এর <strong>Brand Settings → API Key</strong> থেকে API Key নিন। এটি শুধু আপনার server-side payment-create controller-এ রাখবেন:</p>
-                <pre className="bg-slate-950 p-3 rounded-xl text-blue-200 overflow-x-auto">{`MECOPAY_API_KEY=আপনার-brand-api-key
-Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
+                <pre className="bg-slate-950 p-3 rounded-xl text-blue-200 overflow-x-auto">{`SOCIALAGENT_API_KEY=আপনার-brand-api-key
+Authorization: Bearer &lt;SOCIALAGENT_API_KEY&gt;`}</pre>
                 <p className="text-slate-400">API Key কখনো browser/frontend, public JSON বা GitHub-এ রাখবেন না। Payment-create request-এ আলাদা webhook secret পাঠানোর দরকার নেই।</p>
               </div>
               {frameworkTab === 'nodejs' && (
@@ -953,8 +953,8 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                   <h4 className="font-bold text-cyan-300">Node.js Dependency ও Database Setup</h4>
                   <p>Client backend-এর project directory থেকে dependency install করুন:</p>
                   <pre className="bg-slate-950 p-3 rounded-xl text-cyan-200 overflow-x-auto">{'npm install express axios pg'}</pre>
-                  <p><code>db.query(...)</code> client-এর নিজের database adapter। PostgreSQL হলে <code>../db</code> module-এ pool/client export করে controller-এ <code>const db = require('../db')</code> যোগ করুন; নিজের <code>orders</code> table এবং <code>mecopay_invoice_no</code> column অনুযায়ী query মিলিয়ে নিন। অন্য database হলে তার official driver ব্যবহার করুন।</p>
-                  <pre className="bg-slate-950 p-3 rounded-xl text-cyan-200 overflow-x-auto">{'MECOPAY_API_KEY=আপনার-brand-api-key\nMECOPAY_WEBHOOK_SECRET=Dashboard-এর-generated-webhook-secret'}</pre>
+                  <p><code>db.query(...)</code> client-এর নিজের database adapter। PostgreSQL হলে <code>../db</code> module-এ pool/client export করে controller-এ <code>const db = require('../db')</code> যোগ করুন; নিজের <code>orders</code> table এবং <code>socialagent_invoice_no</code> column অনুযায়ী query মিলিয়ে নিন। অন্য database হলে তার official driver ব্যবহার করুন।</p>
+                  <pre className="bg-slate-950 p-3 rounded-xl text-cyan-200 overflow-x-auto">{'SOCIALAGENT_API_KEY=আপনার-brand-api-key\nSOCIALAGENT_WEBHOOK_SECRET=Dashboard-এর-generated-webhook-secret'}</pre>
                 </div>
               )}
               {frameworkTab === 'python' && (
@@ -962,8 +962,8 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                   <h4 className="font-bold text-emerald-300">Python Dependency ও Request Wrapper Setup</h4>
                   <p>দেওয়া sample-টি Django ORM ভিত্তিক। Django project-এর virtual environment-এ install করুন:</p>
                   <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{'pip install requests django\n# requirements.txt: requests>=2.31, Django>=4.2'}</pre>
-                  <p>কোডটি নিজের Django view/service function-এর ভিতরে বসিয়ে request body থেকে <code>request_data</code> dictionary তৈরি করুন। <code>Order</code> model, <code>mecopay_invoice_no</code> column এবং URL routing client-এর project অনুযায়ী মিলিয়ে নিন। Flask ব্যবহার করলে <code>requests</code> রাখুন, কিন্তু Django ORM-এর বদলে নিজের Flask database adapter ও route wrapper ব্যবহার করুন।</p>
-                  <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{'MECOPAY_API_KEY=আপনার-brand-api-key\nMECOPAY_WEBHOOK_SECRET=Dashboard-এর-generated-webhook-secret'}</pre>
+                  <p>কোডটি নিজের Django view/service function-এর ভিতরে বসিয়ে request body থেকে <code>request_data</code> dictionary তৈরি করুন। <code>Order</code> model, <code>socialagent_invoice_no</code> column এবং URL routing client-এর project অনুযায়ী মিলিয়ে নিন। Flask ব্যবহার করলে <code>requests</code> রাখুন, কিন্তু Django ORM-এর বদলে নিজের Flask database adapter ও route wrapper ব্যবহার করুন।</p>
+                  <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{'SOCIALAGENT_API_KEY=আপনার-brand-api-key\nSOCIALAGENT_WEBHOOK_SECRET=Dashboard-এর-generated-webhook-secret'}</pre>
                 </div>
               )}
             </div>
@@ -992,15 +992,15 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                 <ol className="list-decimal pl-5 space-y-1">
                   <li>কাস্টমার যখন চেকআউট বাটনে চাপ দেয়, কোড রিকোয়েস্টটি ধরে।</li>
                   <li>বাধ্যতামূলক <code>order_id</code>; response-এর <code>invoice_no</code> নিজের order row-তে সংরক্ষণ করুন; এবং ঐচ্ছিক display field <code>product_name</code> ও <code>courier_charge</code> সহ পে-লোড বানায়।</li>
-                  <li>MecoPay Worker-এর <code>https://api.socialagent.site/v1/create-checkout</code> এ পাঠায়।</li>
-                  <li>MecoPay সাথে সাথে একটি সিকিউর <code>checkout_url</code> রিটার্ন করে এবং কাস্টমার রিডাইরেক্ট হয় (অথবা ফুল COD-তে অর্ডার কনফার্ম করে)।</li>
-                  <li>MecoPay সাথে সাথে <code>invoice_no</code> এবং payment-required হলে <code>checkout_url</code> রিটার্ন করে; controller-কে <code>invoice_no</code> নিজের order table-এ সংরক্ষণ করতে হবে।</li>
+                  <li>Social Agent Worker-এর <code>https://api.socialagent.site/v1/create-checkout</code> এ পাঠায়।</li>
+                  <li>Social Agent সাথে সাথে একটি সিকিউর <code>checkout_url</code> রিটার্ন করে এবং কাস্টমার রিডাইরেক্ট হয় (অথবা ফুল COD-তে অর্ডার কনফার্ম করে)।</li>
+                  <li>Social Agent সাথে সাথে <code>invoice_no</code> এবং payment-required হলে <code>checkout_url</code> রিটার্ন করে; controller-কে <code>invoice_no</code> নিজের order table-এ সংরক্ষণ করতে হবে।</li>
                 </ol>
                 <div className="bg-slate-900/80 border border-emerald-500/20 rounded-xl p-3 space-y-2">
                   <p className="font-semibold text-emerald-300">Payment-create Response Contract</p>
                   <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{`{
   "success": true,
-  "invoice_no": "MecoPay-invoice-no",
+  "invoice_no": "Social Agent-invoice-no",
   "checkout_url": "https://checkout.socialagent.site/web/...",
   "requires_payment": true,
   "product_type": "physical_full_payment",
@@ -1026,29 +1026,29 @@ Authorization: Bearer &lt;MECOPAY_API_KEY&gt;`}</pre>
                 <Webhook className="w-5 h-5 text-emerald-400" /> Webhook Handling & Automatic Order Update
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                পেমেন্ট সফল হলে বা কুরিয়ার পার্সেল ডেলিভারি কনফার্ম করলে MecoPay স্বয়ংক্রিয়ভাবে আপনার ব্যাকএন্ডে একটি সিকিউর POST Webhook পাঠাবে।
+                পেমেন্ট সফল হলে বা কুরিয়ার পার্সেল ডেলিভারি কনফার্ম করলে Social Agent স্বয়ংক্রিয়ভাবে আপনার ব্যাকএন্ডে একটি সিকিউর POST Webhook পাঠাবে।
               </p>
             </div>
 
             <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-4 space-y-2 text-xs">
               <h4 className="font-bold text-amber-300">Webhook Secret ও Signature সেটআপ</h4>
               <p className="text-slate-300">Secret কখনো frontend, JSON payload বা GitHub-এ রাখবেন না। এটি merchant backend-এর environment secret হিসেবে রাখুন এবং একই secret দিয়ে raw request body-এর HMAC-SHA256 hash যাচাই করুন।</p>
-              <pre className="bg-slate-950 p-3 rounded-xl text-amber-200 overflow-x-auto">{`MECOPAY_WEBHOOK_SECRET=আপনার-দীর্ঘ-র‌্যান্ডম-secret
-Header: X-MecoPay-Signature: <hex HMAC-SHA256(raw request body)>
+              <pre className="bg-slate-950 p-3 rounded-xl text-amber-200 overflow-x-auto">{`SOCIALAGENT_WEBHOOK_SECRET=আপনার-দীর্ঘ-র‌্যান্ডম-secret
+Header: X-Social Agent-Signature: <hex HMAC-SHA256(raw request body)>
 Laravel: .env + config cache
-Node.js: process.env.MECOPAY_WEBHOOK_SECRET
-Python: os.environ["MECOPAY_WEBHOOK_SECRET"]
-Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
+Node.js: process.env.SOCIALAGENT_WEBHOOK_SECRET
+Python: os.environ["SOCIALAGENT_WEBHOOK_SECRET"]
+Raw PHP: getenv("SOCIALAGENT_WEBHOOK_SECRET")`}</pre>
               <p className="text-slate-400">Signature যাচাই সফল না হওয়া পর্যন্ত order status, payment status বা digital link update করবেন না।</p>
               <div className="bg-slate-950/70 border border-amber-500/20 rounded-xl p-3 space-y-1.5">
                 <p className="font-semibold text-amber-200">Success/Webhook Controller Setup:</p>
                 <ol className="list-decimal pl-5 space-y-1 text-slate-300">
                   <li>Dashboard → <strong>Webhooks</strong> → আপনার brand নির্বাচন করে client backend-এর webhook URL দিন।</li>
                   <li>Dashboard যে generated webhook secret দেখাবে, সেটি copy করুন; নতুন secret নিজে বানানোর প্রয়োজন নেই।</li>
-                  <li>Client backend-এ শুধু environment secret হিসেবে বসান: <code>MECOPAY_WEBHOOK_SECRET=...</code>।</li>
-                  <li>Laravel/Raw PHP/Node/Python controller raw request body দিয়ে <code>X-MecoPay-Signature</code> যাচাই করবে।</li>
+                  <li>Client backend-এ শুধু environment secret হিসেবে বসান: <code>SOCIALAGENT_WEBHOOK_SECRET=...</code>।</li>
+                  <li>Laravel/Raw PHP/Node/Python controller raw request body দিয়ে <code>X-Social Agent-Signature</code> যাচাই করবে।</li>
                 </ol>
-                <p className="text-slate-400">Payment-create controller-এ <code>MECOPAY_API_KEY</code> লাগে; success controller-এ <code>MECOPAY_WEBHOOK_SECRET</code> লাগে—দুটি আলাদা credential।</p>
+                <p className="text-slate-400">Payment-create controller-এ <code>SOCIALAGENT_API_KEY</code> লাগে; success controller-এ <code>SOCIALAGENT_WEBHOOK_SECRET</code> লাগে—দুটি আলাদা credential।</p>
                 <p className="text-slate-400">Webhook status contract: Digital ও Physical Full Payment-এ <code>status: paid</code>, Physical Advance-এ <code>status: advance_paid</code>, আর Full COD courier event-এ <code>status: cod_confirmed</code> থাকবে।</p>
               </div>
             </div>
@@ -1199,7 +1199,7 @@ Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
                     ধাপ ২: <code>{getWebhookFileName()}</code> ফাইলে Webhook হ্যান্ডলার বসান
                   </h4>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    MecoPay Worker ও Edge Function থেকে আসা সিকিউর Webhook ভেরিফাই ও লোকাল ডাটাবেজে অর্ডার আপডেট কোড।
+                    Social Agent Worker ও Edge Function থেকে আসা সিকিউর Webhook ভেরিফাই ও লোকাল ডাটাবেজে অর্ডার আপডেট কোড।
                   </p>
                 </div>
                 <button
@@ -1261,8 +1261,8 @@ Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
               <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5 text-xs text-slate-300">
                 <h5 className="font-bold text-white">Webhook কন্ট্রোলার যেভাবে কাজ করে:</h5>
                 <ol className="list-decimal pl-5 space-y-1">
-                  <li><strong>HMAC-SHA256 সিগনেচার ভেরিফিকেশন:</strong> <code>X-MecoPay-Signature</code> হেডারের মাধ্যমে প্রেরিত ডাটার নিরাপত্তা ও বৈধতা নিশ্চিত করে।</li>
-                  <li><strong>অর্ডার ম্যাপিং:</strong> webhook-এর <code>invoice_no</code> দিয়ে আপনার লোকাল ডাটাবেজে অর্ডার খুঁজে বের করুন। <code>invoice_no</code> হলো MecoPay-এর canonical invoice number; <code>order_id</code> থাকলে অতিরিক্ত মিল হিসেবে ব্যবহার করুন, কিন্তু order_id না থাকলেও invoice_no দিয়ে verification সম্পন্ন হবে।</li>
+                  <li><strong>HMAC-SHA256 সিগনেচার ভেরিফিকেশন:</strong> <code>X-Social Agent-Signature</code> হেডারের মাধ্যমে প্রেরিত ডাটার নিরাপত্তা ও বৈধতা নিশ্চিত করে।</li>
+                  <li><strong>অর্ডার ম্যাপিং:</strong> webhook-এর <code>invoice_no</code> দিয়ে আপনার লোকাল ডাটাবেজে অর্ডার খুঁজে বের করুন। <code>invoice_no</code> হলো Social Agent-এর canonical invoice number; <code>order_id</code> থাকলে অতিরিক্ত মিল হিসেবে ব্যবহার করুন, কিন্তু order_id না থাকলেও invoice_no দিয়ে verification সম্পন্ন হবে।</li>
                   <li><strong>ইভেন্ট হ্যান্ডলিং:</strong> <code>payment.completed</code> হলে ডিজিটাল (পাসকোড প্রদান) বা ফিজিক্যাল (অ্যাডভান্স কনফার্ম ও শিপমেন্ট প্রস্তুত) আপডেট করে। <code>order.courier_booked</code> হলে কুরিয়ার ট্র্যাকিং কোড সংরক্ষণ করে।</li>
                 </ol>
               </div>
@@ -1282,10 +1282,10 @@ Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
                 <ShieldCheck className="w-3.5 h-3.5" /> Authentication & Single Central Base URL
               </div>
               <h3 className="text-lg font-bold text-white">
-                MecoPay Production API Endpoint
+                Social Agent Production API Endpoint
               </h3>
               <p className="text-xs text-slate-300 leading-relaxed mt-1">
-                ডেভেলপারদের জন্য সিস্টেমে একটি মাত্র সেন্ট্রাল এন্ডপয়েন্ট রয়েছে। আপনার ব্যাকএন্ড/কন্ট্রোলার থেকে এই একক URL-এ POST রিকোয়েস্ট পাঠাবেন, MecoPay Server Engine বাকি সব প্রোডাক্ট টাইপ ও রাউটিং হ্যান্ডেল করবে।
+                ডেভেলপারদের জন্য সিস্টেমে একটি মাত্র সেন্ট্রাল এন্ডপয়েন্ট রয়েছে। আপনার ব্যাকএন্ড/কন্ট্রোলার থেকে এই একক URL-এ POST রিকোয়েস্ট পাঠাবেন, Social Agent Server Engine বাকি সব প্রোডাক্ট টাইপ ও রাউটিং হ্যান্ডেল করবে।
               </p>
             </div>
 
@@ -1309,7 +1309,7 @@ Raw PHP: getenv("MECOPAY_WEBHOOK_SECRET")`}</pre>
 Authorization: Bearer <YOUR_BRAND_API_KEY>`}
               </pre>
               <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
-                * ব্র্যান্ডের API Key পেতে ড্যাশবোর্ডের মেনু থেকে <strong>Brand</strong> সেকশনে যান। কোনো Brand ID আলাদা পাস করতে হবে না, API Key থেকে MecoPay Server Engine অটো ব্র্যান্ড ডিটেক্ট করবে।
+                * ব্র্যান্ডের API Key পেতে ড্যাশবোর্ডের মেনু থেকে <strong>Brand</strong> সেকশনে যান। কোনো Brand ID আলাদা পাস করতে হবে না, API Key থেকে Social Agent Server Engine অটো ব্র্যান্ড ডিটেক্ট করবে।
               </p>
             </div>
           </div>
@@ -1603,7 +1603,7 @@ use App\\Models\\Order;
 class PaymentController extends Controller
 {
     /**
-     * MecoPay চেকআউট ইনিশিয়ালাইজ করুন (3-Level Guard Architecture সহ)
+     * Social Agent চেকআউট ইনিশিয়ালাইজ করুন (3-Level Guard Architecture সহ)
      */
     public function initiatePayment(Request $request)
     {
@@ -1699,9 +1699,9 @@ class PaymentController extends Controller
             $payload['courier_charge'] = $courierCharge;
         }
 
-        // MecoPay Worker Endpoint এ একক সেন্ট্রাল POST Call
+        // Social Agent Worker Endpoint এ একক সেন্ট্রাল POST Call
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer ' . env('MECOPAY_API_KEY'),
+            'Authorization' => 'Bearer ' . env('SOCIALAGENT_API_KEY'),
             'Content-Type'  => 'application/json',
         ])->post('https://api.socialagent.site/v1/create-checkout', $payload);
 
@@ -1710,7 +1710,7 @@ class PaymentController extends Controller
             $invoiceNo = $data['invoice_no'] ?? null;
             if ($invoiceNo) {
                 // নিজের order row-তে invoice_no সংরক্ষণ করুন; পরের webhook-এ invoice_no থাকবে, order_id থাকলে অতিরিক্ত মিল হবে।
-                Order::where('id', $orderId)->orWhere('order_id', $orderId)->update(['mecopay_invoice_no' => $invoiceNo]);
+                Order::where('id', $orderId)->orWhere('order_id', $orderId)->update(['socialagent_invoice_no' => $invoiceNo]);
             }
             if (!empty($data['checkout_url'])) {
                 return redirect()->away($data['checkout_url']);
@@ -1720,17 +1720,17 @@ class PaymentController extends Controller
             }
         }
 
-        return back()->with('error', 'Checkout error: ' . ($response->json('error') ?? 'MecoPay সার্ভারের সাথে সংযোগে ব্যর্থ হয়েছে।'));
+        return back()->with('error', 'Checkout error: ' . ($response->json('error') ?? 'Social Agent সার্ভারের সাথে সংযোগে ব্যর্থ হয়েছে।'));
     }
 }`;
 
 // 2. Raw PHP (Core PHP) with 3 Architecture Guards
 const rawPhpController = `<?php
 /**
- * Raw PHP Integration for MecoPay (With cart rules and 4-product validation)
+ * Raw PHP Integration for Social Agent (With cart rules and 4-product validation)
  */
 
-$apiKey = "YOUR_MECOPAY_API_KEY_HERE";
+$apiKey = "YOUR_SOCIALAGENT_API_KEY_HERE";
 $endpoint = "https://api.socialagent.site/v1/create-checkout";
 
 // -------------------------------------------------------------------------
@@ -1834,7 +1834,7 @@ $invoiceNo = $result['invoice_no'] ?? null;
 if ($httpCode === 200 && $invoiceNo) {
     // $pdo হলো আপনার বিদ্যমান merchant database PDO connection।
     $saveInvoice = $pdo->prepare(
-        'UPDATE orders SET mecopay_invoice_no = :invoice_no WHERE id = :order_id OR order_id = :order_id'
+        'UPDATE orders SET socialagent_invoice_no = :invoice_no WHERE id = :order_id OR order_id = :order_id'
     );
     $saveInvoice->execute([
         ':invoice_no' => $invoiceNo,
@@ -1850,7 +1850,7 @@ if ($httpCode === 200 && !empty($result['checkout_url'])) {
     header('Location: ' . $payload['success_url']);
     exit;
 } else {
-    echo "MecoPay Error: " . ($result['error'] ?? 'Connection Failed');
+    echo "Social Agent Error: " . ($result['error'] ?? 'Connection Failed');
 }
 ?>`;
 
@@ -1862,8 +1862,8 @@ const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-const MECOPAY_API_KEY = process.env.MECOPAY_API_KEY || 'your_api_key_here';
-const MECOPAY_ENDPOINT = 'https://api.socialagent.site/v1/create-checkout';
+const SOCIALAGENT_API_KEY = process.env.SOCIALAGENT_API_KEY || 'your_api_key_here';
+const SOCIALAGENT_ENDPOINT = 'https://api.socialagent.site/v1/create-checkout';
 
 app.post('/api/checkout', async (req, res) => {
   try {
@@ -1951,9 +1951,9 @@ app.post('/api/checkout', async (req, res) => {
       payload.courier_charge = courierChargeValue;
     }
 
-    const response = await axios.post(MECOPAY_ENDPOINT, payload, {
+    const response = await axios.post(SOCIALAGENT_ENDPOINT, payload, {
       headers: {
-        Authorization: \`Bearer \${MECOPAY_API_KEY}\`,
+        Authorization: \`Bearer \${SOCIALAGENT_API_KEY}\`,
         'Content-Type': 'application/json'
       }
     });
@@ -1962,7 +1962,7 @@ app.post('/api/checkout', async (req, res) => {
     if (invoiceNo) {
       // db হলো আপনার বিদ্যমান PostgreSQL/MySQL client বা query adapter।
       await db.query(
-        'UPDATE orders SET mecopay_invoice_no = $1 WHERE id = $2 OR order_id = $2',
+        'UPDATE orders SET socialagent_invoice_no = $1 WHERE id = $2 OR order_id = $2',
         [invoiceNo, order_id]
       );
     }
@@ -1983,8 +1983,8 @@ const pythonFullController = `import requests
 from django.db.models import Q
 from orders.models import Order
 
-MECOPAY_API_KEY = "your_brand_api_key_here"
-MECOPAY_ENDPOINT = "https://api.socialagent.site/v1/create-checkout"
+SOCIALAGENT_API_KEY = "your_brand_api_key_here"
+SOCIALAGENT_ENDPOINT = "https://api.socialagent.site/v1/create-checkout"
 
     # -------------------------------------------------------------------------
     # গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
@@ -2048,16 +2048,16 @@ MECOPAY_ENDPOINT = "https://api.socialagent.site/v1/create-checkout"
         payload["courier_charge"] = courier_charge
 
     headers = {
-        "Authorization": f"Bearer {MECOPAY_API_KEY}",
+        "Authorization": f"Bearer {SOCIALAGENT_API_KEY}",
         "Content-Type": "application/json"
     }
 
-    response = requests.post(MECOPAY_ENDPOINT, json=payload, headers=headers)
+    response = requests.post(SOCIALAGENT_ENDPOINT, json=payload, headers=headers)
     result = response.json()
     invoice_no = result.get('invoice_no')
     if response.status_code == 200 and invoice_no:
         # আপনার Django Order model/ORM বা বিদ্যমান DB adapter ব্যবহার করুন।
-        Order.objects.filter(Q(pk=request_data['order_id']) | Q(order_id=request_data['order_id'])).update(mecopay_invoice_no=invoice_no)
+        Order.objects.filter(Q(pk=request_data['order_id']) | Q(order_id=request_data['order_id'])).update(socialagent_invoice_no=invoice_no)
     # invoice_no-ই পরের webhook verification-এর canonical identifier; order_id থাকলে অতিরিক্ত মিল হবে।
 
     if response.status_code == 200:
@@ -2075,17 +2075,17 @@ namespace App\\Http\\Controllers;
 use Illuminate\\Http\\Request;
 use App\\Models\\Order;
 
-class MecoPayWebhookController extends Controller
+class Social AgentWebhookController extends Controller
 {
     /**
-     * MecoPay Webhook Listener & Order Fulfillment
-     * Synchronized with Cloudflare API Worker & Supabase Edge Functions
+     * Social Agent Webhook Listener & Order Fulfillment
+     * Synchronized with the API service
      */
     public function handle(Request $request)
     {
         $rawPayload = $request->getContent();
-        $receivedSignature = $request->header('X-MecoPay-Signature');
-        $webhookSecret = env('MECOPAY_WEBHOOK_SECRET');
+        $receivedSignature = $request->header('X-Social Agent-Signature');
+        $webhookSecret = env('SOCIALAGENT_WEBHOOK_SECRET');
 
         // -------------------------------------------------------------------------
         // ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
@@ -2120,7 +2120,7 @@ class MecoPayWebhookController extends Controller
             });
         }
         if ($invoiceNo) {
-            $orderQuery->where('mecopay_invoice_no', $invoiceNo);
+            $orderQuery->where('socialagent_invoice_no', $invoiceNo);
         }
         $order = $orderQuery->first();
 
@@ -2245,15 +2245,15 @@ class MecoPayWebhookController extends Controller
 
 const rawPhpWebhookCode = `<?php
 /**
- * MecoPay Webhook Listener & Order Fulfillment (Core PHP / PDO)
- * Synchronized with Cloudflare API Worker & Supabase Edge Functions
+ * Social Agent Webhook Listener & Order Fulfillment (Core PHP / PDO)
+ * Synchronized with the API service
  */
 
 header('Content-Type: application/json');
 
-$webhookSecret = getenv('MECOPAY_WEBHOOK_SECRET');
+$webhookSecret = getenv('SOCIALAGENT_WEBHOOK_SECRET');
 $rawPayload = file_get_contents('php://input');
-$receivedSignature = $_SERVER['HTTP_X_MECOPAY_SIGNATURE'] ?? '';
+$receivedSignature = $_SERVER['HTTP_X_SOCIALAGENT_SIGNATURE'] ?? '';
 
 // -------------------------------------------------------------------------
 // ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
@@ -2306,7 +2306,7 @@ if ($orderId) {
     $params[':order_id'] = $orderId;
 }
 if ($invoiceNo) {
-    $conditions[] = 'mecopay_invoice_no = :invoice_no';
+    $conditions[] = 'socialagent_invoice_no = :invoice_no';
     $params[':invoice_no'] = $invoiceNo;
 }
 $lookup = $pdo->prepare('SELECT * FROM orders WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1');
@@ -2337,7 +2337,7 @@ if ($event === 'payment.completed') {
 
     if ($productType === 'digital') {
         // ডিজিটাল: ১০০% ফুল পেমেন্ট সফল, পাসকোড ও এক্সেস লিংক কনফার্ম
-        $save = $pdo->prepare("UPDATE orders SET payment_status = 'paid', order_status = 'completed', amount_paid = :amount, mecopay_passcode = :passcode, telegram_link = :telegram, facebook_group = :facebook, google_drive = :drive WHERE id = :id");
+        $save = $pdo->prepare("UPDATE orders SET payment_status = 'paid', order_status = 'completed', amount_paid = :amount, socialagent_passcode = :passcode, telegram_link = :telegram, facebook_group = :facebook, google_drive = :drive WHERE id = :id");
         $save->execute([':amount' => $paidAmount, ':passcode' => $passcode, ':telegram' => $telegramLink, ':facebook' => $fbGroupLink, ':drive' => $driveLink, ':id' => $merchantOrderId]);
 
         echo json_encode([
@@ -2425,11 +2425,11 @@ app.use(express.json({
   }
 }));
 
-const WEBHOOK_SECRET = process.env.MECOPAY_WEBHOOK_SECRET;
+const WEBHOOK_SECRET = process.env.SOCIALAGENT_WEBHOOK_SECRET;
 
-app.post('/api/mecopay/webhook', async (req, res) => {
+app.post('/api/socialagent/webhook', async (req, res) => {
   try {
-    const receivedSignature = req.headers['x-mecopay-signature'];
+    const receivedSignature = req.headers['x-socialagent-signature'];
 
     // -------------------------------------------------------------------------
     // ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
@@ -2466,7 +2466,7 @@ app.post('/api/mecopay/webhook', async (req, res) => {
     }
     if (invoiceNo) {
       lookupParams.push(invoiceNo);
-      lookupConditions.push('mecopay_invoice_no = $' + lookupParams.length);
+      lookupConditions.push('socialagent_invoice_no = $' + lookupParams.length);
     }
     const lookupSql = 'SELECT * FROM orders WHERE ' + lookupConditions.join(' AND ') + ' LIMIT 1';
     const orderResult = await db.query(
@@ -2490,7 +2490,7 @@ app.post('/api/mecopay/webhook', async (req, res) => {
         const telegramLink = delivery.telegram_link || '';
         const fbGroupLink = delivery.facebook_group_link || '';
         const driveLink = delivery.google_drive_link || '';
-        await db.query('UPDATE orders SET payment_status = $1, order_status = $2, amount_paid = $3, mecopay_passcode = $4, telegram_link = $5, facebook_group = $6, google_drive = $7 WHERE id = $8', ['paid', 'completed', paidAmount, passcode, telegramLink, fbGroupLink, driveLink, order.id]);
+        await db.query('UPDATE orders SET payment_status = $1, order_status = $2, amount_paid = $3, socialagent_passcode = $4, telegram_link = $5, facebook_group = $6, google_drive = $7 WHERE id = $8', ['paid', 'completed', paidAmount, passcode, telegramLink, fbGroupLink, driveLink, order.id]);
 
         return res.status(200).json({
           status: 'success',
@@ -2577,19 +2577,19 @@ from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Q
 from orders.models import Order  # আপনার existing Order model
 
-WEBHOOK_SECRET = os.getenv("MECOPAY_WEBHOOK_SECRET")
+WEBHOOK_SECRET = os.getenv("SOCIALAGENT_WEBHOOK_SECRET")
 
 @csrf_exempt
-def mecopay_webhook_view(request):
+def socialagent_webhook_view(request):
     """
-    MecoPay Webhook Listener & Order Fulfillment (Django / Flask)
-    Synchronized with Cloudflare API Worker & Supabase Edge Functions
+    Social Agent Webhook Listener & Order Fulfillment (Django / Flask)
+    Synchronized with the API service
     """
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed. Use POST."}, status=405)
 
     raw_body = request.body.decode('utf-8')
-    received_signature = request.headers.get("X-MecoPay-Signature", "")
+    received_signature = request.headers.get("X-Social Agent-Signature", "")
 
     # -------------------------------------------------------------------------
     # ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
@@ -2625,7 +2625,7 @@ def mecopay_webhook_view(request):
     if order_id:
         lookup &= (Q(id=order_id) | Q(order_id=order_id))
     if invoice_no:
-        lookup &= Q(mecopay_invoice_no=invoice_no)
+        lookup &= Q(socialagent_invoice_no=invoice_no)
     order = Order.objects.filter(lookup).first()
     if not order:
         return JsonResponse({"error": "Order not found in merchant database."}, status=404)
@@ -2644,7 +2644,7 @@ def mecopay_webhook_view(request):
             telegram_link = delivery.get("telegram_link")
             fb_group_link = delivery.get("facebook_group_link")
             drive_link = delivery.get("google_drive_link")
-            Order.objects.filter(pk=order.pk).update(payment_status="paid", order_status="completed", amount_paid=paid_amount, mecopay_passcode=passcode, telegram_link=telegram_link, facebook_group=fb_group_link, google_drive=drive_link)
+            Order.objects.filter(pk=order.pk).update(payment_status="paid", order_status="completed", amount_paid=paid_amount, socialagent_passcode=passcode, telegram_link=telegram_link, facebook_group=fb_group_link, google_drive=drive_link)
 
             return JsonResponse({
                 "status": "success",

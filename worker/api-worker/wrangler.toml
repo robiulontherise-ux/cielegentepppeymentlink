@@ -8,16 +8,18 @@ preview_urls = true
 # JSON API only — no HTML pages are served from this hostname.
 routes = [
   { pattern = "api.socialagent.site/*", zone_name = "socialagent.site" },
-  # TikTok OAuth callback + webhook live on the main hostname (the URL registered with
-  # the TikTok app). `/webhooks/*` is a wildcard because an exact-path route does not
-  # reliably match POST on a Pages custom domain; apiworker already handles Meta and
-  # Telegram webhooks under the same prefix.
+  # Same-origin dashboard API for the 100% BYOK Social Agent (`/api/social/config`,
+  # `/api/social/webhook/regenerate`, `/api/social/disconnect`). Public webhook URLs are
+  # `https://api.socialagent.site/webhooks/meta/{webhook_code}` and
+  # `.../webhooks/telegram/{webhook_code}` — the wildcard keeps both hostnames working.
   { pattern = "socialagent.site/api/social/*", zone_name = "socialagent.site" },
   { pattern = "socialagent.site/webhooks/*", zone_name = "socialagent.site" },
 ]
 
 [vars]
 API_HOST = "api.socialagent.site"
+# Public base URL for the copyable webhook URLs shown in the dashboard.
+API_PUBLIC_URL = "https://api.socialagent.site"
 CHECKOUT_HOST = "checkout.socialagent.site"
 DEFAULT_CURRENCY = "BDT"
 # 30 days of invoice history inside KV (seconds).
@@ -26,9 +28,8 @@ ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 # Fallback URL for the BrandInvoiceObject sync when the CHECKOUT_WORKER service binding
 # is unavailable (the binding is preferred). Empty disables the fallback.
 BRAND_INVOICE_SYNC_URL = "https://checkout.socialagent.site"
-# TikTok Business Messaging OAuth (keys are encrypted Secrets, never in this file).
-TIKTOK_REDIRECT_URI = "https://socialagent.site/api/social/oauth/tiktok/callback"
-TIKTOK_MESSAGE_API = "https://open.tiktokapis.com/v2/business/message/send/"
+# TikTok Business Messaging OAuth is retired: Social Agent is 100% BYOK (no central
+# META_* / TIKTOK_* app credentials are read anywhere in this Worker).
 
 # Canonical brand records (`brand:{brand_unique_code}`) + authworker brand records
 # (`brand:{client_id}:{brand_id}`, which hold api_key / webhook_secret).

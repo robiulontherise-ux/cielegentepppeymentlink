@@ -202,7 +202,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       whyNeeded: 'গুগল সার্চে মানুষ যখন কিছু খোঁজে, তখন সবার আগে এই বড় নীল লেখাটি তাদের চোখে পড়ে। এটি দেখেই মানুষ সিদ্ধান্ত নেয় তারা ভেতরে ক্লিক করবে কি না।',
       howToWrite: 'প্রধান কি-ওয়ার্ড দিয়ে শুরু করুন। ৫০ থেকে ৬০ অক্ষরের মধ্যে রাখুন যাতে গুগলের সার্চ রেজাল্টে টাইটেল কেটে না যায় (ডট ডট না হয়)। ব্র্যান্ডের নাম শেষে যুক্ত করুন।',
       examples: [
-        'T500 Smart Watch - 40% Discount in BD | MecoPay Store',
+        'T500 Smart Watch - 40% Discount in BD | Social Agent Store',
         'BUET Admission Math Solution Guide 2026',
         'Organic Honey 500g - 100% Pure & Lab Tested'
       ],
@@ -298,7 +298,7 @@ ${defaultHomeContent}`
       const result = await listBrandCoupons({ brandId: couponBrandId });
       setBrandCoupons(result.coupons || []);
     } catch (err: any) {
-      showNotice('Coupons could not be loaded: ' + (err?.message || 'KV unavailable'));
+      showNotice('Coupons could not be loaded: ' + (err?.message || 'storage unavailable'));
     }
   };
 
@@ -335,9 +335,9 @@ ${defaultHomeContent}`
       }, { brandId: couponBrandId });
       setBrandCoupons(result.coupons || []);
       setCouponForm({ code: '', type: 'percent', value: '', expires_at: '', max_uses: '' });
-      showNotice(`Coupon ${code} saved to BRAND_KV (coupons:${result.brand || ''}).`);
+      showNotice(`Coupon ${code} saved (coupons:${result.brand || ''}).`);
     } catch (err: any) {
-      showNotice('Coupon save failed: ' + (err?.message || 'KV unavailable'));
+      showNotice('Coupon save failed: ' + (err?.message || 'storage unavailable'));
     } finally {
       setCouponBusy('');
     }
@@ -447,16 +447,16 @@ ${defaultHomeContent}`
 <img src="${uploadedUrl}" alt="Uploaded Image" style="max-width: 100%; border-radius: 8px;" />
 `;
             setPostContent(prev => prev + '<br/>' + imageMarkdown + '<br/>');
-            showNotice('Image uploaded to R2 and added to content!');
+            showNotice('Image uploaded and added to content!');
           } else {
             setPostThumbnail(uploadedUrl);
-            showNotice('Thumbnail uploaded to R2!');
+            showNotice('Thumbnail uploaded!');
           }
           return;
         }
         // 404/503 -> this brand has no No-Code site yet; fall back to Supabase Storage.
         if (result.status !== 404 && result.status !== 503) {
-          showNotice(result.data?.message || 'R2 upload failed.');
+          showNotice(result.data?.message || 'Upload failed.');
           return;
         }
       }
@@ -712,7 +712,7 @@ ${postContent}`
           if (result.status === 404) {
             // No No-Code site exists for this brand yet -> keep the Supabase path working.
             await onSavePost(newOrUpdatedPost);
-            showNotice('Saved (Supabase) — no No-Code site was found for this brand yet.');
+            showNotice('Saved — no No-Code site was found for this brand yet.');
             setActiveTab(isCustomPage ? 'pages' : 'posts');
             return;
           }
@@ -768,7 +768,7 @@ ${postContent}`
     setCatDesc('');
     setCatIconImage('');
     setCatCustomBadge('');
-    showNotice('Navbar category updated successfully in Supabase!');
+    showNotice('Navbar category updated successfully!');
   };
 
   return (
@@ -801,7 +801,7 @@ ${postContent}`
                 <h1 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
                   Admin CMS Studio
                   <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                    Live Supabase Sync
+                    Live Sync
                   </span>
                 </h1>
                 <p className="text-xs text-slate-400">
@@ -884,7 +884,7 @@ ${postContent}`
             <div className="flex items-center justify-between mb-4 flex-wrap gap-4">
               <div>
                 <h2 className="text-lg font-bold text-white">All Published Posts & Series</h2>
-                <p className="text-xs text-slate-400">Manage all articles, question banks, and volumes stored in Supabase.</p>
+                <p className="text-xs text-slate-400">Manage all articles, question banks, and volumes stored in your library.</p>
               </div>
               <button
                 onClick={() => handleStartNewPost(false)}
@@ -1478,8 +1478,8 @@ ${postContent}`
                   স্টোর / কোর্স কুপন (Store Coupons)
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  আপনার নিজের ব্র্যান্ডের কুপন — BRAND_KV <span className="font-mono">coupons:{couponBrandId || 'brand'}</span>।
-                  চেকআউটে সার্ভার-সাইডে ভ্যালিডেট হয়, Neon ব্যবহার হয় না।
+                  আপনার নিজের ব্র্যান্ডের কুপন — <span className="font-mono">coupons:{couponBrandId || 'brand'}</span>।
+                  চেকআউটে সার্ভার-সাইডে ভ্যালিডেট হয়।
                 </p>
               </div>
 
@@ -1544,7 +1544,7 @@ ${postContent}`
                 disabled={couponBusy === 'save'}
                 className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold disabled:opacity-50"
               >
-                {couponBusy === 'save' ? 'Saving…' : 'Save Coupon (BRAND_KV)'}
+                {couponBusy === 'save' ? 'Saving…' : 'Save Coupon'}
               </button>
 
               <div className="space-y-2" id="brand-coupon-list">
@@ -1713,7 +1713,7 @@ ${postContent}`
                   {activeTab === 'new-post' ? 'Create New Post / Module' : `Edit: ${editingPost?.title}`}
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Rich Markdown, thumbnails, pricing & SEO sync to your No-Code site (KV + R2) — Supabase is only the fallback.
+                  Rich Markdown, thumbnails, pricing & SEO sync to your No-Code site — synced instantly.
                 </p>
               </div>
 
@@ -1723,7 +1723,7 @@ ${postContent}`
                   className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white text-xs font-bold shadow-md shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
-                  <span>{ncIsSiteConfigured(siteSettings as any) ? 'Publish to No-Code Site' : 'Publish to Supabase'}</span>
+                  <span>{ncIsSiteConfigured(siteSettings as any) ? 'Publish to No-Code Site' : 'Publish'}</span>
                 </button>
               </div>
             </div>
@@ -1771,7 +1771,7 @@ ${postContent}`
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Serial (KV order — empty = auto max+1)</label>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Serial (empty = auto max+1)</label>
                 <input
                   type="number"
                   min="1"
@@ -1901,7 +1901,7 @@ ${postContent}`
                   <div>
                     <h4 className="text-sm font-bold text-amber-200">🔒 কাস্টম হিডেন পেজ (Auto No-Index সক্রিয়)</h4>
                     <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                      এই পোস্টটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের MecoPay Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
+                      এই পোস্টটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের Social Agent Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
                     </p>
                     <p className="text-[11px] text-slate-400 mt-1.5">
                       💡 আপনি যদি এটিকে গুগলে র‍্যাঙ্ক করাতে চান এবং সার্চে প্রদর্শন করতে চান, তবে ওপরের ডিসপ্লে সেটিংস থেকে <strong>"Make this a Custom Hidden Page"</strong> অপশনটির টিক তুলে দিন।
@@ -2015,7 +2015,7 @@ ${postContent}`
                       </div>
                       <input
                         type="text"
-                        placeholder="smart watch, t500, online shopping, mecopay"
+                        placeholder="smart watch, t500, online shopping, social agent"
                         value={seoKeywords}
                         onChange={(e) => setSeoKeywords(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
@@ -2047,17 +2047,17 @@ ${postContent}`
                         }
                         if (siteSettings?.subdomain?.trim()) {
                           const s = siteSettings.subdomain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-                          return `https://${s}.mecopay.space`;
+                          return `https://${s}.socialagent.site`;
                         }
                         if (siteName?.trim()) {
                           const slug = siteName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-                          return `https://${slug || 'site'}.mecopay.space`;
+                          return `https://${slug || 'site'}.socialagent.site`;
                         }
                         if (siteSettings?.site_name?.trim()) {
                           const slug = siteSettings.site_name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-                          return `https://${slug || 'site'}.mecopay.space`;
+                          return `https://${slug || 'site'}.socialagent.site`;
                         }
-                        return 'https://mysite.mecopay.space';
+                        return 'https://mysite.socialagent.site';
                       })();
 
                       const effectivePostSlug = (postSlug || '').trim() || (postTitle ? postTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : 'your-post-slug');
