@@ -549,6 +549,9 @@ export default function SuperAdminPanel() {
     showToast(`You are now on invoice ${result.data.call?.invoice_id || ''}.`, 'success');
     const refreshed = await fetchSupportCallQueue();
     if (refreshed.ok) setQueue(refreshed.data);
+    if (result.data.call?.join_url) {
+      window.open(result.data.call.join_url, '_blank', 'noopener,noreferrer');
+    }
   }
 
   if (loading) {

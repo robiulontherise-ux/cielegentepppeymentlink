@@ -81,6 +81,7 @@ export function normalizeHubState(raw) {
       connected_at: text(entry?.connected_at, 40),
       ended_at: text(entry?.ended_at, 40),
       meeting_id: text(entry?.meeting_id, 120),
+      join_url: text(entry?.join_url, 500),
       end_reason: text(entry?.end_reason, 80),
     };
   }
@@ -137,6 +138,7 @@ export function createCall(state, {
   brandUniqueCode = '',
   customerName = '',
   meetingId = '',
+  joinUrl = '',
   now = Date.now(),
 } = {}) {
   const normalized = normalizeHubState(state);
@@ -158,6 +160,7 @@ export function createCall(state, {
     connected_at: '',
     ended_at: '',
     meeting_id: text(meetingId, 120),
+    join_url: text(joinUrl, 500),
     end_reason: '',
   };
   normalized.counter = counter;

@@ -160,8 +160,8 @@ export class SupportCallHubObject extends DurableObject {
     return { ok: true, admin: result.admin, counts: result.counts };
   }
 
-  async registerCall({ invoiceId = '', brandUniqueCode = '', customerName = '', meetingId = '' } = {}) {
-    const result = createCall(await this.load(), { invoiceId, brandUniqueCode, customerName, meetingId });
+  async registerCall({ invoiceId = '', brandUniqueCode = '', customerName = '', meetingId = '', joinUrl = '' } = {}) {
+    const result = createCall(await this.load(), { invoiceId, brandUniqueCode, customerName, meetingId, joinUrl });
     if (!result.ok) return result;
     if (!result.already) await this.save(result.state);
     this.broadcastQueue(result.state);

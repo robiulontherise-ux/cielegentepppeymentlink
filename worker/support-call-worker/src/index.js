@@ -297,6 +297,7 @@ async function handleJoin(request, env) {
     brandUniqueCode,
     customerName,
     meetingId: retried.value.meeting_id,
+    joinUrl: retried.value.join_url,
   });
   if (!registered?.ok) {
     return jsonError(503, registered?.error || 'call_register_failed', 'The call could not be queued.');
