@@ -1,5 +1,5 @@
 name = "nocode-middle-worker"
-main = "src/index.js"
+main = "src/worker-entry.js"
 compatibility_date = "2026-12-22"
 keep_vars = true
 
@@ -76,3 +76,37 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 [[r2_buckets]]
 binding = "SITE_ASSETS"
 bucket_name = "mecopay-brand-logos"
+
+# Private exam files (question PDFs, ideal answer sheets, student OMR/written uploads).
+# NO public domain / r2.dev URL — only served through an auth-gated route.
+[[r2_buckets]]
+binding = "EXAM_FILES"
+bucket_name = "socialagent-exam-files"
+
+# Workers AI binding for the Vision evaluation (no AI Gateway).
+[ai]
+binding = "AI"
+
+# ExamSessionObject — one DO per student+exam: the server timer (started_at / deadline_at /
+# grace_deadline_at) and the per-student attempts. A refresh can never reset the timer.
+[[durable_objects.bindings]]
+name = "EXAM_SESSION"
+class_name = "ExamSessionObject"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ExamSessionObject"]
+
+# SEPARATE Vision AI evaluation queue (so thousands of submissions never crash the Worker).
+# max_concurrency caps parallel Vision calls; max_retries 3 then the DLQ catches failures.
+[[queues.producers]]
+binding = "EXAM_EVAL_QUEUE"
+queue = "edtech-exam-eval-queue"
+
+[[queues.consumers]]
+queue = "edtech-exam-eval-queue"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 10
+max_retries = 3
+dead_letter_queue = "edtech-exam-eval-dlq"

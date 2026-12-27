@@ -29,6 +29,13 @@ MAX_ROWS_PER_SHARD = "5000"
 DO_SQLITE_LIMIT_BYTES = "1073741824"
 # Optional Telegram bot used for one-time digital delivery links (member_limit: 1).
 # TELEGRAM_BOT_TOKEN is a Secret in the dashboard, never in this file.
+# Customer order notification (when the merchant switches it ON): sender + support page.
+EMAIL_FROM = "auth@socialagent.site"
+SUPPORT_CALL_URL = "https://socialagent.site/api/support-call/page"
+
+# Cloudflare Email Service binding for the customer order notification HTML email.
+[[send_email]]
+name = "EMAIL"
 
 # Canonical brand records (`brand:{brand_unique_code}`) + paylinks/invoices.
 [[kv_namespaces]]

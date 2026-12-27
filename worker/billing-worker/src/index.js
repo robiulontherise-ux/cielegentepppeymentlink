@@ -68,6 +68,7 @@ import { couponRedeemText, couponValidateText, signCouponRequest } from '../../s
 import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
 import { readBillingSettings, readCouponMirror, validateMirrorCoupon } from '../../shared/influencerCoupons.js';
 import { signedAiHeaders } from '../../shared/aiSignature.js';
+import { buildBillingActivationEmail, buildBillingActivationTelegram } from '../../shared/emailTemplates.js';
 
 const HTML_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -611,7 +612,8 @@ async function handlePayInvoice(request, env, invoiceNo) {
   }
   // Influencer coupon: idempotent conversion + 40% commission on PAID.
   const coupon = await redeemCoupon(env, paid.invoice, '');
-  return jsonResponse({ ok: true, invoice: paid.invoice, enabled: paid.enabled, kv: paid.kv, credit, coupon });
+  const receipt = await sendActivationReceipt(env, paid.invoice, { enabled: paid.enabled });
+  return jsonResponse({ ok: true, invoice: paid.invoice, enabled: paid.enabled, kv: paid.kv, credit, coupon, receipt });
 }
 
 async function creditEdtechTopup(env, invoice) {
@@ -902,6 +904,7 @@ async function settleSessionPayment(env, session, { trxId = '', amount = 0, meth
     credit = await creditEdtechTopup(env, paid.invoice);
   }
   const coupon = await redeemCoupon(env, paid.invoice, paid.invoice?.meta?.buyer_email || '');
+  const receipt = await sendActivationReceipt(env, paid.invoice, { enabled: paid.enabled || [] });
   await markPaymentSessionPaid(kv, session, { trxId, amount, now });
   return {
     ok: true,
@@ -912,6 +915,7 @@ async function settleSessionPayment(env, session, { trxId = '', amount = 0, meth
     kv: paid.kv || null,
     credit,
     coupon,
+    receipt,
   };
 }
 
@@ -1087,6 +1091,63 @@ async function notifyBillingPaid(env, invoice) {
   return { ok: false, via: 'dashboard', tier: target.tier };
 }
 
+// HTML activation receipt (email) + Telegram receipt sent once a plan invoice is verified
+// and its services are switched ON. Never throws: a failed receipt must not undo a payment.
+async function sendActivationReceipt(env, invoice, { enabled = [] } = {}) {
+  if (!invoice || invoice.kind === 'edtech_topup') return { skipped: true, reason: 'not_plan_invoice' };
+  const clientId = String(invoice.client_id || '').trim();
+  const contact = clientId ? await readJsonBodySafe(env, `client:${clientId}:contact`) : {};
+  const items = Array.isArray(invoice.items) ? invoice.items : [];
+  const services = items.length
+    ? items.map((item) => ({
+      name: String(item?.name || item?.service_id || item?.id || 'Service').slice(0, 120),
+      period_days: Number(item?.days) || Number(env?.SERVICE_PERIOD_DAYS) || 30,
+      expires_at: '',
+    }))
+    : enabled.map((id) => ({ name: String(id), period_days: Number(env?.SERVICE_PERIOD_DAYS) || 30 }));
+  const receipt = buildBillingActivationEmail({
+    brandName: 'Social Agent',
+    hostname: 'socialagent.site',
+    services,
+    invoiceId: invoice.invoice_no || '',
+    amount: Number(invoice.paid_amount ?? invoice.amount) || 0,
+    currency: invoice.currency || 'BDT',
+    periodDays: Number(env?.SERVICE_PERIOD_DAYS) || 30,
+    dashboardUrl: 'https://socialagent.site/dashboard',
+  });
+  const target = resolveAlertTarget(contact, env);
+  const email = target.email || normalizeAlertEmail(contact.email);
+  const results = { email: null, telegram: null };
+  if (email && env?.EMAIL && typeof env.EMAIL.send === 'function') {
+    try {
+      await env.EMAIL.send({
+        from: { email: String(env?.ALERT_EMAIL_FROM || 'billing@socialagent.site'), name: 'Social Agent Billing' },
+        to: email,
+        subject: receipt.subject,
+        text: receipt.text,
+        html: receipt.html,
+      });
+      results.email = { ok: true };
+    } catch (error) {
+      results.email = { ok: false, error: String(error?.message || error) };
+    }
+  }
+  if (target.channel === 'telegram' && target.chat_id) {
+    const tgText = buildBillingActivationTelegram({
+      brandName: 'Social Agent',
+      services,
+      invoiceId: invoice.invoice_no || '',
+      amount: Number(invoice.paid_amount ?? invoice.amount) || 0,
+      currency: invoice.currency || 'BDT',
+      periodDays: Number(env?.SERVICE_PERIOD_DAYS) || 30,
+      dashboardUrl: 'https://socialagent.site/dashboard',
+    });
+    const sent = await sendTelegramAlert(env, { chatId: target.chat_id, text: tgText });
+    results.telegram = { ok: sent.ok === true };
+  }
+  return results;
+}
+
 async function readJsonBodySafe(env, key) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   if (!kv || typeof kv.get !== 'function') return {};
@@ -1148,6 +1209,7 @@ async function handleBillingSmsMatch(request, env) {
     || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')));
   const credit = isCredits ? await topupPlatformAiCredits(env, invoice) : null;
   const alert = await notifyBillingPaid(env, { ...invoice, ...paid.invoice, trx_id: trxId });
+  const receipt = isCredits ? null : await sendActivationReceipt(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
   return jsonResponse({
     ok: true,
     matched: true,
@@ -1157,6 +1219,7 @@ async function handleBillingSmsMatch(request, env) {
     credits_added: credit?.ok ? 3000 : 0,
     credit,
     alert,
+    receipt,
   });
 }
 

@@ -15,12 +15,52 @@
 
 import { currentTimestamp } from '../../shared/checkoutSignature.js';
 
-export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx']);
+export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx', 'paperfly', 'ecourier']);
 
 export const COURIER_ENDPOINTS = Object.freeze({
   steadfast: 'https://portal.packzy.com/api/v1/create_order',
   pathao: 'https://api-hermes.pathao.com/aladdin/api/v1/orders',
   redx: 'https://openapi.redx.com.bd/v1.0.0-beta/parcel',
+  paperfly: 'https://api.paperfly.com.bd/restapi/OrderInsertion',
+  paperfly_status: 'https://api.paperfly.com.bd/restapi/OrderStatus',
+  paperfly_cancel: 'https://api.paperfly.com.bd/restapi/CancelOrder',
+  ecourier: 'https://api.ecourier.com.bd/api/order/add-order',
+  ecourier_tracking: 'https://api.ecourier.com.bd/api/order/tracking',
+});
+
+// Plain-Bangla setup notes shown in the dashboard for every provider. Which portal to open
+// and which exact key/credential to paste — no secret value is ever stored here.
+export const COURIER_SETUP_GUIDES = Object.freeze({
+  steadfast: {
+    label: 'Steadfast',
+    portal: 'https://portal.packzy.com',
+    bn: 'Steadfast পোর্টালে ঢুকে API Settings থেকে API Key ও Secret Key কপি করে বসান। পেমেন্ট নম্বর আলাদা, শুধু courier credential লাগবে।',
+    fields: ['api_key', 'secret_key'],
+  },
+  pathao: {
+    label: 'Pathao',
+    portal: 'https://merchant.pathao.com',
+    bn: 'Pathao Merchant প্যানেলে ঢুকে Developer/API থেকে Access Token নিন এবং Store ID কপি করে বসান।',
+    fields: ['access_token', 'store_id'],
+  },
+  redx: {
+    label: 'RedX',
+    portal: 'https://redx.com.bd',
+    bn: 'RedX পোর্টালের API Access থেকে Access Token নিন এবং Delivery Area ID বসান।',
+    fields: ['access_token', 'delivery_area_id'],
+  },
+  paperfly: {
+    label: 'Paperfly',
+    portal: 'https://merchant.paperfly.com.bd',
+    bn: 'Paperfly Merchant পোর্টাল থেকে Paperfly API Key (paperflykey) নিন, এবং আপনার merchant username/password বসান। OrderInsertion / OrderStatus / CancelOrder এই তিনটিই এই credential দিয়ে কল হবে।',
+    fields: ['paperfly_key', 'merchant_username', 'merchant_password'],
+  },
+  ecourier: {
+    label: 'eCourier',
+    portal: 'https://merchant.ecourier.com.bd',
+    bn: 'eCourier Merchant পোর্টাল থেকে API USER, API KEY ও API SECRET কপি করে বসান। অর্ডার ও ট্র্যাকিং দুটোই এই তিনটি credential দিয়ে কল হবে।',
+    fields: ['store_id', 'api_key', 'secret_key'],
+  },
 });
 
 // Product type -> the per-type ON/OFF switch that decides auto-booking.
@@ -58,6 +98,10 @@ export function normalizeCourierConfig(raw) {
     store_id: text(input.store_id, 80),
     access_token: text(input.access_token, 500),
     delivery_area_id: text(input.delivery_area_id, 80),
+    // Paperfly: paperflykey + merchant username/password.
+    paperfly_key: text(input.paperfly_key, 200),
+    merchant_username: text(input.merchant_username, 120),
+    merchant_password: text(input.merchant_password, 200),
     updated_at: text(input.updated_at, 40),
   };
 }
@@ -76,6 +120,15 @@ export function missingCourierCredentials(config) {
   } else if (value.provider === 'redx') {
     if (!value.access_token) missing.push('access_token');
     if (!value.delivery_area_id) missing.push('delivery_area_id');
+  } else if (value.provider === 'paperfly') {
+    if (!value.paperfly_key) missing.push('paperfly_key');
+    if (!value.merchant_username) missing.push('merchant_username');
+    if (!value.merchant_password) missing.push('merchant_password');
+  } else if (value.provider === 'ecourier') {
+    // eCourier: API-USER (store_id), API-KEY (api_key), API-SECRET (secret_key).
+    if (!value.store_id) missing.push('store_id');
+    if (!value.api_key) missing.push('api_key');
+    if (!value.secret_key) missing.push('secret_key');
   }
   return missing;
 }
@@ -168,6 +221,63 @@ export function buildCourierRequest(config, parcel) {
     };
   }
 
+  if (value.provider === 'paperfly') {
+    // Paperfly OrderInsertion: `paperflykey` header + merchant username/password.
+    return {
+      ok: true,
+      provider: 'paperfly',
+      url: COURIER_ENDPOINTS.paperfly,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        paperflykey: value.paperfly_key,
+        username: value.merchant_username,
+        password: value.merchant_password,
+      },
+      body: {
+        storeName: value.store_id || '',
+        orderRef: item.order_id || `order-${currentTimestamp()}`,
+        recipientName: item.recipient_name,
+        recipientPhone: item.recipient_phone,
+        recipientAddress: item.recipient_address,
+        productBrief: item.note || 'Product',
+        packagePrice: item.cod_amount,
+        max_weight: item.weight,
+        deliveryType: 'Regular',
+        merchantName: value.merchant_username,
+        merchantContact: value.store_id || '',
+      },
+    };
+  }
+
+  if (value.provider === 'ecourier') {
+    // eCourier add-order: API-USER / API-KEY / API-SECRET headers.
+    return {
+      ok: true,
+      provider: 'ecourier',
+      url: COURIER_ENDPOINTS.ecourier,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'API-USER': value.store_id,
+        'API-KEY': value.api_key,
+        'API-SECRET': value.secret_key,
+      },
+      body: {
+        recipient_name: item.recipient_name,
+        recipient_mobile: item.recipient_phone,
+        recipient_address: item.recipient_address,
+        product_price: item.cod_amount,
+        weight: item.weight,
+        package_id: item.order_id || `order-${currentTimestamp()}`,
+        processing_fee: 0,
+        city: item.delivery_area || 'Dhaka',
+        thana: item.delivery_area || '',
+        note: item.note,
+      },
+    };
+  }
+
   return {
     ok: true,
     provider: 'redx',
@@ -212,6 +322,36 @@ export function readTracking(result, provider) {
       consignment_id: consignmentId,
     };
   }
+  if (provider === 'paperfly') {
+    const inner = data.data && typeof data.data === 'object' ? data.data : {};
+    const row = Array.isArray(data.response) ? data.response[0] || {} : {};
+    const tracking = String(
+      data.tracking_number || data.trackingNumber || data.tracking_no || data.orderRef
+      || inner.tracking_number || inner.trackingNumber || inner.orderRef
+      || row.tracking_number || row.trackingNumber || '',
+    ).trim();
+    return {
+      tracking_code: tracking,
+      tracking_url: tracking ? `https://paperfly.com.bd/tracking?tracking_id=${encodeURIComponent(tracking)}` : '',
+      consignment_id: String(inner.orderRef || data.orderRef || row.orderRef || '').trim(),
+    };
+  }
+
+  if (provider === 'ecourier') {
+    const inner = data.data && typeof data.data === 'object' ? data.data : {};
+    const row = Array.isArray(data.data) ? data.data[0] || {} : {};
+    const tracking = String(
+      data.tracking_id || data.tracking_code || data.parcel_id
+      || inner.tracking_id || inner.tracking_code || inner.id
+      || row.tracking_id || row.tracking_code || row.id || '',
+    ).trim();
+    return {
+      tracking_code: tracking,
+      tracking_url: tracking ? `https://ecourier.com.bd/track/?tracking_id=${encodeURIComponent(tracking)}` : '',
+      consignment_id: String(row.id || inner.id || data.id || '').trim(),
+    };
+  }
+
   const tracking = String(data.tracking_id || '').trim();
   return {
     tracking_code: tracking,
@@ -263,8 +403,12 @@ export function courierStatusView(config) {
     has_api_key: Boolean(value.api_key),
     has_secret_key: Boolean(value.secret_key),
     has_access_token: Boolean(value.access_token),
+    has_paperfly_key: Boolean(value.paperfly_key),
+    has_merchant_username: Boolean(value.merchant_username),
+    has_merchant_password: Boolean(value.merchant_password),
     store_id: value.store_id,
     delivery_area_id: value.delivery_area_id,
+    setup_guide: COURIER_SETUP_GUIDES[value.provider] || null,
     updated_at: value.updated_at,
   };
 }

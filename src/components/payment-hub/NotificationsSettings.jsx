@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bot, Code, Eye, Mail, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
+import { Bot, CheckCircle2, Code, Eye, Mail, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
 import { showToast } from './uiBridge';
 import { payApi } from '../../lib/sectionApi';
 
@@ -47,6 +47,11 @@ export default function NotificationsSettings({ user, brands = [] }) {
   const [telegramChatId, setTelegramChatId] = useState('');
 
   const [emailEnabled, setEmailEnabled] = useState(true);
+  // Customer order notification switches (OFF by default). When ON, every new order
+  // auto-sends the customer an HTML email / Telegram copy with the courier tracking
+  // (physical) or the digital access link, plus Report an Issue + Live Audio Call.
+  const [orderNotifyEmail, setOrderNotifyEmail] = useState(false);
+  const [orderNotifyTelegram, setOrderNotifyTelegram] = useState(false);
   const [emailSubject, setEmailSubject] = useState('Payment receipt & order confirmation');
   const [emailHtmlBody, setEmailHtmlBody] = useState(DEFAULT_EMAIL_HTML);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
@@ -79,6 +84,8 @@ export default function NotificationsSettings({ user, brands = [] }) {
       setTelegramBotUsername(settings.telegram_bot_username || '@Mecopay_bot');
       setTelegramChatId(settings.telegram_chat_id || '');
       setEmailEnabled(settings.email_notification_enabled !== false);
+      setOrderNotifyEmail(settings.order_notification_email === true);
+      setOrderNotifyTelegram(settings.order_notification_telegram === true);
       setEmailSubject(settings.email_subject || 'Payment receipt & order confirmation');
       setEmailHtmlBody(settings.email_html_body || DEFAULT_EMAIL_HTML);
       setRoutingStrategy(settings.routing_strategy || 'telegram_first');
@@ -105,6 +112,8 @@ export default function NotificationsSettings({ user, brands = [] }) {
         telegram_bot_username: telegramBotUsername,
         telegram_chat_id: telegramChatId || '',
         email_notification_enabled: emailEnabled,
+        order_notification_email: orderNotifyEmail,
+        order_notification_telegram: orderNotifyTelegram,
         email_subject: emailSubject,
         email_html_body: emailHtmlBody,
         routing_strategy: routingStrategy,
@@ -216,6 +225,32 @@ export default function NotificationsSettings({ user, brands = [] }) {
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-blue-500"
             />
           </div>
+        </div>
+      </div>
+
+      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <h3 className="text-lg font-bold text-white flex items-center gap-2">
+          <Mail className="w-5 h-5 text-emerald-400" />
+          Customer order notification
+        </h3>
+        <p className="text-xs text-slate-400">
+          চালু করলে প্রতিটি নতুন অর্ডারে কাস্টমারকে ব্র্যান্ডের নাম + hostname দিয়ে HTML ইমেইল / Telegram যাবে — Invoice ID, অর্ডার সারাংশ, কুরিয়ার নাম + Tracking/Consignment ID (ফিজিক্যাল) বা ডিজিটাল অ্যাক্সেস লিংক, সাথে <strong className="text-white">Report an Issue</strong> ও <strong className="text-white">Live Audio Call</strong> বাটন।
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyEmail ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+            <span className="text-sm font-bold text-white">Order notification · Email</span>
+            <span className="relative inline-flex items-center">
+              <input type="checkbox" checked={orderNotifyEmail} onChange={(event) => setOrderNotifyEmail(event.target.checked)} className="sr-only peer" />
+              <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
+            </span>
+          </label>
+          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyTelegram ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+            <span className="text-sm font-bold text-white">Order notification · Telegram</span>
+            <span className="relative inline-flex items-center">
+              <input type="checkbox" checked={orderNotifyTelegram} onChange={(event) => setOrderNotifyTelegram(event.target.checked)} className="sr-only peer" />
+              <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
+            </span>
+          </label>
         </div>
       </div>
 

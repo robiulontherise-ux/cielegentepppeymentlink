@@ -18,6 +18,7 @@ import { clientEndpoints } from './mother-client/endpoints.js';
 import { ensureMotherIdentity, regenerateMotherHmacSecret } from './mother-client/identity.js';
 import { mirrorClientIdentity } from './mother-client/kv-sync.js';
 import { rotateProfileSecret, upsertProfileIdentity } from './mother-client/neon.js';
+import { buildOtpLoginEmail } from '../shared/emailTemplates.js';
 
 // No-Code customer accounts live in their own SQLite Durable Object. It is re-exported
 // from the entry module (required for the `NOCODE_AUTH_OBJECT` binding) and shares
@@ -402,31 +403,24 @@ async function sendCode(env, email, code, intent) {
   if (!env.EMAIL || !EMAIL_RE.test(from)) {
     throw new Error('Email Service binding or EMAIL_FROM is not configured.');
   }
-  const isReset = intent === 'reset';
-  const subject = isReset
-    ? 'Verify Code: Reset your Social Agent password'
-    : 'Verify Code: Your Social Agent verification code';
-  const actionLine = isReset
-    ? `Use this code to reset your Social Agent password: ${code}.`
-    : `Your Social Agent verification code is ${code}.`;
-  const text = [
-    `Verify Code: ${code}`,
-    '',
-    `${actionLine} It expires in 10 minutes.`,
-    'If you did not request this code, you can ignore this email.',
-  ].join('\n');
-  const html = [
-    `<p><strong>Verify Code: ${code}</strong></p>`,
-    `<p>${actionLine} It expires in 10 minutes.</p>`,
-    '<p>If you did not request this code, you can ignore this email.</p>',
-  ].join('');
+  // Professional HTML card: "Social Agent (socialagent.site)" in subject + header,
+  // a big `user-select: all` code box, a 10-minute expiry and a security note.
+  // No marketing / service list, so Gmail keeps it out of Promotions.
+  const message = buildOtpLoginEmail({
+    code,
+    hostname: 'socialagent.site',
+    brandName: 'Social Agent',
+    ttlMinutes: Math.round(OTP_TTL_MS / 60000),
+    intent: normalizeIntent(intent),
+    motherSite: true,
+  });
 
   await env.EMAIL.send({
     from: { email: from, name: 'Social Agent' },
     to: email,
-    subject,
-    text,
-    html,
+    subject: message.subject,
+    text: message.text,
+    html: message.html,
   });
 }
 

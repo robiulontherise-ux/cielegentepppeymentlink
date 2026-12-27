@@ -107,6 +107,24 @@ export async function verifyServiceHost(env, brandCode, hostname) {
   return { ok: true, reason: '', entry };
 }
 
+// Client Brand Name for the OTP subject/header. BRAND_KV `brand:{code}` is the canonical
+// record; when it is missing we fall back to the brand code (never a broken email).
+async function readBrandName(env, brandCode) {
+  const code = String(brandCode || '').trim();
+  const kv = env?.BRAND_KV;
+  if (!code || !kv || typeof kv.get !== 'function') return '';
+  try {
+    const raw = await kv.get(`brand:${code}`);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    return String(parsed?.brand_name || parsed?.name || parsed?.display_name || parsed?.site_name || parsed?.title || '')
+      .trim()
+      .slice(0, 80);
+  } catch {
+    return '';
+  }
+}
+
 function hostError(json, reason) {
   if (reason === 'site_off') {
     return json({ message: 'This site is currently turned off. Please contact the site owner.', code: 'SITE_OFF' }, 403);
@@ -459,10 +477,12 @@ async function resolveBrandContext(request, env, helpers, { requireEmail = true 
 async function sendOtpEmail(env, { code, email, hostname, brandCode, intent }) {
   const from = typeof env.EMAIL_FROM === 'string' ? env.EMAIL_FROM.trim() : '';
   if (!env.EMAIL || !EMAIL_RE.test(from)) throw new Error('Email service is not configured.');
+  const brandName = await readBrandName(env, brandCode);
   const message = buildNoCodeLoginEmail({
     code,
     hostname,
     brandCode,
+    brandName,
     intent,
     ttlMinutes: Math.round(OTP_TTL_MS / 60000),
   });

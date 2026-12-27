@@ -39,6 +39,8 @@ import {
   normalizeBanglaQrConfig,
   normalizeLimitSource,
   normalizeQrType,
+  normalizeSenderNumber,
+  receivingNumberGroupConflict,
   resolveQrLimits,
 } from './banglaQr.js';
 import { parseImageDataUrl, siteAssetsBase } from './payMethods.js';
@@ -412,8 +414,8 @@ PAY_WRITE_ROUTES.push(
     path: '/notifications',
     handler: async ({ env, auth, clientId, body }) => {
       const brandId = String(body?.brand_id || '').trim();
-      const denied = await requireBrand(env, auth, brandId);
-      if (denied) return denied;
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
       const settings = normalizeNotificationSettings({
         ...(body?.settings || body),
         brand_id: brandId,
@@ -421,6 +423,20 @@ PAY_WRITE_ROUTES.push(
       });
       const ok = await writeKvJson(PAY_KV(env), key(clientId, 'notifications', brandId), settings);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The notification settings could not be saved.');
+      // Mirror the two order-notification switches onto the canonical brand record so
+      // checkoutworker (which only knows `brand_unique_code`) can read them at fulfillment.
+      const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+      if (brandCode) {
+        const canonical = await readKvJson(env?.BRAND_KV, `brand:${brandCode}`, null);
+        if (canonical && typeof canonical === 'object') {
+          await writeKvJson(env?.BRAND_KV, `brand:${brandCode}`, {
+            ...canonical,
+            order_notification_email: settings.order_notification_email,
+            order_notification_telegram: settings.order_notification_telegram,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
       return { ok: true, settings };
     },
   },
@@ -605,6 +621,18 @@ PAY_WRITE_ROUTES.push({
     const raw = await readKvJson(env?.BRAND_KV, kvKey, null);
     const config = normalizeBanglaQrConfig(raw);
     const entry = config[qrType];
+    // The merchant's own receiving number can never be stored in BOTH `personal` and
+    // `business_qr` at once. `config` still holds the OTHER group's saved number here.
+    if (body?.receiving_number !== undefined) {
+      const number = normalizeSenderNumber(body.receiving_number);
+      if (number) {
+        const conflict = receivingNumberGroupConflict(config, { qrType, receivingNumber: number });
+        if (conflict.conflict) {
+          return jsonError(409, 'number_in_other_group', 'এই রিসিভিং নম্বরটি ইতিমধ্যেই অন্য QR গ্রুপে (personal / business_qr) সেভ করা আছে। একই নম্বর দুটোতে সেভ করা যাবে না।');
+        }
+      }
+      entry.receiving_number = number;
+    }
     if (body?.enabled !== undefined) entry.enabled = body.enabled === true || body.enabled === 'true';
 
     if (qrType === 'business_bangla_qr') {

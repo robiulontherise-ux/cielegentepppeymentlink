@@ -88,6 +88,19 @@ import {
 import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from '../../shared/coupons.js';
 import { withSecretCompat } from '../../shared/secretCompat.js';
+import {
+  buildAnalytics,
+  buildExamEvalJob,
+  buildRanking,
+  findExamGroup,
+  gradeMcq,
+  isMcqExam,
+  normalizeCourseExams,
+} from './exam.js';
+import { readExamResults, upsertExamResult } from './exam-results.js';
+import { handleExamEvalQueue } from './exam-queue.js';
+// NOTE: the ExamSessionObject Durable Object is exported by `src/worker-entry.js`, so this
+// router stays importable from plain `node --test` (no `cloudflare:workers` import).
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
@@ -2978,10 +2991,13 @@ export async function handleAdminCourierConfig(request, env) {
     ...(body.store_id !== undefined ? { store_id: body.store_id } : {}),
     ...(body.access_token !== undefined ? { access_token: body.access_token } : {}),
     ...(body.delivery_area_id !== undefined ? { delivery_area_id: body.delivery_area_id } : {}),
+    ...(body.paperfly_key !== undefined ? { paperfly_key: body.paperfly_key } : {}),
+    ...(body.merchant_username !== undefined ? { merchant_username: body.merchant_username } : {}),
+    ...(body.merchant_password !== undefined ? { merchant_password: body.merchant_password } : {}),
     updated_at: new Date().toISOString(),
   });
   if (!merged.provider) {
-    return json({ message: 'provider must be steadfast, pathao or redx.' }, 400, request, env);
+    return json({ message: 'provider must be steadfast, pathao, redx, paperfly or ecourier.' }, 400, request, env);
   }
   await writeBrandKv(env, courierKey(check.brandCode), merged);
   return json({ ok: true, courier: courierStatusView(merged) }, 200, request, env);
@@ -3048,6 +3064,258 @@ export async function handleInternalCourierAutoBook(request, env) {
     switch: decision.switch,
     ...booking,
   }, 200, request, env);
+}
+
+// ---------- EdTech exam routes (MCQ + offline Vision queue + ranking) ----------
+
+const examKeys = {
+  doc: (brand, courseId) => `course_exam:${brand}:${courseId}`,
+};
+
+// One DO per `${brand}|${course}|${exam}|${student}` — the server timer + attempts.
+function examStub(env, { brand, courseId, examId, studentId }) {
+  if (!env?.EXAM_SESSION || typeof env.EXAM_SESSION.idFromName !== 'function') return null;
+  const name = `${brand}|${courseId}|${examId}|${studentId}`;
+  return env.EXAM_SESSION.get(env.EXAM_SESSION.idFromName(name));
+}
+
+// Student access = site owner OR an active KV grant OR an active DO access_list entry.
+async function requireCourseAccess(request, env, courseId) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return { error: json({ message: 'Authentication required.' }, 401, request, env) };
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return { error: json({ message: 'Valid x-brand-code header is required.' }, 400, request, env) };
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return { error: json({ message: 'Site not found.' }, 404, request, env) };
+  if (site.owner_email === auth.email) return { ok: true, auth, brandCode, admin: true };
+  const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
+  if (kvGrant && kvGrant.status === 'active') return { ok: true, auth, brandCode, admin: false };
+  const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
+  if (!access) return { error: json({ message: 'Access service unavailable.' }, 503, request, env) };
+  if (!access.ok || !access.data?.access || access.data.access.status !== 'active') {
+    return { error: json({ message: 'Locked — this course is not active for your account.', code: 'LOCKED' }, 403, request, env) };
+  }
+  return { ok: true, auth, brandCode, admin: false };
+}
+
+// GET  /api/nc/v1/admin/exams?course_id=  -> every subject/chapter exam group of a course
+// POST /api/nc/v1/admin/exams             -> add/update one exam group (teacher edit)
+export async function handleAdminExams(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = request.method === 'POST' ? await readJson(request) : {};
+  const courseId = normalizeCourseId(body.course_id || new URL(request.url).searchParams.get('course_id') || '');
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const key = examKeys.doc(check.brandCode, courseId);
+  if (request.method === 'GET') {
+    const doc = normalizeCourseExams(await readBrandKv(env, key, null));
+    return json({ ok: true, course_id: courseId, ...doc }, 200, request, env);
+  }
+  const current = normalizeCourseExams(await readBrandKv(env, key, null));
+  const incoming = normalizeCourseExams({ course_id: courseId, groups: [body.exam || body] });
+  const group = incoming.groups[0];
+  if (!group) return json({ message: 'A valid exam group is required.' }, 400, request, env);
+  const index = current.groups.findIndex((item) => item.id === group.id);
+  if (index >= 0) current.groups[index] = { ...group, updated_at: new Date().toISOString() };
+  else current.groups.push({ ...group, updated_at: new Date().toISOString() });
+  current.course_id = courseId;
+  current.updated_at = new Date().toISOString();
+  const saved = await writeBrandKv(env, key, current);
+  if (!saved) return json({ message: 'The exam could not be saved.' }, 503, request, env);
+  return json({ ok: true, course_id: courseId, exam: group, groups: current.groups }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/exams/override -> teacher Manual Override / Recheck of one attempt.
+export async function handleAdminExamOverride(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id || '');
+  const examId = String(body.exam_id || '').trim();
+  const studentId = String(body.student_id || '').trim();
+  if (!courseId || !examId || !studentId) {
+    return json({ message: 'course_id, exam_id and student_id are required.' }, 400, request, env);
+  }
+  const stub = examStub(env, { brand: check.brandCode, courseId, examId, studentId });
+  if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
+  const attemptId = `${examId}|${studentId}|${Number(body.attempt) || 1}`;
+  const result = await stub.overrideAttempt({
+    attempt_id: attemptId,
+    totalMarks: Number(body.total_marks) || 0,
+    maxMarks: Number(body.max_marks) || 0,
+    perQuestion: Array.isArray(body.per_question) ? body.per_question : [],
+    feedback: String(body.feedback || ''),
+    by: String(check.auth?.email || ''),
+  });
+  if (!result?.ok) return json({ message: 'The attempt could not be overridden.' }, 404, request, env);
+  await upsertExamResult(env, { brand: check.brandCode, courseId, examId, attempt: result.attempt });
+  return json({ ok: true, attempt: result.attempt }, 200, request, env);
+}
+
+function parseAnswerImage(dataUrl) {
+  const match = /^data:(image\/(?:png|jpe?g|webp));base64,(.+)$/i.exec(String(dataUrl || '').trim());
+  if (!match) return null;
+  try {
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    if (!bytes.length || bytes.length > 5 * 1024 * 1024) return null;
+    return { contentType: match[1], extension: match[1] === 'image/png' ? 'png' : (match[1] === 'image/webp' ? 'webp' : 'jpg'), bytes };
+  } catch {
+    return null;
+  }
+}
+
+// POST /api/nc/v1/exams/start -> locks the server timer (official first attempt).
+export async function handleExamStart(request, env) {
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id || '');
+  const examId = String(body.exam_id || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  if (!exam) return json({ message: 'Exam not found.' }, 404, request, env);
+  const studentId = String(access.auth.email || '').trim();
+  const stub = examStub(env, { brand: access.brandCode, courseId, examId, studentId });
+  if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
+  const started = await stub.startSession({
+    brand: access.brandCode,
+    course_id: courseId,
+    exam_id: examId,
+    student_id: studentId,
+    student_name: String(access.auth.name || access.auth.email || ''),
+    student_email: studentId,
+    mode: exam.mode,
+    duration_mins: exam.duration_mins,
+    grace_mins: exam.grace_mins,
+    upload_grace_min: exam.upload_grace_min,
+    live_window_start: exam.live_window_start,
+    live_window_end: exam.live_window_end,
+  });
+  return json({
+    ok: true,
+    exam: { id: exam.id, title: exam.title, mode: exam.mode, duration_mins: exam.duration_mins, questions: isMcqExam(exam) ? exam.questions.map(({ correct_index, ...rest }) => rest) : [] },
+    official: started.official,
+    attempt: started.attempt,
+    reused: started.reused,
+    time_state: started.time_state,
+    pdf_url: exam.pdf_url,
+    warnings: exam.warnings,
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/exams/submit -> instant MCQ grade OR enqueue the offline Vision eval.
+export async function handleExamSubmit(request, env) {
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id || '');
+  const examId = String(body.exam_id || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  if (!exam) return json({ message: 'Exam not found.' }, 404, request, env);
+  const studentId = String(access.auth.email || '').trim();
+  const stub = examStub(env, { brand: access.brandCode, courseId, examId, studentId });
+  if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
+
+  if (isMcqExam(exam)) {
+    const result = await stub.submitMcq({
+      answers: Array.isArray(body.answers) ? body.answers : [],
+      questions: exam.questions,
+      negative_mark: exam.negative_mark,
+    });
+    if (!result.ok) return json({ message: result.error }, 400, request, env);
+    await upsertExamResult(env, {
+      brand: access.brandCode, courseId, examId,
+      attempt: { ...result.attempt, subject_id: exam.subject_id },
+    });
+    return json({ ok: true, mode: 'mcq', grade: result.grade, attempt: result.attempt }, 200, request, env);
+  }
+
+  // Offline PDF + OMR / written: store the private images, then queue the Vision eval.
+  const images = Array.isArray(body.image_base64) ? body.image_base64 : [];
+  const imageKeys = [];
+  if (env?.EXAM_FILES && typeof env.EXAM_FILES.put === 'function') {
+    for (let i = 0; i < images.length && i < 10; i += 1) {
+      const parsed = parseAnswerImage(images[i]);
+      if (!parsed) continue;
+      const key = `${access.brandCode}/${courseId}/exams/${examId}/${encodeURIComponent(studentId)}/${Date.now()}-${i}.${parsed.extension}`;
+      try {
+        await env.EXAM_FILES.put(key, parsed.bytes, { httpMetadata: { contentType: parsed.contentType } });
+        imageKeys.push(key);
+      } catch {
+        // A failed upload is reported, never silently graded.
+      }
+    }
+  }
+  const queued = await stub.submitOffline({ image_keys: imageKeys });
+  if (!queued.ok) return json({ message: queued.error }, 400, request, env);
+  const job = buildExamEvalJob({
+    brand: access.brandCode,
+    courseId,
+    examId,
+    studentId,
+    submissionId: queued.attempt_id,
+    imageKeys,
+    maxMarks: Number(body.max_marks) || exam.questions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0) || 0,
+    rubric: exam.rubric,
+    examTitle: exam.title,
+    questionPdfUrl: exam.pdf_url,
+    attempt: queued.attempt?.attempt || 1,
+  });
+  if (env?.EXAM_EVAL_QUEUE && typeof env.EXAM_EVAL_QUEUE.send === 'function') {
+    await env.EXAM_EVAL_QUEUE.send(job);
+  }
+  await upsertExamResult(env, {
+    brand: access.brandCode, courseId, examId,
+    attempt: { ...queued.attempt, subject_id: exam.subject_id },
+  });
+  return json({ ok: true, mode: 'offline', status: 'queued', attempt_id: queued.attempt_id, images: imageKeys.length }, 200, request, env);
+}
+
+// GET /api/nc/v1/exams/result?course_id=&exam_id= -> this student's latest attempt.
+export async function handleExamResult(request, env, url) {
+  const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
+  const examId = String(url.searchParams.get('exam_id') || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const studentId = String(access.auth.email || '').trim();
+  const stub = examStub(env, { brand: access.brandCode, courseId, examId, studentId });
+  if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
+  const attempts = await stub.listAttempts();
+  const current = attempts[0] || null;
+  return json({ ok: true, attempt: current, attempts: attempts.map((row) => ({ attempt_id: row.attempt_id, attempt: row.attempt, official: row.official, status: row.status, total_marks: row.total_marks, max_marks: row.max_marks, submitted_at: row.submitted_at })) }, 200, request, env);
+}
+
+// GET /api/nc/v1/exams/leaderboard?course_id=&exam_id= -> Topper / Leaderboard (official only).
+export async function handleExamLeaderboard(request, env, url) {
+  const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
+  const examId = String(url.searchParams.get('exam_id') || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const rows = await readExamResults(env, { brand: access.brandCode, courseId, examId });
+  const ranking = buildRanking(rows, { limit: 200 });
+  return json({ ok: true, course_id: courseId, exam_id: examId, ...ranking }, 200, request, env);
+}
+
+// GET /api/nc/v1/admin/exams/analytics?course_id= -> subject-wise + exam-wise analytics.
+export async function handleAdminExamAnalytics(request, env, url) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(check.brandCode, courseId), null));
+  const allRows = [];
+  for (const group of doc.groups) {
+    const rows = await readExamResults(env, { brand: check.brandCode, courseId, examId: group.id });
+    for (const row of rows) allRows.push({ ...row, subject_id: row.subject_id || group.subject_id });
+  }
+  return json({ ok: true, course_id: courseId, ...buildAnalytics(allRows) }, 200, request, env);
 }
 
 // ---------- Router ----------
@@ -3189,12 +3457,26 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/send') return await handleAdminCourierSend(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/courier/auto-book') return await handleInternalCourierAutoBook(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/account/orders') return await handleAccountOrders(request, env);
+      // EdTech exam engine: teacher exam groups, student start/submit, ranking + analytics.
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/exams/override') return await handleAdminExamOverride(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/exams/analytics') return await handleAdminExamAnalytics(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/exams/start') return await handleExamStart(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/exams/submit') return await handleExamSubmit(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/exams/result') return await handleExamResult(request, env, url);
+      if (method === 'GET' && pathname === '/api/nc/v1/exams/leaderboard') return await handleExamLeaderboard(request, env, url);
 
       return json({ message: 'Not found.' }, 404, request, env);
     } catch (error) {
       console.error('middle-worker error', error);
       return json({ message: 'Internal server error.' }, 500, request, env);
     }
+  },
+
+  // `edtech-exam-eval-queue` consumer (Vision AI evaluation + DLQ on failure).
+  async queue(batch, env) {
+    return handleExamEvalQueue(batch, withSecretCompat(env));
   },
 };
 

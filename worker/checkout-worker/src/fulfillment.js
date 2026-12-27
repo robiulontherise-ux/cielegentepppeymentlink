@@ -16,6 +16,7 @@ import { readBrandRecord } from '../../shared/brandStore.js';
 import { saveInvoice } from './invoice.js';
 import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
+import { sendOrderNotification } from '../../shared/orderNotification.js';
 
 export function buildWebhookPayload(invoice) {
   return {
@@ -125,12 +126,29 @@ export async function runFulfillment(env, invoice) {
     maybeAutoBookCourier(env, invoice),
   ]);
 
+  // Customer order notification (only when the merchant switched it ON). Uses the real
+  // courier tracking from the booking above, or the digital access link.
+  let notification = { skipped: true, reason: 'not_attempted' };
+  try {
+    const brand = await readBrandRecord(env, invoice.brand_unique_code);
+    notification = await sendOrderNotification(env, {
+      invoice,
+      brand,
+      courier,
+      settings: brand.raw,
+      digitalAccessUrl: delivery?.drive_url || delivery?.telegram_invite_link || '',
+    });
+  } catch (error) {
+    notification = { skipped: true, reason: 'notification_failed', error: String(error?.message || error).slice(0, 160) };
+  }
+
   const updated = {
     ...invoice,
-    fulfillment: { no_code: noCode, webhook, delivery },
+    fulfillment: { no_code: noCode, webhook, delivery, notification },
     delivery,
     courier,
     courier_status: courier?.status || PENDING_COURIER_FALLBACK,
+    order_notification: notification,
     fulfilled_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };

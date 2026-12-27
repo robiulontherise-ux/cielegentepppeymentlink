@@ -135,6 +135,9 @@ export function normalizeBanglaQrConfig(raw) {
       enabled: personal.enabled === true,
       method_group: BANGLA_QR_METHOD_GROUP.personal_bangla_qr,
       qr_image_url: text(personal.qr_image_url, 500),
+      // The merchant's own receiving number for this group. The SAME number may never sit
+      // in `personal` and `business_qr` at once (see receivingNumberGroupConflict).
+      receiving_number: normalizeSenderNumber(personal.receiving_number),
       limit_source: personalSource,
       limits: resolveQrLimits({
         qrType: 'personal_bangla_qr',
@@ -147,6 +150,7 @@ export function normalizeBanglaQrConfig(raw) {
       enabled: business.enabled === true,
       method_group: BANGLA_QR_METHOD_GROUP.business_bangla_qr,
       qr_image_url: text(business.qr_image_url, 500),
+      receiving_number: normalizeSenderNumber(business.receiving_number),
       // Business Bangla QR needs NO Trade License — only this mandatory disclaimer.
       // Stored as `true` once the merchant accepted it (checked server-side on enable).
       disclaimer_accepted: business.disclaimer_accepted === true,
@@ -280,6 +284,27 @@ export function releaseQrLock(state, { brandId = '', qrType = '', senderNumber =
   return { ok: true, state: { ...state, qr_locks: locks } };
 }
 
+// Save-time guard: the merchant's own receiving number can never be stored in BOTH the
+// `personal` and `business_qr` groups. `qrType` is the group being saved; the other
+// group's saved number is compared. Returns `{ conflict, error, other_type }`.
+export function receivingNumberGroupConflict(config, { qrType = '', receivingNumber = '' } = {}) {
+  const type = normalizeQrType(qrType);
+  const number = normalizeSenderNumber(receivingNumber);
+  if (!type || !number) return { conflict: false, error: '', other_type: '' };
+  const normalized = normalizeBanglaQrConfig(config);
+  const other = type === 'personal_bangla_qr' ? 'business_bangla_qr' : 'personal_bangla_qr';
+  const otherNumber = normalized[other]?.receiving_number || '';
+  if (otherNumber && otherNumber === number) {
+    return {
+      conflict: true,
+      error: 'number_in_other_group',
+      other_type: other,
+      method_group: BANGLA_QR_METHOD_GROUP[other],
+    };
+  }
+  return { conflict: false, error: '', other_type: other };
+}
+
 export default {
   BANGLA_QR_TYPES,
   BANGLA_QR_LOCK_MS,
@@ -295,6 +320,7 @@ export default {
   normalizeAmount,
   normalizeBanglaQrConfig,
   publicBanglaQrConfig,
+  receivingNumberGroupConflict,
   qrLockKey,
   isLockActive,
   readQrLock,

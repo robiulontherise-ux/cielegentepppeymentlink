@@ -339,6 +339,11 @@ export function normalizeNotificationSettings(row = {}) {
     telegram_bot_username: text(row.telegram_bot_username, 80),
     telegram_chat_id: text(row.telegram_chat_id, 40),
     email_notification_enabled: flag(row.email_notification_enabled, true),
+    // Customer order notification switches (OFF unless the merchant turns them ON).
+    // When ON, checkoutworker emails / Telegrams the customer with the courier tracking
+    // (physical) or the digital access link, plus the Report an Issue + Live Audio Call.
+    order_notification_email: flag(row.order_notification_email, false),
+    order_notification_telegram: flag(row.order_notification_telegram, false),
     email_subject: text(row.email_subject, 200),
     email_html_body: text(row.email_html_body, 40000),
     routing_strategy: routing,

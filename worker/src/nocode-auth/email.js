@@ -44,12 +44,17 @@ const INTENT_COPY = {
   },
 };
 
-export function buildNoCodeLoginEmail({ code, hostname, brandCode = '', ttlMinutes = 10, intent = 'signin' }) {
+export function buildNoCodeLoginEmail({ code, hostname, brandCode = '', brandName = '', ttlMinutes = 10, intent = 'signin' }) {
   const host = escHtml(hostname);
   const digits = escHtml(code);
-  const brand = typeof brandCode === 'string' ? brandCode.trim() : '';
+  const brandCodeText = typeof brandCode === 'string' ? brandCode.trim() : '';
+  const brandLabel = typeof brandName === 'string' ? brandName.trim() : '';
+  // The lead/footer show the client's Brand Name when known, else the brand code.
+  const brand = brandLabel || brandCodeText;
   const copy = INTENT_COPY[intent] || INTENT_COPY.signin;
-  const subject = copy.subject(hostname);
+  const subject = brandLabel
+    ? `${copy.subject(hostname).replace(/ for .*$/, '')} for ${brandLabel} (${hostname})`
+    : copy.subject(hostname);
   const text = [
     copy.title(hostname),
     '',
@@ -70,7 +75,7 @@ export function buildNoCodeLoginEmail({ code, hostname, brandCode = '', ttlMinut
 <tr><td align="center" style="padding:28px 14px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:420px;background:#ffffff;border:1px solid #e4e7ec;border-radius:16px;">
 <tr><td style="padding:22px 24px 0 24px;font-family:${FONT_STACK};">
-<div style="font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:#10b981;">${escHtml(copy.eyebrow)}</div>
+<div style="font-size:11px;line-height:16px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:#10b981;">${escHtml(brandLabel ? `${brandLabel} · ${copy.eyebrow}` : copy.eyebrow)}</div>
 <div style="padding-top:8px;font-size:19px;line-height:26px;font-weight:700;color:#101828;">${escHtml(copy.title(hostname))}</div>
 <div style="padding-top:6px;font-size:13px;line-height:20px;color:#475467;">${escHtml(copy.lead(hostname, brand, ttlMinutes))}</div>
 </td></tr>
@@ -86,7 +91,7 @@ Tap and hold the code above, then choose <strong style="color:#344054;">Copy</st
 If you did not request this code, you can safely ignore this email.<br />Never share this code with anyone — we will never ask you for it.
 </td></tr>
 <tr><td style="padding:16px 24px 22px 24px;font-family:${FONT_STACK};font-size:11px;line-height:16px;color:#98a2b3;border-top:1px solid #f2f4f7;">
-Sent by Social Agent for ${host}. This code is valid for ${ttlMinutes} minutes and can be used once.
+Sent by ${escHtml(brandLabel || 'Social Agent')} for ${host}. This code is valid for ${ttlMinutes} minutes and can be used once.
 </td></tr>
 </table>
 </td></tr>
