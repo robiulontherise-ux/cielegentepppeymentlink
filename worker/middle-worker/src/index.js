@@ -940,8 +940,22 @@ function safeInt(value, fallback = 0, max = 100000) {
 }
 
 // Course record: video (Stream video_uid or R2 url), live class schedule, exam PDF metadata and
-// the one-time Telegram invite slot. MCQ / AI checking is intentionally NOT implemented here
-// (see worker/docs/EDTECH_EXAM_PLAN.md) — only the metadata + hook placeholders exist.
+// the one-time Telegram invite slot. The exam engine (MCQ + Vision queue + ranking) lives in
+// exam.js / exam-session-object.js.
+//
+// Course STATE (a course is never deleted by the teacher):
+//   active   -> sells + visible in the student's My Courses
+//   hidden   -> new sales stop; existing students keep access unless their email is in
+//               `revoked_access` (per-student revoke)
+//   archived -> moves to the student's Archive tab: old recordings + results stay readable,
+//               new live classes / exams are closed
+export const COURSE_STATES = Object.freeze(['active', 'hidden', 'archived']);
+
+export function normalizeCourseState(value, fallback = 'active') {
+  const state = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return COURSE_STATES.includes(state) ? state : fallback;
+}
+
 export function normalizeCourseRecord(body = {}, existing = null) {
   const base = existing || {};
   const liveInput = (body.live_class && typeof body.live_class === 'object') ? body.live_class : {};
@@ -952,9 +966,17 @@ export function normalizeCourseRecord(body = {}, existing = null) {
   const telegramBase = base.telegram || {};
   // Class -> Subject -> Serial Lessons curriculum (drag-and-drop order + paging).
   const curriculum = normalizeCurriculum(body, base);
+  // `revoke_access` is a per-student list of emails; `state` is never a delete.
+  const revokedInput = body.revoke_access !== undefined ? body.revoke_access : base.revoked_access;
+  const revokedAccess = (Array.isArray(revokedInput) ? revokedInput : [])
+    .map((email) => String(email || '').trim().toLowerCase())
+    .filter((email) => EMAIL_RE.test(email))
+    .slice(0, 500);
   return {
     course_id: normalizeCourseId(body.course_id || base.course_id),
     title: safeText(body.title, 140) || base.title || '',
+    state: normalizeCourseState(body.state !== undefined ? body.state : base.state, 'active'),
+    revoked_access: revokedAccess,
     class_name: curriculum.class_name,
     subject: curriculum.subject,
     subjects: curriculum.subjects,
@@ -2637,15 +2659,35 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
   if (!course) return json({ message: 'Course not found.' }, 404, request, env);
 
+  // Course STATE is never a delete:
+  //   hidden   -> existing students keep access unless their email is in `revoked_access`
+  //   archived -> readable (old recordings + results), new live classes / exams are closed
+  const courseState = normalizeCourseState(course.state, 'active');
+  const revoked = Array.isArray(course.revoked_access) ? course.revoked_access : [];
+  const stateView = {
+    state: courseState,
+    archived: courseState === 'archived',
+    can_join_live: courseState === 'active',
+    can_start_exam: courseState === 'active',
+  };
+
   // Site owner = admin view: always allowed, never needs an access_list row.
   if (site.owner_email === auth.email) {
-    return json({ ok: true, admin: true, course, access: { course_id: courseId, status: 'owner' } }, 200, request, env);
+    return json({ ok: true, admin: true, course, access: { course_id: courseId, status: 'owner' }, ...stateView }, 200, request, env);
+  }
+
+  // Per-student revoke (hidden course) — the row stays, only this student is blocked.
+  if (revoked.includes(String(auth.email || '').trim().toLowerCase())) {
+    return json({
+      message: 'Your access to this course was revoked by the teacher.',
+      code: 'REVOKED',
+    }, 403, request, env);
   }
 
   // Owner-granted KV access (manual payment) is checked before the DO access_list.
   const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
   if (kvGrant && kvGrant.status === 'active') {
-    return json({ ok: true, admin: false, course, access: kvGrant, source: 'kv_grant' }, 200, request, env);
+    return json({ ok: true, admin: false, course, access: kvGrant, source: 'kv_grant', ...stateView }, 200, request, env);
   }
 
   const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
@@ -2664,7 +2706,7 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   if (!entry || entry.status !== 'active') {
     return json({ message: 'Locked — this course is not active for your account.', code: 'LOCKED' }, 403, request, env);
   }
-  return json({ ok: true, admin: false, course, access: entry }, 200, request, env);
+  return json({ ok: true, admin: false, course, access: entry, ...stateView }, 200, request, env);
 }
 
 // POST /api/nc/v1/account/course/:course_id/telegram -> one-time invite (member_limit: 1).
@@ -3080,14 +3122,28 @@ function examStub(env, { brand, courseId, examId, studentId }) {
 }
 
 // Student access = site owner OR an active KV grant OR an active DO access_list entry.
-async function requireCourseAccess(request, env, courseId) {
+// An `archived` course stays readable but no new exam can be started / submitted, and a
+// `hidden` course blocks the students listed in its `revoked_access`.
+async function requireCourseAccess(request, env, courseId, { forExam = false } = {}) {
   const auth = await authenticateUser(request, env);
   if (!auth) return { error: json({ message: 'Authentication required.' }, 401, request, env) };
   const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
   if (!BRAND_CODE_RE.test(brandCode)) return { error: json({ message: 'Valid x-brand-code header is required.' }, 400, request, env) };
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return { error: json({ message: 'Site not found.' }, 404, request, env) };
-  if (site.owner_email === auth.email) return { ok: true, auth, brandCode, admin: true };
+  const isOwner = site.owner_email === auth.email;
+  if (!isOwner) {
+    const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
+    const state = normalizeCourseState(course?.state, 'active');
+    const revoked = Array.isArray(course?.revoked_access) ? course.revoked_access : [];
+    if (revoked.includes(String(auth.email || '').trim().toLowerCase())) {
+      return { error: json({ message: 'Your access to this course was revoked by the teacher.', code: 'REVOKED' }, 403, request, env) };
+    }
+    if (forExam && state === 'archived') {
+      return { error: json({ message: 'This course is archived — new exams are closed. Old results stay in your Archive tab.', code: 'ARCHIVED' }, 403, request, env) };
+    }
+  }
+  if (isOwner) return { ok: true, auth, brandCode, admin: true };
   const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
   if (kvGrant && kvGrant.status === 'active') return { ok: true, auth, brandCode, admin: false };
   const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
@@ -3172,7 +3228,7 @@ export async function handleExamStart(request, env) {
   const courseId = normalizeCourseId(body.course_id || '');
   const examId = String(body.exam_id || '').trim();
   if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
-  const access = await requireCourseAccess(request, env, courseId);
+  const access = await requireCourseAccess(request, env, courseId, { forExam: true });
   if (access.error) return access.error;
   const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
   const exam = findExamGroup(doc, examId);
@@ -3212,7 +3268,7 @@ export async function handleExamSubmit(request, env) {
   const courseId = normalizeCourseId(body.course_id || '');
   const examId = String(body.exam_id || '').trim();
   if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
-  const access = await requireCourseAccess(request, env, courseId);
+  const access = await requireCourseAccess(request, env, courseId, { forExam: true });
   if (access.error) return access.error;
   const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
   const exam = findExamGroup(doc, examId);

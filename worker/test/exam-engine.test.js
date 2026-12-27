@@ -4,6 +4,7 @@ import {
   VISION_PRIMARY_MODEL,
   VISION_FALLBACK_MODEL,
   EXAM_EVAL_QUEUE,
+  EXAM_EVAL_DLQ,
   EXAM_EVAL_MAX_CONCURRENCY,
   EXAM_EVAL_MAX_RETRIES,
   applyManualOverride,
@@ -126,8 +127,10 @@ test('vision AI queue uses the primary + fallback models and no AI Gateway', () 
   assert.equal(VISION_PRIMARY_MODEL, '@cf/meta/llama-4-scout-17b-16e-instruct');
   assert.equal(VISION_FALLBACK_MODEL, '@cf/meta/llama-3.2-11b-vision-instruct');
   assert.equal(EXAM_EVAL_QUEUE, 'edtech-exam-eval-queue');
-  assert.equal(EXAM_EVAL_MAX_CONCURRENCY, 10);
+  // Official queue limit: max_concurrency 8 + 3 retries, failures kept in `notify-dlq`.
+  assert.equal(EXAM_EVAL_MAX_CONCURRENCY, 8);
   assert.equal(EXAM_EVAL_MAX_RETRIES, 3);
+  assert.equal(EXAM_EVAL_DLQ, 'notify-dlq');
 
   const prompt = visionEvalPrompt({ examTitle: 'Physics', maxMarks: 20, rubric: 'Award 2 marks per step' });
   assert.match(prompt, /STRICT JSON/);

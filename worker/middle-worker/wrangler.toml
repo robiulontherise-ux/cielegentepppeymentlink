@@ -98,7 +98,8 @@ tag = "v2"
 new_sqlite_classes = ["ExamSessionObject"]
 
 # SEPARATE Vision AI evaluation queue (so thousands of submissions never crash the Worker).
-# max_concurrency caps parallel Vision calls; max_retries 3 then the DLQ catches failures.
+# max_concurrency caps parallel Vision calls; max_retries 3 then `notify-dlq` catches the
+# failed evaluation (the same DLQ also keeps a failed billing / order notification job).
 [[queues.producers]]
 binding = "EXAM_EVAL_QUEUE"
 queue = "edtech-exam-eval-queue"
@@ -107,6 +108,6 @@ queue = "edtech-exam-eval-queue"
 queue = "edtech-exam-eval-queue"
 max_batch_size = 5
 max_batch_timeout = 30
-max_concurrency = 10
+max_concurrency = 8
 max_retries = 3
-dead_letter_queue = "edtech-exam-eval-dlq"
+dead_letter_queue = "notify-dlq"

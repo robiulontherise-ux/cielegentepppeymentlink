@@ -56,6 +56,23 @@ class_name = "ClientBillingObject"
 tag = "v1"
 new_sqlite_classes = ["ClientBillingObject"]
 
+# Platform billing activation receipt queue — ALWAYS ON (no client switch).
+# Every verified plan payment enqueues one `billing_activation` job; the consumer sends the
+# HTML receipt from billing@socialagent.site and the Telegram receipt when the client
+# connected the Alert Bot. max_concurrency 5 + max_retries 3, then the job is kept in
+# `notify-dlq` so a failed notification is never lost.
+[[queues.producers]]
+binding = "BILLING_NOTIFY_QUEUE"
+queue = "billing-notify-queue"
+
+[[queues.consumers]]
+queue = "billing-notify-queue"
+max_batch_size = 10
+max_batch_timeout = 10
+max_concurrency = 5
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+
 # EdTech top-up credit callback (video / live class minutes).
 [[services]]
 binding = "EDTECH_WORKER"

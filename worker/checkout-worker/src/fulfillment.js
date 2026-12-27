@@ -16,7 +16,9 @@ import { readBrandRecord } from '../../shared/brandStore.js';
 import { saveInvoice } from './invoice.js';
 import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
-import { sendOrderNotification } from '../../shared/orderNotification.js';
+// Customer order notification now goes through `order-notify-queue` (DLQ `notify-dlq`) so a
+// slow mail API can never delay a paid order. The inline send is only the dev fallback.
+import { enqueueOrderNotification } from './order-notify-queue.js';
 
 export function buildWebhookPayload(invoice) {
   return {
@@ -126,16 +128,16 @@ export async function runFulfillment(env, invoice) {
     maybeAutoBookCourier(env, invoice),
   ]);
 
-  // Customer order notification (only when the merchant switched it ON). Uses the real
-  // courier tracking from the booking above, or the digital access link.
+  // Customer order notification (only when the merchant switched it ON). Queued on
+  // `order-notify-queue` with the real courier tracking from the booking above, or the
+  // digital access link; the consumer sends the email + Telegram copy.
   let notification = { skipped: true, reason: 'not_attempted' };
   try {
     const brand = await readBrandRecord(env, invoice.brand_unique_code);
-    notification = await sendOrderNotification(env, {
+    notification = await enqueueOrderNotification(env, {
       invoice,
       brand,
       courier,
-      settings: brand.raw,
       digitalAccessUrl: delivery?.drive_url || delivery?.telegram_invite_link || '',
     });
   } catch (error) {

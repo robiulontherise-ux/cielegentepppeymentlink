@@ -19,6 +19,8 @@
 import { parseCheckoutPath, parseQueryParams, readSignatureParams } from './routes.js';
 import { guardCheckoutRequest, isAllowedRedirect } from './domain-guard.js';
 import { maybeAutoBookCourier } from './courier-auto.js';
+// `order-notify-queue` consumer (customer order email + Telegram; DLQ `notify-dlq`).
+import { handleOrderNotifyQueue } from './order-notify-queue.js';
 import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
 import { readBrandRecord, publicBrand, normalizeBrandCode } from '../../shared/brandStore.js';
 import { verifyJwt, extractToken } from './jwt.js';
@@ -1631,6 +1633,11 @@ export async function handleRequest(request, env = {}) {
 export default {
   fetch(request, env, ctx) {
     return handleRequest(request, env, ctx);
+  },
+  // `order-notify-queue` consumer — customer order notification (email + Telegram).
+  // Failed jobs land in `notify-dlq`.
+  queue(batch, env) {
+    return handleOrderNotifyQueue(batch, env);
   },
 };
 

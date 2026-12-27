@@ -686,4 +686,28 @@ test('owner-granted KV access opens the course page without a DO entry (revoke c
   } finally {
     stub.restore();
   }
+
+// ---------- course state (active / hidden + revoke_access / archived) ----------
+
+test('a course is never deleted: state + per-student revoke_access are stored on the record', () => {
+  const hidden = normalizeCourseRecord({
+    course_id: 'math-101',
+    title: 'Math 101',
+    state: 'hidden',
+    revoke_access: ['Student@Example.com', 'not-an-email'],
+  });
+  assert.equal(hidden.state, 'hidden');
+  assert.deepEqual(hidden.revoked_access, ['student@example.com']);
+
+  const archived = normalizeCourseRecord({ course_id: 'math-101', state: 'archived' });
+  assert.equal(archived.state, 'archived');
+
+  // An unknown state falls back to `active`; an existing state survives a partial patch.
+  assert.equal(normalizeCourseRecord({ course_id: 'math-101', state: 'deleted' }).state, 'active');
+  const patched = normalizeCourseRecord({ title: 'Renamed' }, { course_id: 'math-101', state: 'archived', revoked_access: ['a@b.com'] });
+  assert.equal(patched.state, 'archived');
+  assert.deepEqual(patched.revoked_access, ['a@b.com']);
+  assert.equal(patched.title, 'Renamed');
+});
+
 });

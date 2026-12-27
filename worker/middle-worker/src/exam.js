@@ -15,8 +15,11 @@
 
 export const EXAM_MODES = Object.freeze(['mcq', 'offline']);
 export const EXAM_EVAL_QUEUE = 'edtech-exam-eval-queue';
-export const EXAM_EVAL_DLQ = 'edtech-exam-eval-dlq';
-export const EXAM_EVAL_MAX_CONCURRENCY = 10;
+// Shared failure sink: a failed Vision evaluation AND a failed billing / order notification
+// job are all kept in `notify-dlq` (the legacy `edtech-exam-eval-dlq` queue is left in place,
+// never deleted, so nothing that was already published there is lost).
+export const EXAM_EVAL_DLQ = 'notify-dlq';
+export const EXAM_EVAL_MAX_CONCURRENCY = 8;
 export const EXAM_EVAL_MAX_RETRIES = 3;
 export const EXAM_FILES_BUCKET = 'socialagent-exam-files';
 

@@ -99,6 +99,23 @@ new_sqlite_classes = ["InvoiceStoreObject", "InventoryStoreObject"]
 tag = "v4"
 new_sqlite_classes = ["CustomerStateObject"]
 
+# Customer order notification queue (merchant switch: order_notification_email /
+# order_notification_telegram). A paid order enqueues one `order_notify` job; the consumer
+# sends the HTML receipt to the customer (courier Tracking / Consignment ID for a physical
+# order, a safe access link for a digital / EdTech order) plus the Telegram copy.
+# max_concurrency 10 + max_retries 3, then the job is kept in `notify-dlq`.
+[[queues.producers]]
+binding = "ORDER_NOTIFY_QUEUE"
+queue = "order-notify-queue"
+
+[[queues.consumers]]
+queue = "order-notify-queue"
+max_batch_size = 10
+max_batch_timeout = 10
+max_concurrency = 10
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+
 # Customer order/access hook (authworker NoCodeAuthObject). The customer's own JWT is
 # forwarded — no INTERNAL_AUTH_SECRET and no new shared secret.
 [[services]]
