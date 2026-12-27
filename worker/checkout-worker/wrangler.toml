@@ -105,6 +105,12 @@ service = "authworker"
 binding = "NC_MIDDLE_WORKER"
 service = "nocode-middle-worker"
 
+# Platform billing SMS routing: an SMS for `platform_billing_brand_id` is forwarded to
+# billingworker's HMAC-protected `/internal/billing/sms-match` (never a client DO).
+[[services]]
+binding = "BILLING_WORKER"
+service = "billingworker"
+
 # Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
 # - JWT_Secret   (>= 32 chars, byte-identical to authworker; verifies /api/paylinks/create
 #                 and customer session tokens. Never given to a No-Code Client Worker.)

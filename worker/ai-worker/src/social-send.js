@@ -6,7 +6,7 @@
 
 import { readKvJson } from '../../shared/sectionRuntime.js';
 
-export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'whatsapp', 'telegram', 'web']);
+export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'whatsapp', 'telegram', 'tiktok', 'web']);
 
 export function normalizeChannel(value) {
   const channel = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
@@ -14,6 +14,7 @@ export function normalizeChannel(value) {
   if (channel === 'ig' || channel === 'instagram_dm') return 'instagram';
   if (channel === 'wa' || channel === 'whatsapp_cloud') return 'whatsapp';
   if (channel === 'tg') return 'telegram';
+  if (channel === 'tt' || channel === 'tiktok_dm') return 'tiktok';
   return SOCIAL_CHANNELS.includes(channel) ? channel : 'web';
 }
 
@@ -38,11 +39,11 @@ export function composeSocialText(result = {}) {
   return parts.filter(Boolean).join('\n\n').slice(0, 3800);
 }
 
-async function postJson(url, body) {
+async function postJson(url, body, headers = {}) {
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
     });
     return { ok: response.ok, status: response.status };
@@ -51,7 +52,77 @@ async function postJson(url, body) {
   }
 }
 
-export async function sendSocialReply(env, { channel = 'web', recipient = '', text = '', config = {} } = {}) {
+// ---------- TikTok Business Messaging (brand's own OAuth token) ----------
+
+export function tiktokTokenKey(brandCode) {
+  return `social:tiktok:${String(brandCode || '').trim()}`;
+}
+
+export async function readTikTokToken(env, brandCode) {
+  const kv = env?.BRAND_KV;
+  const brand = String(brandCode || '').trim();
+  if (!kv || typeof kv.get !== 'function' || !brand) return null;
+  try {
+    const raw = await kv.get(tiktokTokenKey(brand));
+    const record = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    return record && typeof record === 'object' ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshTikTokToken(env, brandCode, record) {
+  const clientKey = String(env?.TIKTOK_CLIENT_KEY || '').trim();
+  const clientSecret = String(env?.TIKTOK_CLIENT_SECRET || '').trim();
+  const refreshToken = String(record?.refresh_token || '').trim();
+  if (!clientKey || !clientSecret || !refreshToken) return null;
+  try {
+    const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_key: clientKey,
+        client_secret: clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      }).toString(),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.access_token) return null;
+    const next = {
+      ...record,
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || refreshToken,
+      expires_at: Date.now() + (Number(data.expires_in) || 86400) * 1000,
+      updated_at: new Date().toISOString(),
+    };
+    if (env?.BRAND_KV && typeof env.BRAND_KV.put === 'function') {
+      await env.BRAND_KV.put(tiktokTokenKey(brandCode), JSON.stringify(next));
+    }
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+export async function sendTikTokReply(env, { brandCode = '', recipient = '', text = '' } = {}) {
+  const to = String(recipient || '').trim();
+  const body = String(text || '').trim();
+  if (!to || !body) return { ok: false, error: 'not_deliverable' };
+  let record = await readTikTokToken(env, brandCode);
+  if (!record?.access_token) return { ok: false, error: 'tiktok_token_missing' };
+  if (Number(record.expires_at) && Number(record.expires_at) <= Date.now() + 60 * 1000) {
+    record = await refreshTikTokToken(env, brandCode, record);
+    if (!record?.access_token) return { ok: false, error: 'tiktok_refresh_failed' };
+  }
+  const endpoint = String(env?.TIKTOK_MESSAGE_API || 'https://open.tiktokapis.com/v2/business/message/send/');
+  return postJson(endpoint, {
+    recipient_id: to,
+    message: { type: 'text', text: body },
+  }, { authorization: `Bearer ${record.access_token}` });
+}
+
+export async function sendSocialReply(env, { channel = 'web', recipient = '', text = '', config = {}, brandCode = '' } = {}) {
   const target = normalizeChannel(channel);
   const body = String(text || '').trim();
   const to = String(recipient || '').trim();
@@ -89,6 +160,12 @@ export async function sendSocialReply(env, { channel = 'web', recipient = '', te
     });
   }
 
+  if (target === 'tiktok') {
+    // Brand's own OAuth token in BRAND_KV (`social:tiktok:{brand}`); refreshed with the
+    // brand's refresh_token when it is about to expire.
+    return sendTikTokReply(env, { brandCode, recipient: to, text: body });
+  }
+
   return { ok: false, error: 'unsupported_channel' };
 }
 
@@ -98,4 +175,7 @@ export default {
   readSocialAgentConfig,
   composeSocialText,
   sendSocialReply,
+  readTikTokToken,
+  sendTikTokReply,
+  tiktokTokenKey,
 };

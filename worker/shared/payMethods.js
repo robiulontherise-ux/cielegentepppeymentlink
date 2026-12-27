@@ -64,7 +64,13 @@ export function normalizePayMethods(raw) {
   for (const method of PAY_METHOD_KEYS) {
     methods[method] = normalizeMethodEntry(input?.[method], method);
   }
-  return { methods, updated_at: text(source.updated_at, 40) };
+  return {
+    methods,
+    // The Super Admin's own `Social Agent Billing` brand. An SMS for this brand is
+    // routed to billingworker, never to a client's Personal MFS matcher.
+    platform_billing_brand_id: text(source.platform_billing_brand_id, 80),
+    updated_at: text(source.updated_at, 40),
+  };
 }
 
 // Public view consumed by billingworker's payment page. `copy_address` is FALSE
@@ -103,7 +109,17 @@ export function mergePayMethod(raw, method, patch = {}) {
     updated_at: new Date().toISOString(),
   };
   config.methods[key] = next;
-  return { ok: true, error: '', config: { methods: config.methods, updated_at: next.updated_at } };
+  return {
+    ok: true,
+    error: '',
+    config: {
+      methods: config.methods,
+      platform_billing_brand_id: patch.platform_billing_brand_id === undefined
+        ? config.platform_billing_brand_id
+        : text(patch.platform_billing_brand_id, 80),
+      updated_at: next.updated_at,
+    },
+  };
 }
 
 // Accepts `data:image/png;base64,...` (png / jpeg / webp) and enforces a size cap.

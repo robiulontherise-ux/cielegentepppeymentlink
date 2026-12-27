@@ -75,6 +75,10 @@ export const payApi = {
   deletePaymentNumber: (brandId, id) => sectionPost('pay', '/payment-numbers', { op: 'delete', brand_id: brandId, id }),
   gateways: (brandId) => sectionGet('pay', '/gateways', { brand_id: brandId }),
 
+  // Personal / Business Bangla QR (R2 upload + 4 limits; no Copy Address)
+  getBanglaQr: (brandId) => sectionGet('pay', '/bangla-qr', { brand_id: brandId }),
+  saveBanglaQr: (payload) => sectionPost('pay', '/bangla-qr', payload),
+
   // Payment links
   listPaymentLinks: async (brandId) => (await sectionGet('pay', '/payment-links', { brand_id: brandId })).rows || [],
   savePaymentLink: async (row) => (await sectionPost('pay', '/payment-links', { op: 'upsert', ...row })).row,

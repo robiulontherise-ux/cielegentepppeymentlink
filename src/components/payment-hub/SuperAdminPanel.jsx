@@ -85,6 +85,7 @@ export default function SuperAdminPanel() {
   const [pricing, setPricing] = useState(null);
   const [prices, setPrices] = useState({});
   const [payMethods, setPayMethods] = useState([]);
+  const [platformBillingBrand, setPlatformBillingBrand] = useState('');
   const [influencers, setInfluencers] = useState([]);
   const [subAdmins, setSubAdmins] = useState([]);
   const [permissionKeys, setPermissionKeys] = useState([]);
@@ -121,6 +122,7 @@ export default function SuperAdminPanel() {
     const result = await fetchPayMethodConfig();
     if (!result.ok) return;
     setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
+    setPlatformBillingBrand(String(result.data.platform_billing_brand_id || ''));
   }, []);
 
   const loadInfluencers = useCallback(async () => {
@@ -205,6 +207,18 @@ export default function SuperAdminPanel() {
     }
     setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
     showToast('Payment method saved.', 'success');
+  }
+
+  async function savePlatformBillingBrand() {
+    setBusy('billing-brand');
+    const result = await updatePayMethodConfig({ platform_billing_brand_id: platformBillingBrand.trim() });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not save the billing brand.', 'error');
+      return;
+    }
+    setPlatformBillingBrand(String(result.data.platform_billing_brand_id || ''));
+    showToast('Platform billing brand saved. Its SMS now settles billingworker invoices only.', 'success');
   }
 
   async function uploadQr(method, file) {
@@ -403,8 +417,35 @@ export default function SuperAdminPanel() {
         <div className="mt-5 space-y-3">
           <p className="text-sm text-slate-400">
             Bangla QR / Nagad show the QR + Download only (no address copy). Rizon / RedotPay also show the address/ID
-            with Copy Address and the unique-cent Copy Amount.
+            with Copy Address and the unique-cent Copy Amount. Every method has its own ON/OFF switch; a switched-OFF
+            method is hidden from <code>/api/pay-methods</code>.
           </p>
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+            <p className="font-semibold text-white">Platform Billing Brand</p>
+            <p className="mt-1 text-xs text-slate-500">
+              The admin’s own <strong>Social Agent Billing</strong> brand. An SMS for this brand goes to
+              <code> billingworker /internal/billing/sms-match</code> and can never settle a client’s invoice.
+            </p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="text-xs text-slate-400">Brand unique code
+                <input
+                  value={platformBillingBrand}
+                  onChange={(event) => setPlatformBillingBrand(event.target.value)}
+                  placeholder="12-000001"
+                  className="mt-1 block w-64 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                  disabled={!can('qr.manage')}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => void savePlatformBillingBrand()}
+                disabled={!can('qr.manage') || busy === 'billing-brand'}
+                className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {busy === 'billing-brand' ? 'Saving…' : 'Save billing brand'}
+              </button>
+            </div>
+          </div>
           {payMethods.map((method) => (
             <div key={method.method} className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -713,14 +754,25 @@ export default function SuperAdminPanel() {
 function PayMethodEditor({ method, disabled, busy, onSave }) {
   const [address, setAddress] = useState(method.address || '');
   const [accountId, setAccountId] = useState(method.account_id || '');
+  const [enabled, setEnabled] = useState(method.enabled !== false);
 
   useEffect(() => {
     setAddress(method.address || '');
     setAccountId(method.account_id || '');
-  }, [method.address, method.account_id]);
+    setEnabled(method.enabled !== false);
+  }, [method.address, method.account_id, method.enabled]);
 
   return (
     <div className="mt-3 flex flex-wrap items-end gap-2">
+      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+          className="accent-cyan-500"
+        />
+        {enabled ? 'ON' : 'OFF'}
+      </label>
       {method.copy_address && (
         <>
           <label className="text-xs text-slate-400">Address / ID
@@ -741,7 +793,7 @@ function PayMethodEditor({ method, disabled, busy, onSave }) {
       )}
       <button
         type="button"
-        onClick={() => onSave(method, { address, account_id: accountId })}
+        onClick={() => onSave(method, { address, account_id: accountId, enabled })}
         disabled={disabled || busy}
         className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
       >

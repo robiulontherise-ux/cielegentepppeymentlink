@@ -166,7 +166,7 @@ test('?step=gateways is refresh-safe and performs zero extra KV reads', async ()
   assert.ok(gatewaysBody.includes('data-step="gateways"'));
   assert.ok(gatewaysBody.includes('id="sa-gateways">'));
   assert.equal(gatewaysReads, summaryReads, 'Continue must not add API/KV calls');
-  assert.ok(summaryReads <= 4);
+  assert.ok(summaryReads <= 4, `summaryReads=${summaryReads}`);
 });
 
 test('Step 2 rejects a tampered signature with 403', async () => {

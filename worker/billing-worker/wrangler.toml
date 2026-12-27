@@ -68,6 +68,12 @@ service = "nocode-middle-worker"
 binding = "ACCESS_WORKER"
 service = "accessmaintainworker"
 
+# Platform AI credits top-up (+3,000 credits after a verified ৳200 invoice) through the
+# AI worker's HMAC-signed `/internal/ai/credits/topup` route.
+[[services]]
+binding = "AI_WORKER"
+service = "socialagent-ai-worker"
+
 # Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets,
 # Type: Secret). Never commit them and never put them in this file:
 #   JWT_Secret   (>= 32 chars, byte-identical to authworker; verifies the dashboard session)

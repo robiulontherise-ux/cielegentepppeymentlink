@@ -37,6 +37,7 @@ import {
   MFS_DEVICE_SIGNATURE_TTL_SECONDS,
   mfsDeviceSignatureText,
 } from '../../shared/mfsDevice.js';
+import { normalizeMfsTimestamp, smsSigningText, verifyMfsSignature } from './mfs-signature.js';
 import {
   DEFAULT_FIELDS,
   publicPaylink,
@@ -44,6 +45,13 @@ import {
   savePaylink,
   validatePaylinkPayload,
 } from './paylink.js';
+import {
+  normalizeBanglaQrConfig,
+  normalizeQrType,
+  normalizeSenderNumber,
+  publicBanglaQrConfig,
+} from '../../shared/banglaQr.js';
+import { readMfsProviders } from '../../shared/mfsProviders.js';
 import {
   createInvoiceNo,
   publicInvoice,
@@ -873,6 +881,110 @@ async function handleMfsToken() {
   );
 }
 
+// ---------- platform billing SMS routing (Super Admin ON/OFF) ----------
+//
+// `platform_billing_brand_id` is stored in `platform:pay-methods` by the Super Admin
+// panel. An SMS for THAT brand is never matched against a normal client's Personal MFS
+// invoices: after the HMAC check it goes straight to billingworker's
+// `/internal/billing/sms-match`, which only a service binding/HMAC caller can reach.
+
+const PLATFORM_PAY_METHODS_KEY = 'platform:pay-methods';
+
+async function readPlatformBillingBrand(env) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.get !== 'function') return '';
+  try {
+    const raw = await kv.get(PLATFORM_PAY_METHODS_KEY);
+    const doc = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    return String(doc?.platform_billing_brand_id || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+async function readClientHmacSecret(env, clientId) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const id = String(clientId || '').trim();
+  if (!kv || !id) return '';
+  try {
+    const raw = await kv.get(`client:${id}:secret`);
+    const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    return typeof parsed?.hmac_secret === 'string' ? parsed.hmac_secret.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function verifyPlatformBillingSms(env, { brandCode, clientId, deviceId, sms, signature, timestamp }) {
+  if (!signature || !timestamp) return false;
+  const ts = normalizeMfsTimestamp(timestamp);
+  if (!ts || Math.abs(Date.now() - ts) > 5 * 60 * 1000) return false;
+  const secret = await readClientHmacSecret(env, clientId);
+  if (secret) {
+    const text = smsSigningText({
+      clientId,
+      brandId: brandCode,
+      deviceId,
+      timestamp,
+      provider: sms.provider,
+      senderPhone: sms.sender_phone,
+      amount: sms.amount,
+      trxId: sms.trx_id,
+    });
+    if (await verifyMfsSignature(secret, text, signature)) return true;
+  }
+  if (env?.HMAC_SECRET) {
+    const legacy = await verifyCheckoutSignature(
+      { channel: 'sms', brandUniqueCode: brandCode, recordId: sms.trx_id, payableAmount: sms.amount, ts: timestamp },
+      signature,
+      env.HMAC_SECRET,
+      { maxAgeSeconds: 300 },
+    );
+    if (legacy) return true;
+  }
+  return false;
+}
+
+async function forwardPlatformBillingSms(env, { brandCode, clientId, sms }) {
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const ts = currentTimestamp();
+  const signature = await hmacSha256Hex(
+    secret,
+    `billing-sms|${brandCode}|${sms.sender_phone}|${sms.amount}|${sms.trx_id}|${ts}`,
+  );
+  const body = JSON.stringify({
+    brand_unique_code: brandCode,
+    client_id: clientId,
+    sender_phone: sms.sender_phone,
+    amount: sms.amount,
+    trx_id: sms.trx_id,
+    provider: sms.provider,
+    ts,
+    signature,
+  });
+  const target = env?.BILLING_WORKER;
+  try {
+    const response = target && typeof target.fetch === 'function'
+      ? await target.fetch(new Request('https://billingworker/internal/billing/sms-match', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }))
+      : await fetch('https://billing.socialagent.site/internal/billing/sms-match', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+    const json = await response.json().catch(() => ({}));
+    return jsonResponse({ ...json, forwarded: 'platform_billing' }, response.status);
+  } catch (error) {
+    return jsonError(502, 'billing_forward_failed', 'The platform billing worker could not be reached.', {
+      reason: String(error?.message || error).slice(0, 120),
+    });
+  }
+}
+
 // Backup path for the Android forwarder: signed HMAC POST.
 //   1. Preferred: per-client HMAC over the canonical sms signing text (`hmac_secret`).
 //   2. Legacy:    global HMAC_SECRET channel "sms" (brand scoped), verified in the Worker.
@@ -891,11 +1003,6 @@ async function handleSmsForwarder(request, env) {
 
   const clientId = sanitizeText(value.client_id, 80) || brand.clientId || brandCode;
   const deviceId = sanitizeText(value.device_id, 80);
-  const stub = clientMfsStub(env, clientId);
-  if (!stub || typeof stub.handleSms !== 'function') {
-    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
-  }
-
   const sms = {
     provider: sanitizeText(value.provider, 32),
     sender_phone: sanitizeText(value.sender_phone || value.senderNumber || value.sender_number, 32),
@@ -905,6 +1012,22 @@ async function handleSmsForwarder(request, env) {
   const signature = sanitizeText(request.headers.get('x-sa-signature') || value.signature || '', 128);
   const timestamp = value.timestamp || request.headers.get('x-sa-timestamp') || '';
   const token = readBearer(request) || sanitizeText(value.token || request.headers.get('x-forwarder-token') || '', 2048);
+
+  // Super Admin platform billing brand: verify the same HMAC, then route the SMS to
+  // billingworker. A normal client can never mark its own platform invoice paid.
+  const platformBillingBrand = await readPlatformBillingBrand(env);
+  if (platformBillingBrand && platformBillingBrand === brandCode) {
+    const verified = await verifyPlatformBillingSms(env, {
+      brandCode, clientId, deviceId, sms, signature, timestamp,
+    });
+    if (!verified) return jsonError(401, 'unauthorized', 'Sign the SMS payload with the client hmac_secret.');
+    return forwardPlatformBillingSms(env, { brandCode, clientId, sms });
+  }
+
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.handleSms !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
 
   if (signature && timestamp) {
     const result = await stub.handleSms({ clientId, brandId: brandCode, deviceId, sms, signature, timestamp, token });
@@ -1226,6 +1349,136 @@ async function handleLiveWebSocket(request, env) {
   return stub.fetch(request);
 }
 
+// ---------- Bangla QR: Personal / Business + before-scan 10-minute lock ----------
+
+const BANGLA_QR_KV_PREFIX = 'bangla_qr:';
+
+async function readBrandKvJson(env, key) {
+  const kv = env?.BRAND_KV;
+  if (!kv || typeof kv.get !== 'function') return null;
+  try {
+    const raw = await kv.get(key);
+    if (!raw) return null;
+    return typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/bangla-qr/config?brand=<brand_unique_code>
+// Public: only enabled QR types with a real uploaded image, plus the client's
+// `enabled: true` MFS logos. Never a secret and never a Copy Address field.
+async function handleBanglaQrConfig(request, env) {
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand') || url.searchParams.get('brand_id') || '');
+  if (!brandCode) return jsonError(400, 'missing_brand', 'brand is required.');
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand is not registered.');
+  const raw = await readBrandKvJson(env, `${BANGLA_QR_KV_PREFIX}${brandCode}`);
+  const { providers } = await readMfsProviders(env);
+  return jsonResponse({
+    ok: true,
+    brand_unique_code: brandCode,
+    ...publicBanglaQrConfig(raw, { mfsProviders: providers }),
+  });
+}
+
+// POST /api/bangla-qr/lock
+// The customer submits their own sender number BEFORE scanning/downloading. The
+// `(brand_id, qr_type, sender_number)` triple is locked for 10 minutes; a duplicate
+// request is `409 number_locked` until the lock expires or is cancelled.
+async function handleBanglaQrLock(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+  const value = body.value;
+  const brandCode = normalizeBrandCode(value.brand_unique_code || value.brand_id || value.brand || '');
+  const qrType = normalizeQrType(value.qr_type || value.type || '');
+  const senderNumber = normalizeSenderNumber(value.sender_number || value.senderNumber || '');
+  if (!brandCode || !qrType || !senderNumber) {
+    return jsonError(400, 'missing_fields', 'brand_unique_code, qr_type and sender_number are required.');
+  }
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand is not registered.');
+
+  const raw = await readBrandKvJson(env, `${BANGLA_QR_KV_PREFIX}${brandCode}`);
+  const config = normalizeBanglaQrConfig(raw);
+  const entry = config[qrType];
+  if (!entry?.enabled || !entry?.qr_image_url) {
+    return jsonError(404, 'qr_type_disabled', 'This Bangla QR type is not enabled for this brand.');
+  }
+  const clientId = sanitizeText(value.client_id, 80) || brand.clientId || brandCode;
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.lockQrNumber !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  const result = await stub.lockQrNumber({
+    clientId,
+    brandId: brandCode,
+    qrType,
+    senderNumber,
+    amount: value.amount,
+  });
+  if (!result?.ok) {
+    return jsonResponse({
+      ok: false,
+      error: result?.error || 'number_locked',
+      message: 'This sender number is locked for another QR payment. Try again after the 10-minute lock or cancel it.',
+      lock: result?.lock || null,
+    }, result?.error === 'number_locked' ? 409 : 400);
+  }
+  const { providers } = await readMfsProviders(env);
+  return jsonResponse({
+    ok: true,
+    brand_unique_code: brandCode,
+    qr_type: qrType,
+    qr_image_url: entry.qr_image_url,
+    limits: entry.limits,
+    lock: result.lock,
+    lock_minutes: 10,
+    mfs_providers: publicBanglaQrConfig(raw, { mfsProviders: providers }).mfs_providers,
+  }, 201);
+}
+
+async function handleBanglaQrRelease(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+  const value = body.value;
+  const brandCode = normalizeBrandCode(value.brand_unique_code || value.brand_id || value.brand || '');
+  const qrType = normalizeQrType(value.qr_type || value.type || '');
+  const senderNumber = normalizeSenderNumber(value.sender_number || value.senderNumber || '');
+  if (!brandCode || !qrType || !senderNumber) {
+    return jsonError(400, 'missing_fields', 'brand_unique_code, qr_type and sender_number are required.');
+  }
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand is not registered.');
+  const clientId = sanitizeText(value.client_id, 80) || brand.clientId || brandCode;
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.releaseQrNumber !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  const result = await stub.releaseQrNumber({ clientId, brandId: brandCode, qrType, senderNumber });
+  return jsonResponse({ ok: Boolean(result?.ok), error: result?.error || '' }, result?.ok ? 200 : 409);
+}
+
+async function handleBanglaQrLockStatus(request, env) {
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand') || url.searchParams.get('brand_id') || '');
+  const qrType = normalizeQrType(url.searchParams.get('qr_type') || '');
+  const senderNumber = normalizeSenderNumber(url.searchParams.get('sender_number') || '');
+  if (!brandCode || !qrType || !senderNumber) {
+    return jsonError(400, 'missing_fields', 'brand, qr_type and sender_number are required.');
+  }
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand is not registered.');
+  const clientId = sanitizeText(url.searchParams.get('client_id') || '', 80) || brand.clientId || brandCode;
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.qrLockStatus !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'The Personal MFS Durable Object is not configured.');
+  }
+  const result = await stub.qrLockStatus({ brandId: brandCode, qrType, senderNumber });
+  return jsonResponse({ ok: true, locked: result?.locked === true, lock: result?.lock || null });
+}
+
 // ---------- Router ----------
 
 export async function handleRequest(request, env = {}) {
@@ -1267,6 +1520,8 @@ export async function handleRequest(request, env = {}) {
     if (path.startsWith('/api/invoice/')) return handleInvoiceStatus(request, env);
     if (path === '/api/brand-invoices') return handleBrandInvoices(request, env);
     if (path === '/api/mfs/status') return handleMfsStatus(request, env);
+    if (path === '/api/bangla-qr/config') return handleBanglaQrConfig(request, env);
+    if (path === '/api/bangla-qr/lock/status') return handleBanglaQrLockStatus(request, env);
     if (path === '/ws/mfs' || path === '/api/mfs/ws') return handleMfsWebSocket(request, env);
     if (path.startsWith('/ws/checkout/')) return handleCheckoutWebSocket(request, env);
     if (path === '/ws/live') return handleLiveWebSocket(request, env);
@@ -1295,6 +1550,8 @@ export async function handleRequest(request, env = {}) {
     if (path === '/api/internal/brand-invoices/sync') return handleInternalInvoiceSync(request, env);
     if (path === '/api/mfs/token') return handleMfsToken();
     if (path === '/api/sms-forwarder') return handleSmsForwarder(request, env);
+    if (path === '/api/bangla-qr/lock') return handleBanglaQrLock(request, env);
+    if (path === '/api/bangla-qr/release') return handleBanglaQrRelease(request, env);
     if (path.startsWith('/api/')) return jsonError(404, 'not_found', 'This API endpoint does not exist.');
     return htmlResponse(
       renderErrorPage(405, 'Method Not Allowed', 'Checkout pages only accept GET requests.'),

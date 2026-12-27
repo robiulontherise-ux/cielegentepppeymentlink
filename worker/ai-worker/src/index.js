@@ -26,6 +26,17 @@ import {
 import { consumeReplyCredit, notifyCreditAlert, readCredits, topupCredits } from './credits.js';
 import { AiQueueRetryError, generateAiReply, transcribeVoice } from './engine.js';
 import { composeSocialText, normalizeChannel, readSocialAgentConfig, sendSocialReply } from './social-send.js';
+import {
+  AI_DLQ,
+  AI_TEXT_QUEUE,
+  AI_VOICE_QUEUE,
+  buildTranscriptJob,
+  invalidateBrandCache,
+  isVoiceJob,
+  isVoiceQueue,
+  readCachedReply,
+  writeCachedReply,
+} from '../../shared/aiQueues.js';
 
 export const SERVICE_NAME = 'socialagent-ai-worker';
 export const REPLY_STORE_PREFIX = 'ai:reply:';
@@ -245,12 +256,27 @@ export async function processJob(env, job = {}) {
   }
   if (!text) return { ok: false, skipped: true, error: 'empty_message' };
 
-  const result = await replyForBrand(env, context, {
-    text,
-    channel: normalizeChannel(job.channel),
-    history: job.history,
-  });
-  if (!result.ok) return { ok: false, error: result.error, credits: result.credits || null };
+  const channel = normalizeChannel(job.channel);
+  // Brand-scoped KV cache (5-15 min): a common question answers in <50ms and does NOT
+  // consume a second credit. A product/config update bumps the cache version.
+  let result = await readCachedReply(env, { brandCode: context.code, text, channel });
+  if (result) {
+    result = { ...result, ok: true, cache: 'hit' };
+  } else {
+    result = await replyForBrand(env, context, {
+      text,
+      channel,
+      history: job.history,
+    });
+    if (!result.ok) return { ok: false, error: result.error, credits: result.credits || null };
+    await writeCachedReply(env, {
+      brandCode: context.code,
+      text,
+      channel,
+      payload: result,
+    });
+    result = { ...result, cache: 'miss' };
+  }
 
   const conversationId = String(job.conversation_id || job.sender_id || 'default');
   await storeReply(env, {
@@ -275,6 +301,7 @@ export async function processJob(env, job = {}) {
       recipient: job.sender_id,
       text: composeSocialText(result),
       config: socialConfig,
+      brandCode: context.code,
     });
   }
 
@@ -283,6 +310,7 @@ export async function processJob(env, job = {}) {
     reply: result.reply,
     products: result.products,
     credits: result.credits,
+    cache: result.cache || 'miss',
     delivery,
   };
 }
@@ -299,6 +327,12 @@ async function handleHealth() {
     queue: true,
     neon: false,
     storage: 'kv+durable-objects+queues',
+    queues: {
+      voice: AI_VOICE_QUEUE,
+      text: AI_TEXT_QUEUE,
+      dlq: AI_DLQ,
+    },
+    cache: { scope: 'brand', ttl_seconds: 600, invalidate: 'POST /internal/ai/cache/invalidate' },
     models: {
       primary: '@cf/google/gemma-4-26b-a4b-it',
       fallback: '@cf/meta/llama-3.1-8b-instruct-fast',
@@ -384,6 +418,25 @@ async function handleCreditsStatus(request, env) {
   });
 }
 
+// Splits a batch: audio -> ai-voice-queue (Whisper), text -> ai-text-queue.
+// `env.AI_QUEUE` is the text producer binding; `env.AI_VOICE_QUEUE` is the voice one.
+export async function enqueueJobs(env, jobs = []) {
+  const voice = jobs.filter((job) => isVoiceJob(job)).map((job) => buildVoiceJob(job));
+  const text = jobs.filter((job) => !isVoiceJob(job));
+  const send = async (queue, list) => {
+    if (!list.length) return 0;
+    if (!queue) throw new Error('queue_unavailable');
+    if (typeof queue.sendBatch === 'function') await queue.sendBatch(list.map((body) => ({ body })));
+    else if (typeof queue.send === 'function') await Promise.all(list.map((body) => queue.send(body)));
+    else throw new Error('queue_unavailable');
+    return list.length;
+  };
+  const voiceQueue = env?.AI_VOICE_QUEUE || env?.AI_QUEUE;
+  const queuedVoice = await send(voiceQueue, voice);
+  const queuedText = await send(env?.AI_QUEUE, text);
+  return { voice: queuedVoice, text: queuedText, total: queuedVoice + queuedText };
+}
+
 // POST /internal/ai/social/ingest — 200 OK immediately, then the Queue does the work.
 async function handleSocialIngest(request, env) {
   const signed = await readSignedBody(request, env, 'social_ingest');
@@ -395,8 +448,7 @@ async function handleSocialIngest(request, env) {
     brandId: body.brand_id || '',
   });
   if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
-  const queue = env?.AI_QUEUE;
-  if (!queue || typeof queue.sendBatch !== 'function' && typeof queue.send !== 'function') {
+  if (!env?.AI_QUEUE && !env?.AI_VOICE_QUEUE) {
     return jsonError(503, 'queue_unavailable', 'The AI queue is not configured.');
   }
 
@@ -425,16 +477,12 @@ async function handleSocialIngest(request, env) {
   if (!jobs.length) return jsonResponse({ ok: true, service: SERVICE_NAME, queued: 0 });
 
   try {
-    if (typeof queue.sendBatch === 'function') {
-      await queue.sendBatch(jobs.map((job) => ({ body: job })));
-    } else {
-      await Promise.all(jobs.map((job) => queue.send(job)));
-    }
+    const queued = await enqueueJobs(env, jobs);
+    // 200 immediately: Whisper / Gemma run in the consumer, never in this request.
+    return jsonResponse({ ok: true, service: SERVICE_NAME, queued: queued.total, voice_queued: queued.voice, text_queued: queued.text, channel }, 200);
   } catch {
     return jsonError(503, 'queue_unavailable', 'The AI queue rejected the job.');
   }
-  // 200 immediately: Whisper / Gemma run in the consumer, never in this request.
-  return jsonResponse({ ok: true, service: SERVICE_NAME, queued: jobs.length, channel }, 200);
 }
 
 // POST /internal/ai/web/message — fast path (1-2s) used by the No-Code / custom site.
@@ -448,9 +496,24 @@ async function handleWebMessage(request, env) {
     brandId: body.brand_id || '',
   });
   if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const text = String(body.text || '').trim();
+  const cached = await readCachedReply(env, { brandCode: context.code, text, channel: 'web' });
+  if (cached) {
+    return jsonResponse({
+      ok: true,
+      service: SERVICE_NAME,
+      brand_unique_code: context.code,
+      reply: cached.reply,
+      products: cached.products,
+      language: cached.language,
+      model: cached.model,
+      cache: 'hit',
+      credits: null,
+    });
+  }
   try {
     const result = await replyForBrand(env, context, {
-      text: body.text,
+      text,
       channel: 'web',
       history: body.history,
     });
@@ -463,6 +526,7 @@ async function handleWebMessage(request, env) {
         credits: result.credits || null,
       }, result.status || 200);
     }
+    await writeCachedReply(env, { brandCode: context.code, text, channel: 'web', payload: result });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -471,6 +535,7 @@ async function handleWebMessage(request, env) {
       products: result.products,
       language: result.language,
       model: result.model,
+      cache: 'miss',
       credits: result.credits,
     });
   } catch (error) {
@@ -496,6 +561,22 @@ async function handleWebVoice(request, env) {
   if (!transcription.ok) {
     return jsonError(422, transcription.error || 'transcription_failed', 'The voice note could not be transcribed.');
   }
+  const cached = await readCachedReply(env, { brandCode: context.code, text: transcription.text, channel: 'web' });
+  if (cached) {
+    return jsonResponse({
+      ok: true,
+      service: SERVICE_NAME,
+      brand_unique_code: context.code,
+      transcript: transcription.text,
+      whisper_model: transcription.model,
+      reply: cached.reply,
+      products: cached.products,
+      language: cached.language,
+      model: cached.model,
+      cache: 'hit',
+      credits: null,
+    });
+  }
   try {
     const result = await replyForBrand(env, context, {
       text: transcription.text,
@@ -512,6 +593,12 @@ async function handleWebVoice(request, env) {
         credits: result.credits || null,
       }, result.status || 200);
     }
+    await writeCachedReply(env, {
+      brandCode: context.code,
+      text: transcription.text,
+      channel: 'web',
+      payload: result,
+    });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -527,6 +614,27 @@ async function handleWebVoice(request, env) {
   } catch (error) {
     return replyError(error, context);
   }
+}
+
+// POST /internal/ai/cache/invalidate — HMAC-signed: a product / agent-config update
+// bumps the brand's cache version, so the next question is a cache miss.
+async function handleCacheInvalidate(request, env) {
+  const signed = await readSignedBody(request, env, 'cache_invalidate');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const result = await invalidateBrandCache(env, context.code);
+  return jsonResponse({
+    ok: result.ok === true,
+    service: SERVICE_NAME,
+    brand_unique_code: context.code,
+    version: result.version,
+  });
 }
 
 export async function handleRequest(request, env = {}) {
@@ -549,12 +657,14 @@ export async function handleRequest(request, env = {}) {
     response = await handleCreditsStatus(request, env);
   } else if (method === 'POST' && path === '/internal/ai/social/ingest') {
     response = await handleSocialIngest(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/cache/invalidate') {
+    response = await handleCacheInvalidate(request, env);
   } else if (method === 'POST' && path === '/internal/ai/web/message') {
     response = await handleWebMessage(request, env);
   } else if (method === 'POST' && path === '/internal/ai/web/voice') {
     response = await handleWebVoice(request, env);
   } else if (['/health', '/credits', '/internal/ai/credits/topup', '/internal/ai/credits/status',
-    '/internal/ai/social/ingest', '/internal/ai/web/message', '/internal/ai/web/voice'].includes(path)) {
+    '/internal/ai/social/ingest', '/internal/ai/cache/invalidate', '/internal/ai/web/message', '/internal/ai/web/voice'].includes(path)) {
     response = jsonError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.');
   } else {
     response = jsonError(404, 'not_found', 'This AI endpoint does not exist.');
@@ -563,14 +673,33 @@ export async function handleRequest(request, env = {}) {
   return withCors(response, request, env);
 }
 
-// Queue consumer: one message -> one reply. `ai_busy` / Whisper failures retry, then the
-// dead-letter queue takes over after `max_retries` (3).
+// Queue consumer.
+//   ai-voice-queue : Whisper ONLY -> transcript job pushed to ai-text-queue -> ack.
+//   ai-text-queue  : Gemma -> llama fallback -> cache write -> ack.
+// `ai_busy` / Whisper failures retry, then the dead-letter queue takes over after
+// `max_retries` (3).
 export async function handleQueue(batch, env = {}) {
   const results = [];
+  const queueName = String(batch?.queue || '');
   for (const message of (batch?.messages || [])) {
+    const job = message?.body || {};
     try {
-      const result = await processJob(env, message?.body || {});
-      results.push({ id: message?.id || '', ok: result.ok !== false, error: result.error || '' });
+      if (isVoiceQueue(queueName)) {
+        const transcription = await transcribeVoice(env, base64ToBytes(job.audio_base64));
+        if (!transcription.ok) throw new AiQueueRetryError(transcription.error || 'transcription_failed');
+        const nextJob = buildTranscriptJob(job, transcription.text);
+        const textQueue = env?.AI_QUEUE;
+        if (!textQueue || (typeof textQueue.send !== 'function' && typeof textQueue.sendBatch !== 'function')) {
+          throw new AiQueueRetryError('text_queue_unavailable');
+        }
+        if (typeof textQueue.sendBatch === 'function') await textQueue.sendBatch([{ body: nextJob }]);
+        else await textQueue.send(nextJob);
+        results.push({ id: message?.id || '', ok: true, stage: 'transcribed', queued: AI_TEXT_QUEUE });
+        if (typeof message?.ack === 'function') message.ack();
+        continue;
+      }
+      const result = await processJob(env, job);
+      results.push({ id: message?.id || '', ok: result.ok !== false, error: result.error || '', cache: result.cache || '' });
       if (typeof message?.ack === 'function') message.ack();
     } catch (error) {
       const reason = error?.reason || error?.message || 'ai_error';

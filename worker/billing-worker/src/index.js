@@ -63,8 +63,10 @@ import { extractToken, verifyJwt, clientIdFromPayload } from './jwt.js';
 import { invoicePage, errorPage } from './pages.js';
 import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import { withSecretCompat } from '../../shared/secretCompat.js';
+import { normalizeAlertEmail, resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
 import { couponRedeemText, couponValidateText, signCouponRequest } from '../../shared/couponSignature.js';
 import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
+import { signedAiHeaders } from '../../shared/aiSignature.js';
 
 const HTML_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -480,7 +482,7 @@ async function handleInvoicePage(request, env, invoiceNo) {
     return htmlResponse(errorPage('Invalid link', 'This invoice link signature is not valid.'), 403);
   }
   const { sig, ts } = signedQuery(request);
-  const payMethods = publicPayMethods(await readPayMethods(env));
+  const payMethods = publicPayMethods(await readPayMethods(env)).filter((entry) => entry.enabled === true);
   return htmlResponse(invoicePage({
     invoice: resolved.invoice,
     payMethods,
@@ -492,9 +494,11 @@ async function handleInvoicePage(request, env, invoiceNo) {
 }
 
 // GET /api/pay-methods — public QR image + address configuration for the invoice page.
+// Only `enabled: true` methods are returned; a switched-OFF method is invisible.
 async function handlePayMethods(request, env) {
   const config = await readPayMethods(env);
-  return jsonResponse({ ok: true, methods: publicPayMethods(config) });
+  const methods = publicPayMethods(config).filter((entry) => entry.enabled === true);
+  return jsonResponse({ ok: true, methods });
 }
 
 async function handleCancelInvoice(request, env, invoiceNo) {
@@ -943,6 +947,177 @@ async function handleEmailWebhook(request, env) {
   return jsonResponse({ ok: true, matched: true, ...settled });
 }
 
+// ---------- POST /internal/billing/sms-match (platform billing brand only) ----------
+//
+// checkoutworker verifies the Android forwarder HMAC first, then forwards here when
+// `brand_id === platform_billing_brand_id`. A normal client never reaches this route
+// and can never mark its own platform invoice paid.
+
+const BILLING_SMS_PREFIX = 'billing-sms';
+
+function billingSmsText({ brand, senderPhone, amount, trxId, ts }) {
+  return `${BILLING_SMS_PREFIX}|${brand}|${senderPhone}|${amount}|${trxId}|${ts}`;
+}
+
+async function findPendingInvoiceByAmount(env, amount) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.list !== 'function') return null;
+  const target = roundMoney(amount);
+  const listed = await kv.list({ prefix: 'billing_invoice:', limit: 1000 }).catch(() => null);
+  for (const entry of listed?.keys || []) {
+    const invoiceNo = String(entry.name || '').slice('billing_invoice:'.length);
+    if (!invoiceNo) continue;
+    let index = null;
+    try {
+      const raw = await kv.get(entry.name);
+      index = raw ? JSON.parse(raw) : null;
+    } catch {
+      index = null;
+    }
+    if (!index?.client_id) continue;
+    if (Math.abs(roundMoney(index.amount) - target) > 0.009) continue;
+    const stub = billingStub(env, index.client_id);
+    if (!stub) continue;
+    const found = await stub.getInvoice({ invoice_no: invoiceNo }).catch(() => null);
+    const invoice = found?.ok ? found.invoice : null;
+    if (!invoice || invoice.status !== 'pending') continue;
+    const deadline = Date.parse(invoice.expires_at || '');
+    if (Number.isFinite(deadline) && deadline <= Date.now()) continue;
+    return invoice;
+  }
+  return null;
+}
+
+// +3,000 AI credits through the AI worker's HMAC-signed top-up route (service binding).
+async function topupPlatformAiCredits(env, invoice) {
+  const brand = String(invoice?.meta?.brand_unique_code || invoice?.meta?.ai_brand || invoice?.client_id || '').trim();
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!brand || !secret) return { ok: false, error: 'missing_credit_config' };
+  const body = JSON.stringify({ brand, amount_bdt: 200, credits: 3000 });
+  const headers = await signedAiHeaders(secret, { action: 'credits_topup', brand, body });
+  const target = env?.AI_WORKER;
+  try {
+    const response = target && typeof target.fetch === 'function'
+      ? await target.fetch(new Request('https://socialagent-ai-worker/internal/ai/credits/topup', {
+        method: 'POST', headers, body,
+      }))
+      : await fetch('https://socialagent.site/api/ai/internal/ai/credits/topup', {
+        method: 'POST', headers, body,
+      });
+    const json = await response.json().catch(() => ({}));
+    return { ok: response.ok && json.ok === true, status: response.status, result: json };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 120) };
+  }
+}
+
+async function notifyBillingPaid(env, invoice) {
+  const clientId = String(invoice?.client_id || '').trim();
+  const contact = clientId
+    ? await readJsonBodySafe(env, `client:${clientId}:contact`)
+    : {};
+  const target = resolveAlertTarget(contact, env);
+  const text = [
+    `Social Agent billing paid ✅`,
+    `Invoice: ${invoice?.invoice_no || ''}`,
+    `Amount: ${invoice?.amount || 0} ${invoice?.currency || 'BDT'}`,
+    `TrxID: ${invoice?.trx_id || ''}`,
+    `Client: ${clientId || '—'}`,
+  ].join('\n');
+  if (target.channel === 'telegram') {
+    const sent = await sendTelegramAlert(env, { chatId: target.chat_id, text });
+    if (sent.ok) return { ok: true, via: 'telegram', tier: target.tier };
+  }
+  const email = target.email || normalizeAlertEmail(contact.email);
+  if (email && env?.EMAIL && typeof env.EMAIL.send === 'function') {
+    try {
+      await env.EMAIL.send({
+        from: { email: String(env?.ALERT_EMAIL_FROM || 'billing@socialagent.site'), name: 'Social Agent Billing' },
+        to: email,
+        subject: `Payment received: ${invoice?.invoice_no || ''}`,
+        text,
+      });
+      return { ok: true, via: 'email', tier: 'email' };
+    } catch (error) {
+      return { ok: false, via: 'email', tier: 'email', error: String(error?.message || error) };
+    }
+  }
+  return { ok: false, via: 'dashboard', tier: target.tier };
+}
+
+async function readJsonBodySafe(env, key) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.get !== 'function') return {};
+  try {
+    const raw = await kv.get(key);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function handleBillingSmsMatch(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const brand = String(body.value.brand_unique_code || '').trim();
+  const clientId = String(body.value.client_id || '').trim();
+  const senderPhone = String(body.value.sender_phone || '').trim();
+  const amount = roundMoney(body.value.amount);
+  const trxId = String(body.value.trx_id || '').trim().slice(0, 80);
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || '').trim().toLowerCase();
+  if (!brand || !senderPhone || !amount || !trxId || !signature) {
+    return jsonError(400, 'missing_fields', 'brand_unique_code, sender_phone, amount, trx_id and signature are required.');
+  }
+  if (!freshWebhookTimestamp(ts)) return jsonError(401, 'expired_signature', 'The billing SMS signature has expired.');
+  const expected = await hmacSha256Hex(secret, billingSmsText({ brand, senderPhone, amount, trxId, ts }));
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The billing SMS signature is not valid.');
+  }
+
+  // Only the platform billing brand may settle a platform invoice.
+  const payMethods = await readPayMethods(env);
+  const billingBrand = String(payMethods?.platform_billing_brand_id || '').trim();
+  if (!billingBrand || billingBrand !== brand) {
+    return jsonError(403, 'not_platform_billing_brand', 'This brand is not the platform billing brand.');
+  }
+
+  const invoice = await findPendingInvoiceByAmount(env, amount);
+  if (!invoice) return jsonResponse({ ok: true, matched: false, reason: 'no_pending_invoice', trx_id: trxId });
+  const stub = billingStub(env, invoice.client_id);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+  const paid = await stub.markPaid({
+    invoice_no: invoice.invoice_no,
+    patch: {
+      trx_id: trxId,
+      paid_via: 'platform_bangla_qr',
+      sender_number: senderPhone,
+      paid_amount: amount,
+    },
+  });
+  if (!paid?.ok) return jsonError(400, paid?.error || 'pay_failed', 'The invoice could not be marked paid.');
+
+  // A plan invoice enables its services for +30 days (existing markPaid). An AI credits
+  // invoice adds +3,000 credits through the AI worker.
+  const isCredits = invoice?.meta?.ai_credits === true
+    || String(invoice?.meta?.kind || '') === 'ai_credits'
+    || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')));
+  const credit = isCredits ? await topupPlatformAiCredits(env, invoice) : null;
+  const alert = await notifyBillingPaid(env, { ...invoice, ...paid.invoice, trx_id: trxId });
+  return jsonResponse({
+    ok: true,
+    matched: true,
+    invoice_no: invoice.invoice_no,
+    status: 'paid',
+    plan_days: isCredits ? 0 : 30,
+    credits_added: credit?.ok ? 3000 : 0,
+    credit,
+    alert,
+  });
+}
+
 // ---------- Router ----------
 
 export async function handleRequest(request, env = {}) {
@@ -980,6 +1155,8 @@ export async function handleRequest(request, env = {}) {
     response = await handlePaymentSessionStatus(request, env, decodeURIComponent(path.slice('/api/pay/sessions/'.length)));
   } else if (method === 'POST' && path === '/internal/pay/sms') {
     response = await handleSmsWebhook(request, env);
+  } else if (method === 'POST' && path === '/internal/billing/sms-match') {
+    response = await handleBillingSmsMatch(request, env);
   } else if (method === 'POST' && path === '/internal/pay/email') {
     response = await handleEmailWebhook(request, env);
   } else if (method === 'POST' && path === '/internal/services/expire') {

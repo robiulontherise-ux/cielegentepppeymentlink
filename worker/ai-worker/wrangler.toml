@@ -20,7 +20,11 @@ routes = [
 AI_PRIMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 AI_WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo"
-AI_QUEUE_NAME = "social-agent-ai-queue"
+AI_QUEUE_NAME = "ai-text-queue"
+AI_VOICE_QUEUE_NAME = "ai-voice-queue"
+AI_DLQ_NAME = "social-agent-ai-dlq"
+# Brand-scoped KV cache (seconds). Clamped to 300-900 by shared/aiQueues.js.
+AI_CACHE_TTL_SECONDS = "600"
 CHECKOUT_HOST = "checkout.socialagent.site"
 EMAIL_FROM = "auth@socialagent.site"
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
@@ -65,17 +69,32 @@ service = "authworker"
 [[send_email]]
 name = "EMAIL"
 
-# Producer + consumer with retries and a dead-letter queue.
+# Two separate queues, no AI Gateway:
+#   ai-voice-queue : Whisper ONLY (its own task limit, 720 rpm headroom)
+#   ai-text-queue  : Gemma -> llama fallback, low concurrency to stay inside 300 rpm
+# Every failure retries, then lands in `social-agent-ai-dlq`.
 [[queues.producers]]
 binding = "AI_QUEUE"
-queue = "social-agent-ai-queue"
+queue = "ai-text-queue"
+
+[[queues.producers]]
+binding = "AI_VOICE_QUEUE"
+queue = "ai-voice-queue"
 
 [[queues.consumers]]
-queue = "social-agent-ai-queue"
+queue = "ai-text-queue"
 max_batch_size = 10
 max_batch_timeout = 5
 max_retries = 3
-max_concurrency = 4
+max_concurrency = 5
+dead_letter_queue = "social-agent-ai-dlq"
+
+[[queues.consumers]]
+queue = "ai-voice-queue"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 6
 dead_letter_queue = "social-agent-ai-dlq"
 
 # Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):

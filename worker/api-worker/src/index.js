@@ -25,6 +25,12 @@ import {
 } from './http.js';
 import { validateCheckoutPayload, roundMoney } from './checkout.js';
 import { META_WEBHOOK_PATH, TELEGRAM_WEBHOOK_PATH, handleMetaWebhook, handleTelegramWebhook } from './meta-webhook.js';
+import {
+  handleTikTokCallback,
+  handleTikTokStart,
+  handleTikTokStatus,
+  handleTikTokWebhook,
+} from './tiktok.js';
 import { readBrandRecord, normalizeBrandCode } from '../../shared/brandStore.js';
 import { computeOrderBreakdown } from '../../shared/orderPricing.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
@@ -76,7 +82,8 @@ async function handleHealth(request, env) {
     host: String(env?.API_HOST || 'api.socialagent.site'),
     checkout_host: checkoutHost(env),
     time: new Date().toISOString(),
-    endpoints: ['GET /health', 'POST /v1/create-checkout', 'POST /api/checkout', 'GET /webhooks/meta', 'POST /webhooks/meta', 'POST /webhooks/telegram'],
+    endpoints: ['GET /health', 'POST /v1/create-checkout', 'POST /api/checkout', 'GET /webhooks/meta', 'POST /webhooks/meta', 'POST /webhooks/telegram',
+      'GET /api/social/oauth/tiktok/start', 'GET /api/social/oauth/tiktok/callback', 'GET /api/social/tiktok/status', 'POST /webhooks/tiktok'],
   });
 }
 
@@ -274,6 +281,20 @@ export async function handleRequest(request, env = {}, ctx = null) {
   } else if (url.pathname === TELEGRAM_WEBHOOK_PATH) {
     // Telegram bot webhook (secret_token verified). Verified updates reach the AI worker.
     return handleTelegramWebhook(request, env, ctx);
+  } else if (method === 'GET' && url.pathname === '/api/social/oauth/tiktok/start') {
+    return handleTikTokStart(request, env);
+  } else if (method === 'GET' && url.pathname === '/api/social/oauth/tiktok/callback') {
+    return handleTikTokCallback(request, env);
+  } else if (method === 'GET' && url.pathname === '/api/social/tiktok/status') {
+    return handleTikTokStatus(request, env);
+  } else if (url.pathname === '/webhooks/tiktok') {
+    if (method !== 'POST') {
+      return new Response(JSON.stringify({ ok: true, service: 'apiworker', webhook: 'tiktok' }), {
+        status: 200, headers: { 'content-type': 'application/json; charset=utf-8' },
+      });
+    }
+    // 200 immediately + event-id dedupe, then the AI Queue handles the DM.
+    return handleTikTokWebhook(request, env, ctx);
   } else if (method === 'POST' && (url.pathname === '/v1/create-checkout' || url.pathname === '/api/checkout')) {
     response = await handleCreateCheckout(request, env);
   } else if (['/v1/create-checkout', '/api/checkout', '/health'].includes(url.pathname)) {

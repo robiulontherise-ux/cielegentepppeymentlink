@@ -47,7 +47,7 @@ function jsonResponse(data) {
   return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
 }
 
-test('WhatsApp has exactly 2 options (BYOK active + Baileys coming soon) and TikTok is Coming Soon', async () => {
+test('WhatsApp has exactly 2 options (BYOK active + Baileys coming soon) and TikTok is live', async () => {
   const source = await readFile(path.join(here, '..', '..', 'src', 'components', 'my-site', 'SocialCustomAgent.tsx'), 'utf8');
   assert.doesNotMatch(source, /embedded/i, 'the Embedded Signup option is removed');
   assert.doesNotMatch(source, /Embedded Signup/i);
@@ -55,7 +55,8 @@ test('WhatsApp has exactly 2 options (BYOK active + Baileys coming soon) and Tik
   assert.match(source, /Baileys/);
   assert.match(source, /Coming Soon/);
   assert.match(source, /TikTok Business Messaging/);
-  assert.match(source, /soon: true/, 'TikTok is flagged Coming Soon');
+  assert.match(source, /soon: false/, 'TikTok is a live channel now');
+  assert.match(source, /Pending TikTok App Keys/);
   const whatsappOptions = source.slice(source.indexOf("id: 'byok' as const"), source.indexOf('].map((option)'));
   assert.equal((whatsappOptions.match(/id: '(byok|qr)' as const/g) || []).length, 2, 'only 2 WhatsApp options');
 });

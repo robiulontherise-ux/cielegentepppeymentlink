@@ -309,6 +309,33 @@ export class ClientMfsObject extends DurableObject {
     return { ok: true, matched: true, ...paid };
   }
 
+  // ---------- Bangla QR: before-scan 10-minute number lock ----------
+
+  async lockQrNumber({ clientId = '', brandId = '', qrType = '', senderNumber = '', amount = 0 } = {}) {
+    const now = Date.now();
+    const state = await this.loadState();
+    const result = acquireQrLockInState(state, { brandId, qrType, senderNumber, amount, now });
+    if (!result.ok) return { ok: false, error: result.error, duplicate: result.duplicate === true, lock: result.lock || null };
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    return { ok: true, error: '', lock: result.lock };
+  }
+
+  async releaseQrNumber({ clientId = '', brandId = '', qrType = '', senderNumber = '' } = {}) {
+    const state = await this.loadState();
+    const result = releaseQrLockInState(state, { brandId, qrType, senderNumber });
+    if (!result.ok) return { ok: false, error: result.error };
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    return { ok: true, error: '' };
+  }
+
+  async qrLockStatus({ brandId = '', qrType = '', senderNumber = '' } = {}) {
+    const state = await this.loadState();
+    const lock = readQrLockInState(state, { brandId, qrType, senderNumber }, Date.now());
+    return { ok: true, locked: Boolean(lock), lock };
+  }
+
   // Marks the invoice paid in BRAND_KV (which also syncs BrandInvoiceObject and
   // pushes the order to the customer's DO), broadcasts `Paid!` and fulfills once.
   async settleMatch(match, context = {}) {

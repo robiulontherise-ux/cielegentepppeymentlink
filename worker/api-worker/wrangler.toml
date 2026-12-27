@@ -8,6 +8,11 @@ preview_urls = true
 # JSON API only — no HTML pages are served from this hostname.
 routes = [
   { pattern = "api.socialagent.site/*", zone_name = "socialagent.site" },
+  # TikTok OAuth callback + webhook live on the main hostname (the URL registered with
+  # the TikTok app). These two patterns take precedence over the Pages site for exactly
+  # these paths.
+  { pattern = "socialagent.site/api/social/*", zone_name = "socialagent.site" },
+  { pattern = "socialagent.site/webhooks/tiktok", zone_name = "socialagent.site" },
 ]
 
 [vars]
@@ -20,6 +25,9 @@ ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 # Fallback URL for the BrandInvoiceObject sync when the CHECKOUT_WORKER service binding
 # is unavailable (the binding is preferred). Empty disables the fallback.
 BRAND_INVOICE_SYNC_URL = "https://checkout.socialagent.site"
+# TikTok Business Messaging OAuth (keys are encrypted Secrets, never in this file).
+TIKTOK_REDIRECT_URI = "https://socialagent.site/api/social/oauth/tiktok/callback"
+TIKTOK_MESSAGE_API = "https://open.tiktokapis.com/v2/business/message/send/"
 
 # Canonical brand records (`brand:{brand_unique_code}`) + authworker brand records
 # (`brand:{client_id}:{brand_id}`, which hold api_key / webhook_secret).
@@ -48,6 +56,12 @@ service = "checkoutworker"
 [[services]]
 binding = "AI_WORKER"
 service = "socialagent-ai-worker"
+
+# Dashboard session check for the TikTok OAuth start/status routes (same HttpOnly
+# cookie as the dashboard). apiworker never copies JWT_Secret.
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
 
 # Optional encrypted Secret for the Telegram bot webhook:
 #   TELEGRAM_AI_WEBHOOK_SECRET  the `secret_token` registered with setWebhook for

@@ -14,6 +14,12 @@
 // The customer path (checkout page, invoice status) never calls Neon; everything
 // here is Durable Object storage only.
 
+import {
+  acquireQrLock as acquireQrLockInState,
+  readQrLock as readQrLockInState,
+  releaseQrLock as releaseQrLockInState,
+} from '../../shared/banglaQr.js';
+
 export const MFS_ONLINE_WINDOW_MS = 90 * 1000;
 export const MAX_DEVICES_PER_BRAND = 2;
 export const MAX_NUMBERS_PER_DEVICE = 2;
@@ -141,7 +147,7 @@ export function isProviderEnabledFor(providers, providerId) {
 }
 
 export function createClientMfsState() {
-  return { brands: {} };
+  return { brands: {}, qr_locks: {} };
 }
 
 function sanitizeNumberState(raw) {
@@ -252,13 +258,37 @@ function sanitizeBrandState(raw) {
 
 export function sanitizeClientMfsState(raw) {
   const base = createClientMfsState();
-  if (!raw || typeof raw !== 'object' || !raw.brands || typeof raw.brands !== 'object') return base;
+  if (!raw || typeof raw !== 'object' || !raw.brands || typeof raw.brands !== 'object') {
+    return { ...base, qr_locks: sanitizeQrLocks(raw?.qr_locks) };
+  }
   const brands = {};
   for (const [brandId, brand] of Object.entries(raw.brands)) {
     const id = normalizeId(brandId);
     if (id) brands[id] = sanitizeBrandState(brand);
   }
-  return { brands };
+  return { brands, qr_locks: sanitizeQrLocks(raw?.qr_locks) };
+}
+
+// Before-scan 10-minute locks survive every DO write (the map is small and expired
+// entries are dropped on the next acquire).
+function sanitizeQrLocks(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof key !== 'string' || !key || !value || typeof value !== 'object') continue;
+    const sender = normalizePhone(value.sender_number);
+    const type = String(value.qr_type || '');
+    if (!sender || !type) continue;
+    out[key] = {
+      brand_id: normalizeId(value.brand_id),
+      qr_type: type,
+      sender_number: sender,
+      amount: amountValue(value.amount),
+      created_at: Number(value.created_at) || 0,
+      locked_until: Number(value.locked_until) || 0,
+    };
+  }
+  return out;
 }
 
 function ensureBrand(state, brandId) {
@@ -271,7 +301,7 @@ function ensureBrand(state, brandId) {
 
 function withBrand(state, brandId, brand) {
   const current = sanitizeClientMfsState(state);
-  return { brands: { ...current.brands, [brandId]: brand } };
+  return { brands: { ...current.brands, [brandId]: brand }, qr_locks: current.qr_locks };
 }
 
 
@@ -764,5 +794,32 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
     reason: 'no_matching_invoice',
     state: withBrand(current, brand, { ...workingBrand, sms_buffer: buffer }),
   };
+}
+
+// ---------- Bangla QR: before-scan 10-minute sender-number lock ----------
+//
+// `(brand_id, qr_type, sender_number)` is locked for 10 minutes. The QR payment
+// screen only shows the client's `enabled: true` MFS logos (see publicBanglaQrConfig).
+// The lock is a pure state change so `node --test` can drive it without a DO.
+
+export function acquireQrLock(state, {
+  brandId = '',
+  qrType = '',
+  senderNumber = '',
+  amount = 0,
+  now = Date.now(),
+} = {}) {
+  const current = sanitizeClientMfsState(state);
+  return acquireQrLockInState(current, { brandId, qrType, senderNumber, amount, now });
+}
+
+export function readQrLock(state, { brandId = '', qrType = '', senderNumber = '', now = Date.now() } = {}) {
+  const current = sanitizeClientMfsState(state);
+  return readQrLockInState(current, { brandId, qrType, senderNumber }, now);
+}
+
+export function releaseQrLock(state, { brandId = '', qrType = '', senderNumber = '' } = {}) {
+  const current = sanitizeClientMfsState(state);
+  return releaseQrLockInState(current, { brandId, qrType, senderNumber });
 }
 

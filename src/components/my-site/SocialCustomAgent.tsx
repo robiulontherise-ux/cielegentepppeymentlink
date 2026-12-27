@@ -41,6 +41,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   const [tiktokAppId, setTiktokAppId] = useState('');
   const [tiktokAccessToken, setTiktokAccessToken] = useState('');
   const [tiktokWebhookSecret, setTiktokWebhookSecret] = useState('');
+  const [tiktokStatus, setTiktokStatus] = useState<any>(null);
 
   // Bot Behaviors
   const [autoSendPaymentLink, setAutoSendPaymentLink] = useState(true);
@@ -108,6 +109,25 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     };
     void loadConfig();
   }, [user?.id, selectedBrandId, sharedContext]);
+
+  useEffect(() => {
+    if (channel !== 'tiktok') return undefined;
+    const brand = (brands || []).find((b: any) => b.id === (sharedContext?.brandId || selectedBrandId));
+    const code = brand?.brand_unique_code || brand?.brand_code || '';
+    if (!code) {
+      setTiktokStatus(null);
+      return undefined;
+    }
+    let alive = true;
+    fetch(`/api/social/tiktok/status?brand=${encodeURIComponent(code)}`, {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    })
+      .then((response) => response.json())
+      .then((data) => { if (alive) setTiktokStatus(data); })
+      .catch(() => { if (alive) setTiktokStatus(null); });
+    return () => { alive = false; };
+  }, [channel, selectedBrandId, brands, sharedContext?.brandId]);
 
     const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -244,7 +264,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
           { id: 'instagram', name: 'Instagram Direct (DM)', icon: '📸', soon: false },
           { id: 'whatsapp', name: 'WhatsApp Business API', icon: '🟢', soon: false },
           { id: 'telegram', name: 'Telegram Bot', icon: '✈️', soon: false },
-          { id: 'tiktok', name: 'TikTok Business Messaging', icon: '🎵', soon: true }
+          { id: 'tiktok', name: 'TikTok Business Messaging', icon: '🎵', soon: false }
         ].map((c) => (
           <button
             key={c.id}
@@ -458,17 +478,55 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
               )}
 
               {channel === 'tiktok' && (
-                <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-slate-700/60 text-slate-300 border-slate-600">
-                      Coming Soon
+                <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                      tiktokStatus?.connected
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-amber-500/10 text-amber-300 border-amber-500/40'
+                    }`}>
+                      {tiktokStatus?.connected ? 'Active' : 'Pending TikTok App Keys'}
                     </span>
                     <p className="text-sm font-semibold text-white">TikTok Business Messaging</p>
                   </div>
                   <p className="text-xs text-slate-400">
-                    TikTok is not connected yet. This option will open in the next step — Messenger,
-                    Instagram, WhatsApp (BYOK) and Telegram are live today.
+                    Connect with OAuth: the access/refresh token is stored server-side in BRAND_KV and refreshed
+                    automatically. Without <code>TIKTOK_CLIENT_KEY</code> / <code>TIKTOK_CLIENT_SECRET</code> the
+                    connect button returns a clean <code>tiktok_not_configured</code>.
                   </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      value={tiktokAppId}
+                      onChange={(e) => setTiktokAppId(e.target.value)}
+                      placeholder="TikTok Client Key (optional label)"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none font-mono"
+                    />
+                    <input
+                      value={tiktokWebhookSecret}
+                      onChange={(e) => setTiktokWebhookSecret(e.target.value)}
+                      placeholder="Webhook secret (optional)"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none font-mono"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(() => {
+                      const brand = (brands || []).find((b: any) => b.id === (sharedContext?.brandId || selectedBrandId));
+                      const code = brand?.brand_unique_code || brand?.brand_code || '';
+                      return code ? (
+                        <a
+                          href={`/api/social/oauth/tiktok/start?brand=${encodeURIComponent(code)}`}
+                          className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+                        >
+                          {tiktokStatus?.connected ? 'Reconnect TikTok' : 'Connect TikTok'}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-slate-500">Select a brand with a brand code first.</span>
+                      );
+                    })()}
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      Webhook: https://api.socialagent.site/webhooks/tiktok?brand=&lt;brand_unique_code&gt;
+                    </span>
+                  </div>
                 </div>
               )}
             </div>

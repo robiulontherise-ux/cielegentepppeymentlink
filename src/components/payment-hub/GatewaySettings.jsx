@@ -48,6 +48,9 @@ export default function GatewaySettings({ brands, isAdmin }) {
   // `platform:mfs-providers` (only enabled wallets are offered) + the live Durable Object state.
   const [mfsConfig, setMfsConfig] = useState(null);
   const [liveNumbers, setLiveNumbers] = useState({});
+  const [banglaQr, setBanglaQr] = useState(null);
+  const [banglaQrBusy, setBanglaQrBusy] = useState("");
+  const [banglaQrDraft, setBanglaQrDraft] = useState({});
   const [additionalNumbers, setAdditionalNumbers] = useState([]);
   const [dailyLimit, setDailyLimit] = useState("50000");
   const [monthlyLimit, setMonthlyLimit] = useState("300000");
@@ -105,6 +108,178 @@ export default function GatewaySettings({ brands, isAdmin }) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const loadBanglaQr = async (brandId) => {
+    if (!brandId) {
+      setBanglaQr(null);
+      return;
+    }
+    try {
+      const data = await payApi.getBanglaQr(brandId);
+      setBanglaQr(data?.config || null);
+    } catch (e) {
+      console.error(e);
+      setBanglaQr(null);
+    }
+  };
+
+  useEffect(() => {
+    void loadBanglaQr(selectedBrandId);
+  }, [selectedBrandId]);
+
+  const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
+  const saveBanglaQr = async (qrType, patch = {}) => {
+    if (!selectedBrandId) {
+      showToast("Select a brand first.", "error");
+      return;
+    }
+    setBanglaQrBusy(`${qrType}-save`);
+    try {
+      const data = await payApi.saveBanglaQr({ brand_id: selectedBrandId, qr_type: qrType, ...patch });
+      setBanglaQr(data?.config || null);
+      showToast("Bangla QR saved.", "success");
+    } catch (e) {
+      showToast(e?.message || "Could not save the Bangla QR.", "error");
+    } finally {
+      setBanglaQrBusy("");
+    }
+  };
+
+  const uploadBanglaQr = async (qrType, file) => {
+    if (!file) return;
+    if (file.size > 300 * 1024) {
+      showToast("Upload a QR image under 300 KB.", "error");
+      return;
+    }
+    setBanglaQrBusy(`${qrType}-upload`);
+    try {
+      const image = await readFileAsDataUrl(file);
+      const data = await payApi.saveBanglaQr({ brand_id: selectedBrandId, qr_type: qrType, image_base64: image });
+      setBanglaQr(data?.config || null);
+      showToast("QR uploaded to R2.", "success");
+    } catch (e) {
+      showToast(e?.message || "Could not upload the QR image.", "error");
+    } finally {
+      setBanglaQrBusy("");
+    }
+  };
+
+  const renderBanglaQrCard = (qrType, title, subtitle) => {
+    const entry = banglaQr?.[qrType] || { enabled: false, qr_image_url: "", limit_source: "nagad", limits: {} };
+    const limits = entry.limits || {};
+    const isPersonal = qrType === "personal_bangla_qr";
+    const busyKey = banglaQrBusy.startsWith(qrType);
+    return (
+      <div key={qrType} className="rounded-xl border border-slate-800 bg-[#0f1523] p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-bold text-white text-sm">{title}</p>
+            <p className="text-[11px] text-slate-400">{subtitle}</p>
+          </div>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-200">
+            <input
+              type="checkbox"
+              checked={entry.enabled === true}
+              onChange={(event) => void saveBanglaQr(qrType, { enabled: event.target.checked })}
+              className="accent-emerald-500"
+            />
+            {entry.enabled ? "ON" : "OFF"}
+          </label>
+        </div>
+
+        {isPersonal ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="text-[11px] text-slate-400">Limit Source
+              <select
+                value={entry.limit_source || "nagad"}
+                onChange={(event) => void saveBanglaQr(qrType, { limit_source: event.target.value })}
+                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              >
+                <option value="nagad">Nagad (৳50,000 / 50 daily · ৳300,000 / 250 monthly)</option>
+                <option value="cellfin">CellFin (৳30,000 / 20 daily · ৳100,000 / 50 monthly)</option>
+                <option value="custom">Custom Limit</option>
+              </select>
+            </label>
+            <div className="text-[11px] text-slate-400">
+              Active limits
+              <p className="mt-1 text-slate-200">
+                {limits.daily_amount_limit || 0} ৳ / {limits.daily_count_limit || 0} daily ·{" "}
+                {limits.monthly_amount_limit || 0} ৳ / {limits.monthly_count_limit || 0} monthly
+              </p>
+            </div>
+            {entry.limit_source === "custom" && (
+              <div className="sm:col-span-2 grid gap-2 sm:grid-cols-4">
+                {[
+                  ["daily_amount_limit", "Daily Amount"],
+                  ["daily_count_limit", "Daily Count"],
+                  ["monthly_amount_limit", "Monthly Amount"],
+                  ["monthly_count_limit", "Monthly Count"],
+                ].map(([field, label]) => (
+                  <label key={field} className="text-[11px] text-slate-400">
+                    {label}
+                    <input
+                      type="number"
+                      min="0"
+                      value={banglaQrDraft[field] ?? limits[field] ?? 0}
+                      onChange={(event) => setBanglaQrDraft((current) => ({ ...current, [field]: event.target.value }))}
+                      className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                    />
+                  </label>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => void saveBanglaQr(qrType, { limit_source: "custom", custom_limits: banglaQrDraft })}
+                  disabled={busyKey}
+                  className="sm:col-span-4 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  Save custom limits
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs font-bold text-emerald-300">Unlimited — no personal daily/monthly limit</p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          {entry.qr_image_url ? (
+            <img src={entry.qr_image_url} alt={`${title} QR`} className="h-28 w-28 rounded-lg bg-white p-1 object-contain" />
+          ) : (
+            <span className="text-xs text-slate-500">No QR uploaded yet.</span>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <label className="cursor-pointer rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200">
+              {busyKey ? "Working…" : "Upload QR"}
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(event) => void uploadBanglaQr(qrType, event.target.files?.[0])}
+              />
+            </label>
+            {entry.qr_image_url && (
+              <a
+                href={entry.qr_image_url}
+                download={`${qrType}.png`}
+                className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950"
+              >
+                Download QR
+              </a>
+            )}
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Before scanning, the customer enters their sender number → locked for 10 minutes. No Copy Address.
+        </p>
+      </div>
+    );
   };
   const handleDeleteGatewayRow = async (gwId, provider, brandId) => {
     const res = await showConfirm({
@@ -781,6 +956,11 @@ export default function GatewaySettings({ brands, isAdmin }) {
                         </div>
                         <span className="font-bold text-slate-100 text-[15px]">{provider.name}</span>
                       </button>)}
+                  </div>
+
+                  <div className="grid gap-3 lg:grid-cols-2">
+                    {renderBanglaQrCard("personal_bangla_qr", "Personal Bangla QR", "Nagad / CellFin / Custom limit · 10-min number lock")}
+                    {renderBanglaQrCard("business_bangla_qr", "Business Bangla QR", "Unlimited · 10-min number lock")}
                   </div>
                 </div> : activeCategory === "Merchant" ? <div className="space-y-4">
                   <div className="flex items-center gap-2">

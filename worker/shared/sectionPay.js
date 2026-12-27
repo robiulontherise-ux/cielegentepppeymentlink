@@ -34,6 +34,14 @@ import {
   sortRows,
   upsertDocumentRow,
 } from './sectionStore.js';
+import {
+  BANGLA_QR_LIMIT_FIELDS,
+  normalizeBanglaQrConfig,
+  normalizeLimitSource,
+  normalizeQrType,
+  resolveQrLimits,
+} from './banglaQr.js';
+import { parseImageDataUrl, siteAssetsBase } from './payMethods.js';
 
 const PAY_KV = (env) => env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
 
@@ -224,6 +232,25 @@ export const PAY_READ_ROUTES = [
       if (denied) return denied;
       const settings = await readSettings(PAY_KV(env), key(clientId, 'digital_telegram', brandId), {});
       return { ok: true, digital: normalizeDigitalTelegram({ ...settings, brand_id: brandId }) };
+    },
+  },
+  {
+    // Personal / Business Bangla QR config (KV `bangla_qr:{brand_unique_code}` in BRAND_KV).
+    method: 'GET',
+    path: '/bangla-qr',
+    handler: async ({ env, auth, clientId, query }) => {
+      const brandId = String(query.brand_id || '').trim();
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
+      const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+      const raw = brandCode ? await readKvJson(env?.BRAND_KV, `bangla_qr:${brandCode}`, null) : null;
+      return {
+        ok: true,
+        brand_id: brandId,
+        brand_unique_code: brandCode,
+        config: normalizeBanglaQrConfig(raw),
+        limit_fields: BANGLA_QR_LIMIT_FIELDS,
+      };
     },
   },
 ];
@@ -559,6 +586,66 @@ export const PAY_BRAND_SETTINGS_ROUTE = {
 };
 
 PAY_WRITE_ROUTES.push(PAY_BRAND_SETTINGS_ROUTE);
+
+// Personal / Business Bangla QR: R2 QR upload + the 4 limits. Both types have a
+// Download button and NEVER a Copy Address. Business is always Unlimited.
+PAY_WRITE_ROUTES.push({
+  method: 'POST',
+  path: '/bangla-qr',
+  handler: async ({ env, auth, clientId, body }) => {
+    const brandId = String(body?.brand_id || '').trim();
+    const owned = await assertBrandOwned(env, auth, brandId);
+    if (!owned.ok) return owned.response;
+    const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+    const qrType = normalizeQrType(body?.qr_type || body?.type || '');
+    if (!brandCode || !qrType) {
+      return jsonError(400, 'missing_fields', 'brand_id and qr_type are required.');
+    }
+    const kvKey = `bangla_qr:${brandCode}`;
+    const raw = await readKvJson(env?.BRAND_KV, kvKey, null);
+    const config = normalizeBanglaQrConfig(raw);
+    const entry = config[qrType];
+    if (body?.enabled !== undefined) entry.enabled = body.enabled === true || body.enabled === 'true';
+
+    if (qrType === 'personal_bangla_qr') {
+      const source = normalizeLimitSource(body?.limit_source || entry.limit_source);
+      const custom = {};
+      for (const field of BANGLA_QR_LIMIT_FIELDS) {
+        const value = Number(body?.custom_limits?.[field] ?? body?.[field]);
+        custom[field] = Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+      }
+      entry.limit_source = source;
+      entry.custom_limits = custom;
+      entry.limits = resolveQrLimits({ qrType, limitSource: source, custom });
+    } else {
+      entry.limits = resolveQrLimits({ qrType: 'business_bangla_qr' });
+    }
+
+    if (body?.image_base64 || body?.image_data_url || body?.image) {
+      const bucket = env?.SITE_ASSETS;
+      if (!bucket || typeof bucket.put !== 'function') {
+        return jsonError(503, 'r2_not_configured', 'The SITE_ASSETS R2 binding is not configured.');
+      }
+      const parsed = parseImageDataUrl(body.image_base64 || body.image_data_url || body.image);
+      if (!parsed.ok) return jsonError(400, parsed.error, 'Upload a PNG, JPEG or WebP QR image under 300 KB.');
+      const assetKey = `bangla-qr/${brandCode}/${qrType}.${parsed.extension}`;
+      try {
+        await bucket.put(assetKey, parsed.bytes, {
+          httpMetadata: { contentType: parsed.contentType, cacheControl: 'public, max-age=300' },
+        });
+      } catch {
+        return jsonError(503, 'r2_upload_failed', 'The QR image could not be stored.');
+      }
+      entry.qr_image_url = `${siteAssetsBase(env)}/${assetKey}?v=${Date.now()}`;
+    }
+    entry.updated_at = new Date().toISOString();
+    config[qrType] = entry;
+    config.updated_at = entry.updated_at;
+    const ok = await writeKvJson(env?.BRAND_KV, kvKey, config);
+    if (!ok) return jsonError(503, 'kv_write_failed', 'The Bangla QR config could not be saved.');
+    return { ok: true, brand_unique_code: brandCode, qr_type: qrType, config: normalizeBanglaQrConfig(config) };
+  },
+});
 
 export default {
   PAY_READ_ROUTES,

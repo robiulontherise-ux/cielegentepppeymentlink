@@ -635,6 +635,7 @@ async function handlePayMethodsGet(request, env) {
     ok: true,
     kv_key: PAY_METHODS_KV_KEY,
     methods: config.methods,
+    platform_billing_brand_id: config.platform_billing_brand_id || '',
     public: publicPayMethods(config),
   });
 }
@@ -645,17 +646,38 @@ async function handlePayMethodsUpdate(request, env) {
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
   const current = await readKvJson(env, PAY_METHODS_KV_KEY);
+  // The Super Admin's own billing brand can be saved on its own (no method patch).
+  if (!body.method && body.platform_billing_brand_id !== undefined) {
+    const config = normalizePayMethods(current);
+    config.platform_billing_brand_id = String(body.platform_billing_brand_id || '').trim().slice(0, 80);
+    config.updated_at = new Date().toISOString();
+    if (!(await writeKvJson(env, PAY_METHODS_KV_KEY, config))) {
+      return jsonError(503, 'kv_not_configured', 'The payment method store is not configured.');
+    }
+    return jsonResponse({
+      ok: true,
+      methods: config.methods,
+      platform_billing_brand_id: config.platform_billing_brand_id,
+      public: publicPayMethods(config),
+    });
+  }
   const merged = mergePayMethod(current, body.method, {
     label: body.label,
     enabled: body.enabled,
     address: body.address,
     account_id: body.account_id,
+    platform_billing_brand_id: body.platform_billing_brand_id,
   });
   if (!merged.ok) return jsonError(400, merged.error, 'Choose a valid payment method.');
   if (!(await writeKvJson(env, PAY_METHODS_KV_KEY, merged.config))) {
     return jsonError(503, 'kv_not_configured', 'The payment method store is not configured.');
   }
-  return jsonResponse({ ok: true, methods: merged.config.methods, public: publicPayMethods(merged.config) });
+  return jsonResponse({
+    ok: true,
+    methods: merged.config.methods,
+    platform_billing_brand_id: merged.config.platform_billing_brand_id || '',
+    public: publicPayMethods(merged.config),
+  });
 }
 
 async function handlePayMethodQrUpload(request, env) {
