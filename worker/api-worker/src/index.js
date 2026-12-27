@@ -24,7 +24,7 @@ import {
   withCors,
 } from './http.js';
 import { validateCheckoutPayload, roundMoney } from './checkout.js';
-import { META_WEBHOOK_PATH, handleMetaWebhook } from './meta-webhook.js';
+import { META_WEBHOOK_PATH, TELEGRAM_WEBHOOK_PATH, handleMetaWebhook, handleTelegramWebhook } from './meta-webhook.js';
 import { readBrandRecord, normalizeBrandCode } from '../../shared/brandStore.js';
 import { computeOrderBreakdown } from '../../shared/orderPricing.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
@@ -76,7 +76,7 @@ async function handleHealth(request, env) {
     host: String(env?.API_HOST || 'api.socialagent.site'),
     checkout_host: checkoutHost(env),
     time: new Date().toISOString(),
-    endpoints: ['GET /health', 'POST /v1/create-checkout', 'POST /api/checkout', 'GET /webhooks/meta', 'POST /webhooks/meta'],
+    endpoints: ['GET /health', 'POST /v1/create-checkout', 'POST /api/checkout', 'GET /webhooks/meta', 'POST /webhooks/meta', 'POST /webhooks/telegram'],
   });
 }
 
@@ -253,7 +253,7 @@ async function handleCreateCheckout(request, env) {
 
 
 
-export async function handleRequest(request, env = {}) {
+export async function handleRequest(request, env = {}, ctx = null) {
   // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`, but a
   // deployment may have stored it as `hmac_secret` (lowercase). Worker secret names are
   // case-sensitive, so both spellings are accepted.
@@ -270,7 +270,10 @@ export async function handleRequest(request, env = {}) {
     response = await handleHealth(request, env);
   } else if (url.pathname === META_WEBHOOK_PATH) {
     // Meta webhook: the signature is checked inside the handler, so CORS is irrelevant.
-    return handleMetaWebhook(request, env);
+    return handleMetaWebhook(request, env, ctx);
+  } else if (url.pathname === TELEGRAM_WEBHOOK_PATH) {
+    // Telegram bot webhook (secret_token verified). Verified updates reach the AI worker.
+    return handleTelegramWebhook(request, env, ctx);
   } else if (method === 'POST' && (url.pathname === '/v1/create-checkout' || url.pathname === '/api/checkout')) {
     response = await handleCreateCheckout(request, env);
   } else if (['/v1/create-checkout', '/api/checkout', '/health'].includes(url.pathname)) {

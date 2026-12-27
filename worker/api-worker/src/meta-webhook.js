@@ -11,8 +11,10 @@
 
 import { hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import { jsonResponse, timingSafeEqualText } from './http.js';
+import { extractSocialMessages, forwardSocialMessages, resolveBrandForEvent } from './social-ingest.js';
 
 export const META_WEBHOOK_PATH = '/webhooks/meta';
+export const TELEGRAM_WEBHOOK_PATH = '/webhooks/telegram';
 const MAX_BODY_BYTES = 512 * 1024;
 
 function textResponse(body, status) {
@@ -62,7 +64,7 @@ export async function verifyMetaSignature(rawBody, header, secret) {
 }
 
 // The entrypoint used by apiworker's router.
-export async function handleMetaWebhook(request, env = {}) {
+export async function handleMetaWebhook(request, env = {}, ctx = null) {
   const method = String(request.method || 'GET').toUpperCase();
 
   if (method === 'GET') {
@@ -98,21 +100,72 @@ export async function handleMetaWebhook(request, env = {}) {
       return jsonResponse({ ok: false, error: verified.error }, status);
     }
 
-    // The event is accepted once the signature matches. Channel fan-out lives in the
-    // Social Agent pipeline, so this endpoint only acknowledges delivery.
+    // The event is accepted once the signature matches. Verified inbound messages are
+    // forwarded to socialagent-ai-worker (`/internal/ai/social/ingest`, HMAC-signed) and
+    // the Queue consumer runs Whisper/Gemma in the background — this endpoint always
+    // answers 200 immediately.
     let event = null;
     try {
       event = JSON.parse(rawBody);
     } catch {
       event = null;
     }
+    const url = new URL(request.url);
+    const brandCtx = await resolveBrandForEvent(env, event, { queryBrand: url.searchParams.get('brand') || '' });
+    const messages = extractSocialMessages(event);
+    let forwarded = false;
+    if (brandCtx && messages.length) {
+      const task = forwardSocialMessages(env, { ...brandCtx, messages });
+      if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+      else await task;
+      forwarded = true;
+    }
     return jsonResponse({
       ok: true,
       received: true,
       object: typeof event?.object === 'string' ? event.object.slice(0, 40) : '',
       entries: Array.isArray(event?.entry) ? event.entry.length : 0,
+      messages: messages.length,
+      ai_forwarded: forwarded,
     }, 200);
   }
 
   return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'GET, POST' });
+}
+
+// POST /webhooks/telegram — Telegram sends `X-Telegram-Bot-Api-Secret-Token`. The update
+// is forwarded to the AI worker exactly like a Meta message.
+export async function handleTelegramWebhook(request, env = {}, ctx = null) {
+  if (String(request.method || 'GET').toUpperCase() !== 'POST') {
+    return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405, { allow: 'POST' });
+  }
+  const expected = String(env?.TELEGRAM_AI_WEBHOOK_SECRET || env?.TELEGRAM_WEBHOOK_SECRET || '').trim();
+  if (!expected) {
+    return jsonResponse({ ok: false, error: 'telegram_webhook_secret_missing' }, 503);
+  }
+  const provided = String(request.headers.get('x-telegram-bot-api-secret-token') || '');
+  if (!timingSafeEqualText(provided, expected)) {
+    return jsonResponse({ ok: false, error: 'invalid_telegram_secret' }, 401);
+  }
+  const rawBody = await request.text().catch(() => '');
+  if (!rawBody || rawBody.length > MAX_BODY_BYTES) {
+    return jsonResponse({ ok: false, error: 'invalid_body' }, 400);
+  }
+  let update = null;
+  try {
+    update = JSON.parse(rawBody);
+  } catch {
+    return jsonResponse({ ok: false, error: 'invalid_json' }, 400);
+  }
+  const url = new URL(request.url);
+  const brandCtx = await resolveBrandForEvent(env, update, { queryBrand: url.searchParams.get('brand') || '' });
+  const messages = extractSocialMessages(update);
+  let forwarded = false;
+  if (brandCtx && messages.length) {
+    const task = forwardSocialMessages(env, { ...brandCtx, messages });
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+    else await task;
+    forwarded = true;
+  }
+  return jsonResponse({ ok: true, received: true, messages: messages.length, ai_forwarded: forwarded }, 200);
 }

@@ -26,6 +26,7 @@ import {
   buildClientWorkerSource,
 } from './clientTemplate.js';
 import { resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
+import { generateWebAgentProxySecret } from '../../shared/webAgentKey.js';
 import {
   addQuotaUsage,
   applyRecordingToCourse,
@@ -613,11 +614,38 @@ async function attachWorkerCustomDomain({ cfToken, accountId, zoneId, hostname, 
 
 // ---------- Client Worker deploy / purge ----------
 
+// KV namespaces injected into a generated Client Worker so it can read the brand's
+// `agent_web` config + the hostname registry directly (no API hop). These are public
+// namespace ids (same values as the wrangler.toml bindings), never secrets.
+const CLIENT_WORKER_BRAND_KV_ID = 'eb698fbd3df04952beb3b36fd34164b3';
+const CLIENT_WORKER_SERVICE_KV_ID = '01699c50a3a441f5bed029bc009cfe80';
+const MAIN_CF_ACCOUNT_ID = 'fb351b8bac2c238f7705938e9ca75f71';
+
 // Deploys (or redeploys) the self-contained Client Worker into the site's own account.
-// The Client Worker never receives JWT_Secret — only public URLs plus its own API key.
+// The Client Worker never receives JWT_Secret or the global HMAC_SECRET — only public
+// URLs, its own API key and its own per-brand AI proxy secret.
 export async function deployClientWorkerScript({ env, account, workerName, brandCode, design, workerKey, siteType, status }) {
   const source = buildClientWorkerSource({ design });
   const normalizedType = normalizeSiteType(siteType) || DEFAULT_SITE_TYPE;
+  const brandRecord = await readBrandKv(env, `brand:${brandCode}`, null);
+  const clientId = String(brandRecord?.client_id || '').trim();
+  const brandId = String(brandRecord?.brand_id || brandRecord?.id || '').trim();
+
+  // Per-brand proxy secret for the signed AI hop (generated once, stored in BRAND_KV).
+  let proxySecret = '';
+  if (env?.BRAND_KV && brandCode) {
+    const existing = await readBrandKv(env, `webagent:proxy:${brandCode}`, null);
+    proxySecret = String(existing?.secret || '').trim();
+    if (!proxySecret) {
+      proxySecret = generateWebAgentProxySecret();
+      await writeBrandKv(env, `webagent:proxy:${brandCode}`, {
+        brand_unique_code: brandCode,
+        secret: proxySecret,
+        created_at: new Date().toISOString(),
+      });
+    }
+  }
+
   const bindings = [
     { type: 'plain_text', name: 'BRAND_UNIQUE_CODE', text: brandCode },
     // ecommerce -> Orders/Access dashboard; edtech -> Orders/Access/Classes/Live Class/Exams/Results.
@@ -629,7 +657,20 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
     { type: 'plain_text', name: 'LOGO_URL', text: design.logoUrl },
     { type: 'plain_text', name: 'ORDER_ACCESS_URL', text: design.orderAccessUrl },
     { type: 'plain_text', name: 'ORDER_ACCESS_LABEL', text: design.orderAccessLabel },
+    // Automatic AI widget: same-origin proxy -> socialagent-ai-worker (HMAC-signed).
+    { type: 'plain_text', name: 'AI_WORKER_URL', text: String(env.AI_WORKER_URL || 'https://socialagent.site/api/ai') },
+    { type: 'plain_text', name: 'SA_CLIENT_ID', text: clientId },
+    { type: 'plain_text', name: 'SA_BRAND_ID', text: brandId },
   ];
+  if (proxySecret) {
+    bindings.push({ type: 'secret_text', name: 'AI_PROXY_SECRET', text: proxySecret });
+  }
+  // KV namespaces only exist in the main account; a cross-account slot keeps the public
+  // signed route and simply renders no widget (never a broken deploy).
+  if (account.accountId === String(env.MAIN_CF_ACCOUNT_ID || MAIN_CF_ACCOUNT_ID)) {
+    bindings.push({ type: 'kv_namespace', name: 'BRAND_KV', namespace_id: CLIENT_WORKER_BRAND_KV_ID });
+    bindings.push({ type: 'kv_namespace', name: 'SOCIAL_AGENT_WEBSITE_SERVICE_KV', namespace_id: CLIENT_WORKER_SERVICE_KV_ID });
+  }
   if (workerKey) {
     bindings.push({ type: 'secret_text', name: 'WORKER_API_KEY', text: workerKey });
   }

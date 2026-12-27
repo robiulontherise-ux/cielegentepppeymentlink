@@ -1060,10 +1060,21 @@ function buildCourseScript(course) {
 
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    const design = getThemeDesign(env);
-    const loginHref = getLoginLink(env, url);
-    const sessionToken = readCookie(request, SESSION_COOKIE);
+    const response = await handleSiteRequest(request, env, ctx);
+    return withAgentWidget(response, request, env);
+  },
+};
+
+async function handleSiteRequest(request, env, ctx) {
+  const url = new URL(request.url);
+  const design = getThemeDesign(env);
+  const loginHref = getLoginLink(env, url);
+  const sessionToken = readCookie(request, SESSION_COOKIE);
+
+  // Same-origin AI widget proxy (the browser never talks to the AI worker directly).
+  if (request.method === 'POST' && (url.pathname === '/__sa_ai/message' || url.pathname === '/__sa_ai/voice')) {
+    return handleAgentProxy(request, env, url);
+  }
 
     // Cache purge uses this Worker's own WORKER_API_KEY (no shared/derived secrets).
     if (request.method === 'POST' && url.pathname === '/__purge') {
@@ -1396,5 +1407,284 @@ export default {
     }
 
     return new Response('Not found', { status: 404 });
-  },
-};
+}
+
+const AGENT_CACHE = new Map();
+const AGENT_CACHE_MS = 60 * 1000;
+
+async function readKvJsonLocal(kv, key) {
+  if (!kv || typeof kv.get !== 'function' || !key) return null;
+  try {
+    const raw = await kv.get(key);
+    if (!raw) return null;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function agentHostMatches(env, host, brandCode, config, owner, brandId) {
+  if (env.SA_AGENT_HOST_ANY === 'true') return true;
+  const wanted = String(host || '').trim().toLowerCase();
+  if (!wanted || !brandCode) return false;
+  const declared = String(config.hostname || config.domain || '').trim().toLowerCase();
+  if (declared && declared === wanted) return true;
+  const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const scoped = await readKvJsonLocal(kv, 'section:site:hostname:' + wanted);
+  if (scoped && String(scoped.brand_unique_code || '') === brandCode) return true;
+  if (scoped && String(scoped.brand_id || '') && String(scoped.brand_id) === String(brandId || '')) return true;
+  const flat = await readKvJsonLocal(kv, wanted);
+  if (flat && String(flat.brand_unique_code || '') === brandCode) return true;
+  if (owner && brandId) {
+    const settings = await readKvJsonLocal(kv, 'section:site:' + String(owner).toLowerCase() + ':' + brandId + ':settings');
+    const domains = [settings && settings.domain, settings && settings.subdomain]
+      .map((value) => String(value || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (domains.indexOf(wanted) !== -1) return true;
+  }
+  return false;
+}
+
+async function hmacHexLocal(secret, text) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(secret)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(String(text)));
+  const bytes = new Uint8Array(signature);
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) out += bytes[i].toString(16).padStart(2, '0');
+  return out;
+}
+
+// Signed call to socialagent-ai-worker: service binding when available, otherwise the
+// public /api/ai route (the request itself is HMAC-signed, so it is never open).
+async function agentProxy(env, path, action, payload) {
+  const secret = String(env.AI_PROXY_SECRET || env.HMAC_SECRET || '');
+  if (secret.length < 32) return { ok: false, status: 0, error: 'ai_proxy_secret_missing', data: {} };
+  const body = JSON.stringify(payload || {});
+  const brand = String((payload && payload.brand) || '');
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = await hmacHexLocal(secret, 'ai|' + action + '|' + brand + '|' + ts + '|' + body);
+  const headers = {
+    'content-type': 'application/json',
+    'x-ai-action': action,
+    'x-ai-brand': brand,
+    'x-ai-timestamp': ts,
+    'x-ai-signature': signature,
+  };
+  try {
+    let response = null;
+    if (env.AI_WORKER && typeof env.AI_WORKER.fetch === 'function') {
+      response = await env.AI_WORKER.fetch(new Request('https://socialagent-ai-worker' + path, {
+        method: 'POST',
+        headers: headers,
+        body: body,
+      }));
+    } else if (env.AI_WORKER_URL) {
+      response = await fetch(String(env.AI_WORKER_URL).replace(/\/+$/, '') + path, {
+        method: 'POST',
+        headers: headers,
+        body: body,
+      });
+    } else {
+      return { ok: false, status: 0, error: 'ai_worker_unavailable', data: {} };
+    }
+    const data = await response.json().catch(function () { return null; });
+    return { ok: response.ok && data && data.ok !== false, status: response.status, error: (data && data.error) || '', data: data || {} };
+  } catch (error) {
+    return { ok: false, status: 0, error: 'ai_worker_unreachable', data: {} };
+  }
+}
+
+// Inline widget markup + behaviour (no external <script> on the customer's site).
+function agentWidgetScript(cfgJson) {
+  return '(function(){var C=' + cfgJson + ';'
+    + 'var fab=document.getElementById("sa-ai-fab"),box=document.getElementById("sa-ai-box"),log=document.getElementById("sa-ai-log");'
+    + 'if(!fab||!box||window.__saAiOn)return;window.__saAiOn=1;'
+    + 'box.querySelector("#sa-ai-top span").textContent=C.name;'
+    + 'var hist=[];'
+    + 'function b(t,w){var d=document.createElement("div");d.className="sa-m "+(w==="u"?"sa-u":"sa-b");d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}'
+    + 'function cards(ps){if(!ps||!ps.length)return;var h=document.createElement("div");h.className="sa-m sa-b";'
+    + 'for(var i=0;i<ps.length;i++){var p=ps[i],c=document.createElement("div");c.className="sa-c";'
+    + 'if(p.image){var im=document.createElement("img");im.src=p.image;im.alt=p.name;c.appendChild(im);}'
+    + 'var t=document.createElement("div");t.textContent=p.name+(p.price>0?" — "+p.price+" "+(p.currency||"BDT"):"");c.appendChild(t);'
+    + 'if(p.authenticity){var bd=document.createElement("small");bd.textContent=p.authenticity;c.appendChild(bd);}'
+    + 'if(p.link){var a=document.createElement("a");a.href=p.link;a.target="_blank";a.rel="noopener";a.textContent="Order / Pay";c.appendChild(a);}'
+    + 'h.appendChild(c);}log.appendChild(h);log.scrollTop=log.scrollHeight;}'
+    + 'function post(path,payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)}).then(function(r){return r.json();});}'
+    + 'fab.addEventListener("click",function(){box.classList.toggle("on");if(box.classList.contains("on")&&!log.childElementCount)b(C.greeting,"b");});'
+    + 'box.querySelector("#sa-ai-x").addEventListener("click",function(){box.classList.remove("on");});'
+    + 'document.getElementById("sa-ai-frm").addEventListener("submit",function(e){e.preventDefault();var inp=document.getElementById("sa-ai-in");var t=(inp.value||"").trim();if(!t)return;b(t,"u");inp.value="";'
+    + 'post("/__sa_ai/message",{text:t,history:hist.slice(-6)}).then(function(d){var r=(d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।";b(r,"b");hist.push({role:"user",content:t});hist.push({role:"assistant",content:r});if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});});'
+    + 'var rec=null,chunks=[],mic=document.getElementById("sa-ai-mic");'
+    + 'mic.addEventListener("click",function(){if(rec&&rec.state==="recording"){rec.stop();return;}'
+    + 'if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){b("Voice not supported.","b");return;}'
+    + 'navigator.mediaDevices.getUserMedia({audio:true}).then(function(s){rec=new MediaRecorder(s);chunks=[];'
+    + 'rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};'
+    + 'rec.onstop=function(){mic.classList.remove("rec");s.getTracks().forEach(function(t){t.stop();});'
+    + 'var bl=new Blob(chunks,{type:rec.mimeType||"audio/webm"}),rd=new FileReader();'
+    + 'rd.onloadend=function(){b("🎙️ Voice note…","u");post("/__sa_ai/voice",{audio_base64:String(rd.result||""),mime_type:bl.type}).then(function(d){if(d&&d.transcript)b("“"+d.transcript+"”","u");b((d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।","b");if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});};'
+    + 'rd.readAsDataURL(bl);};rec.start();mic.classList.add("rec");}).catch(function(){b("Microphone permission denied.","b");});});'
+    + '})();';
+}
+
+function renderAgentWidgetHtml(config) {
+  const color = HEX_COLOR_RE.test(String(config.color || config.themeColor || ''))
+    ? String(config.color || config.themeColor)
+    : '#10b981';
+  const pos = String(config.position || config.widgetPosition || 'right') === 'left' ? 'left' : 'right';
+  const name = String(config.name || config.agentName || 'AI Assistant').slice(0, 40);
+  const greeting = String(config.greeting || config.welcomeMessage || 'স্বাগতম! কীভাবে সাহায্য করতে পারি?').slice(0, 200);
+  const credits = Number(config.credits || 0);
+  const cfg = JSON.stringify({ name: name, color: color, position: pos, greeting: greeting, credits: credits });
+  return '<div id="sa-ai-widget" data-credits="' + credits + '"></div>'
+    + '<style>'
+    + '#sa-ai-fab{position:fixed;bottom:20px;' + pos + ':20px;z-index:2147483000;width:56px;height:56px;border-radius:50%;border:0;background:' + color + ';color:#04120c;font-size:22px;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.3)}'
+    + '#sa-ai-box{position:fixed;bottom:88px;' + pos + ':20px;z-index:2147483000;width:min(340px,92vw);max-height:68vh;display:none;flex-direction:column;background:#0b1220;color:#e5e7eb;border:1px solid rgba(255,255,255,.12);border-radius:14px;overflow:hidden;font-family:system-ui,sans-serif}'
+    + '#sa-ai-box.on{display:flex}'
+    + '#sa-ai-top{padding:10px 12px;background:' + color + ';color:#04120c;font-weight:700;display:flex;justify-content:space-between;font-size:13px}'
+    + '#sa-ai-log{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px;font-size:12.5px}'
+    + '.sa-m{padding:7px 9px;border-radius:10px;max-width:90%;white-space:pre-wrap}'
+    + '.sa-b{background:#131c2e;align-self:flex-start}.sa-u{background:#1d4ed8;color:#fff;align-self:flex-end}'
+    + '.sa-c{border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:7px;margin-top:5px;background:#0f172a}'
+    + '.sa-c img{width:100%;max-height:110px;object-fit:cover;border-radius:7px}'
+    + '.sa-c a{display:inline-block;margin-top:5px;padding:5px 9px;border-radius:8px;background:' + color + ';color:#04120c;font-weight:700;text-decoration:none;font-size:11px}'
+    + '#sa-ai-frm{display:flex;gap:5px;padding:8px;border-top:1px solid rgba(255,255,255,.1)}'
+    + '#sa-ai-in{flex:1;background:#0f172a;color:#e5e7eb;border:1px solid rgba(255,255,255,.16);border-radius:8px;padding:7px 9px;font:inherit;font-size:12.5px}'
+    + '#sa-ai-frm button{border:0;border-radius:8px;padding:7px 9px;background:' + color + ';color:#04120c;font-weight:700;cursor:pointer}'
+    + '#sa-ai-mic.rec{background:#ef4444;color:#fff}'
+    + '</style>'
+    + '<button id="sa-ai-fab" type="button" aria-label="AI Assistant">💬</button>'
+    + '<div id="sa-ai-box"><div id="sa-ai-top"><span></span><span id="sa-ai-x" style="cursor:pointer">✕</span></div>'
+    + '<div id="sa-ai-log"></div>'
+    + '<form id="sa-ai-frm"><input id="sa-ai-in" autocomplete="off" placeholder="মেসেজ লিখুন…" />'
+    + '<button type="button" id="sa-ai-mic" title="Voice">🎙️</button><button type="submit">➤</button></form></div>'
+    + '<script>' + agentWidgetScript(cfg) + '</script>';
+}
+
+// Server-side gate: enabled + hostname match + service ON + credits > 0.
+async function loadAgentWidget(env, request) {
+  const url = new URL(request.url);
+  const host = url.hostname.toLowerCase();
+  const brandCode = String(env.BRAND_UNIQUE_CODE || '');
+  if (!brandCode) return '';
+  const cacheKey = brandCode + ':' + host;
+  const cached = AGENT_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < AGENT_CACHE_MS) return cached.html;
+  const remember = function (html) {
+    AGENT_CACHE.set(cacheKey, { at: Date.now(), html: html });
+    return html;
+  };
+
+  let owner = String(env.SA_CLIENT_ID || '');
+  let brandId = String(env.SA_BRAND_ID || '');
+  if ((!owner || !brandId) && env.BRAND_KV) {
+    const record = await readKvJsonLocal(env.BRAND_KV, 'brand:' + brandCode);
+    if (record) {
+      owner = owner || String(record.client_id || '');
+      brandId = brandId || String(record.brand_id || record.id || '');
+    }
+  }
+  if (!owner || !brandId) return '';
+  const doc = await readKvJsonLocal(
+    env.SOCIAL_AGENT_WEBSITE_SERVICE_KV,
+    'section:site:' + owner.toLowerCase() + ':' + brandId + ':agent_web',
+  );
+  const config = doc && doc.config && typeof doc.config === 'object' ? doc.config : {};
+  if (config.enabled !== true) return remember('');
+  if (!(await agentHostMatches(env, host, brandCode, config, owner, brandId))) return remember('');
+
+  const status = await agentProxy(env, '/internal/ai/credits/status', 'credits_status', {
+    brand: brandCode,
+    client_id: owner,
+    brand_id: brandId,
+  });
+  if (!status.ok || !status.data || status.data.service_on === false) return remember('');
+  const credits = Number(status.data.credits && status.data.credits.credits);
+  if (!Number.isFinite(credits) || credits <= 0) return remember('');
+
+  return remember(renderAgentWidgetHtml({
+    name: config.name || config.agentName,
+    color: config.color || config.themeColor,
+    greeting: config.greeting || config.welcomeMessage,
+    position: config.position || config.widgetPosition,
+    credits: credits,
+  }));
+}
+
+// Injects the widget into every 200 HTML page (never /admin, never JSON/redirects).
+async function withAgentWidget(response, request, env) {
+  try {
+    if (!response || response.status !== 200 || request.method !== 'GET') return response;
+    const url = new URL(request.url);
+    if (url.pathname.indexOf('/admin') === 0 || url.pathname.indexOf('/__sa_ai') === 0) return response;
+    const type = String(response.headers.get('content-type') || '');
+    if (type.indexOf('text/html') === -1) return response;
+    const widget = await loadAgentWidget(env, request);
+    if (!widget) return response;
+    const html = await response.text();
+    if (html.indexOf('</body>') === -1) return new Response(html, response);
+    return new Response(html.replace('</body>', widget + '</body>'), response);
+  } catch (error) {
+    return response;
+  }
+}
+
+// Same-origin proxy used by the widget (never a cross-origin call, never a secret).
+async function handleAgentProxy(request, env, url) {
+  const brandCode = String(env.BRAND_UNIQUE_CODE || '');
+  if (!brandCode) return jsonResponse({ ok: false, error: 'missing_brand' }, 400);
+  const parsed = await request.json().catch(function () { return null; });
+  if (!parsed || typeof parsed !== 'object') return jsonResponse({ ok: false, error: 'invalid_json' }, 400);
+
+  let owner = String(env.SA_CLIENT_ID || '');
+  let brandId = String(env.SA_BRAND_ID || '');
+  if ((!owner || !brandId) && env.BRAND_KV) {
+    const record = await readKvJsonLocal(env.BRAND_KV, 'brand:' + brandCode);
+    if (record) {
+      owner = owner || String(record.client_id || '');
+      brandId = brandId || String(record.brand_id || record.id || '');
+    }
+  }
+  const doc = owner && brandId
+    ? await readKvJsonLocal(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'section:site:' + owner.toLowerCase() + ':' + brandId + ':agent_web')
+    : null;
+  const config = doc && doc.config ? doc.config : {};
+  if (config.enabled !== true) return jsonResponse({ ok: false, error: 'service_disabled' }, 403);
+  if (!(await agentHostMatches(env, url.hostname.toLowerCase(), brandCode, config, owner, brandId))) {
+    return jsonResponse({ ok: false, error: 'domain_not_allowed' }, 403);
+  }
+
+  const isVoice = url.pathname === '/__sa_ai/voice';
+  if (isVoice) {
+    const audio = String(parsed.audio_base64 || '');
+    if (!audio) return jsonResponse({ ok: false, error: 'missing_audio' }, 400);
+    const result = await agentProxy(env, '/internal/ai/web/voice', 'web_voice', {
+      brand: brandCode, client_id: owner, brand_id: brandId,
+      audio_base64: audio.slice(0, 7 * 1024 * 1024),
+      mime_type: String(parsed.mime_type || '').slice(0, 80), channel: 'web',
+    });
+    if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
+    return jsonResponse({
+      ok: true, transcript: result.data.transcript || '', reply: result.data.reply || '',
+      products: result.data.products || [], credits: result.data.credits || null,
+    });
+  }
+
+  const text = String(parsed.text || '').trim().slice(0, 1500);
+  if (!text) return jsonResponse({ ok: false, error: 'missing_text' }, 400);
+  const result = await agentProxy(env, '/internal/ai/web/message', 'web_message', {
+    brand: brandCode, client_id: owner, brand_id: brandId, text: text, channel: 'web',
+    history: Array.isArray(parsed.history) ? parsed.history.slice(-8) : [],
+  });
+  if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
+  return jsonResponse({
+    ok: true, reply: result.data.reply || '', products: result.data.products || [],
+    language: result.data.language || '', credits: result.data.credits || null,
+  });
+}

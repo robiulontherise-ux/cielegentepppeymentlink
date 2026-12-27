@@ -20,10 +20,34 @@ LOGO_URL = ""
 ORDER_ACCESS_URL = ""
 ORDER_ACCESS_LABEL = "Order Access"
 
+# Automatic AI agent widget (no <script> on the customer's side).
+# The per-brand values are injected at deploy time by nocode-middle-worker:
+#   SA_CLIENT_ID / SA_BRAND_ID  -> the `section:site:{client}:{brand}:agent_web` key
+#   AI_PROXY_SECRET             -> per-brand HMAC secret (Secret, never in this file)
+#   AI_WORKER_URL               -> https://socialagent.site/api/ai (signed fallback)
+# When the AI service is OFF or the wallet has 0 credits the widget is NOT rendered.
+AI_WORKER_URL = "https://socialagent.site/api/ai"
+
+# Brand `agent_web` config + hostname registry (read-only).
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# Optional service binding (same account only); the signed AI_WORKER_URL is the fallback.
+[[services]]
+binding = "AI_WORKER"
+service = "socialagent-ai-worker"
+
 # Required encrypted Secret (set automatically by the Middle Worker on Create Site,
 # or manually with `wrangler secret put` during testing):
 # - WORKER_API_KEY  (per-Worker key; also authenticates POST /__purge with header x-worker-key)
+# - AI_PROXY_SECRET (per-brand HMAC secret for the /__sa_ai/* -> AI worker hop)
 #
-# This Worker never receives JWT_Secret: sessions are verified by the Middle Worker.
-# The file src/index.js is generated from worker/middle-worker/src/clientTemplate.js by
-# `node worker/scripts/build-client-template.mjs` — do not edit it by hand.
+# This Worker never receives JWT_Secret or the global HMAC_SECRET: sessions are verified
+# by the Middle Worker. The file src/index.js is generated from
+# worker/middle-worker/src/clientTemplate.js by `node worker/scripts/build-client-template.mjs`
+# — do not edit it by hand.

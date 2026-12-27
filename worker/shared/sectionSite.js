@@ -15,6 +15,16 @@
 // No-Code Client Worker renders the same content immediately.
 
 import { assertBrandOwned, jsonError, readKvJson, writeKvJson } from './sectionRuntime.js';
+import { readRegisteredHosts } from './domainAllowlist.js';
+import {
+  generateWebAgentKey,
+  generateWebAgentProxySecret,
+  normalizeWebAgentRecord,
+  webAgentBrandRecordKey,
+  webAgentKeyRecordKey,
+  webAgentKeyView,
+  webAgentProxyRecordKey,
+} from './webAgentKey.js';
 import {
   CATEGORY_FEATURE_LABELS,
   defaultCategoryFeatures,
@@ -675,6 +685,14 @@ export const SITE_BUILDER_READ_ROUTES = [
       };
     },
   },
+  {
+    method: 'GET',
+    path: '/web-agent-key',
+    handler: async ({ env, auth, clientId, query }) => readWebAgentKeyView(env, auth, {
+      clientId,
+      brandId: String(query.brand_id || '').trim(),
+    }),
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -853,6 +871,104 @@ async function saveAgentDocument(context) {
   return { ok: true, agent_type: agentType, config: agent.config, updated_at: agent.updated_at };
 }
 
+// ---------------------------------------------------------------------------
+// Custom Website AI Agent — per-brand `sa_web_...` key (generate / rotate / read)
+// ---------------------------------------------------------------------------
+
+export function webAgentEmbedScript(publicId = '') {
+  const id = String(publicId || '').trim();
+  if (!id) return '';
+  return `<script async src="https://socialagent.site/api/web-agent/widget.js?key=${id}"></script>`;
+}
+
+// Reads the current key record + the brand's registered hostnames (no secret).
+async function readWebAgentKeyView(env, auth, { clientId, brandId }) {
+  const owned = await requireBrand(env, auth, brandId);
+  if (owned.response) return owned;
+  const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+  if (!brandCode) return { ok: false, response: jsonError(400, 'missing_brand_unique_code', 'This brand has no brand_unique_code yet.') };
+  const stored = await readKvJson(BRAND_KV(env), webAgentBrandRecordKey(brandCode), null);
+  const hosts = await readRegisteredHosts(env, { brandCode, clientId, brandId });
+  const view = webAgentKeyView(stored || {});
+  return {
+    ok: true,
+    brand_unique_code: brandCode,
+    registered_hostnames: hosts,
+    key: view,
+    embed_script: view.public_id ? webAgentEmbedScript(view.public_id) : '',
+  };
+}
+
+// Generate (first time) or rotate (revokes the previous key immediately). The raw
+// `sa_web_...` key is returned ONCE and never stored — only its SHA-256 hash is kept.
+async function saveWebAgentKey(context, { rotate = false } = {}) {
+  const { env, clientId, body } = context;
+  const brandId = String(body?.brand_id || '').trim();
+  const owned = await requireBrand(env, context.auth, brandId);
+  if (owned.response) return owned.response;
+  const brandCode = String(owned.brand?.brand_unique_code || body?.brand_unique_code || '').trim();
+  if (!brandCode) return jsonError(400, 'missing_brand_unique_code', 'This brand has no brand_unique_code yet.');
+
+  const kv = BRAND_KV(env);
+  const brandKey = webAgentBrandRecordKey(brandCode);
+  const existing = await readKvJson(kv, brandKey, null);
+  if (existing && !rotate) {
+    const view = webAgentKeyView(existing);
+    return {
+      ok: true,
+      created: false,
+      brand_unique_code: brandCode,
+      key: view,
+      embed_script: view.public_id ? webAgentEmbedScript(view.public_id) : '',
+      message: 'A key already exists. Use rotate to issue a new one (the old key stops working).',
+    };
+  }
+
+  const generated = await generateWebAgentKey();
+  const hosts = await readRegisteredHosts(env, { brandCode, clientId, brandId });
+  const now = new Date().toISOString();
+  const record = normalizeWebAgentRecord({
+    public_id: generated.public_id,
+    brand_unique_code: brandCode,
+    client_id: clientId,
+    brand_id: brandId,
+    key_hash: generated.key_hash,
+    status: 'active',
+    registered_hostnames: hosts,
+    created_at: existing?.created_at || now,
+    rotated_at: rotate ? now : '',
+  });
+
+  // Revoke the previous key first so an old embed can never keep working.
+  if (existing?.public_id && existing.public_id !== record.public_id) {
+    const revoked = normalizeWebAgentRecord({ ...existing, status: 'revoked', rotated_at: now });
+    await writeKvJson(kv, webAgentKeyRecordKey(existing.public_id), revoked);
+    await writeKvJson(kv, `webagent:hash:${existing.key_hash || ''}`, revoked);
+  }
+  await writeKvJson(kv, webAgentKeyRecordKey(record.public_id), record);
+  await writeKvJson(kv, `webagent:hash:${record.key_hash}`, record);
+  await writeKvJson(kv, brandKey, record);
+
+  // The No-Code Client Worker uses this per-brand secret for its same-origin proxy.
+  const proxyKey = webAgentProxyRecordKey(brandCode);
+  if (!(await readKvJson(kv, proxyKey, null))) {
+    await writeKvJson(kv, proxyKey, { brand_unique_code: brandCode, secret: generateWebAgentProxySecret(), created_at: now });
+  }
+
+  return {
+    ok: true,
+    created: true,
+    rotated: rotate,
+    brand_unique_code: brandCode,
+    public_id: record.public_id,
+    api_key: generated.api_key,
+    key: webAgentKeyView(record),
+    embed_script: webAgentEmbedScript(record.public_id),
+    registered_hostnames: hosts,
+    warning: 'Copy the api_key now — it is never shown again.',
+  };
+}
+
 export const SITE_BUILDER_WRITE_ROUTES = [
   { method: 'POST', path: '/settings', handler: saveSettingsDocument },
   { method: 'POST', path: '/posts', handler: async (context) => saveBuilderRow(context, 'posts') },
@@ -860,6 +976,8 @@ export const SITE_BUILDER_WRITE_ROUTES = [
   { method: 'POST', path: '/pages', handler: async (context) => saveBuilderRow(context, 'pages') },
   { method: 'POST', path: '/tracking-settings', handler: saveTrackingDocument },
   { method: 'POST', path: '/agent-config', handler: saveAgentDocument },
+  { method: 'POST', path: '/web-agent-key', handler: async (context) => saveWebAgentKey(context, { rotate: false }) },
+  { method: 'POST', path: '/web-agent-key/rotate', handler: async (context) => saveWebAgentKey(context, { rotate: true }) },
 ];
 
 export default {

@@ -1,0 +1,39 @@
+name = "custom-web-ai-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Custom Website AI Agent: the 1-line <script> embed + the browser message/voice API.
+routes = [
+  { pattern = "socialagent.site/api/web-agent/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/web-agent/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+# The only hosts that may embed the widget besides the brand's own registered domains.
+# Custom-site requests must match a registered hostname (otherwise 403 domain_not_allowed).
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+# Per public key + IP rate limit (best-effort, per isolate).
+RATE_LIMIT_PER_MINUTE = "40"
+
+# `webagent:key:{public_id}` / `webagent:hash:{hash}` / `webagent:brand:{brand}` records.
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Hostname registry + `section:site:*` settings (registered domain fallback).
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# The AI engine (service binding, never a public URL).
+[[services]]
+binding = "AI_WORKER"
+service = "socialagent-ai-worker"
+
+# Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - HMAC_SECRET  byte-identical to socialagent-ai-worker / apiworker / checkoutworker.
+#                Signs every `/internal/ai/*` hop. Never in this file, never logged.

@@ -1,0 +1,85 @@
+name = "socialagent-ai-worker"
+main = "src/worker-entry.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+# Public AI surface: credits + the internal web paths the No-Code / custom sites call.
+# `POST /internal/ai/*` is HMAC-signed (never public), so it is served on the same route.
+routes = [
+  { pattern = "socialagent.site/api/ai/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/ai/*", zone_name = "socialagent.site" },
+]
+
+[vars]
+# Primary + backup Workers AI text models. The backup is a lighter verified model that
+# only runs when the primary answers 429 / errors; if both are busy the job goes back to
+# the queue (`social-agent-ai-queue`) instead of answering with a broken message.
+AI_PRIMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it"
+AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
+AI_WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo"
+AI_QUEUE_NAME = "social-agent-ai-queue"
+CHECKOUT_HOST = "checkout.socialagent.site"
+EMAIL_FROM = "auth@socialagent.site"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+
+# Workers AI binding.
+[ai]
+binding = "AI"
+
+# Canonical brand records + No-Code posts / paylinks / catalog mirrors.
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+# Hostname registry + `section:site:*` documents (agent_web / agent_social config) +
+# `client:{client_id}:contact` (the 3-tier alert target).
+[[kv_namespaces]]
+binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
+id = "01699c50a3a441f5bed029bc009cfe80"
+
+# AiCreditObject — one Durable Object per brand (`ai:credits:{brand_unique_code}`).
+# Starts at 3,000 free reply credits, `-1` per successful reply, `+3000` per ৳200 top-up.
+[[durable_objects.bindings]]
+name = "AI_CREDITS_DO"
+class_name = "AiCreditObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AiCreditObject"]
+
+# Paylink signature check (the `?s=1` product link is signed server-side).
+[[services]]
+binding = "CHECKOUT_WORKER"
+service = "checkoutworker"
+
+# Session delegation for `GET /api/ai/credits` (same HttpOnly cookie as the dashboard).
+# No JWT_Secret copy is needed: authworker verifies the session.
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+# Cloudflare Email Service (3rd alert tier: the account email).
+[[send_email]]
+name = "EMAIL"
+
+# Producer + consumer with retries and a dead-letter queue.
+[[queues.producers]]
+binding = "AI_QUEUE"
+queue = "social-agent-ai-queue"
+
+[[queues.consumers]]
+queue = "social-agent-ai-queue"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 4
+dead_letter_queue = "social-agent-ai-dlq"
+
+# Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - HMAC_SECRET   byte-identical to apiworker / checkoutworker. Signs every internal hop
+#                 and the `?s=1` paylink. Never in this file, never logged.
+# Optional: TELEGRAM_ALERT_BOT_TOKEN / TELEGRAM_ALERT_BOT_USERNAME (3-tier alert tier 1),
+#           ALERT_TELEGRAM_CHAT_ID (platform-owner fallback).

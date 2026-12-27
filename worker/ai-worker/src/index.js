@@ -1,0 +1,589 @@
+// socialagent-ai-worker — route: socialagent.site/api/ai/*
+//
+//   GET  /health (also /api/ai/health)
+//        -> { ok: true, service: "socialagent-ai-worker", ai: true, queue: true, neon: false }
+//   GET  /api/ai/credits?brand=            JWT + tenant check (403 for another client)
+//   POST /internal/ai/credits/topup        HMAC-signed: ৳200 -> +3,000 credits
+//   POST /internal/ai/credits/status       HMAC-signed: read-only wallet view
+//   POST /internal/ai/social/ingest        HMAC-signed: 200 + Queue push (Messenger/IG/WA/TG)
+//   POST /internal/ai/web/message          HMAC-signed fast path (No-Code + custom site)
+//   POST /internal/ai/web/voice            HMAC-signed fast path (Whisper -> text pipeline)
+//
+// Storage is 100% Cloudflare: BRAND_KV, SOCIAL_AGENT_WEBSITE_SERVICE_KV, the
+// `AiCreditObject` Durable Object, Workers AI and the `social-agent-ai-queue` Queue.
+// No Neon, no Supabase. `src/index.js` has no `cloudflare:workers` import, so the whole
+// router runs under `node --test`.
+
+import { normalizeBrandCode, readBrandRecord } from '../../shared/brandStore.js';
+import { alertDecision } from '../../shared/aiCredits.js';
+import { readAiSignatureHeaders, verifyAiRequest } from '../../shared/aiSignature.js';
+import {
+  jsonError,
+  jsonResponse,
+  readKvJson,
+  requireSectionAuth,
+} from '../../shared/sectionRuntime.js';
+import { consumeReplyCredit, notifyCreditAlert, readCredits, topupCredits } from './credits.js';
+import { AiQueueRetryError, generateAiReply, transcribeVoice } from './engine.js';
+import { composeSocialText, normalizeChannel, readSocialAgentConfig, sendSocialReply } from './social-send.js';
+
+export const SERVICE_NAME = 'socialagent-ai-worker';
+export const REPLY_STORE_PREFIX = 'ai:reply:';
+export const REPLY_STORE_TTL_SECONDS = 3600;
+const MAX_BODY_BYTES = 8 * 1024 * 1024; // voice notes are base64, so allow a few MB
+
+function normalizePath(pathname) {
+  const raw = String(pathname || '/').replace(/\/+$/, '') || '/';
+  if (raw.startsWith('/api/ai/')) return raw.slice('/api/ai'.length);
+  if (raw === '/api/ai') return '/';
+  return raw;
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('origin') || '';
+  const allowed = String(env?.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  if (!origin || !allowed.includes(origin)) return {};
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-headers': 'authorization,content-type,x-requested-with,x-ai-action,x-ai-brand,x-ai-timestamp,x-ai-signature',
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    vary: 'Origin',
+  };
+}
+
+function withCors(response, request, env) {
+  const headers = corsHeaders(request, env);
+  if (!Object.keys(headers).length) return response;
+  const merged = new Headers(response.headers);
+  for (const [key, value] of Object.entries(headers)) merged.set(key, value);
+  return new Response(response.body, { status: response.status, headers: merged });
+}
+
+// Verifies the HMAC block and returns the parsed JSON body. Unsigned / stale / wrong
+// action is always a 401 — never a bypass.
+//
+// Two secrets are accepted:
+//   1. the platform HMAC_SECRET (apiworker / checkoutworker / custom-web-ai-worker), and
+//   2. the per-brand `webagent:proxy:{brand}` secret issued to that brand's No-Code
+//      Client Worker (`AI_PROXY_SECRET`), so the global secret never reaches a per-site
+//      Worker.
+async function verifyWithProxySecret(env, headers, raw) {
+  const brand = String(headers.brand || '').trim();
+  if (!brand) return { ok: false, error: 'invalid_signature' };
+  const record = await readKvJson(env?.BRAND_KV, `webagent:proxy:${brand}`, null);
+  const secret = String(record?.secret || '');
+  if (secret.length < 32) return { ok: false, error: 'invalid_signature' };
+  return verifyAiRequest(secret, { ...headers, body: raw });
+}
+
+async function readSignedBody(request, env, expectedAction) {
+  const raw = await request.text().catch(() => '');
+  if (raw.length > MAX_BODY_BYTES) {
+    return { ok: false, response: jsonError(413, 'payload_too_large', 'The body is too large.') };
+  }
+  const headers = readAiSignatureHeaders(request);
+  if (!headers.signature || headers.action !== expectedAction) {
+    return { ok: false, response: jsonError(401, 'invalid_signature', 'A valid HMAC signature is required.') };
+  }
+  let verified = await verifyAiRequest(env?.HMAC_SECRET, { ...headers, body: raw });
+  if (!verified.ok) verified = await verifyWithProxySecret(env, headers, raw);
+  if (!verified.ok) {
+    return { ok: false, response: jsonError(401, verified.error || 'invalid_signature', 'A valid HMAC signature is required.') };
+  }
+  let value = {};
+  if (raw) {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return { ok: false, response: jsonError(400, 'invalid_json', 'The request body is not valid JSON.') };
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, response: jsonError(400, 'invalid_json', 'The request body must be a JSON object.') };
+  }
+  return { ok: true, value };
+}
+
+// Resolves `{ code, brand, clientId, brandId, name, hostname }` from a brand code or a
+// client/brand pair. An unknown brand is `null` (the caller answers 404).
+export async function resolveBrandContext(env, { brand = '', clientId = '', brandId = '' } = {}) {
+  const owner = String(clientId || '').trim();
+  const id = String(brandId || '').trim();
+  let code = normalizeBrandCode(brand);
+  if (!code && owner && id) {
+    const record = await readKvJson(env?.BRAND_KV, `brand:${owner}:${id}`, null);
+    code = normalizeBrandCode(record?.brand_unique_code || record?.brand_code || '');
+  }
+  if (!code) return null;
+  const brandRecord = await readBrandRecord(env, code);
+  const raw = brandRecord.raw && typeof brandRecord.raw === 'object' ? brandRecord.raw : {};
+  return {
+    code: brandRecord.brandUniqueCode || code,
+    brand: brandRecord,
+    clientId: String(brandRecord.clientId || owner || raw.client_id || '').trim(),
+    brandId: String(id || raw.brand_id || raw.id || '').trim(),
+    name: String(brandRecord.name || raw.brand_name || raw.site_name || '').trim(),
+    hostname: String(brandRecord.hostname || '').trim(),
+    serviceOn: brandRecord.registered === true && brandRecord.status !== 'off',
+  };
+}
+
+async function maybeAlert(env, context, record, serviceOn) {
+  const decision = alertDecision(record, { serviceOn });
+  if (!decision.alert) return null;
+  return notifyCreditAlert(env, {
+    brandCode: context.code,
+    brandName: context.name,
+    clientId: context.clientId,
+    credits: record?.credits || 0,
+    reason: decision.reason,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Reply pipeline (service ON + credits > 0 -> AI -> atomic -1 -> alert)
+// ---------------------------------------------------------------------------
+
+export async function replyForBrand(env, context, { text = '', channel = 'web', history = [], config = null } = {}) {
+  if (!context.serviceOn) {
+    const wallet = await readCredits(env, context.code);
+    await maybeAlert(env, context, wallet?.record || null, false);
+    return { ok: false, status: 200, error: CREDIT_REASONS.DISABLED };
+  }
+
+  const wallet = await readCredits(env, context.code);
+  if (!wallet) return { ok: false, status: 503, error: 'credits_unavailable' };
+  if (wallet.view.credits <= 0) {
+    await maybeAlert(env, context, wallet.record, true);
+    return { ok: false, status: 200, error: CREDIT_REASONS.INSUFFICIENT, credits: wallet.view };
+  }
+
+  const agentDoc = config || (context.clientId && context.brandId
+    ? await readKvJson(
+      env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV,
+      `section:site:${context.clientId.toLowerCase()}:${context.brandId}:agent_web`,
+      null,
+    )
+    : null);
+  const agent = agentDoc && typeof agentDoc.config === 'object' ? agentDoc.config : {};
+
+  const result = await generateAiReply(env, {
+    brandCode: context.code,
+    brandName: context.name,
+    hostname: context.hostname,
+    clientId: context.clientId,
+    brandId: context.brandId,
+    text,
+    channel,
+    history,
+    agentName: String(agent.agentName || agent.name || '').trim(),
+    extraPrompt: String(agent.agentPrompt || '').trim(),
+    language: String(agent.language || '').trim(),
+  });
+
+  // A successful reply costs exactly 1 credit. If the wallet raced to 0 the reply is
+  // withheld (never a free reply past the balance).
+  const consumed = await consumeReplyCredit(env, context.code);
+  if (!consumed.ok) {
+    return { ok: false, status: 200, error: CREDIT_REASONS.INSUFFICIENT, credits: consumed.view };
+  }
+  await maybeAlert(env, context, consumed.record, true);
+
+  return { ok: true, status: 200, ...result, credits: consumed.view };
+}
+
+export async function storeReply(env, { brandCode = '', conversationId = '', payload = null } = {}) {
+  const kv = env?.BRAND_KV;
+  const code = String(brandCode || '').trim();
+  const id = String(conversationId || 'default').replace(/[^A-Za-z0-9_.:@-]/g, '').slice(0, 120);
+  if (!kv || typeof kv.put !== 'function' || !code || !id) return false;
+  try {
+    await kv.put(`${REPLY_STORE_PREFIX}${code}:${id}`, JSON.stringify(payload || {}), {
+      expirationTtl: REPLY_STORE_TTL_SECONDS,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function base64ToBytes(value) {
+  const raw = String(value || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (!raw) return new Uint8Array(0);
+  try {
+    const binary = atob(raw);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+    return bytes;
+  } catch {
+    return new Uint8Array(0);
+  }
+}
+
+// One Queue message -> one reply. Throwing (AiQueueRetryError) makes the Queue retry,
+// then the dead-letter queue after `max_retries`.
+export async function processJob(env, job = {}) {
+  const type = String(job.type || 'social').toLowerCase();
+  const context = await resolveBrandContext(env, {
+    brand: job.brand,
+    clientId: job.client_id,
+    brandId: job.brand_id,
+  });
+  if (!context) return { ok: false, skipped: true, error: 'unknown_brand' };
+
+  let text = String(job.text || '').trim();
+  let transcript = '';
+  if (type === 'voice' || job.audio_base64) {
+    const transcription = await transcribeVoice(env, base64ToBytes(job.audio_base64));
+    if (!transcription.ok) throw new AiQueueRetryError(transcription.error || 'transcription_failed');
+    transcript = transcription.text;
+    text = transcription.text;
+  }
+  if (!text) return { ok: false, skipped: true, error: 'empty_message' };
+
+  const result = await replyForBrand(env, context, {
+    text,
+    channel: normalizeChannel(job.channel),
+    history: job.history,
+  });
+  if (!result.ok) return { ok: false, error: result.error, credits: result.credits || null };
+
+  const conversationId = String(job.conversation_id || job.sender_id || 'default');
+  await storeReply(env, {
+    brandCode: context.code,
+    conversationId,
+    payload: {
+      reply: result.reply,
+      products: result.products,
+      language: result.language,
+      channel: result.channel,
+      model: result.model,
+      transcript,
+      created_at: new Date().toISOString(),
+    },
+  });
+
+  let delivery = null;
+  if (type === 'social' && job.sender_id) {
+    const socialConfig = await readSocialAgentConfig(env, { clientId: context.clientId, brandId: context.brandId });
+    delivery = await sendSocialReply(env, {
+      channel: result.channel,
+      recipient: job.sender_id,
+      text: composeSocialText(result),
+      config: socialConfig,
+    });
+  }
+
+  return {
+    ok: true,
+    reply: result.reply,
+    products: result.products,
+    credits: result.credits,
+    delivery,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+
+async function handleHealth() {
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    ai: true,
+    queue: true,
+    neon: false,
+    storage: 'kv+durable-objects+queues',
+    models: {
+      primary: '@cf/google/gemma-4-26b-a4b-it',
+      fallback: '@cf/meta/llama-3.1-8b-instruct-fast',
+      whisper: '@cf/openai/whisper-large-v3-turbo',
+    },
+    time: new Date().toISOString(),
+  });
+}
+
+// GET /api/ai/credits?brand=<brand_unique_code> — JWT + tenant check.
+async function handleCreditsRead(request, env) {
+  const auth = await requireSectionAuth(request, env, { write: false, clientScoped: true });
+  if (!auth.ok) return auth.response;
+  const url = new URL(request.url);
+  const context = await resolveBrandContext(env, {
+    brand: url.searchParams.get('brand') || url.searchParams.get('brand_unique_code') || '',
+    brandId: url.searchParams.get('brand_id') || '',
+    clientId: auth.clientId,
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  if (context.clientId && context.clientId !== auth.clientId) {
+    return jsonError(403, 'cross_tenant_denied', 'This brand belongs to another client.');
+  }
+  const wallet = await readCredits(env, context.code);
+  if (!wallet) return jsonError(503, 'credits_unavailable', 'The AI credit wallet is not configured.');
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    brand_unique_code: context.code,
+    brand_name: context.name,
+    service_on: context.serviceOn,
+    credits: wallet.view,
+  });
+}
+
+// POST /internal/ai/credits/topup — HMAC-signed, ৳200 -> +3,000 credits.
+async function handleTopup(request, env) {
+  const signed = await readSignedBody(request, env, 'credits_topup');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const result = await topupCredits(env, context.code, {
+    amountBdt: body.amount_bdt ?? body.amount ?? 200,
+    credits: body.credits,
+  });
+  if (!result.ok) {
+    const status = result.error === 'credits_unavailable' ? 503 : 400;
+    return jsonError(status, result.error || 'topup_failed', 'The top-up could not be applied.');
+  }
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    brand_unique_code: context.code,
+    added_credits: result.added_credits,
+    credits: result.view,
+  });
+}
+
+// POST /internal/ai/credits/status — HMAC-signed read-only wallet probe (client workers).
+async function handleCreditsStatus(request, env) {
+  const signed = await readSignedBody(request, env, 'credits_status');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const wallet = await readCredits(env, context.code);
+  if (!wallet) return jsonError(503, 'credits_unavailable', 'The AI credit wallet is not configured.');
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    brand_unique_code: context.code,
+    service_on: context.serviceOn,
+    credits: wallet.view,
+  });
+}
+
+// POST /internal/ai/social/ingest — 200 OK immediately, then the Queue does the work.
+async function handleSocialIngest(request, env) {
+  const signed = await readSignedBody(request, env, 'social_ingest');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const queue = env?.AI_QUEUE;
+  if (!queue || typeof queue.sendBatch !== 'function' && typeof queue.send !== 'function') {
+    return jsonError(503, 'queue_unavailable', 'The AI queue is not configured.');
+  }
+
+  const channel = normalizeChannel(body.channel);
+  const rawMessages = Array.isArray(body.messages) ? body.messages.slice(0, 25) : [body];
+  const jobs = [];
+  for (const entry of rawMessages) {
+    if (!entry || typeof entry !== 'object') continue;
+    const text = String(entry.text || '').trim();
+    const audio = String(entry.audio_base64 || '').trim();
+    if (!text && !audio) continue;
+    jobs.push({
+      type: audio ? 'voice' : 'social',
+      brand: context.code,
+      client_id: context.clientId,
+      brand_id: context.brandId,
+      channel,
+      text: text.slice(0, 4000),
+      audio_base64: audio ? audio.slice(0, 7 * 1024 * 1024) : '',
+      sender_id: String(entry.sender_id || entry.from || '').slice(0, 120),
+      conversation_id: String(entry.conversation_id || entry.thread_id || entry.sender_id || '').slice(0, 120),
+      history: Array.isArray(entry.history) ? entry.history.slice(-8) : [],
+      received_at: new Date().toISOString(),
+    });
+  }
+  if (!jobs.length) return jsonResponse({ ok: true, service: SERVICE_NAME, queued: 0 });
+
+  try {
+    if (typeof queue.sendBatch === 'function') {
+      await queue.sendBatch(jobs.map((job) => ({ body: job })));
+    } else {
+      await Promise.all(jobs.map((job) => queue.send(job)));
+    }
+  } catch {
+    return jsonError(503, 'queue_unavailable', 'The AI queue rejected the job.');
+  }
+  // 200 immediately: Whisper / Gemma run in the consumer, never in this request.
+  return jsonResponse({ ok: true, service: SERVICE_NAME, queued: jobs.length, channel }, 200);
+}
+
+// POST /internal/ai/web/message — fast path (1-2s) used by the No-Code / custom site.
+async function handleWebMessage(request, env) {
+  const signed = await readSignedBody(request, env, 'web_message');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  try {
+    const result = await replyForBrand(env, context, {
+      text: body.text,
+      channel: 'web',
+      history: body.history,
+    });
+    if (!result.ok) {
+      return jsonResponse({
+        ok: false,
+        service: SERVICE_NAME,
+        brand_unique_code: context.code,
+        error: result.error,
+        credits: result.credits || null,
+      }, result.status || 200);
+    }
+    return jsonResponse({
+      ok: true,
+      service: SERVICE_NAME,
+      brand_unique_code: context.code,
+      reply: result.reply,
+      products: result.products,
+      language: result.language,
+      model: result.model,
+      credits: result.credits,
+    });
+  } catch (error) {
+    return replyError(error, context);
+  }
+}
+
+// POST /internal/ai/web/voice — Whisper -> the same text pipeline (fast path).
+async function handleWebVoice(request, env) {
+  const signed = await readSignedBody(request, env, 'web_voice');
+  if (!signed.ok) return signed.response;
+  const body = signed.value;
+  const context = await resolveBrandContext(env, {
+    brand: body.brand || body.brand_unique_code || '',
+    clientId: body.client_id || '',
+    brandId: body.brand_id || '',
+  });
+  if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+  const audio = String(body.audio_base64 || '').trim();
+  if (!audio) return jsonError(400, 'missing_audio', 'audio_base64 is required.');
+
+  const transcription = await transcribeVoice(env, base64ToBytes(audio));
+  if (!transcription.ok) {
+    return jsonError(422, transcription.error || 'transcription_failed', 'The voice note could not be transcribed.');
+  }
+  try {
+    const result = await replyForBrand(env, context, {
+      text: transcription.text,
+      channel: 'web',
+      history: body.history,
+    });
+    if (!result.ok) {
+      return jsonResponse({
+        ok: false,
+        service: SERVICE_NAME,
+        brand_unique_code: context.code,
+        error: result.error,
+        transcript: transcription.text,
+        credits: result.credits || null,
+      }, result.status || 200);
+    }
+    return jsonResponse({
+      ok: true,
+      service: SERVICE_NAME,
+      brand_unique_code: context.code,
+      transcript: transcription.text,
+      whisper_model: transcription.model,
+      reply: result.reply,
+      products: result.products,
+      language: result.language,
+      model: result.model,
+      credits: result.credits,
+    });
+  } catch (error) {
+    return replyError(error, context);
+  }
+}
+
+export async function handleRequest(request, env = {}) {
+  const url = new URL(request.url);
+  const path = normalizePath(url.pathname);
+  const method = String(request.method || 'GET').toUpperCase();
+
+  if (method === 'OPTIONS') {
+    return withCors(new Response(null, { status: 204 }), request, env);
+  }
+
+  let response;
+  if (method === 'GET' && path === '/health') {
+    response = await handleHealth();
+  } else if (method === 'GET' && path === '/credits') {
+    response = await handleCreditsRead(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/credits/topup') {
+    response = await handleTopup(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/credits/status') {
+    response = await handleCreditsStatus(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/social/ingest') {
+    response = await handleSocialIngest(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/web/message') {
+    response = await handleWebMessage(request, env);
+  } else if (method === 'POST' && path === '/internal/ai/web/voice') {
+    response = await handleWebVoice(request, env);
+  } else if (['/health', '/credits', '/internal/ai/credits/topup', '/internal/ai/credits/status',
+    '/internal/ai/social/ingest', '/internal/ai/web/message', '/internal/ai/web/voice'].includes(path)) {
+    response = jsonError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.');
+  } else {
+    response = jsonError(404, 'not_found', 'This AI endpoint does not exist.');
+  }
+
+  return withCors(response, request, env);
+}
+
+// Queue consumer: one message -> one reply. `ai_busy` / Whisper failures retry, then the
+// dead-letter queue takes over after `max_retries` (3).
+export async function handleQueue(batch, env = {}) {
+  const results = [];
+  for (const message of (batch?.messages || [])) {
+    try {
+      const result = await processJob(env, message?.body || {});
+      results.push({ id: message?.id || '', ok: result.ok !== false, error: result.error || '' });
+      if (typeof message?.ack === 'function') message.ack();
+    } catch (error) {
+      const reason = error?.reason || error?.message || 'ai_error';
+      results.push({ id: message?.id || '', ok: false, error: reason, retry: true });
+      if (typeof message?.retry === 'function') {
+        message.retry({ delaySeconds: error instanceof AiQueueRetryError ? 30 : 10 });
+      }
+    }
+  }
+  return results;
+}
+
+export default {
+  fetch: handleRequest,
+  queue: handleQueue,
+};

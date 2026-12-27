@@ -17,6 +17,7 @@
 // `Content-Security-Policy: frame-ancestors *` allows any merchant site to embed it.
 
 import { parseCheckoutPath, parseQueryParams, readSignatureParams } from './routes.js';
+import { guardCheckoutRequest, isAllowedRedirect } from './domain-guard.js';
 import { maybeAutoBookCourier } from './courier-auto.js';
 import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
 import { readBrandRecord, publicBrand, normalizeBrandCode } from '../../shared/brandStore.js';
@@ -229,6 +230,12 @@ async function handleInvoiceCreate(request, env) {
   const brand = await readBrandRecord(env, brandCode);
   if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
   if (brand.status === 'off') return jsonError(403, 'service_suspended', 'This brand is not accepting payments right now.');
+
+  // Browser calls must come from (and return to) the brand's registered domain.
+  const guard = await guardCheckoutRequest(request, env, { brand, source: body.value });
+  if (!guard.ok) {
+    return jsonError(403, guard.error, 'This domain is not allowed for this brand.', { param: guard.param || '' });
+  }
 
   const paylink = await readPaylink(env, brandCode, linkId);
   if (!paylink) return jsonError(404, 'paylink_not_found', 'This payment link is not active.');
@@ -562,6 +569,17 @@ async function handleCheckoutPage(request, env, parsed) {
     );
   }
 
+  // Browser hostname allowlist: the page itself + every return/success/cancel URL must
+  // belong to this brand (or a *.socialagent.site page), otherwise 403 domain_not_allowed.
+  const guard = await guardCheckoutRequest(request, env, { brand, source: params });
+  if (!guard.ok) {
+    return htmlResponse(
+      renderErrorPage(403, 'Domain Not Allowed', 'This domain is not registered for this brand.'),
+      403,
+      { 'x-checkout-mode': parsed.channel, 'x-brand-status': brandStatus, 'x-checkout-error': 'domain_not_allowed' },
+    );
+  }
+
   const brandCtx = {
     ...brand,
     public: publicBrand(brand, { assetsBaseUrl: assetsBase(env) }),
@@ -672,8 +690,10 @@ async function handleCheckoutPage(request, env, parsed) {
       || '',
     ).trim();
     // No-Code EdTech -> straight into the gated course page; external delivery -> the
-    // client's own link / one-time Telegram invite.
-    const redirectUrl = courseUrl || externalUrl;
+    // client's own link / one-time Telegram invite. A stored URL that is not on the
+    // brand's registered domain is NEVER followed (open-redirect guard).
+    const externalAllowed = externalUrl ? await isAllowedRedirect(env, brand, externalUrl) : false;
+    const redirectUrl = courseUrl || (externalAllowed ? externalUrl : '');
     const body = renderPaidPage({
       invoice: {
         ...invoice,

@@ -35,8 +35,8 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   const [whatsappPhoneId, setWhatsappPhoneId] = useState('');
   const [whatsappWabaId, setWhatsappWabaId] = useState('');
   const [whatsappAccessToken, setWhatsappAccessToken] = useState('');
-  // 3 clear WhatsApp connection options. Only the BYOK Cloud API is live today.
-  const [whatsappMode, setWhatsappMode] = useState<'byok' | 'embedded' | 'qr'>('byok');
+  // 2 clear WhatsApp connection options. Only the BYOK Cloud API is live today.
+  const [whatsappMode, setWhatsappMode] = useState<'byok' | 'qr'>('byok');
   const [telegramBotToken, setTelegramBotToken] = useState('');
   const [tiktokAppId, setTiktokAppId] = useState('');
   const [tiktokAccessToken, setTiktokAccessToken] = useState('');
@@ -87,13 +87,13 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
         const stored = await getAgentConfig({ brandId, clientId: ownerId, agentType: 'social' });
         const p: any = stored.exists ? stored.config : null;
         if (!p) return;
-        if (p.channel) setChannel(p.channel);
+        if (p.channel && p.channel !== 'tiktok') setChannel(p.channel);
         if (p.metaPageToken) setMetaPageToken(p.metaPageToken);
         if (p.metaVerifyToken) setMetaVerifyToken(p.metaVerifyToken);
         if (p.whatsappPhoneId) setWhatsappPhoneId(p.whatsappPhoneId);
         if (p.whatsappWabaId) setWhatsappWabaId(p.whatsappWabaId);
         if (p.whatsappAccessToken) setWhatsappAccessToken(p.whatsappAccessToken);
-        if (p.whatsappMode === 'byok' || p.whatsappMode === 'embedded' || p.whatsappMode === 'qr') setWhatsappMode(p.whatsappMode);
+        if (p.whatsappMode === 'byok' || p.whatsappMode === 'qr') setWhatsappMode(p.whatsappMode);
         if (p.telegramBotToken) setTelegramBotToken(p.telegramBotToken);
         if (p.tiktokAppId) setTiktokAppId(p.tiktokAppId);
         if (p.tiktokAccessToken) setTiktokAccessToken(p.tiktokAccessToken);
@@ -240,24 +240,36 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
       {/* Channel Selector Pills */}
       <div className="flex flex-wrap gap-2.5">
         {[
-          { id: 'messenger', name: 'Facebook Messenger', icon: '💬' },
-          { id: 'instagram', name: 'Instagram Direct (DM)', icon: '📸' },
-          { id: 'whatsapp', name: 'WhatsApp Business API', icon: '🟢' },
-          { id: 'telegram', name: 'Telegram Bot', icon: '✈️' },
-          { id: 'tiktok', name: 'TikTok Business Messaging', icon: '🎵' }
+          { id: 'messenger', name: 'Facebook Messenger', icon: '💬', soon: false },
+          { id: 'instagram', name: 'Instagram Direct (DM)', icon: '📸', soon: false },
+          { id: 'whatsapp', name: 'WhatsApp Business API', icon: '🟢', soon: false },
+          { id: 'telegram', name: 'Telegram Bot', icon: '✈️', soon: false },
+          { id: 'tiktok', name: 'TikTok Business Messaging', icon: '🎵', soon: true }
         ].map((c) => (
           <button
             key={c.id}
             type="button"
-            onClick={() => setChannel(c.id as any)}
+            disabled={c.soon}
+            onClick={() => {
+              if (c.soon) return;
+              setChannel(c.id as any);
+            }}
+            title={c.soon ? 'TikTok is coming in the next step.' : c.name}
             className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-all ${
-              channel === c.id
-                ? 'bg-emerald-500 text-slate-950 font-bold shadow-lg shadow-emerald-500/10'
-                : 'bg-slate-900/60 border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
+              c.soon
+                ? 'bg-slate-950/60 border border-slate-800 text-slate-500 cursor-not-allowed'
+                : channel === c.id
+                  ? 'bg-emerald-500 text-slate-950 font-bold shadow-lg shadow-emerald-500/10'
+                  : 'bg-slate-900/60 border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700'
             }`}
           >
             <span>{c.icon}</span>
             <span>{c.name}</span>
+            {c.soon && (
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full border bg-slate-700/60 text-slate-300 border-slate-600">
+                Coming Soon
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -337,23 +349,15 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                   {[
                     {
                       id: 'byok' as const,
-                      title: 'Official Cloud API (Your Own API Key / BYOK)',
+                      title: 'Business API (BYOK — Your Own Meta App)',
                       badge: 'Active now',
                       badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
                       description: 'Paste your Meta app credentials below. Works without Meta Business Verification.',
                       disabled: false,
                     },
                     {
-                      id: 'embedded' as const,
-                      title: 'Official Cloud API (1-Click Embedded Signup)',
-                      badge: 'Coming Soon',
-                      badgeClass: 'bg-slate-700/60 text-slate-300 border-slate-600',
-                      description: 'One-click connect from the dashboard. Pending Meta Business Verification.',
-                      disabled: true,
-                    },
-                    {
                       id: 'qr' as const,
-                      title: 'Unofficial QR (Baileys)',
+                      title: 'Baileys (QR / normal number)',
                       badge: 'Coming Soon',
                       badgeClass: 'bg-slate-700/60 text-slate-300 border-slate-600',
                       description: 'Link a normal WhatsApp number by scanning a QR code. Not available yet.',
@@ -454,43 +458,17 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
               )}
 
               {channel === 'tiktok' && (
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      TikTok App ID
-                    </label>
-                    <input
-                      type="text"
-                      value={tiktokAppId}
-                      onChange={(e) => setTiktokAppId(e.target.value)}
-                      placeholder="e.g. 7123456789012345678"
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                    />
+                <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-slate-700/60 text-slate-300 border-slate-600">
+                      Coming Soon
+                    </span>
+                    <p className="text-sm font-semibold text-white">TikTok Business Messaging</p>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      TikTok Business Access Token
-                    </label>
-                    <input
-                      type="password"
-                      value={tiktokAccessToken}
-                      onChange={(e) => setTiktokAccessToken(e.target.value)}
-                      placeholder="act...."
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Webhook Verify Secret
-                    </label>
-                    <input
-                      type="password"
-                      value={tiktokWebhookSecret}
-                      onChange={(e) => setTiktokWebhookSecret(e.target.value)}
-                      placeholder="TikTok webhook secret"
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                    />
-                  </div>
+                  <p className="text-xs text-slate-400">
+                    TikTok is not connected yet. This option will open in the next step — Messenger,
+                    Instagram, WhatsApp (BYOK) and Telegram are live today.
+                  </p>
                 </div>
               )}
             </div>
