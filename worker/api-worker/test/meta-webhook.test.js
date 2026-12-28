@@ -83,6 +83,7 @@ test('webhookCodeFromPath only accepts one opaque segment', () => {
   assert.equal(webhookCodeFromPath(`${META_WEBHOOK_PREFIX}${CODE}`, META_WEBHOOK_PREFIX), CODE);
   assert.equal(webhookCodeFromPath('/webhooks/meta/abc/def', META_WEBHOOK_PREFIX), '');
   assert.equal(webhookCodeFromPath('/webhooks/meta/', META_WEBHOOK_PREFIX), '');
+});
 
 test('GET /webhooks/meta/{code} returns the challenge for the brand verify token', async () => {
   const env = await makeEnv();
@@ -255,6 +256,4 @@ test('/health advertises the opaque webhook + BYOK dashboard endpoints', async (
   assert.ok(body.endpoints.includes('GET /webhooks/meta/{webhook_code}'));
   assert.ok(body.endpoints.includes('POST /webhooks/telegram/{webhook_code}'));
   assert.ok(body.endpoints.includes('POST /api/social/config'));
-});
-
 });

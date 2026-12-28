@@ -37,7 +37,8 @@ import { widgetScript } from './widget.js';
 
 export const SERVICE_NAME = 'custom-web-ai-worker';
 export const MAX_MESSAGE_CHARS = 1500;
-export const MAX_AUDIO_CHARS = 7 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
+export const MAX_AUDIO_CHARS = 4 * Math.ceil(MAX_AUDIO_BYTES / 3);
 
 // Best-effort per-isolate rate limit (no KV write per request).
 const buckets = new Map();
@@ -239,7 +240,7 @@ async function gate(env, request, { key = '' } = {}) {
 // POST /api/web-agent/message
 async function handleMessage(request, env) {
   const parsed = await readJsonBody(request);
-  if (!parsed.ok) return jsonError(400, parsed.error, 'Send a valid JSON body.');
+  if (!parsed.ok) return jsonError(parsed.error === 'payload_too_large' ? 413 : 400, parsed.error, 'Send a valid JSON body.');
   const body = parsed.value;
   const text = String(body.text || '').trim().slice(0, MAX_MESSAGE_CHARS);
   if (!text) return jsonError(400, 'missing_text', 'text is required.');
@@ -273,11 +274,16 @@ async function handleMessage(request, env) {
 // POST /api/web-agent/voice
 async function handleVoice(request, env) {
   const parsed = await readJsonBody(request);
-  if (!parsed.ok) return jsonError(400, parsed.error, 'Send a valid JSON body.');
+  if (!parsed.ok) return jsonError(parsed.error === 'payload_too_large' ? 413 : 400, parsed.error, 'Send a valid JSON body.');
   const body = parsed.value;
   const audio = String(body.audio_base64 || '').trim();
   if (!audio) return jsonError(400, 'missing_audio', 'audio_base64 is required.');
-  if (audio.length > MAX_AUDIO_CHARS) return jsonError(413, 'payload_too_large', 'The voice note is too large.');
+  // Base64 expands binary data by about 4/3; validate both encoded size and decoded bytes.
+  const padding = (audio.match(/=+$/) || [''])[0].length;
+  const decodedBytes = Math.floor(audio.length * 3 / 4) - padding;
+  if (audio.length > MAX_AUDIO_CHARS || decodedBytes > MAX_AUDIO_BYTES) {
+    return jsonError(413, 'payload_too_large', 'Voice notes must be 2 MB or smaller. Please send a shorter voice note or text.');
+  }
 
   const checked = await gate(env, request, { key: body.key });
   if (!checked.ok) return withCors(checked.response, checked.record || null, request);

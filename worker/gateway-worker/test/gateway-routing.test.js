@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyHost, handleRequest, motherHosts, pagesOriginFor } from '../src/index.js';
 import { buildTrackerTag, TRACKER_PATH, TRACKER_SCRIPT_PATH } from '../src/tracker.js';
-import { escapeHtml, escapeJsonForScript } from '../src/html.js';
+import { escapeHtml, escapeJsonForScript } from '../../shared/html.js';
 import { isBotUserAgent } from '../src/bot.js';
 
 const MOTHER = 'socialagent.site';

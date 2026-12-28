@@ -80,6 +80,7 @@ test('GET /api/social/config issues an opaque webhook_code + unique verify token
   const mapping = JSON.parse(await env.BRAND_KV.get(webhookRecordKey(body.webhook_code)));
   assert.equal(mapping.brand_code, BRAND);
   assert.equal(mapping.client_id, CLIENT);
+});
 
 test('GET requires a session and refuses another client brand (IDOR-safe)', async () => {
   const env = makeEnv();
@@ -274,6 +275,4 @@ test('Regenerate replaces the opaque code (old URL 404s) and re-registers Telegr
   } finally {
     globalThis.fetch = originalFetch;
   }
-});
-
 });

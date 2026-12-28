@@ -233,7 +233,6 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
       if (channel === 'telegram') payload.channels.telegram = { bot_token: form.telegram.bot_token };
       if (channel === 'messenger') payload.channels.messenger = form.messenger;
       if (channel === 'instagram') payload.channels.instagram = form.instagram;
-      if (channel === 'whatsapp') payload.channels.whatsapp = form.whatsapp;
       const response = await fetch('/api/social/config', {
         method: 'POST',
         credentials: 'same-origin',
@@ -532,7 +531,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             )}
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              {(channel === 'messenger' || channel === 'instagram' || channel === 'whatsapp' || channel === 'telegram') && (
+              {(channel === 'messenger' || channel === 'instagram' || channel === 'telegram') && (
                 <>
                   <button
                     type="button"

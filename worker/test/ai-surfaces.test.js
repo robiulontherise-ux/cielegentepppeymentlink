@@ -469,3 +469,13 @@ test('apiworker: the Telegram webhook verifies the brand secret_token and forwar
   }), env, { waitUntil() {} });
   assert.equal(bad.status, 401);
 });
+
+test('custom-web-ai-worker rejects voice payloads above 2 MiB before forwarding', async () => {
+  const response = await customWeb.fetch(new Request('https://socialagent.site/api/web-agent/voice', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ audio_base64: 'A'.repeat(2_800_000) }),
+  }));
+  assert.equal(response.status, 413);
+  assert.equal((await response.json()).error, 'payload_too_large');
+});

@@ -5,8 +5,6 @@
 //   GET  /health              -> { ok: true, service: "apiworker", ... }
 //   POST /v1/create-checkout  -> create an invoice + signed checkout URL
 //   POST /api/checkout        -> alias of /v1/create-checkout
-//   GET  /webhooks/meta       -> Meta (FB / IG / WhatsApp) hub.challenge handshake
-//   POST /webhooks/meta       -> Meta events, X-Hub-Signature-256 verified
 //
 // Brand resolution uses BRAND_KV + SOCIAL_AGENT_WEBSITE_SERVICE_KV (shared
 // brandStore.js). Invoices are stored in BRAND_KV as
