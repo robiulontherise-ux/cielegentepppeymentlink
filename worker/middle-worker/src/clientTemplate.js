@@ -1276,8 +1276,12 @@ function renderOrdersPage(options) {
     const cancellable = status === 'pending';
     const autoCancelled = String(order.cancel_reason || '') === 'auto_15m_timeout';
     const live = order.join_live_class && typeof order.join_live_class === 'object' ? order.join_live_class : null;
-    const joinLiveHtml = live && live.mode === 'live' && live.join_url
-      ? '<a class="btn-primary" href="' + escHtml(safeUrl(live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class</a>'
+    // Never render the raw join_url on the Orders page: join only through the
+    // gated live-join endpoint (server re-checks access) when the order has a
+    // course and live joining is allowed; disabled button otherwise.
+    const canJoinLive = order.course_id && (live?.can_join_live === true || live?.mode === 'live');
+    const joinLiveHtml = canJoinLive
+      ? '<a class="btn-primary" href="/account/api/course/' + encodeURIComponent(order.course_id) + '/live-join">Join Live Class</a>'
       : (live && live.mode === 'clean_setup'
         ? '<button class="btn-ghost" type="button" disabled>Join Live Class (not started)</button>'
         : '');
@@ -2396,6 +2400,7 @@ async function handleAgentProxy(request, env, url) {
       audio_base64: audio,
       mime_type: String(parsed.mime_type || '').slice(0, 80), channel: 'web',
       guest_session_id: guestSessionId,
+      store_guest_history: true,
     });
     if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
     await saAppendLoggedInHistory(env, request, brandCode, { transcript: result.data.transcript || '', assistantText: result.data.reply || '' });
@@ -2411,6 +2416,7 @@ async function handleAgentProxy(request, env, url) {
     brand: brandCode, client_id: owner, brand_id: brandId, text: text, channel: 'web',
     history: Array.isArray(parsed.history) ? parsed.history.slice(-8) : [],
     guest_session_id: guestSessionId,
+    store_guest_history: true,
   });
   if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
   await saAppendLoggedInHistory(env, request, brandCode, { userText: text, assistantText: result.data.reply || '' });
@@ -2433,7 +2439,6 @@ const RUNTIME_SOURCE_ALL = [
   RUNTIME_SOURCE_MAIN_B,
   RUNTIME_SOURCE_AGENT,
 ].join('');
-
 
 
 

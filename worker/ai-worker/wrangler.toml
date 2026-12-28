@@ -76,6 +76,14 @@ service = "checkoutworker"
 binding = "AUTH_WORKER"
 service = "authworker"
 
+# No-Code guest Web AI history: when a No-Code turn arrives with
+# `store_guest_history: true`, the text/transcript + reply turn is dispatched
+# (HMAC-signed, ctx.waitUntil) to custom-web-ai-worker's internal guest-history
+# endpoint, which owns the existing GuestWebChatShardObject. No new DO/KV.
+[[services]]
+binding = "CUSTOM_WEB_AI_WORKER"
+service = "custom-web-ai-worker"
+
 # Cloudflare Email Service (3rd alert tier: the account email).
 [[send_email]]
 name = "EMAIL"

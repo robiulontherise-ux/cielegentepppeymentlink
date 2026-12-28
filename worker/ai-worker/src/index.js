@@ -16,7 +16,7 @@
 
 import { normalizeBrandCode, readBrandRecord } from '../../shared/brandStore.js';
 import { alertDecision } from '../../shared/aiCredits.js';
-import { readAiSignatureHeaders, verifyAiRequest } from '../../shared/aiSignature.js';
+import { readAiSignatureHeaders, signedAiHeaders, verifyAiRequest } from '../../shared/aiSignature.js';
 import {
   jsonError,
   jsonResponse,
@@ -239,6 +239,58 @@ function base64ToBytes(value) {
 
 export const MAX_VOICE_BYTES = 2 * 1024 * 1024;
 export const VOICE_TOO_LARGE_NOTICE = 'Sorry, that voice note is too large (max 2 MB). Please send a text message or a shorter voice note. / ভয়েস নোটটি বড় হয়ে গেছে, অনুগ্রহ করে টেক্সট বা ছোট ভয়েস নোট পাঠান।';
+
+// Decoded-size estimate for base64 audio WITHOUT decoding: floor(len*3/4) - padding.
+// Used to reject >2 MiB voice notes before any Whisper call (never silently slice).
+export function decodedBase64Bytes(value) {
+  const raw = String(value || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+  if (!raw) return 0;
+  const padding = (raw.match(/=+$/) || [''])[0].length;
+  return Math.max(0, Math.floor(raw.length * 3 / 4) - padding);
+}
+
+// No-Code guest history dispatch. ONLY when the caller explicitly sends
+// `store_guest_history === true` with a non-empty guest_session_id (the No-Code
+// client's handleAgentProxy does; the Custom widget never does, so its turns are
+// written exactly once by custom-web-ai-worker — no double-writes). The turn is
+// text/transcript + reply ONLY (raw audio is never sent), HMAC-signed, and fired
+// via ctx.waitUntil so a history failure can never block or fail the AI reply.
+export const GUEST_HISTORY_ACTION = 'guest_history';
+
+export async function dispatchGuestHistory(env, { brandCode = '', guestSessionId = '', userText = '', transcript = '', assistantText = '' } = {}) {
+  const target = env?.CUSTOM_WEB_AI_WORKER;
+  const brand = String(brandCode || '').trim();
+  const session = String(guestSessionId || '').trim();
+  if (!target || typeof target.fetch !== 'function' || !brand || !session) return { ok: false, skipped: true };
+  const secret = String(env?.HMAC_SECRET || env?.hmac_secret || '').trim();
+  if (secret.length < 32) return { ok: false, skipped: true, error: 'hmac_secret_missing' };
+  const body = JSON.stringify({
+    brand_code: brand,
+    guest_session_id: session,
+    user_text: String(userText || '').trim().slice(0, 2000),
+    transcript: String(transcript || '').trim().slice(0, 2000),
+    assistant_text: String(assistantText || '').trim().slice(0, 2000),
+  });
+  try {
+    const headers = await signedAiHeaders(secret, { action: GUEST_HISTORY_ACTION, brand, body });
+    const response = await target.fetch(new Request('https://custom-web-ai-worker/internal/web-chat-history', {
+      method: 'POST',
+      headers,
+      body,
+    }));
+    return { ok: response.ok, status: response.status };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function maybeStoreGuestHistory(ctx, env, body, turn) {
+  if (body?.store_guest_history !== true) return;
+  const guestSessionId = String(body?.guest_session_id || '').trim();
+  if (!guestSessionId) return;
+  const task = dispatchGuestHistory(env, { guestSessionId, ...turn }).catch(() => null);
+  if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(task);
+}
 
 // One Queue message -> one reply. Throwing (AiQueueRetryError) makes the Queue retry,
 // then the dead-letter queue after `max_retries`.
@@ -510,6 +562,9 @@ async function handleSocialIngest(request, env) {
     const text = String(entry.text || '').trim();
     const audio = String(entry.audio_base64 || '').trim();
     if (!text && !audio) continue;
+    // Decoded >2 MiB voice is rejected cleanly here (skipped, never silently
+    // truncated): slicing base64 would corrupt the audio and still bill Whisper.
+    if (audio && decodedBase64Bytes(audio) > MAX_VOICE_BYTES) continue;
     jobs.push({
       type: audio ? 'voice' : 'social',
       brand: context.code,
@@ -517,7 +572,7 @@ async function handleSocialIngest(request, env) {
       brand_id: context.brandId,
       channel,
       text: text.slice(0, 4000),
-      audio_base64: audio ? audio.slice(0, 7 * 1024 * 1024) : '',
+      audio_base64: audio || '',
       sender_id: String(entry.sender_id || entry.from || '').slice(0, 120),
       conversation_id: String(entry.conversation_id || entry.thread_id || entry.sender_id || '').slice(0, 120),
       history: Array.isArray(entry.history) ? entry.history.slice(-8) : [],
@@ -536,7 +591,7 @@ async function handleSocialIngest(request, env) {
 }
 
 // POST /internal/ai/web/message — fast path (1-2s) used by the No-Code / custom site.
-async function handleWebMessage(request, env) {
+async function handleWebMessage(request, env, ctx) {
   const signed = await readSignedBody(request, env, 'web_message');
   if (!signed.ok) return signed.response;
   const body = signed.value;
@@ -549,6 +604,7 @@ async function handleWebMessage(request, env) {
   const text = String(body.text || '').trim();
   const cached = await readCachedReply(env, { brandCode: context.code, text, channel: 'web' });
   if (cached) {
+    maybeStoreGuestHistory(ctx, env, body, { brandCode: context.code, userText: text, assistantText: cached.reply || '' });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -577,6 +633,7 @@ async function handleWebMessage(request, env) {
       }, result.status || 200);
     }
     await writeCachedReply(env, { brandCode: context.code, text, channel: 'web', payload: result });
+    maybeStoreGuestHistory(ctx, env, body, { brandCode: context.code, userText: text, assistantText: result.reply || '' });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -594,7 +651,7 @@ async function handleWebMessage(request, env) {
 }
 
 // POST /internal/ai/web/voice — Whisper -> the same text pipeline (fast path).
-async function handleWebVoice(request, env) {
+async function handleWebVoice(request, env, ctx) {
   const signed = await readSignedBody(request, env, 'web_voice');
   if (!signed.ok) return signed.response;
   const body = signed.value;
@@ -606,6 +663,10 @@ async function handleWebVoice(request, env) {
   if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
   const audio = String(body.audio_base64 || '').trim();
   if (!audio) return jsonError(400, 'missing_audio', 'audio_base64 is required.');
+  // Decoded >2 MiB guard BEFORE Whisper: never billed, never stored.
+  if (decodedBase64Bytes(audio) > MAX_VOICE_BYTES) {
+    return jsonError(413, 'voice_too_large', VOICE_TOO_LARGE_NOTICE);
+  }
 
   const transcription = await transcribeVoice(env, base64ToBytes(audio));
   if (!transcription.ok) {
@@ -613,6 +674,7 @@ async function handleWebVoice(request, env) {
   }
   const cached = await readCachedReply(env, { brandCode: context.code, text: transcription.text, channel: 'web' });
   if (cached) {
+    maybeStoreGuestHistory(ctx, env, body, { brandCode: context.code, transcript: transcription.text, assistantText: cached.reply || '' });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -649,6 +711,7 @@ async function handleWebVoice(request, env) {
       channel: 'web',
       payload: result,
     });
+    maybeStoreGuestHistory(ctx, env, body, { brandCode: context.code, transcript: transcription.text, assistantText: result.reply || '' });
     return jsonResponse({
       ok: true,
       service: SERVICE_NAME,
@@ -687,7 +750,7 @@ async function handleCacheInvalidate(request, env) {
   });
 }
 
-export async function handleRequest(request, env = {}) {
+export async function handleRequest(request, env = {}, ctx) {
   const url = new URL(request.url);
   const path = normalizePath(url.pathname);
   const method = String(request.method || 'GET').toUpperCase();
@@ -710,9 +773,9 @@ export async function handleRequest(request, env = {}) {
   } else if (method === 'POST' && path === '/internal/ai/cache/invalidate') {
     response = await handleCacheInvalidate(request, env);
   } else if (method === 'POST' && path === '/internal/ai/web/message') {
-    response = await handleWebMessage(request, env);
+    response = await handleWebMessage(request, env, ctx);
   } else if (method === 'POST' && path === '/internal/ai/web/voice') {
-    response = await handleWebVoice(request, env);
+    response = await handleWebVoice(request, env, ctx);
   } else if (['/health', '/credits', '/internal/ai/credits/topup', '/internal/ai/credits/status',
     '/internal/ai/social/ingest', '/internal/ai/cache/invalidate', '/internal/ai/web/message', '/internal/ai/web/voice'].includes(path)) {
     response = jsonError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.');
@@ -735,6 +798,31 @@ export async function handleQueue(batch, env = {}) {
     const job = message?.body || {};
     try {
       if (isVoiceQueue(queueName)) {
+        // Decoded >2 MiB guard BEFORE Whisper: ack without retry (no Whisper
+        // billing), send the polite notice for social threads (same pattern as
+        // processJob), and never store raw audio.
+        const audioBytes = decodedBase64Bytes(job.audio_base64);
+        if (audioBytes > MAX_VOICE_BYTES) {
+          const senderId = String(job.sender_id || job.conversation_id || '').slice(0, 120);
+          if (String(job.type || '').toLowerCase() === 'social' && senderId) {
+            const context = await resolveBrandContext(env, {
+              brand: job.brand,
+              clientId: job.client_id,
+              brandId: job.brand_id,
+            }).catch(() => null);
+            if (context) {
+              await sendSocialReply(env, {
+                channel: normalizeChannel(job.channel),
+                recipient: senderId,
+                text: VOICE_TOO_LARGE_NOTICE,
+                brandCode: context.code,
+              }).catch(() => null);
+            }
+          }
+          results.push({ id: message?.id || '', ok: false, skipped: true, error: 'voice_too_large', bytes: audioBytes });
+          if (typeof message?.ack === 'function') message.ack();
+          continue;
+        }
         const transcription = await transcribeVoice(env, base64ToBytes(job.audio_base64));
         if (!transcription.ok) throw new AiQueueRetryError(transcription.error || 'transcription_failed');
         const nextJob = buildTranscriptJob(job, transcription.text);

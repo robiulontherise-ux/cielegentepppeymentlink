@@ -134,12 +134,14 @@ export async function writeCachedReply(env, { brandCode = '', text = '', channel
 }
 
 // Voice job (Whisper) — keeps the audio only on the voice queue.
+// The audio is NEVER silently truncated: callers must validate the decoded size
+// (<= 2 MiB) before enqueueing, and the queue consumer re-checks before Whisper.
 export function buildVoiceJob(job = {}) {
   return {
     ...job,
     type: 'voice',
     stage: 'transcribe',
-    audio_base64: String(job?.audio_base64 || '').slice(0, 7 * 1024 * 1024),
+    audio_base64: String(job?.audio_base64 || ''),
   };
 }
 

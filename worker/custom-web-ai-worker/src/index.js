@@ -22,7 +22,7 @@ import {
   isHostRegistered,
   readRegisteredHosts,
 } from '../../shared/domainAllowlist.js';
-import { signedAiHeaders, AI_ACTIONS } from '../../shared/aiSignature.js';
+import { signedAiHeaders, verifyAiRequest, readAiSignatureHeaders, AI_ACTIONS } from '../../shared/aiSignature.js';
 import { jsonError, jsonResponse, readJsonBody, readKvJson, MAX_VOICE_BODY_BYTES } from '../../shared/sectionRuntime.js';
 import {
   generateWebAgentKey, // eslint-disable-line no-unused-vars
@@ -74,6 +74,59 @@ async function listGuestSessionsDirect(env, { brandCode = '', limit = 100 } = {}
 function rememberGuestTurn(env, brandCode, guestSessionId, turn) {
   if (!guestSessionId || !guestChatStub(env, brandCode, guestSessionId)) return;
   appendGuestChatTurn(env, { brandCode, guestSessionId, ...turn }).catch(() => null);
+}
+
+// Internal-only guest-history write used by socialagent-ai-worker for No-Code guest
+// turns (handleAgentProxy sends `store_guest_history: true`). The Custom widget never
+// sends that flag, so its turns are written once by rememberGuestTurn above and this
+// endpoint is never called for them — no double-writes.
+//   POST /internal/web-chat-history   (HMAC-signed, no Origin/Referer)
+// Body: { brand_code, guest_session_id, user_text, transcript, assistant_text }
+// ONLY text/transcript + assistant reply are stored (appendGuestChatTurn) — raw audio
+// is never accepted or persisted here.
+export const GUEST_HISTORY_ACTION = 'guest_history';
+
+async function handleInternalGuestHistoryWrite(request, env) {
+  if (request.headers.get('origin') || request.headers.get('referer')) {
+    return jsonError(403, 'internal_only', 'This endpoint is internal.');
+  }
+  const raw = await request.text().catch(() => '');
+  if (raw.length > 64 * 1024) {
+    return jsonError(413, 'payload_too_large', 'The body is too large.');
+  }
+  const headers = readAiSignatureHeaders(request);
+  const secret = String(env?.HMAC_SECRET || env?.hmac_secret || '').trim();
+  if (!headers.signature || headers.action !== GUEST_HISTORY_ACTION) {
+    return jsonError(401, 'invalid_signature', 'A valid HMAC signature is required.');
+  }
+  const verified = await verifyAiRequest(secret, { ...headers, body: raw });
+  if (!verified.ok) {
+    return jsonError(401, verified.error || 'invalid_signature', 'A valid HMAC signature is required.');
+  }
+  let body = {};
+  try {
+    body = JSON.parse(raw || '{}');
+  } catch {
+    return jsonError(400, 'invalid_json', 'The request body is not valid JSON.');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonError(400, 'invalid_json', 'The request body must be a JSON object.');
+  }
+  const brandCode = String(body.brand_code || body.brand || headers.brand || '').trim();
+  if (!brandCode) return jsonError(400, 'missing_brand', 'brand_code is required.');
+  const guestSessionId = guestSessionIdFrom(body);
+  if (!guestSessionId) return jsonError(400, 'missing_guest_session_id', 'guest_session_id is required.');
+  const userText = String(body.user_text || '').trim().slice(0, 2000);
+  const transcript = String(body.transcript || '').trim().slice(0, 2000);
+  const assistantText = String(body.assistant_text || '').trim().slice(0, 2000);
+  if (!userText && !transcript && !assistantText) {
+    return jsonError(400, 'empty_turn', 'A guest history turn needs user text or transcript plus an assistant reply.');
+  }
+  const result = await appendGuestChatTurn(env, { brandCode, guestSessionId, userText, transcript, assistantText });
+  if (!result.ok) {
+    return jsonError(503, result.error || 'guest_chat_store_unavailable', 'Guest history could not be stored.');
+  }
+  return jsonResponse({ ok: true, brand_unique_code: brandCode, guest_session_id: guestSessionId, written: result.written || 0 });
 }
 
 // Best-effort per-isolate rate limit (no KV write per request).
@@ -419,6 +472,11 @@ export async function handleRequest(request, env = {}) {
       return jsonError(403, 'internal_only', 'This endpoint is internal.');
     }
     return handleInternalGuestHistory(request, env, url);
+  }
+  // No-Code guest turns arrive from socialagent-ai-worker over a service binding,
+  // HMAC-signed, with no public Origin/Referer (checked again inside the handler).
+  if (method === 'POST' && path === '/internal/web-chat-history') {
+    return handleInternalGuestHistoryWrite(request, env);
   }
   if (['/health', '/api/web-agent/health', '/api/web-agent/widget.js', '/api/web-agent/message', '/api/web-agent/voice'].includes(path)) {
     return jsonError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.');
