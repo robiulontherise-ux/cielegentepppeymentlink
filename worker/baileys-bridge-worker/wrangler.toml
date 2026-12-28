@@ -1,0 +1,23 @@
+name = "baileys-bridge-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+BAILEYS_CLIENTS_PER_SHARD = "10"
+BAILEYS_MAX_SHARDS = "100"
+
+[[durable_objects.bindings]]
+name = "BAILEYS_REGISTRY"
+class_name = "BaileysRegistry"
+[[durable_objects.bindings]]
+name = "BAILEYS_SHARD"
+class_name = "BaileysShardObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BaileysRegistry", "BaileysShardObject"]
+
+# Required encrypted secret; never place the value in this file.
+# HMAC_SECRET is also used by the signed AI forward in the production bridge.

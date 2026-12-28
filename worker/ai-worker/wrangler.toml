@@ -20,8 +20,8 @@ routes = [
 AI_PRIMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 AI_WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo"
-AI_QUEUE_NAME = "ai-text-queue"
-AI_VOICE_QUEUE_NAME = "ai-voice-queue"
+AI_TEXT_QUEUE_COUNT = "6"
+AI_VOICE_QUEUE_COUNT = "10"
 AI_DLQ_NAME = "social-agent-ai-dlq"
 # Brand-scoped KV cache (seconds). Clamped to 300-900 by shared/aiQueues.js.
 AI_CACHE_TTL_SECONDS = "600"
@@ -88,32 +88,172 @@ service = "custom-web-ai-worker"
 [[send_email]]
 name = "EMAIL"
 
-# Two separate queues, no AI Gateway:
-#   ai-voice-queue : Whisper ONLY (its own task limit, 720 rpm headroom)
-#   ai-text-queue  : Gemma -> llama fallback, low concurrency to stay inside 300 rpm
-# Every failure retries, then lands in `social-agent-ai-dlq`.
+# Prompt 5: fixed hash-sharded queues. Each shard has concurrency 1, preserving
+# ordering per brand/chat while allowing six text and ten Whisper lanes.
 [[queues.producers]]
 binding = "AI_QUEUE"
-queue = "ai-text-queue"
-
+queue = "ai-text-0"
 [[queues.producers]]
-binding = "AI_VOICE_QUEUE"
-queue = "ai-voice-queue"
+binding = "AI_TEXT_0"
+queue = "ai-text-0"
+[[queues.producers]]
+binding = "AI_TEXT_1"
+queue = "ai-text-1"
+[[queues.producers]]
+binding = "AI_TEXT_2"
+queue = "ai-text-2"
+[[queues.producers]]
+binding = "AI_TEXT_3"
+queue = "ai-text-3"
+[[queues.producers]]
+binding = "AI_TEXT_4"
+queue = "ai-text-4"
+[[queues.producers]]
+binding = "AI_TEXT_5"
+queue = "ai-text-5"
+[[queues.producers]]
+binding = "AI_VOICE_0"
+queue = "ai-voice-0"
+[[queues.producers]]
+binding = "AI_VOICE_1"
+queue = "ai-voice-1"
+[[queues.producers]]
+binding = "AI_VOICE_2"
+queue = "ai-voice-2"
+[[queues.producers]]
+binding = "AI_VOICE_3"
+queue = "ai-voice-3"
+[[queues.producers]]
+binding = "AI_VOICE_4"
+queue = "ai-voice-4"
+[[queues.producers]]
+binding = "AI_VOICE_5"
+queue = "ai-voice-5"
+[[queues.producers]]
+binding = "AI_VOICE_6"
+queue = "ai-voice-6"
+[[queues.producers]]
+binding = "AI_VOICE_7"
+queue = "ai-voice-7"
+[[queues.producers]]
+binding = "AI_VOICE_8"
+queue = "ai-voice-8"
+[[queues.producers]]
+binding = "AI_VOICE_9"
+queue = "ai-voice-9"
 
 [[queues.consumers]]
-queue = "ai-text-queue"
+queue = "ai-text-0"
 max_batch_size = 10
 max_batch_timeout = 5
 max_retries = 3
-max_concurrency = 5
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-text-1"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-text-2"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-text-3"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-text-4"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-text-5"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
 dead_letter_queue = "social-agent-ai-dlq"
 
 [[queues.consumers]]
-queue = "ai-voice-queue"
+queue = "ai-voice-0"
 max_batch_size = 5
 max_batch_timeout = 5
 max_retries = 3
-max_concurrency = 6
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-1"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-2"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-3"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-4"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-5"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-6"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-7"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-8"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
+dead_letter_queue = "social-agent-ai-dlq"
+[[queues.consumers]]
+queue = "ai-voice-9"
+max_batch_size = 5
+max_batch_timeout = 5
+max_retries = 3
+max_concurrency = 1
 dead_letter_queue = "social-agent-ai-dlq"
 
 # Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):

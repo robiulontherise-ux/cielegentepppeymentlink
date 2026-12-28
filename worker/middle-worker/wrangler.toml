@@ -97,17 +97,88 @@ class_name = "ExamSessionObject"
 tag = "v2"
 new_sqlite_classes = ["ExamSessionObject"]
 
-# SEPARATE Vision AI evaluation queue (so thousands of submissions never crash the Worker).
-# max_concurrency caps parallel Vision calls; max_retries 3 then `notify-dlq` catches the
-# failed evaluation (the same DLQ also keeps a failed billing / order notification job).
+# Prompt 5: fixed 8-way Vision evaluation sharding, one concurrent AI call per shard.
 [[queues.producers]]
 binding = "EXAM_EVAL_QUEUE"
-queue = "edtech-exam-eval-queue"
+queue = "exam-eval-0"
+[[queues.producers]]
+binding = "EXAM_EVAL_0"
+queue = "exam-eval-0"
+[[queues.producers]]
+binding = "EXAM_EVAL_1"
+queue = "exam-eval-1"
+[[queues.producers]]
+binding = "EXAM_EVAL_2"
+queue = "exam-eval-2"
+[[queues.producers]]
+binding = "EXAM_EVAL_3"
+queue = "exam-eval-3"
+[[queues.producers]]
+binding = "EXAM_EVAL_4"
+queue = "exam-eval-4"
+[[queues.producers]]
+binding = "EXAM_EVAL_5"
+queue = "exam-eval-5"
+[[queues.producers]]
+binding = "EXAM_EVAL_6"
+queue = "exam-eval-6"
+[[queues.producers]]
+binding = "EXAM_EVAL_7"
+queue = "exam-eval-7"
 
 [[queues.consumers]]
-queue = "edtech-exam-eval-queue"
+queue = "exam-eval-0"
 max_batch_size = 5
 max_batch_timeout = 30
-max_concurrency = 8
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-1"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-2"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-3"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-4"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-5"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-6"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
+max_retries = 3
+dead_letter_queue = "notify-dlq"
+[[queues.consumers]]
+queue = "exam-eval-7"
+max_batch_size = 5
+max_batch_timeout = 30
+max_concurrency = 1
 max_retries = 3
 dead_letter_queue = "notify-dlq"

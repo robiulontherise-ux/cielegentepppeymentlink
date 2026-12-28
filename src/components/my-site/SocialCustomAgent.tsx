@@ -64,10 +64,9 @@ const CHANNELS: ChannelDef[] = [
     id: 'baileys',
     name: 'WhatsApp Baileys',
     icon: '📱',
-    badge: 'FREE (Unofficial) · Coming Soon',
-    badgeClass: 'bg-slate-700/60 text-slate-300 border-slate-600',
-    disabled: true,
-    summary: 'সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করা — এখনো চালু হয়নি।',
+    badge: 'FREE (Unofficial) · Ban Risk',
+    badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/30',
+    summary: 'সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করুন — unofficial এবং ban-risk।',
   },
 ];
 
@@ -113,12 +112,12 @@ const GUIDES: Record<ChannelId, { title: string; steps: string[]; note?: string 
     ],
   },
   baileys: {
-    title: 'WhatsApp Baileys (Coming Soon)',
+    title: 'WhatsApp Baileys (Unofficial)',
     steps: [
-      'সাধারণ WhatsApp নম্বর QR স্ক্যান করে যুক্ত করার ফিচারটি এখনো তৈরি হচ্ছে।',
+      'Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন।',
       'চালু হলে এখানেই QR স্ক্যান করে আপনার নিজের নম্বর যুক্ত করতে পারবেন।',
     ],
-    note: 'WhatsApp Business Cloud API (Meta-বিলড) চ্যানেলটি সম্পূর্ণ সরিয়ে দেওয়া হয়েছে।',
+    note: 'এটি unofficial Baileys bridge; WhatsApp ban বা logout-এর ঝুঁকি আছে।',
   },
 };
 
@@ -147,6 +146,9 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     { sender: 'bot', text: 'হ্যালো! Social Agent-এ স্বাগতম। অর্ডার, দাম বা সাপোর্ট — যেকোনো কিছু জিজ্ঞেস করুন।' },
   ]);
   const [testInput, setTestInput] = useState('');
+  const [baileysStatus, setBaileysStatus] = useState<any>(null);
+  const [baileysQr, setBaileysQr] = useState('');
+  const [baileysBusy, setBaileysBusy] = useState(false);
 
   const brandId = sharedContext?.brandId || selectedBrandId;
   const ownerId = sharedContext?.clientId || user?.id;
@@ -283,7 +285,16 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   }
 
   async function disconnectChannel() {
-    if (!brandId || channel === 'web' || channel === 'baileys') return;
+    if (!brandId || channel === 'web') return;
+    if (channel === 'baileys') {
+      setBaileysBusy(true);
+      try {
+        const response = await fetch(`/api/baileys?brand_code=${encodeURIComponent(brandId)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' }, body: JSON.stringify({ action: 'disconnect', brand_code: brandId }) });
+        if (!response.ok) throw new Error('Baileys disconnect করা যায়নি।');
+        setBaileysStatus(null); setBaileysQr(''); showToast('WhatsApp Baileys ডিসকানেক্ট হয়েছে।', 'success');
+      } catch (error: any) { showToast(error?.message || 'Baileys disconnect করা যায়নি।', 'error'); } finally { setBaileysBusy(false); }
+      return;
+    }
     try {
       const response = await fetch('/api/social/disconnect', {
         method: 'POST',
@@ -299,6 +310,18 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     } catch (error: any) {
       showToast(error?.message || 'ডিসকানেক্ট করা যায়নি।', 'error');
     }
+  }
+
+  async function connectBaileys() {
+    if (!brandId || !canEdit) return;
+    setBaileysBusy(true);
+    try {
+      const response = await fetch(`/api/baileys?brand_code=${encodeURIComponent(brandId)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' }, body: JSON.stringify({ action: 'connect', brand_code: brandId }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data?.error || 'Baileys connect করা যায়নি।');
+      setBaileysStatus(data?.state || data); setBaileysQr(data?.qr?.qr || data?.qr || '');
+      showToast('QR pairing শুরু হয়েছে।', 'success');
+    } catch (error: any) { showToast(error?.message || 'Baileys connect করা যায়নি।', 'error'); } finally { setBaileysBusy(false); }
   }
 
   function sendTestMessage(e: React.FormEvent) {
@@ -525,8 +548,11 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             )}
 
             {channel === 'baileys' && (
-              <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl text-xs text-slate-400">
-                সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করার সুবিধাটি এখনো তৈরি হচ্ছে (Coming Soon)।
+              <div className="p-4 bg-slate-950 border border-amber-500/20 rounded-xl text-xs text-slate-300 space-y-3">
+                <div className="flex items-center justify-between gap-3"><span>Unofficial bridge · Ban Risk</span><span className="text-emerald-300">{baileysStatus?.clients?.[brandId]?.status || 'Not connected'}</span></div>
+                {baileysQr && <img src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`} alt="WhatsApp pairing QR" className="w-48 h-48 bg-white p-2 rounded-lg" />}
+                <p>Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন। Auth state encrypted Durable Object storage-এ থাকে; raw chat history রাখা হয় না।</p>
+                <div className="flex gap-2"><button type="button" onClick={connectBaileys} disabled={baileysBusy || !canEdit} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50">{baileysBusy ? 'Connecting…' : 'Connect / Show QR'}</button><button type="button" onClick={disconnectChannel} disabled={baileysBusy} className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300 disabled:opacity-50">Disconnect</button></div>
               </div>
             )}
 
@@ -661,4 +687,3 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     </div>
   );
 }
-

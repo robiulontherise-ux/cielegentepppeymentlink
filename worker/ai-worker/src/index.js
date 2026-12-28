@@ -29,12 +29,14 @@ import { composeSocialText, normalizeChannel, readSocialAgentConfig, sendSocialR
 import { appendSocialChatTurns, readSocialChatHistory } from './social-chat-store.js';
 import {
   AI_DLQ,
-  AI_TEXT_QUEUE,
-  AI_VOICE_QUEUE,
+  AI_TEXT_QUEUES,
+  AI_VOICE_QUEUES,
   buildTranscriptJob,
   invalidateBrandCache,
   isVoiceJob,
   isVoiceQueue,
+  isTextQueue,
+  selectQueue,
   readCachedReply,
   writeCachedReply,
 } from '../../shared/aiQueues.js';
@@ -430,8 +432,8 @@ async function handleHealth(env = {}) {
     // Sharded Social chat history DO: 8 fixed shards per brand, 10-message thread trim.
     social_chat_store: Boolean(env?.SOCIAL_CHAT_STORE),
     queues: {
-      voice: AI_VOICE_QUEUE,
-      text: AI_TEXT_QUEUE,
+      voice: AI_VOICE_QUEUES,
+      text: AI_TEXT_QUEUES,
       dlq: AI_DLQ,
     },
     cache: { scope: 'brand', ttl_seconds: 600, invalidate: 'POST /internal/ai/cache/invalidate' },
@@ -525,17 +527,25 @@ async function handleCreditsStatus(request, env) {
 export async function enqueueJobs(env, jobs = []) {
   const voice = jobs.filter((job) => isVoiceJob(job)).map((job) => buildVoiceJob(job));
   const text = jobs.filter((job) => !isVoiceJob(job));
-  const send = async (queue, list) => {
+  const sendSharded = async (list, kind) => {
     if (!list.length) return 0;
-    if (!queue) throw new Error('queue_unavailable');
-    if (typeof queue.sendBatch === 'function') await queue.sendBatch(list.map((body) => ({ body })));
-    else if (typeof queue.send === 'function') await Promise.all(list.map((body) => queue.send(body)));
-    else throw new Error('queue_unavailable');
+    const groups = new Map();
+    for (const body of list) {
+      const queue = selectQueue(env, body, kind);
+      if (!queue) throw new Error('queue_unavailable');
+      const current = groups.get(queue) || [];
+      current.push(body);
+      groups.set(queue, current);
+    }
+    for (const [queue, bodies] of groups) {
+      if (typeof queue.sendBatch === 'function') await queue.sendBatch(bodies.map((body) => ({ body })));
+      else if (typeof queue.send === 'function') await Promise.all(bodies.map((body) => queue.send(body)));
+      else throw new Error('queue_unavailable');
+    }
     return list.length;
   };
-  const voiceQueue = env?.AI_VOICE_QUEUE || env?.AI_QUEUE;
-  const queuedVoice = await send(voiceQueue, voice);
-  const queuedText = await send(env?.AI_QUEUE, text);
+  const queuedVoice = await sendSharded(voice, 'voice');
+  const queuedText = await sendSharded(text, 'text');
   return { voice: queuedVoice, text: queuedText, total: queuedVoice + queuedText };
 }
 
@@ -550,7 +560,8 @@ async function handleSocialIngest(request, env) {
     brandId: body.brand_id || '',
   });
   if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
-  if (!env?.AI_QUEUE && !env?.AI_VOICE_QUEUE) {
+  if (!selectQueue(env, { brand: context.code, sender_id: body.sender_id || body.conversation_id || '' }, 'text')
+    && !selectQueue(env, { brand: context.code, sender_id: body.sender_id || body.conversation_id || '' }, 'voice')) {
     return jsonError(503, 'queue_unavailable', 'The AI queue is not configured.');
   }
 
@@ -826,14 +837,20 @@ export async function handleQueue(batch, env = {}) {
         const transcription = await transcribeVoice(env, base64ToBytes(job.audio_base64));
         if (!transcription.ok) throw new AiQueueRetryError(transcription.error || 'transcription_failed');
         const nextJob = buildTranscriptJob(job, transcription.text);
-        const textQueue = env?.AI_QUEUE;
+        const textQueue = selectQueue(env, nextJob, 'text');
         if (!textQueue || (typeof textQueue.send !== 'function' && typeof textQueue.sendBatch !== 'function')) {
           throw new AiQueueRetryError('text_queue_unavailable');
         }
         if (typeof textQueue.sendBatch === 'function') await textQueue.sendBatch([{ body: nextJob }]);
         else await textQueue.send(nextJob);
-        results.push({ id: message?.id || '', ok: true, stage: 'transcribed', queued: AI_TEXT_QUEUE });
+        results.push({ id: message?.id || '', ok: true, stage: 'transcribed', queued: 'sharded-text' });
         if (typeof message?.ack === 'function') message.ack();
+        continue;
+      }
+      if (queueName && !isTextQueue(queueName)) {
+        // Unknown queues are ignored rather than accidentally processing a non-AI batch.
+        if (typeof message?.ack === 'function') message.ack();
+        results.push({ id: message?.id || '', ok: false, skipped: true, error: 'unknown_queue' });
         continue;
       }
       const result = await processJob(env, job);

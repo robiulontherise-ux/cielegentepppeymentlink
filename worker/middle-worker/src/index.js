@@ -92,6 +92,7 @@ import {
   buildAnalytics,
   buildExamEvalJob,
   buildRanking,
+  examQueueFor,
   findExamGroup,
   gradeMcq,
   isMcqExam,
@@ -3440,8 +3441,9 @@ export async function handleExamSubmit(request, env) {
     questionPdfUrl: exam.pdf_url,
     attempt: queued.attempt?.attempt || 1,
   });
-  if (env?.EXAM_EVAL_QUEUE && typeof env.EXAM_EVAL_QUEUE.send === 'function') {
-    await env.EXAM_EVAL_QUEUE.send(job);
+  const examQueue = examQueueFor(env, job);
+  if (examQueue && typeof examQueue.send === 'function') {
+    await examQueue.send(job);
   }
   await upsertExamResult(env, {
     brand: access.brandCode, courseId, examId,
@@ -3662,7 +3664,6 @@ export default {
     return handleExamEvalQueue(batch, withSecretCompat(env));
   },
 };
-
 
 
 

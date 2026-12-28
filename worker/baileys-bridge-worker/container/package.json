@@ -1,0 +1,8 @@
+{
+  "name": "socialagent-baileys-container",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16"
+  }
+}

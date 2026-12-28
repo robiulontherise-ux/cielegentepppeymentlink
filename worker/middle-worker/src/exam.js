@@ -15,6 +15,7 @@
 
 export const EXAM_MODES = Object.freeze(['mcq', 'offline']);
 export const EXAM_EVAL_QUEUE = 'edtech-exam-eval-queue';
+export const EXAM_EVAL_QUEUES = Object.freeze(Array.from({ length: 8 }, (_, index) => `exam-eval-${index}`));
 // Shared failure sink: a failed Vision evaluation AND a failed billing / order notification
 // job are all kept in `notify-dlq` (the legacy `edtech-exam-eval-dlq` queue is left in place,
 // never deleted, so nothing that was already published there is lost).
@@ -22,6 +23,22 @@ export const EXAM_EVAL_DLQ = 'notify-dlq';
 export const EXAM_EVAL_MAX_CONCURRENCY = 8;
 export const EXAM_EVAL_MAX_RETRIES = 3;
 export const EXAM_FILES_BUCKET = 'socialagent-exam-files';
+
+export function examShardIndex(job = {}) {
+  const value = `${String(job.brand || job.brand_code || '')}:${String(job.chat_id || job.student_id || job.exam_id || '')}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % EXAM_EVAL_QUEUES.length;
+}
+
+export function examQueueFor(env = {}, job = {}) {
+  const queues = EXAM_EVAL_QUEUES.map((_, index) => env?.[`EXAM_EVAL_${index}`]).filter(Boolean);
+  const available = queues.length ? queues : (env?.EXAM_EVAL_QUEUE ? [env.EXAM_EVAL_QUEUE] : []);
+  return available.length ? available[examShardIndex(job) % available.length] : null;
+}
 
 export const VISION_PRIMARY_MODEL = '@cf/meta/llama-4-scout-17b-16e-instruct';
 export const VISION_FALLBACK_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
@@ -425,10 +442,13 @@ export function applyManualOverride(attempt, {
 export default {
   EXAM_MODES,
   EXAM_EVAL_QUEUE,
+  EXAM_EVAL_QUEUES,
   EXAM_EVAL_DLQ,
   EXAM_EVAL_MAX_CONCURRENCY,
   EXAM_EVAL_MAX_RETRIES,
   EXAM_FILES_BUCKET,
+  examShardIndex,
+  examQueueFor,
   VISION_PRIMARY_MODEL,
   VISION_FALLBACK_MODEL,
   EXAM_WARNING_MINUTES,
@@ -453,4 +473,3 @@ export default {
   buildExamEvalJob,
   applyManualOverride,
 };
-
