@@ -108,6 +108,18 @@ export const grantTeacher = (payload) => accessRequest('/teachers', { method: 'P
 export const revokeTeacher = (payload) => accessRequest('/teachers/revoke', { method: 'POST', body: payload });
 export const fetchTeacherMe = () => accessRequest('/teacher/me');
 export const createTeacherJoinLink = (payload) => accessRequest('/teacher/join-link', { method: 'POST', body: payload });
+// Student AI mark reports (access worker KV mirror of the middle-worker store).
+export const createExamReport = (payload) => accessRequest('/exam-reports', { method: 'POST', body: payload });
+export const fetchMyExamReports = () => accessRequest('/exam-reports/mine');
+// Teacher Self-Panel: pending reports routed only to this teacher's course+subject scope.
+export const fetchTeacherExamReports = (params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.course_id) qs.set('course_id', params.course_id);
+  if (params.subject_id) qs.set('subject_id', params.subject_id);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return accessRequest(`/teacher/exam-reports${suffix}`);
+};
+export const reviewTeacherExamReport = (payload) => accessRequest('/teacher/exam-reports/review', { method: 'POST', body: payload });
 
 // ---------- Influencer payout messaging (single InfluencerChatObject) ----------
 export const fetchInfluencerChat = () => accessRequest('/influencer/chat');
@@ -346,6 +358,10 @@ export default {
   revokeTeacher,
   fetchTeacherMe,
   createTeacherJoinLink,
+  createExamReport,
+  fetchMyExamReports,
+  fetchTeacherExamReports,
+  reviewTeacherExamReport,
   fetchInfluencerChat,
   sendInfluencerChat,
   requestInfluencerPayout,

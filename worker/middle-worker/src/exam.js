@@ -439,6 +439,104 @@ export function applyManualOverride(attempt, {
   };
 }
 
+// ---------- Student AI Exam "Report" (Prompt 6) ----------
+//
+// A student who disagrees with an AI mark files a report scoped by
+// {brand_code, course_id, subject_id, exam_id, student_id, ai_mark}. The report
+// lives in BRAND_KV (`exam_report:{brand}:{course}:{subject}:{exam}:{id}` plus a
+// per course+subject index) and is routed ONLY to teachers assigned to that
+// exact course + subject (teacher:scope index written by accessmaintainworker).
+// The assigned teacher reviews the khata, adds feedback and may override the
+// mark; the student then sees the updated status + final mark.
+
+export const EXAM_REPORT_STATUSES = Object.freeze(['pending', 'reviewed', 'resolved']);
+
+function reportPart(value, max = 120) {
+  return text(value, max).replace(/\s+/g, '_');
+}
+
+export function examReportKey(brandCode, courseId, subjectId, examId, reportId) {
+  return `exam_report:${reportPart(brandCode, 80)}:${reportPart(courseId)}:${reportPart(subjectId) || '*'}:${reportPart(examId)}:${reportPart(reportId)}`;
+}
+
+export function examReportIndexKey(brandCode, courseId, subjectId) {
+  return `exam_reports:${reportPart(brandCode, 80)}:${reportPart(courseId)}:${reportPart(subjectId) || '*'}`;
+}
+
+export function teacherScopeKey(brandCode, courseId, subject) {
+  return `teacher:scope:${reportPart(brandCode, 80)}:${reportPart(courseId) || '*'}:${reportPart(subject) || '*'}`;
+}
+
+export function normalizeExamReport(raw, { studentId = '', now = Date.now() } = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const brandCode = text(raw.brand_code || raw.brandCode || raw.brand, 80);
+  const courseId = normalizeId(raw.course_id || raw.courseId, '');
+  const examId = normalizeId(raw.exam_id || raw.examId, '');
+  if (!brandCode || !courseId || !examId) return null;
+  const reason = text(raw.reason, 1000);
+  if (!reason) return null;
+  const aiMark = raw.ai_mark === undefined || raw.ai_mark === null || raw.ai_mark === ''
+    ? null
+    : num(raw.ai_mark, NaN);
+  const reviewedMark = raw.reviewed_mark === undefined || raw.reviewed_mark === null || raw.reviewed_mark === ''
+    ? null
+    : num(raw.reviewed_mark, NaN);
+  const status = EXAM_REPORT_STATUSES.includes(raw.status) ? raw.status : 'pending';
+  return {
+    report_id: text(raw.report_id, 120) || `rpt_${new Date(now).toString(36)}`,
+    brand_code: brandCode,
+    course_id: courseId,
+    subject_id: normalizeId(raw.subject_id || raw.subjectId || raw.subject, ''),
+    exam_id: examId,
+    student_id: text(raw.student_id || raw.studentId || studentId, 200),
+    ai_mark: Number.isFinite(aiMark) ? aiMark : null,
+    reason,
+    status,
+    teacher_feedback: text(raw.teacher_feedback || raw.feedback, 1000),
+    reviewed_mark: Number.isFinite(reviewedMark) ? reviewedMark : null,
+    reviewed_by: text(raw.reviewed_by, 200),
+    reviewed_at: text(raw.reviewed_at, 40),
+    created_at: text(raw.created_at, 40) || new Date(now).toISOString(),
+    updated_at: text(raw.updated_at, 40) || new Date(now).toISOString(),
+  };
+}
+
+// Applies a teacher review (feedback + optional mark override) to a report.
+export function applyExamReportReview(report, { feedback = '', reviewedMark = null, status = 'reviewed', by = '', now = Date.now() } = {}) {
+  const base = report && typeof report === 'object' ? report : {};
+  const nextStatus = status === 'resolved' ? 'resolved' : 'reviewed';
+  const mark = reviewedMark === null || reviewedMark === undefined || reviewedMark === ''
+    ? null
+    : num(reviewedMark, NaN);
+  return {
+    ...base,
+    teacher_feedback: text(feedback, 1000),
+    reviewed_mark: Number.isFinite(mark) ? mark : (base.reviewed_mark ?? null),
+    status: nextStatus,
+    reviewed_by: text(by, 200),
+    reviewed_at: new Date(now).toISOString(),
+    updated_at: new Date(now).toISOString(),
+  };
+}
+
+// The final mark a student sees: the teacher override when present, else AI.
+export function finalExamMark(report) {
+  if (!report || typeof report !== 'object') return null;
+  if (report.reviewed_mark !== null && report.reviewed_mark !== undefined) return Number(report.reviewed_mark);
+  return report.ai_mark === null || report.ai_mark === undefined ? null : Number(report.ai_mark);
+}
+
+// KV index keys consulted to find teachers for one exact course + subject.
+// Most specific first; `*` entries are whole-course / all-course grants.
+export function teacherScopeLookupKeys(brandCode, courseId, subjectId) {
+  return [
+    teacherScopeKey(brandCode, courseId, subjectId),
+    teacherScopeKey(brandCode, courseId, '*'),
+    teacherScopeKey(brandCode, '*', subjectId),
+    teacherScopeKey(brandCode, '*', '*'),
+  ];
+}
+
 export default {
   EXAM_MODES,
   EXAM_EVAL_QUEUE,
@@ -472,4 +570,12 @@ export default {
   parseVisionEvaluation,
   buildExamEvalJob,
   applyManualOverride,
+  EXAM_REPORT_STATUSES,
+  examReportKey,
+  examReportIndexKey,
+  teacherScopeKey,
+  normalizeExamReport,
+  applyExamReportReview,
+  finalExamMark,
+  teacherScopeLookupKeys,
 };

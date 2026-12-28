@@ -13,6 +13,8 @@ import {
   normalizePermissions,
   roleFromProfile,
   telesalesAccessView,
+  normalizeTeacherFeatures,
+  normalizeTeacherScope,
 } from './rbac.js';
 import { commissionAmount, normalizeCouponCode, normalizeCouponStatus, roundMoney } from './coupons.js';
 
@@ -31,6 +33,22 @@ function clampLimit(value, fallback = 100, max = 200) {
   const numeric = Math.trunc(Number(value));
   if (!Number.isFinite(numeric) || numeric <= 0) return fallback;
   return Math.min(numeric, max);
+}
+
+// Additive-migration guard: returns the column names that actually exist on a
+// table, so grants keep working before migration 0007 is applied (the new
+// columns are simply skipped until then; the KV mirror still records them).
+async function existingColumns(client, table) {
+  try {
+    const result = await client.query(
+      `select column_name from information_schema.columns
+        where table_schema = 'public' and table_name = $1`,
+      [table],
+    );
+    return new Set(result.rows.map((row) => row.column_name));
+  } catch {
+    return new Set();
+  }
 }
 
 // ---------- roles: `profiles` is the single source of truth ----------
@@ -315,6 +333,8 @@ const TELESALES_SELECT = `
          t.page_access,
          t.allowed_fields,
          t.allowed_actions,
+         coalesce(to_jsonb(t) -> 'capabilities', '[]'::jsonb) as capabilities,
+         coalesce(to_jsonb(t) -> 'call_log', 'false'::jsonb) as call_log,
          t.status,
          lower(coalesce(g.email, '')) as granted_by_email,
          t.updated_at
@@ -358,6 +378,8 @@ export async function upsertTelesales(env, {
   pageAccess,
   allowedFields,
   allowedActions,
+  capabilities = [],
+  callLog = false,
   grantedByEmail,
 }) {
   const brand = uuidOrNull(brandId);
@@ -370,11 +392,19 @@ export async function upsertTelesales(env, {
     try {
       const memberId = await ensureProfileId(client, member);
       const grantedBy = await profileIdByEmail(client, grantedByEmail);
+      const columns = await existingColumns(client, 'tele_sales_action_access');
+      const hasCapabilities = columns.has('capabilities');
+      const hasCallLog = columns.has('call_log');
+      const capabilityList = Array.isArray(capabilities) ? capabilities : [];
       const result = await client.query(
         `insert into public.tele_sales_action_access
            (client_id, brand_id, member_id, member_email, action_key,
-            page_access, allowed_fields, allowed_actions, status, granted_by, granted_at, updated_at)
-         values ($1, $2, $3, lower($4), $5, $6, $7::jsonb, $8::jsonb, 'active', $9, now(), now())
+            page_access, allowed_fields, allowed_actions, status, granted_by, granted_at, updated_at
+            ${hasCapabilities ? ', capabilities' : ''}
+            ${hasCallLog ? ', call_log' : ''})
+         values ($1, $2, $3, lower($4), $5, $6, $7::jsonb, $8::jsonb, 'active', $9, now(), now()
+            ${hasCapabilities ? ', $10::jsonb' : ''}
+            ${hasCallLog ? ', $11::boolean' : ''})
          on conflict (client_id, brand_id, member_id, action_key) do update
            set member_email = excluded.member_email,
                page_access = excluded.page_access,
@@ -384,6 +414,8 @@ export async function upsertTelesales(env, {
                revoked_at = null,
                granted_by = excluded.granted_by,
                updated_at = now()
+               ${hasCapabilities ? ', capabilities = excluded.capabilities' : ''}
+               ${hasCallLog ? ', call_log = excluded.call_log' : ''}
          returning id, brand_id, member_id, member_email, page_access, allowed_fields,
                    allowed_actions, status, updated_at`,
         [
@@ -396,11 +428,13 @@ export async function upsertTelesales(env, {
           JSON.stringify(Array.isArray(allowedFields) ? allowedFields : []),
           JSON.stringify(Array.isArray(allowedActions) ? allowedActions : []),
           grantedBy,
+          ...(hasCapabilities ? [JSON.stringify(capabilityList)] : []),
+          ...(hasCallLog ? [callLog === true] : []),
         ],
       );
       await client.query('commit');
       const row = result.rows[0];
-      return row ? telesalesAccessView({ ...row, granted_by_email: grantedByEmail || '' }) : null;
+      return row ? telesalesAccessView({ ...row, capabilities: capabilityList, call_log: callLog === true, granted_by_email: grantedByEmail || '' }) : null;
     } catch (error) {
       try { await client.query('rollback'); } catch { /* ignore */ }
       throw error;
@@ -436,28 +470,41 @@ async function writeTeacherMembership(client, {
   teacherProfileId,
   status = 'active',
   grantedByProfileId = null,
+  scope = [],
+  features = [],
 }) {
   const brand = uuidOrNull(brandId);
   if (!brand || !teacherProfileId) {
     throw Object.assign(new Error('brand_required'), { code: 'brand_required' });
   }
+  const columns = await existingColumns(client, 'brand_memberships');
+  const hasScope = columns.has('teacher_scope');
+  const hasFeatures = columns.has('teacher_features');
+  const scopeJson = JSON.stringify(normalizeTeacherScope(scope));
+  const featuresJson = JSON.stringify(normalizeTeacherFeatures(features));
   const updated = await client.query(
     `update public.brand_memberships
         set status = $3,
             ended_at = case when $3 = 'active' then null else coalesce(ended_at, now()) end,
             granted_by = coalesce($4, granted_by),
+            ${hasScope ? 'teacher_scope = $5::jsonb,' : ''}
+            ${hasFeatures ? 'teacher_features = $6::jsonb,' : ''}
             updated_at = now()
       where brand_id = $1 and client_id = $2 and membership_role = 'teacher' and status = 'active'
       returning id`,
-    [brand, teacherProfileId, status, grantedByProfileId],
+    [brand, teacherProfileId, status, grantedByProfileId, scopeJson, featuresJson],
   );
   if (updated.rowCount > 0) return updated.rows[0].id;
   const inserted = await client.query(
     `insert into public.brand_memberships
-       (brand_id, client_id, membership_role, status, granted_by, started_at, created_at, updated_at)
-     values ($1, $2, 'teacher', $3, $4, now(), now(), now())
+       (brand_id, client_id, membership_role, status, granted_by, started_at, created_at, updated_at
+        ${hasScope ? ', teacher_scope' : ''}
+        ${hasFeatures ? ', teacher_features' : ''})
+     values ($1, $2, 'teacher', $3, $4, now(), now(), now()
+        ${hasScope ? ', $5::jsonb' : ''}
+        ${hasFeatures ? ', $6::jsonb' : ''})
      returning id`,
-    [brand, teacherProfileId, status, grantedByProfileId],
+    [brand, teacherProfileId, status, grantedByProfileId, scopeJson, featuresJson],
   );
   return inserted.rows[0]?.id || '';
 }
@@ -469,6 +516,8 @@ const TEACHER_SELECT = `
          b.name as brand_name,
          b.brand_unique_code,
          bm.status,
+         coalesce(to_jsonb(bm) -> 'teacher_scope', '[]'::jsonb) as teacher_scope,
+         coalesce(to_jsonb(bm) -> 'teacher_features', '[]'::jsonb) as teacher_features,
          lower(coalesce(g.email, '')) as granted_by_email,
          bm.created_at,
          bm.updated_at
@@ -494,6 +543,8 @@ export async function upsertTeacher(env, {
   brandId,
   teacherEmail,
   status = 'active',
+  scope = [],
+  features = [],
   grantedByEmail = '',
 }) {
   const brand = uuidOrNull(brandId);
@@ -511,6 +562,8 @@ export async function upsertTeacher(env, {
         teacherProfileId,
         status: status === 'active' ? 'active' : 'ended',
         grantedByProfileId: grantedBy,
+        scope,
+        features,
       });
       const row = await client.query(`${TEACHER_SELECT} and bm.id = $1 limit 1`, [membershipId]);
       await client.query('commit');
@@ -519,6 +572,8 @@ export async function upsertTeacher(env, {
         brand_id: brand,
         teacher_email: teacher,
         status: status === 'active' ? 'active' : 'ended',
+        teacher_scope: normalizeTeacherScope(scope),
+        teacher_features: normalizeTeacherFeatures(features),
         granted_by_email: normalizeEmail(grantedByEmail),
       };
     } catch (error) {
@@ -557,6 +612,31 @@ export async function teacherBrands(env, email) {
     [teacher],
   ));
   return result.rows;
+}
+
+// Hot-path shape for the Teacher Self-Panel: every active brand row with its
+// scope + features, plus merged unions. Used on grant (mirror source) only —
+// daily reads come from the KV mirror written right after this.
+export async function getTeacherAccessByEmail(env, email) {
+  const rows = await teacherBrands(env, email);
+  const scope = [];
+  const features = [];
+  for (const row of rows) {
+    for (const entry of normalizeTeacherScope(row.teacher_scope)) {
+      const existing = scope.find((item) => item.course_id === entry.course_id);
+      if (existing) {
+        for (const subject of entry.subjects) {
+          if (!existing.subjects.includes(subject)) existing.subjects.push(subject);
+        }
+      } else {
+        scope.push(entry);
+      }
+    }
+    for (const feature of normalizeTeacherFeatures(row.teacher_features)) {
+      if (!features.includes(feature)) features.push(feature);
+    }
+  }
+  return { brands: rows, scope, features };
 }
 
 // ---------- invoices (read + the 4 action buttons) ----------
@@ -1045,4 +1125,3 @@ export async function renameCoupon(env, email, code) {
     throw error;
   }
 }
-

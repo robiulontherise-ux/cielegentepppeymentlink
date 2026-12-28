@@ -1170,7 +1170,10 @@ function renderExamPanel(course, stateView) {
       + (canStart ? '<button type="button" class="btn-primary" data-exam-start data-exam-id="' + escHtml(exam.id) + '">Start Exam</button>' : '<button type="button" class="btn-ghost" disabled>' + (stateView.archived ? 'Exams closed (archived)' : 'Exam not available') + '</button>')
       + (exam.has_pdf ? '<button type="button" class="btn-ghost" data-exam-pdf data-exam-id="' + escHtml(exam.id) + '">View Exam PDF</button>' : '')
       + '<button type="button" class="btn-ghost" data-exam-result data-exam-id="' + escHtml(exam.id) + '">My Result</button>'
+      + '<button type="button" class="btn-ghost" data-exam-report-toggle data-exam-id="' + escHtml(exam.id) + '">Report AI Mark</button>'
       + '</p><div class="hint" id="examMsg-' + escHtml(exam.id) + '"></div>'
+      + '<div id="examReportBox-' + escHtml(exam.id) + '" hidden><label>Why should this AI mark be rechecked?<textarea id="examReportReason-' + escHtml(exam.id) + '" rows="3" style="width:100%"></textarea></label><p class="row"><button type="button" class="btn-primary" data-exam-report-submit data-exam-id="' + escHtml(exam.id) + '">Submit Report</button></p></div>'
+      + '<div class="hint" id="examReportMsg-' + escHtml(exam.id) + '"></div>'
       + '<div id="examRunner-' + escHtml(exam.id) + '"></div></div>';
   }).join('');
   if (!rows && hasLegacyPdf) {
@@ -1213,7 +1216,16 @@ function buildExamScript(courseId) {
     + 'document.querySelectorAll("[data-legacy-pdf]").forEach(function(btn){btn.addEventListener("click",function(){openPdf("");});});'
     + 'document.querySelectorAll("[data-exam-result]").forEach(function(btn){btn.addEventListener("click",function(){var examId=btn.getAttribute("data-exam-id");'
     +'getJson("/account/api/exams/result?course_id="+encodeURIComponent(COURSE_ID)+"&exam_id="+encodeURIComponent(examId)).then(function(r){'
-    +'var a=r.data&&r.data.attempt;say("examMsg-"+examId,a?("Latest attempt: "+(a.status||"")+" — "+(a.total_marks!==undefined?a.total_marks:"")+" / "+(a.max_marks||"")):(r.data&&r.data.message)||"No result yet.");});});});'
+    +'var a=r.data&&r.data.attempt;say("examMsg-"+examId,a?("Latest attempt: "+(a.status||"")+" — "+(a.total_marks!==undefined?a.total_marks:"")+" / "+(a.max_marks||"")):(r.data&&r.data.message)||"No result yet.");'
+    +'var reps=(r.data&&Array.isArray(r.data.reports))?r.data.reports:[];if(reps.length){say("examReportMsg-"+examId,reps.map(function(rep){return "Mark report: "+(rep.status||"pending")+" — final mark: "+(rep.final_mark!==undefined&&rep.final_mark!==null?rep.final_mark:(rep.ai_mark!==undefined?rep.ai_mark:"-"))+(rep.teacher_feedback?(" | Teacher: "+rep.teacher_feedback):"");}).join(" · "));}}'
+    +'});});});'
+    + 'document.querySelectorAll("[data-exam-report-toggle]").forEach(function(btn){btn.addEventListener("click",function(){var box=document.getElementById("examReportBox-"+btn.getAttribute("data-exam-id"));if(box)box.hidden=!box.hidden;});});'
+    + 'document.querySelectorAll("[data-exam-report-submit]").forEach(function(btn){btn.addEventListener("click",function(){var examId=btn.getAttribute("data-exam-id");var ta=document.getElementById("examReportReason-"+examId);var reason=ta?String(ta.value||"").trim():"";'
+    +'if(!reason){say("examReportMsg-"+examId,"Please write why this AI mark should be rechecked.");return;}'
+    +'say("examReportMsg-"+examId,"Sending report...");'
+    +'postJson("/account/api/exams/report",{course_id:COURSE_ID,exam_id:examId,reason:reason}).then(function(r){'
+    +'say("examReportMsg-"+examId,r.ok?"Report sent to your teacher. Status: pending.":((r.data&&r.data.message)||"Could not send the report."));'
+    +'if(r.ok&&ta)ta.value="";});});});'
     + 'document.querySelectorAll("[data-exam-start]").forEach(function(btn){btn.addEventListener("click",function(){'
     +'var examId=btn.getAttribute("data-exam-id");var runnerId="examRunner-"+examId;var box=document.getElementById(runnerId);if(!box)return;'
     +'say("examMsg-"+examId,"Starting exam...");'
@@ -2439,6 +2451,5 @@ const RUNTIME_SOURCE_ALL = [
   RUNTIME_SOURCE_MAIN_B,
   RUNTIME_SOURCE_AGENT,
 ].join('');
-
 
 

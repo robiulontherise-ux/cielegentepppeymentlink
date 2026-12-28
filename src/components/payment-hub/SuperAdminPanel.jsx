@@ -183,6 +183,7 @@ export default function SuperAdminPanel() {
   const visibleTabs = TABS.filter(([key]) => {
     if (key === 'rizonmail' || key === 'inbox') return emailView;
     if (key === 'baileys') return isSuper;
+    if (key === 'categories') return isSuper || permissions.includes('pricing.edit');
     return true;
   });
 
@@ -1772,7 +1773,7 @@ export default function SuperAdminPanel() {
               <button
                 type="button"
                 onClick={() => void loadBaileysAdmin()}
-                disabled={baileysLoading}
+                disabled={!isSuper || baileysLoading}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${baileysLoading ? 'animate-spin' : ''}`} /> Refresh
@@ -1784,6 +1785,7 @@ export default function SuperAdminPanel() {
                 <input
                   type="checkbox"
                   checked={baileysForm.enabled}
+                  disabled={!isSuper}
                   onChange={(e) => setBaileysForm((cur) => ({ ...cur, enabled: e.target.checked }))}
                   className="accent-emerald-500"
                 />
@@ -1796,6 +1798,7 @@ export default function SuperAdminPanel() {
                   type="number"
                   min="1"
                   max="50"
+                  disabled={!isSuper}
                   value={baileysForm.clients_per_shard}
                   onChange={(e) => setBaileysForm((cur) => ({ ...cur, clients_per_shard: e.target.value }))}
                   className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -1808,6 +1811,7 @@ export default function SuperAdminPanel() {
                   type="number"
                   min="1"
                   max="1000"
+                  disabled={!isSuper}
                   value={baileysForm.max_shards}
                   onChange={(e) => setBaileysForm((cur) => ({ ...cur, max_shards: e.target.value }))}
                   className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -1819,7 +1823,7 @@ export default function SuperAdminPanel() {
               <button
                 type="button"
                 onClick={() => void saveBaileysSettings()}
-                disabled={busy === 'baileys-save'}
+                disabled={!isSuper || busy === 'baileys-save'}
                 className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
               >
                 {busy === 'baileys-save' ? 'Saving…' : 'Save Baileys Settings'}
@@ -1827,7 +1831,7 @@ export default function SuperAdminPanel() {
               <button
                 type="button"
                 onClick={() => void runBaileysReconcile()}
-                disabled={busy === 'baileys-reconcile'}
+                disabled={!isSuper || busy === 'baileys-reconcile'}
                 className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
               >
                 {busy === 'baileys-reconcile' ? 'Reconciling…' : 'Reconcile Shards'}
@@ -1867,7 +1871,7 @@ export default function SuperAdminPanel() {
                   <button
                     type="button"
                     onClick={() => void forceDestroyBaileysShard(shard.index, false)}
-                    disabled={busy === `baileys-destroy-${shard.index}-stop`}
+                    disabled={!isSuper || busy === `baileys-destroy-${shard.index}-stop`}
                     className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/10 disabled:opacity-40"
                   >
                     Force Destroy Shard
@@ -1875,7 +1879,7 @@ export default function SuperAdminPanel() {
                   <button
                     type="button"
                     onClick={() => void forceDestroyBaileysShard(shard.index, true)}
-                    disabled={busy === `baileys-destroy-${shard.index}-wipe`}
+                    disabled={!isSuper || busy === `baileys-destroy-${shard.index}-wipe`}
                     className="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/10 disabled:opacity-40"
                   >
                     Destroy + Wipe Auth

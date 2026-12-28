@@ -89,14 +89,20 @@ import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../share
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from '../../shared/coupons.js';
 import { withSecretCompat } from '../../shared/secretCompat.js';
 import {
+  applyExamReportReview,
   buildAnalytics,
   buildExamEvalJob,
   buildRanking,
   examQueueFor,
+  examReportIndexKey,
+  examReportKey,
+  finalExamMark,
   findExamGroup,
   gradeMcq,
   isMcqExam,
   normalizeCourseExams,
+  normalizeExamReport,
+  teacherScopeLookupKeys,
 } from './exam.js';
 import { readExamResults, upsertExamResult } from './exam-results.js';
 import { handleExamEvalQueue } from './exam-queue.js';
@@ -3464,7 +3470,152 @@ export async function handleExamResult(request, env, url) {
   if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
   const attempts = await stub.listAttempts();
   const current = attempts[0] || null;
-  return json({ ok: true, attempt: current, attempts: attempts.map((row) => ({ attempt_id: row.attempt_id, attempt: row.attempt, official: row.official, status: row.status, total_marks: row.total_marks, max_marks: row.max_marks, submitted_at: row.submitted_at })) }, 200, request, env);
+  // The student's own mark reports for this exam (with teacher review status).
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  const subjectId = exam?.subject_id || '';
+  const reportDoc = await readBrandKv(env, examReportIndexKey(access.brandCode, courseId, subjectId), null);
+  const allReports = Array.isArray(reportDoc?.reports) ? reportDoc.reports : [];
+  const reports = allReports
+    .filter((entry) => entry.exam_id === examId && entry.student_id === studentId)
+    .map((entry) => ({ ...entry, final_mark: finalExamMark(entry) }));
+  return json({ ok: true, attempt: current, attempts: attempts.map((row) => ({ attempt_id: row.attempt_id, attempt: row.attempt, official: row.official, status: row.status, total_marks: row.total_marks, max_marks: row.max_marks, submitted_at: row.submitted_at })), reports }, 200, request, env);
+}
+
+// ---------- Student AI Exam "Report" (Prompt 6) ----------
+
+async function readExamReportIndex(env, brandCode, courseId, subjectId) {
+  const doc = await readBrandKv(env, examReportIndexKey(brandCode, courseId, subjectId), null);
+  return Array.isArray(doc?.reports) ? doc.reports : [];
+}
+
+async function saveExamReport(env, report) {
+  const current = await readExamReportIndex(env, report.brand_code, report.course_id, report.subject_id);
+  const next = [...current.filter((entry) => entry.report_id !== report.report_id), report].slice(-500);
+  const keyOk = await writeBrandKv(env, examReportKey(report.brand_code, report.course_id, report.subject_id, report.exam_id, report.report_id), report);
+  const indexOk = await writeBrandKv(env, examReportIndexKey(report.brand_code, report.course_id, report.subject_id), { reports: next, updated_at: new Date().toISOString() });
+  return keyOk && indexOk;
+}
+
+// Teachers assigned to one exact course + subject, from the KV scope index
+// written by accessmaintainworker (`teacher:scope:{brand}:{course}:{subject}`).
+async function teachersForCourseSubject(env, brandCode, courseId, subjectId) {
+  const emails = new Set();
+  for (const key of teacherScopeLookupKeys(brandCode, courseId, subjectId)) {
+    const hit = await readBrandKv(env, key, null);
+    const email = String(hit?.teacher_email || '').trim().toLowerCase();
+    if (email) emails.add(email);
+  }
+  return [...emails];
+}
+
+// POST /api/nc/v1/exams/report -> student reports an AI mark (reason required).
+export async function handleExamReportCreate(request, env) {
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id || '');
+  const examId = String(body.exam_id || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  if (!exam) return json({ message: 'Exam not found.' }, 404, request, env);
+  const studentId = String(access.auth.email || '').trim();
+  const stub = examStub(env, { brand: access.brandCode, courseId, examId, studentId });
+  if (!stub) return json({ message: 'The exam store is not configured.' }, 503, request, env);
+  const attempts = await stub.listAttempts();
+  const current = attempts[0] || null;
+  const report = normalizeExamReport({
+    brand_code: access.brandCode,
+    course_id: courseId,
+    subject_id: body.subject_id || exam.subject_id || '',
+    exam_id: examId,
+    student_id: studentId,
+    ai_mark: body.ai_mark !== undefined && body.ai_mark !== null ? body.ai_mark : (current?.total_marks ?? null),
+    reason: body.reason,
+    status: 'pending',
+  }, { studentId });
+  if (!report) return json({ message: 'Write why this AI mark should be rechecked.' }, 400, request, env);
+  const saved = await saveExamReport(env, report);
+  if (!saved) return json({ message: 'The mark report could not be saved.' }, 503, request, env);
+  const routedTo = await teachersForCourseSubject(env, access.brandCode, courseId, report.subject_id);
+  return json({ ok: true, report, routed_to: routedTo }, 201, request, env);
+}
+
+// GET /api/nc/v1/exams/reports?course_id=&exam_id= -> this student's reports.
+export async function handleExamReportMine(request, env, url) {
+  const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
+  const examId = String(url.searchParams.get('exam_id') || '').trim();
+  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  const subjectId = exam?.subject_id || '';
+  const reports = await readExamReportIndex(env, access.brandCode, courseId, subjectId);
+  const mine = reports
+    .filter((entry) => entry.exam_id === examId && entry.student_id === String(access.auth.email || '').trim())
+    .map((entry) => ({ ...entry, final_mark: finalExamMark(entry) }));
+  return json({ ok: true, reports: mine }, 200, request, env);
+}
+
+// GET /api/nc/v1/admin/exams/reports?course_id=&subject_id= -> site owner or an
+// assigned teacher (teacher:scope index) sees ONLY their course+subject reports.
+export async function handleAdminExamReports(request, env, url) {
+  const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
+  const subjectId = String(url.searchParams.get('subject_id') || '').trim();
+  if (!courseId) return json({ message: 'course_id is required.' }, 400, request, env);
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ message: 'Site not found.' }, 404, request, env);
+  const isOwner = site.owner_email === auth.email;
+  if (!isOwner) {
+    const assigned = await teachersForCourseSubject(env, brandCode, courseId, subjectId);
+    if (!assigned.includes(String(auth.email || '').trim().toLowerCase())) {
+      return json({ message: 'This course/subject is not assigned to you.', code: 'TEACHER_SCOPE_DENIED' }, 403, request, env);
+    }
+  }
+  const reports = await readExamReportIndex(env, brandCode, courseId, subjectId);
+  return json({ ok: true, reports, pending_count: reports.filter((entry) => entry.status === 'pending').length }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/exams/reports/review -> assigned teacher feedback +
+// optional mark override (the student then sees status + final mark).
+export async function handleAdminExamReportReview(request, env) {
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id || '');
+  const examId = String(body.exam_id || '').trim();
+  const reportId = String(body.report_id || '').trim();
+  const subjectId = String(body.subject_id || body.subject || '').trim();
+  if (!courseId || !examId || !reportId) return json({ message: 'course_id, exam_id and report_id are required.' }, 400, request, env);
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(body.brand_code || request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ message: 'Site not found.' }, 404, request, env);
+  const isOwner = site.owner_email === auth.email;
+  if (!isOwner) {
+    const assigned = await teachersForCourseSubject(env, brandCode, courseId, subjectId);
+    if (!assigned.includes(String(auth.email || '').trim().toLowerCase())) {
+      return json({ message: 'This course/subject is not assigned to you.', code: 'TEACHER_SCOPE_DENIED' }, 403, request, env);
+    }
+  }
+  const reports = await readExamReportIndex(env, brandCode, courseId, subjectId);
+  const current = reports.find((entry) => entry.report_id === reportId && entry.exam_id === examId);
+  if (!current) return json({ message: 'This mark report does not exist.' }, 404, request, env);
+  const next = applyExamReportReview(current, {
+    feedback: body.teacher_feedback || body.feedback || '',
+    reviewedMark: body.reviewed_mark,
+    status: body.status === 'resolved' ? 'resolved' : 'reviewed',
+    by: String(auth.email || ''),
+  });
+  const saved = await saveExamReport(env, next);
+  if (!saved) return json({ message: 'The review could not be saved.' }, 503, request, env);
+  return json({ ok: true, report: { ...next, final_mark: finalExamMark(next) } }, 200, request, env);
 }
 
 // GET /api/nc/v1/exams/leaderboard?course_id=&exam_id= -> Topper / Leaderboard (official only).
@@ -3650,6 +3801,10 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/exams/start') return await handleExamStart(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/exams/submit') return await handleExamSubmit(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/exams/result') return await handleExamResult(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/exams/report') return await handleExamReportCreate(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/exams/reports') return await handleExamReportMine(request, env, url);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/exams/reports') return await handleAdminExamReports(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/exams/reports/review') return await handleAdminExamReportReview(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/exams/leaderboard') return await handleExamLeaderboard(request, env, url);
 
       return json({ message: 'Not found.' }, 404, request, env);
@@ -3664,7 +3819,6 @@ export default {
     return handleExamEvalQueue(batch, withSecretCompat(env));
   },
 };
-
 
 
 

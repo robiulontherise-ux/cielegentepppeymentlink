@@ -65,6 +65,109 @@ export const INVOICE_ACTIONS = Object.freeze([
   'confirm_full_cod',
 ]);
 
+// Friendly TeleSales column keys (spec names) -> canonical INVOICE_FIELDS keys.
+// `invoice_no` is the display alias of `invoice_number`; `phone` is the customer
+// phone. Unknown keys are dropped by normalizeInvoiceFields, never passed through.
+export const TELESALES_COLUMN_ALIASES = Object.freeze({
+  invoice_no: 'invoice_number',
+  phone: 'customer_phone',
+  customer_phone: 'customer_phone',
+  total: 'total_amount',
+  payment_status: 'status',
+  delivery_status: 'tele_sales_cod_status',
+});
+
+// Friendly TeleSales action keys (spec names) -> canonical INVOICE_ACTIONS keys.
+// `call_log` is a capability flag (call history), not one of the 4 audit actions.
+export const TELESALES_ACTION_ALIASES = Object.freeze({
+  call_log: 'call_log',
+  status_update: 'mark_failed',
+  confirm: 'confirm_full_cod',
+  cancel: 'cancel_invoice',
+});
+
+// All capability toggles a TeleSales grant may carry.
+export const TELESALES_CAPABILITIES = Object.freeze([
+  'call_log',
+  'verify_manual',
+  'cancel_invoice',
+  'mark_failed',
+  'confirm_full_cod',
+]);
+
+// Teacher granular feature toggles (per teacher, brand scoped).
+export const TEACHER_FEATURES = Object.freeze([
+  'live_class_join',
+  'live_class_create',
+  'syllabus_view',
+  'exam_results_view',
+  'exam_khata_review',
+  'student_tracking',
+]);
+
+export const TEACHER_ALL_COURSES = '*';
+
+export function normalizeTeacherFeatures(list) {
+  return uniqueKnown(list, TEACHER_FEATURES);
+}
+
+// Normalizes one teacher scope entry. Accepted shapes:
+//   { course_id, subjects: ['Physics', ...] }  (empty subjects = whole course)
+//   { course_id: '*' }                          (All Courses)
+// Returns null for an unusable entry.
+export function normalizeTeacherScopeEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const courseId = String(entry.course_id || entry.courseId || '').trim().slice(0, 120);
+  if (!courseId) return null;
+  const rawSubjects = Array.isArray(entry.subjects) ? entry.subjects : [];
+  const subjects = [];
+  for (const value of rawSubjects) {
+    const subject = typeof value === 'string' ? value.trim().slice(0, 120) : '';
+    if (subject && !subjects.includes(subject)) subjects.push(subject);
+  }
+  return { course_id: courseId, subjects };
+}
+
+export function normalizeTeacherScope(list) {
+  const out = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    const normalized = normalizeTeacherScopeEntry(entry);
+    if (!normalized) continue;
+    const existing = out.find((item) => item.course_id === normalized.course_id);
+    if (existing) {
+      for (const subject of normalized.subjects) {
+        if (!existing.subjects.includes(subject)) existing.subjects.push(subject);
+      }
+    } else {
+      out.push(normalized);
+    }
+  }
+  return out.slice(0, 60);
+}
+
+// True when `scope` (normalized entries) covers courseId (+ subject when given).
+// `*` covers everything; an entry with no subjects covers the whole course.
+export function teacherScopeAllows(scope, courseId, subject = '') {
+  const wantedCourse = String(courseId || '').trim();
+  if (!wantedCourse) return false;
+  const wantedSubject = String(subject || '').trim();
+  for (const entry of normalizeTeacherScope(scope)) {
+    if (entry.course_id === TEACHER_ALL_COURSES) {
+      if (!entry.subjects.length || !wantedSubject || entry.subjects.includes(wantedSubject)) return true;
+      continue;
+    }
+    if (entry.course_id !== wantedCourse) continue;
+    if (!entry.subjects.length) return true;
+    if (wantedSubject && entry.subjects.includes(wantedSubject)) return true;
+  }
+  return false;
+}
+
+export function teacherHasFeature(features, feature) {
+  if (!TEACHER_FEATURES.includes(feature)) return false;
+  return normalizeTeacherFeatures(features).includes(feature);
+}
+
 export const TELESALES_PAGE_ACCESS = Object.freeze(['none', 'view', 'edit']);
 export const TELESALES_STATUSES = Object.freeze(['active', 'suspended', 'revoked']);
 
@@ -90,11 +193,51 @@ export function normalizePermissions(list) {
 }
 
 export function normalizeInvoiceFields(list) {
-  return uniqueKnown(list, INVOICE_FIELDS);
+  const mapped = (Array.isArray(list) ? list : []).map((value) => {
+    const key = typeof value === 'string' ? value.trim() : '';
+    return TELESALES_COLUMN_ALIASES[key] || key;
+  });
+  return uniqueKnown(mapped, INVOICE_FIELDS);
 }
 
 export function normalizeInvoiceActions(list) {
-  return uniqueKnown(list, INVOICE_ACTIONS);
+  const mapped = (Array.isArray(list) ? list : []).map((value) => {
+    const key = typeof value === 'string' ? value.trim() : '';
+    return TELESALES_ACTION_ALIASES[key] || key;
+  });
+  return uniqueKnown(mapped, INVOICE_ACTIONS);
+}
+
+// Capabilities include the audit actions plus `call_log`. Spec aliases are
+// mapped first (`status_update` -> `mark_failed`, `confirm` -> `confirm_full_cod`,
+// `cancel` -> `cancel_invoice`); `call_log` stays a pure capability flag.
+export function normalizeTelesalesCapabilities(list) {
+  const mapped = (Array.isArray(list) ? list : []).map((value) => {
+    const key = typeof value === 'string' ? value.trim() : '';
+    return TELESALES_ACTION_ALIASES[key] || key;
+  });
+  return uniqueKnown(mapped, TELESALES_CAPABILITIES);
+}
+
+// Splits a capability list into the stored audit actions + the call_log flag.
+export function splitTelesalesCapabilities(list) {
+  const capabilities = normalizeTelesalesCapabilities(list);
+  return {
+    capabilities,
+    allowed_actions: capabilities.filter((key) => INVOICE_ACTIONS.includes(key)),
+    call_log: capabilities.includes('call_log'),
+  };
+}
+
+// Full Invoice quick toggle: every field + every action + call log.
+export function fullInvoiceGrant() {
+  return {
+    page_access: 'view',
+    allowed_fields: [...INVOICE_FIELDS],
+    allowed_actions: [...INVOICE_ACTIONS],
+    capabilities: [...TELESALES_CAPABILITIES],
+    call_log: true,
+  };
 }
 
 export function normalizePageAccess(value) {
@@ -207,7 +350,7 @@ export function canSeePayments(row) {
 }
 
 // Teacher view: brand scoped EdTech access only (live class + syllabus).
-export function teacherAccessView({ email, brands = [], classes = [] } = {}) {
+export function teacherAccessView({ email, brands = [], classes = [], scope = [], features = [] } = {}) {
   const normalized = normalizeEmail(email);
   if (!normalized) return null;
   return {
@@ -218,34 +361,58 @@ export function teacherAccessView({ email, brands = [], classes = [] } = {}) {
     can_see_orders: false,
     brands: Array.isArray(brands) ? brands : [],
     classes: Array.isArray(classes) ? classes : [],
+    scope: normalizeTeacherScope(scope),
+    features: normalizeTeacherFeatures(features),
   };
 }
 
 
 // ---------- TeleSales access ----------
 
-export function normalizeTelesalesGrant({ pageAccess = 'none', allowedFields = [], allowedActions = [] } = {}) {
+export function normalizeTelesalesGrant({ pageAccess = 'none', allowedFields = [], allowedActions = [], capabilities = null, fullInvoice = false } = {}) {
+  if (fullInvoice === true) {
+    return { ok: true, error: '', value: { ...fullInvoiceGrant(), page_access: normalizePageAccess(pageAccess) || 'view' } };
+  }
   const page = normalizePageAccess(pageAccess);
   if (!page) return { ok: false, error: 'invalid_page_access', value: null };
   const fields = normalizeInvoiceFields(allowedFields);
-  const actions = normalizeInvoiceActions(allowedActions);
+  const split = capabilities !== null && capabilities !== undefined
+    ? splitTelesalesCapabilities(capabilities)
+    : { capabilities: normalizeTelesalesCapabilities(allowedActions), allowed_actions: normalizeInvoiceActions(allowedActions), call_log: false };
+  const actions = split.allowed_actions;
   // An action button always needs at least one visible field, otherwise the
   // teammate cannot even see the invoice they are acting on.
   if (actions.length && page === 'none' && !fields.length) {
     return { ok: false, error: 'field_required_for_actions', value: null };
   }
-  return { ok: true, error: '', value: { page_access: page, allowed_fields: fields, allowed_actions: actions } };
+  return {
+    ok: true,
+    error: '',
+    value: {
+      page_access: page,
+      allowed_fields: fields,
+      allowed_actions: actions,
+      capabilities: split.capabilities,
+      call_log: split.call_log === true,
+    },
+  };
 }
 
 export function telesalesAccessView(row) {
   if (!row || typeof row !== 'object') return null;
+  const actions = normalizeInvoiceActions(row.allowed_actions);
+  const capabilities = normalizeTelesalesCapabilities(
+    Array.isArray(row.capabilities) && row.capabilities.length ? row.capabilities : [...actions, ...(row.call_log === true ? ['call_log'] : [])],
+  );
   return {
     id: row.id || '',
     brand_id: row.brand_id || '',
     member_email: normalizeEmail(row.member_email),
     page_access: normalizePageAccess(row.page_access) || 'none',
     allowed_fields: normalizeInvoiceFields(row.allowed_fields),
-    allowed_actions: normalizeInvoiceActions(row.allowed_actions),
+    allowed_actions: actions,
+    capabilities,
+    call_log: capabilities.includes('call_log'),
     status: TELESALES_STATUSES.includes(row.status) ? row.status : 'active',
     granted_by_email: normalizeEmail(row.granted_by_email || ''),
     updated_at: row.updated_at || '',
@@ -260,8 +427,10 @@ export function canViewInvoicePage(access) {
 export function canTelesalesAction(access, actionKey) {
   const view = telesalesAccessView(access);
   if (!view || view.status !== 'active') return false;
-  if (!INVOICE_ACTIONS.includes(actionKey)) return false;
-  return view.allowed_actions.includes(actionKey);
+  const mapped = TELESALES_ACTION_ALIASES[actionKey] || actionKey;
+  if (mapped === 'call_log') return view.call_log === true;
+  if (!INVOICE_ACTIONS.includes(mapped)) return false;
+  return view.allowed_actions.includes(mapped);
 }
 
 // Returns ONLY the permitted fields. `id` is always included (needed to open a
@@ -295,6 +464,19 @@ export default {
   PERMISSION_KEYS,
   INVOICE_FIELDS,
   INVOICE_ACTIONS,
+  TELESALES_COLUMN_ALIASES,
+  TELESALES_ACTION_ALIASES,
+  TELESALES_CAPABILITIES,
+  TEACHER_FEATURES,
+  TEACHER_ALL_COURSES,
+  normalizeTeacherFeatures,
+  normalizeTeacherScopeEntry,
+  normalizeTeacherScope,
+  teacherScopeAllows,
+  teacherHasFeature,
+  normalizeTelesalesCapabilities,
+  splitTelesalesCapabilities,
+  fullInvoiceGrant,
   normalizeEmail,
   normalizePermissions,
   normalizeInvoiceFields,
