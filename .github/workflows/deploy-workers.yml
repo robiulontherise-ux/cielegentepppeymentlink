@@ -7,8 +7,15 @@ on:
     paths:
       - 'worker/**'
       - 'workers/**'
+      - 'src/pages/LegalPages.jsx'
       - '.github/workflows/deploy-workers.yml'
   workflow_dispatch:
+    inputs:
+      worker:
+        description: 'Worker directory to deploy (e.g. worker/ai-worker), or "all" for all workers (protected email workers skipped unless chosen explicitly)'
+        required: true
+        default: 'worker/ai-worker'
+        type: string
 
 jobs:
   discover:
@@ -18,27 +25,107 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Discover all Worker directories
+      - name: Discover changed Worker directories
         id: find-workers
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          TARGET_INPUT: ${{ inputs.worker }}
         run: |
-          dirs=()
+          set -euo pipefail
+
+          all_dirs=()
           if [ -f "worker/wrangler.toml" ]; then
-            dirs+=("worker")
+            all_dirs+=("worker")
             for dir in worker/*/; do
-              [ -f "${dir}wrangler.toml" ] && dirs+=("${dir%/}")
+              [ -f "${dir}wrangler.toml" ] && all_dirs+=("${dir%/}")
             done
           fi
           if [ -d "workers" ]; then
             for dir in workers/*/; do
-              [ -f "${dir}wrangler.toml" ] && dirs+=("${dir%/}")
+              [ -f "${dir}wrangler.toml" ] && all_dirs+=("${dir%/}")
             done
           fi
-          if [ ${#dirs[@]} -eq 0 ]; then
+
+          selected=()
+          add_dir() {
+            local candidate="$1"
+            [ -f "${candidate}/wrangler.toml" ] || return 0
+            for existing in "${selected[@]+"${selected[@]}"}"; do
+              [ "$existing" = "$candidate" ] && return 0
+            done
+            selected+=("$candidate")
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            target="${TARGET_INPUT:-all}"
+            if [ "$target" = "all" ]; then
+              for d in "${all_dirs[@]}"; do
+                if [ "$d" = "worker/rizon-email-worker" ] || [ "$d" = "worker/email-routing-worker" ]; then
+                  continue
+                fi
+                add_dir "$d"
+              done
+            else
+              target="${target%/}"
+              if [ ! -f "${target}/wrangler.toml" ]; then
+                echo "::error::Worker directory '${target}' has no wrangler.toml."
+                exit 1
+              fi
+              add_dir "$target"
+            fi
+          else
+            if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
+              changed=$(git diff-tree --no-commit-id --name-only -r "$AFTER_SHA")
+            else
+              changed=$(git diff --name-only "$BEFORE_SHA" "$AFTER_SHA")
+            fi
+
+            echo "Changed files:"
+            echo "$changed"
+
+            run_root_tests=false
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+
+              if [[ "$file" == worker/test/* ]] || [[ "$file" == "src/pages/LegalPages.jsx" ]] || [[ "$file" == worker/src/* ]] || [[ "$file" == "worker/wrangler.toml" ]]; then
+                run_root_tests=true
+              elif [[ "$file" == worker/shared/* ]]; then
+                run_root_tests=true
+                base=$(basename "$file")
+                for d in "${all_dirs[@]}"; do
+                  [ "$d" = "worker" ] && continue
+                  if [ -d "${d}/src" ] && grep -rqF "$base" "${d}/src"; then
+                    add_dir "$d"
+                  fi
+                done
+              elif [[ "$file" == worker/*/* ]]; then
+                sub="worker/$(echo "$file" | cut -d'/' -f2)"
+                add_dir "$sub"
+              elif [[ "$file" == workers/*/* ]]; then
+                sub="workers/$(echo "$file" | cut -d'/' -f2)"
+                add_dir "$sub"
+              elif [[ "$file" == ".github/workflows/deploy-workers.yml" ]]; then
+                run_root_tests=true
+              fi
+            done <<< "$changed"
+
+            if [ "$run_root_tests" = true ]; then
+              add_dir "worker"
+            fi
+          fi
+
+          if [ ${#selected[@]} -eq 0 ]; then
+            echo "No matching Worker directories changed; skipping deploy."
             echo 'matrix={"include":[]}' >> "$GITHUB_OUTPUT"
           else
-            json=$(printf '%s\n' "${dirs[@]}" | jq -R '{dir: .}' | jq -sc '{include: .}')
+            echo "Selected Workers: ${selected[*]}"
+            json=$(printf '%s\n' "${selected[@]}" | jq -R '{dir: .}' | jq -sc '{include: .}')
             echo "matrix=$json" >> "$GITHUB_OUTPUT"
           fi
 

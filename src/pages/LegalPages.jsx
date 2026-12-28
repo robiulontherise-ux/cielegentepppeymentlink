@@ -99,18 +99,16 @@ function PrivacyContentEn() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">4. Meta, WhatsApp BYOK, TikTok &amp; Telegram Compliance</h2>
+        <h2 className="text-xl font-semibold text-slate-900">4. Meta &amp; Telegram Compliance</h2>
         <p>
           Access to Meta Platform permissions (<code>pages_messaging</code>, <code>pages_manage_metadata</code>,{' '}
-          <code>pages_read_engagement</code>, <code>pages_show_list</code>, <code>instagram_basic</code>,{' '}
-          <code>instagram_manage_messages</code>, <code>whatsapp_business_messaging</code>,{' '}
-          <code>whatsapp_business_management</code>), TikTok Business API data, and client-provided Telegram Bot tokens
-          is strictly limited to operating the messaging and order features requested by the connected business.
+          <code>pages_read_engagement</code>, <code>pages_show_list</code>, <code>instagram_basic</code>, and{' '}
+          <code>instagram_manage_messages</code>) and client-provided Telegram Bot tokens is strictly limited to
+          operating the messaging and order features requested by the connected business.
         </p>
         <p>
-          Under our WhatsApp Business Cloud API Bring-Your-Own-Key (BYOK) model, businesses connect credentials from
-          their own Meta Business account. Under our Telegram channel model, businesses supply their own{' '}
-          <code>@BotFather</code> Bot Token rather than a personal phone/OTP account.
+          Under our Telegram channel model, businesses supply their own <code>@BotFather</code> Bot Token rather than
+          a personal phone/OTP account.
         </p>
       </section>
 
@@ -238,16 +236,14 @@ function PrivacyContentBn() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">৪. Meta, WhatsApp BYOK, TikTok ও Telegram নীতিমালা</h2>
+        <h2 className="text-xl font-semibold text-slate-900">৪. Meta ও Telegram নীতিমালা</h2>
         <p>
           Meta প্ল্যাটফর্মের permission সমূহ (<code>pages_messaging</code>, <code>pages_manage_metadata</code>,{' '}
-          <code>pages_read_engagement</code>, <code>pages_show_list</code>, <code>instagram_basic</code>,{' '}
-          <code>instagram_manage_messages</code>, <code>whatsapp_business_messaging</code>,{' '}
-          <code>whatsapp_business_management</code>), TikTok Business API ডেটা এবং ক্লায়েন্টের দেওয়া Telegram Bot Token
-          কেবলমাত্র যুক্ত ব্যবসার অনুরোধকৃত মেসেজিং ও অর্ডার ফিচার চালানোর জন্যই ব্যবহৃত হয়।
+          <code>pages_read_engagement</code>, <code>pages_show_list</code>, <code>instagram_basic</code> ও{' '}
+          <code>instagram_manage_messages</code>) এবং ক্লায়েন্টের দেওয়া Telegram Bot Token কেবলমাত্র যুক্ত ব্যবসার
+          অনুরোধকৃত মেসেজিং ও অর্ডার ফিচার চালানোর জন্যই ব্যবহৃত হয়।
         </p>
         <p>
-          WhatsApp Business BYOK মডেলে প্রতিটি ব্যবসা নিজস্ব Meta Business অ্যাকাউন্টের ক্রেডেনশিয়াল ব্যবহার করে।
           Telegram চ্যানেলে ব্যক্তিগত ফোন নম্বর/OTP-এর বদলে ক্লায়েন্টের নিজস্ব <code>@BotFather</code> Bot Token যুক্ত হয়।
         </p>
       </section>
