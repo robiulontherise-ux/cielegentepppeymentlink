@@ -3,7 +3,9 @@ import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, QrCode, RefreshCw, Send, Sh
 import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import {
+  destroyBaileysShard,
   fetchAccessMe,
+  fetchBaileysAdmin,
   fetchBillingSettings,
   fetchEmailInboxAttachment,
   fetchEmailInboxFolders,
@@ -24,11 +26,13 @@ import {
   markInfluencerPaymentDone,
   pauseBrandPayments,
   paymentReportProofUrl,
+  reconcileBaileysShards,
   replyEmailInboxMessage,
   sendInfluencerPayoutMessage,
   setEmailInboxRead,
   setSupportPresence,
   unpauseBrandPayments,
+  updateBaileysSettings,
   updateBillingSettings,
   updateCouponQuota,
   updateInfluencerCouponTerms,
@@ -54,6 +58,7 @@ const TABS = [
   // Two SEPARATE email Workers, two SEPARATE tabs (never merged).
   ['rizonmail', 'Rizon Payment Mail'],
   ['inbox', 'Email Routing Inbox'],
+  ['baileys', 'WhatsApp / Baileys'],
   ['subadmins', 'Sub-Admins'],
 ];
 
@@ -159,6 +164,10 @@ export default function SuperAdminPanel() {
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxReply, setInboxReply] = useState('');
   const [inboxBusy, setInboxBusy] = useState('');
+  // WhatsApp / Baileys Manager (Super Admin only — separate Worker).
+  const [baileysState, setBaileysState] = useState(null);
+  const [baileysForm, setBaileysForm] = useState({ enabled: false, clients_per_shard: 10, max_shards: 100 });
+  const [baileysLoading, setBaileysLoading] = useState(false);
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -170,8 +179,12 @@ export default function SuperAdminPanel() {
     || permissions.includes('invoices.view')
     || permissions.includes('invoices.audit');
   const emailReply = isSuper || permissions.includes('support_calls.manage');
-  // Hide the two email tabs from roles that cannot read them; the server still 403s.
-  const visibleTabs = TABS.filter(([key]) => ((key === 'rizonmail' || key === 'inbox') ? emailView : true));
+  // Hide restricted tabs from roles that cannot access them; the server still 403s.
+  const visibleTabs = TABS.filter(([key]) => {
+    if (key === 'rizonmail' || key === 'inbox') return emailView;
+    if (key === 'baileys') return isSuper;
+    return true;
+  });
 
   const loadMe = useCallback(async () => {
     const result = await fetchAccessMe();
@@ -268,6 +281,22 @@ export default function SuperAdminPanel() {
     else setInboxMessages([]);
   }, []);
 
+  const loadBaileysAdmin = useCallback(async () => {
+    setBaileysLoading(true);
+    const result = await fetchBaileysAdmin();
+    setBaileysLoading(false);
+    if (!result.ok) {
+      setBaileysState(null);
+      return;
+    }
+    setBaileysState(result.data);
+    setBaileysForm({
+      enabled: result.data.enabled === true,
+      clients_per_shard: Number(result.data.clients_per_shard) || 10,
+      max_shards: Number(result.data.max_shards) || 100,
+    });
+  }, []);
+
   useEffect(() => {
     void (async () => {
       setLoading(true);
@@ -310,6 +339,52 @@ export default function SuperAdminPanel() {
       void loadInboxMessages(inboxFolder, inboxUnreadOnly);
     }
   }, [tab, me, emailView, inboxFolder, inboxUnreadOnly, loadRizonMail, loadInboxFolders, loadInboxMessages]);
+
+  useEffect(() => {
+    if (!me?.role || !isSuper || tab !== 'baileys') return;
+    void loadBaileysAdmin();
+  }, [tab, me, isSuper, loadBaileysAdmin]);
+
+  async function saveBaileysSettings() {
+    setBusy('baileys-save');
+    const result = await updateBaileysSettings({
+      enabled: baileysForm.enabled === true,
+      clients_per_shard: Number(baileysForm.clients_per_shard) || 10,
+      max_shards: Number(baileysForm.max_shards) || 100,
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.error || 'Could not save Baileys settings.', 'error');
+      return;
+    }
+    setBaileysState((prev) => ({ ...(prev || {}), ...result.data }));
+    showToast(`WhatsApp Baileys ${result.data.enabled ? 'ENABLED' : 'DISABLED'} (${result.data.clients_per_shard} clients/shard).`, 'success');
+    void loadBaileysAdmin();
+  }
+
+  async function runBaileysReconcile() {
+    setBusy('baileys-reconcile');
+    const result = await reconcileBaileysShards();
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.error || 'Could not reconcile shards.', 'error');
+      return;
+    }
+    await loadBaileysAdmin();
+    showToast('Shard counts reconciled.', 'success');
+  }
+
+  async function forceDestroyBaileysShard(shardIndex, wipeAuth = false) {
+    setBusy(`baileys-destroy-${shardIndex}-${wipeAuth ? 'wipe' : 'stop'}`);
+    const result = await destroyBaileysShard(shardIndex, wipeAuth);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.error || 'Could not destroy shard container.', 'error');
+      return;
+    }
+    await loadBaileysAdmin();
+    showToast(`Shard ${shardIndex} destroyed${wipeAuth ? ' (auth wiped)' : ' (auth kept)'}.`, 'success');
+  }
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
@@ -1678,6 +1753,142 @@ export default function SuperAdminPanel() {
               </div>
             </>
           )}
+        </div>
+      )}
+
+      {tab === 'baileys' && isSuper && (
+        <div className="mt-5 space-y-4">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+            <p className="font-bold">Unofficial · Ban Risk</p>
+            <p className="mt-1 text-xs text-amber-200/90">
+              WhatsApp Baileys is an unofficial bridge running on shared Cloudflare Containers (default 10 clients per shard,
+              basic instance, $0 idle when destroyed). Keep OFF until the container image is deployed.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-white">WhatsApp / Baileys Manager</h3>
+              <button
+                type="button"
+                onClick={() => void loadBaileysAdmin()}
+                disabled={baileysLoading}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${baileysLoading ? 'animate-spin' : ''}`} /> Refresh
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">
+                <input
+                  type="checkbox"
+                  checked={baileysForm.enabled}
+                  onChange={(e) => setBaileysForm((cur) => ({ ...cur, enabled: e.target.checked }))}
+                  className="accent-emerald-500"
+                />
+                <span>{baileysForm.enabled ? 'Bridge ON' : 'Bridge OFF'}</span>
+              </label>
+
+              <label className="text-xs text-slate-400">
+                Clients per Shard (1–50)
+                <input
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={baileysForm.clients_per_shard}
+                  onChange={(e) => setBaileysForm((cur) => ({ ...cur, clients_per_shard: e.target.value }))}
+                  className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+
+              <label className="text-xs text-slate-400">
+                Max Shards (1–1000)
+                <input
+                  type="number"
+                  min="1"
+                  max="1000"
+                  value={baileysForm.max_shards}
+                  onChange={(e) => setBaileysForm((cur) => ({ ...cur, max_shards: e.target.value }))}
+                  className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void saveBaileysSettings()}
+                disabled={busy === 'baileys-save'}
+                className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {busy === 'baileys-save' ? 'Saving…' : 'Save Baileys Settings'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runBaileysReconcile()}
+                disabled={busy === 'baileys-reconcile'}
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
+              >
+                {busy === 'baileys-reconcile' ? 'Reconciling…' : 'Reconcile Shards'}
+              </button>
+            </div>
+
+            <div className="grid gap-2 pt-2 sm:grid-cols-3 text-xs">
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <p className="text-slate-400">Total Assigned Clients</p>
+                <p className="mt-1 text-lg font-bold text-white">{baileysState?.total_clients ?? 0}</p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <p className="text-slate-400">Active Shards</p>
+                <p className="mt-1 text-lg font-bold text-white">{baileysState?.active_shards ?? 0}</p>
+              </div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <p className="text-slate-400">Max Capacity</p>
+                <p className="mt-1 text-lg font-bold text-white">
+                  {(Number(baileysState?.clients_per_shard) || 10) * (Number(baileysState?.max_shards) || 100)}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {(baileysState?.shards || []).map((shard) => (
+              <div key={shard.index} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 p-3 text-xs">
+                <div>
+                  <p className="font-semibold text-white">
+                    {shard.name || `baileys-shard-${shard.index}`} · {shard.container_running ? 'container running' : 'stopped ($0 idle)'}
+                  </p>
+                  <p className="text-slate-400">
+                    Active clients: {shard.active_clients ?? shard.active_count ?? 0} · Outgoing queue: {shard.outbox_pending ?? 0} · Incoming queue: {shard.incoming_pending ?? 0}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void forceDestroyBaileysShard(shard.index, false)}
+                    disabled={busy === `baileys-destroy-${shard.index}-stop`}
+                    className="rounded-lg border border-amber-500/40 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/10 disabled:opacity-40"
+                  >
+                    Force Destroy Shard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void forceDestroyBaileysShard(shard.index, true)}
+                    disabled={busy === `baileys-destroy-${shard.index}-wipe`}
+                    className="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/10 disabled:opacity-40"
+                  >
+                    Destroy + Wipe Auth
+                  </button>
+                </div>
+              </div>
+            ))}
+            {(!baileysState || (baileysState.shards || []).length === 0) && (
+              <p className="text-sm text-slate-500">
+                {baileysLoading ? 'Loading shards…' : 'No active Baileys shards yet.'}
+              </p>
+            )}
+          </div>
         </div>
       )}
 

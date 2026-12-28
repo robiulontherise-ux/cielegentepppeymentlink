@@ -203,7 +203,7 @@ test('merchant webhook retries 5xx/429/network 3 times but never a plain 4xx', a
 
 test('WhatsApp Business Cloud API is gone from storage, routing and delivery', () => {
   assert.deepEqual([...STORAGE_CHANNELS], ['messenger', 'instagram', 'telegram']);
-  assert.deepEqual([...SEND_CHANNELS], ['messenger', 'instagram', 'telegram', 'web']);
+  assert.deepEqual([...SEND_CHANNELS], ['messenger', 'instagram', 'telegram', 'whatsapp_baileys', 'web']);
   // An old stored `whatsapp` / `whatsapp_cloud` value is never a deliverable channel.
   assert.equal(normalizeChannel('whatsapp'), 'web');
   assert.equal(normalizeChannel('whatsapp_cloud'), 'web');

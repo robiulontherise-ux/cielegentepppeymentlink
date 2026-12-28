@@ -53,7 +53,7 @@ test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web + Baileys (
   assert.doesNotMatch(source, /tiktok/i, 'TikTok is removed from Social Agent');
   assert.match(source, /badge: 'FREE'/);
   assert.match(source, /FREE \(3,000 replies\)/);
-  assert.match(source, /FREE \(Unofficial\) · Coming Soon/);
+  assert.match(source, /FREE \(Unofficial\) · Ban Risk/);
   // WhatsApp Business Cloud API is fully removed from the dashboard.
   assert.doesNotMatch(source, /WhatsApp Business API/);
   assert.doesNotMatch(source, /badge: 'PAID'/);

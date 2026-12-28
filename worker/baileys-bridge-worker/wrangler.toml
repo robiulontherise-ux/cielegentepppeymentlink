@@ -2,15 +2,46 @@ name = "baileys-bridge-worker"
 main = "src/index.js"
 compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = true
+keep_vars = true
+workers_dev = false
+preview_urls = true
+
+routes = [
+  { pattern = "socialagent.site/api/baileys*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/baileys*", zone_name = "socialagent.site" },
+]
 
 [vars]
 BAILEYS_CLIENTS_PER_SHARD = "10"
 BAILEYS_MAX_SHARDS = "100"
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+
+[[containers]]
+class_name = "BaileysShardObject"
+image = "./container/Dockerfile"
+instance_type = "basic"
+max_instances = 10
+
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
+[[services]]
+binding = "AI_WORKER"
+service = "socialagent-ai-worker"
+
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
 
 [[durable_objects.bindings]]
 name = "BAILEYS_REGISTRY"
 class_name = "BaileysRegistry"
+
 [[durable_objects.bindings]]
 name = "BAILEYS_SHARD"
 class_name = "BaileysShardObject"
@@ -19,5 +50,8 @@ class_name = "BaileysShardObject"
 tag = "v1"
 new_sqlite_classes = ["BaileysRegistry", "BaileysShardObject"]
 
-# Required encrypted secret; never place the value in this file.
-# HMAC_SECRET is also used by the signed AI forward in the production bridge.
+# Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):
+# - HMAC_SECRET   byte-identical to apiworker / checkoutworker / socialagent-ai-worker.
+#                 Used for AES-GCM auth_state encryption (HKDF-SHA256), internal HMAC
+#                 verification, and deriving the container bridge token. Never commit it.
+# Note: locationHint: 'apac-se' is passed in code on env.BAILEYS_SHARD.get(id, { locationHint: 'apac-se' }).

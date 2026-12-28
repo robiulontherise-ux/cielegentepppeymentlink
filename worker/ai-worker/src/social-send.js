@@ -12,16 +12,18 @@
 // has no credential for that channel.
 
 import { readKvJson } from '../../shared/sectionRuntime.js';
+import { AI_ACTIONS, signedAiHeaders } from '../../shared/aiSignature.js';
 import { decryptSecret, normalizeSocialConfig, socialConfigKey } from '../../shared/socialAgent.js';
 import { telegramSendMessage } from '../../shared/telegramBot.js';
 
-export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'telegram', 'web']);
+export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'telegram', 'whatsapp_baileys', 'web']);
 
 export function normalizeChannel(value) {
   const channel = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
   if (channel === 'facebook' || channel === 'fb' || channel === 'page') return 'messenger';
   if (channel === 'ig' || channel === 'instagram_dm') return 'instagram';
   if (channel === 'tg') return 'telegram';
+  if (channel === 'baileys' || channel === 'whatsapp_baileys') return 'whatsapp_baileys';
   // The WhatsApp Business Cloud API (`wa` / `whatsapp_cloud`) is removed: an old stored
   // value is treated as a plain web reply instead of a deliverable channel.
   return SOCIAL_CHANNELS.includes(channel) ? channel : 'web';
@@ -105,6 +107,30 @@ export async function sendSocialReply(env, { channel = 'web', recipient = '', te
     if (!token) return { ok: false, error: 'telegram_token_missing' };
     // 429 `retry_after` is honoured once by the helper, so a busy bot never drops a reply.
     return telegramSendMessage(token, { chatId: to, text: body });
+  }
+
+  if (target === 'whatsapp_baileys') {
+    const bridge = env?.BAILEYS_BRIDGE_WORKER;
+    const secret = String(env?.HMAC_SECRET || '');
+    const brand = String(brandCode || '').trim();
+    if (!bridge || typeof bridge.fetch !== 'function') return { ok: false, error: 'baileys_bridge_unavailable' };
+    if (secret.length < 32 || !brand) return { ok: false, error: 'baileys_signing_unavailable' };
+    const payload = JSON.stringify({ brand_code: brand, to, message: body });
+    const headers = await signedAiHeaders(secret, {
+      action: AI_ACTIONS.BAILEYS_SEND,
+      brand,
+      body: payload,
+    });
+    try {
+      const response = await bridge.fetch(new Request('https://baileys-bridge-worker/internal/baileys/send', {
+        method: 'POST',
+        headers,
+        body: payload,
+      }));
+      return { ok: response.ok, status: response.status };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 120) };
+    }
   }
 
   return { ok: false, error: 'unsupported_channel' };

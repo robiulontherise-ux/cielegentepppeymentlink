@@ -23,6 +23,7 @@ export const AI_ACTIONS = Object.freeze({
   WEB_VOICE: 'web_voice',
   CREDITS_TOPUP: 'credits_topup',
   CREDITS_STATUS: 'credits_status',
+  BAILEYS_SEND: 'baileys_send',
 });
 
 export function aiSignatureText({ action, brand, ts, body }) {

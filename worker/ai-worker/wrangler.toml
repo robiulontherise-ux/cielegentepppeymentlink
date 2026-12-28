@@ -84,6 +84,12 @@ service = "authworker"
 binding = "CUSTOM_WEB_AI_WORKER"
 service = "custom-web-ai-worker"
 
+# Optional unofficial WhatsApp Baileys bridge (Prompt 5). AI replies for
+# `channel: "whatsapp_baileys"` are forwarded HMAC-signed to /internal/baileys/send.
+[[services]]
+binding = "BAILEYS_BRIDGE_WORKER"
+service = "baileys-bridge-worker"
+
 # Cloudflare Email Service (3rd alert tier: the account email).
 [[send_email]]
 name = "EMAIL"

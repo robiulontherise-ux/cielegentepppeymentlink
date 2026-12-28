@@ -272,6 +272,42 @@ export const fetchRizonPaymentMails = (limit = 100) => emailWorkerRequest(
 
 export const fetchRizonPaymentMailStats = () => emailWorkerRequest(RIZON_MAIL_BASE, '/admin/stats');
 
+// ---------- WhatsApp / Baileys Manager (Super Admin only, separate Worker) ----------
+const BAILEYS_ADMIN_BASE = String(import.meta?.env?.VITE_BAILEYS_ADMIN_URL || '/api/baileys/admin').replace(/\/+$/, '');
+
+async function baileysAdminRequest(options = {}) {
+  const headers = { 'x-requested-with': 'sa-access', accept: 'application/json' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let body;
+  if (options.body !== undefined) {
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(options.body);
+  }
+  const response = await fetch(BAILEYS_ADMIN_BASE, {
+    method: options.method || 'GET',
+    headers,
+    credentials: 'include',
+    body,
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchBaileysAdmin = () => baileysAdminRequest();
+export const updateBaileysSettings = (payload) => baileysAdminRequest({
+  method: 'POST',
+  body: { action: 'settings', ...payload },
+});
+export const reconcileBaileysShards = () => baileysAdminRequest({
+  method: 'POST',
+  body: { action: 'reconcile' },
+});
+export const destroyBaileysShard = (shardIndex, wipeAuth = false) => baileysAdminRequest({
+  method: 'POST',
+  body: { action: 'destroy_shard', shard_index: Number(shardIndex), wipe_auth: wipeAuth === true },
+});
+
 export default {
   fetchAccessMe,
   fetchTeleSalesMembers,
@@ -332,4 +368,8 @@ export default {
   fetchEmailInboxAttachment,
   fetchRizonPaymentMails,
   fetchRizonPaymentMailStats,
+  fetchBaileysAdmin,
+  updateBaileysSettings,
+  reconcileBaileysShards,
+  destroyBaileysShard,
 };

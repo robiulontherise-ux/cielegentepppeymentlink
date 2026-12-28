@@ -151,6 +151,11 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   const [baileysBusy, setBaileysBusy] = useState(false);
 
   const brandId = sharedContext?.brandId || selectedBrandId;
+  const selectedBrand = useMemo(
+    () => (brands || []).find((b: any) => String(b?.id) === String(brandId)) || null,
+    [brands, brandId],
+  );
+  const brandCode = String(selectedBrand?.brand_unique_code || selectedBrand?.code || '').trim();
   const ownerId = sharedContext?.clientId || user?.id;
   const canEdit = !sharedContext || (sharedContext.actions || []).includes('edit');
   const activeChannel = CHANNELS.find((item) => item.id === channel) || CHANNELS[0];
@@ -206,6 +211,46 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     void loadConfig();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerId, brandId]);
+
+  function baileysQuery() {
+    const params = new URLSearchParams();
+    if (brandId) params.set('brand_id', brandId);
+    if (brandCode) params.set('brand_code', brandCode);
+    return `/api/baileys?${params.toString()}`;
+  }
+
+  async function loadBaileysStatus(silent = true) {
+    if (!brandId) return;
+    try {
+      const response = await fetch(baileysQuery(), {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json' },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (!silent) showToast(data?.message || data?.error || 'Baileys status লোড করা যায়নি।', 'error');
+        return;
+      }
+      setBaileysStatus(data);
+      if (typeof data?.qr === 'string') setBaileysQr(data.qr);
+      else if (data?.status === 'connected' || data?.status === 'disconnected') setBaileysQr('');
+    } catch (error: any) {
+      if (!silent) showToast(error?.message || 'Baileys status লোড করা যায়নি।', 'error');
+    }
+  }
+
+  useEffect(() => {
+    if (channel !== 'baileys' || !brandId) return undefined;
+    void loadBaileysStatus(true);
+    const timer = window.setInterval(() => {
+      const st = String(baileysStatus?.status || '');
+      if (st === 'qr_pending' || st === 'connecting' || st === 'reconnecting') {
+        void loadBaileysStatus(true);
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel, brandId, brandCode, baileysStatus?.status]);
 
   function copyText(label: string, value: string) {
     if (!value) return;
@@ -289,9 +334,17 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     if (channel === 'baileys') {
       setBaileysBusy(true);
       try {
-        const response = await fetch(`/api/baileys?brand_code=${encodeURIComponent(brandId)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' }, body: JSON.stringify({ action: 'disconnect', brand_code: brandId }) });
-        if (!response.ok) throw new Error('Baileys disconnect করা যায়নি।');
-        setBaileysStatus(null); setBaileysQr(''); showToast('WhatsApp Baileys ডিসকানেক্ট হয়েছে।', 'success');
+        const response = await fetch(baileysQuery(), {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' },
+          body: JSON.stringify({ action: 'disconnect', brand_id: brandId, brand_code: brandCode || undefined }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data?.message || data?.error || 'Baileys disconnect করা যায়নি।');
+        setBaileysStatus({ ...data, enabled: baileysStatus?.enabled !== false, status: 'disconnected' });
+        setBaileysQr('');
+        showToast('WhatsApp Baileys ডিসকানেক্ট হয়েছে।', 'success');
       } catch (error: any) { showToast(error?.message || 'Baileys disconnect করা যায়নি।', 'error'); } finally { setBaileysBusy(false); }
       return;
     }
@@ -316,10 +369,21 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     if (!brandId || !canEdit) return;
     setBaileysBusy(true);
     try {
-      const response = await fetch(`/api/baileys?brand_code=${encodeURIComponent(brandId)}`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' }, body: JSON.stringify({ action: 'connect', brand_code: brandId }) });
+      const response = await fetch(baileysQuery(), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' },
+        body: JSON.stringify({ action: 'connect', brand_id: brandId, brand_code: brandCode || undefined }),
+      });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data?.error || 'Baileys connect করা যায়নি।');
-      setBaileysStatus(data?.state || data); setBaileysQr(data?.qr?.qr || data?.qr || '');
+      if (!response.ok) {
+        const msg = data?.error === 'baileys_disabled'
+          ? 'Super Admin এখন WhatsApp Baileys bridge বন্ধ রেখেছেন।'
+          : (data?.message || data?.error || 'Baileys connect করা যায়নি।');
+        throw new Error(msg);
+      }
+      setBaileysStatus({ ...data, enabled: true });
+      setBaileysQr(typeof data?.qr === 'string' ? data.qr : '');
       showToast('QR pairing শুরু হয়েছে।', 'success');
     } catch (error: any) { showToast(error?.message || 'Baileys connect করা যায়নি।', 'error'); } finally { setBaileysBusy(false); }
   }
@@ -549,10 +613,44 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
 
             {channel === 'baileys' && (
               <div className="p-4 bg-slate-950 border border-amber-500/20 rounded-xl text-xs text-slate-300 space-y-3">
-                <div className="flex items-center justify-between gap-3"><span>Unofficial bridge · Ban Risk</span><span className="text-emerald-300">{baileysStatus?.clients?.[brandId]?.status || 'Not connected'}</span></div>
-                {baileysQr && <img src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`} alt="WhatsApp pairing QR" className="w-48 h-48 bg-white p-2 rounded-lg" />}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
+                    <AlertTriangle className="w-3.5 h-3.5" /> Unofficial bridge · Ban Risk
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${
+                    baileysStatus?.status === 'connected'
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : baileysStatus?.status === 'qr_pending'
+                        ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                  }`}>
+                    {baileysStatus?.status || 'disconnected'}
+                    {baileysStatus?.phone ? ` · +${baileysStatus.phone}` : ''}
+                  </span>
+                </div>
+                {baileysStatus?.enabled === false && (
+                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-100">
+                    Super Admin এখন WhatsApp Baileys bridge বন্ধ রেখেছেন। চালু হলে এখান থেকে QR স্ক্যান করে যুক্ত করতে পারবেন।
+                  </p>
+                )}
+                {baileysQr && (
+                  <div className="flex flex-col items-start gap-2">
+                    <img src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`} alt="WhatsApp pairing QR" className="w-48 h-48 bg-white p-2 rounded-lg" />
+                    <span className="text-[11px] text-amber-200">WhatsApp → Linked devices → Link a device দিয়ে স্ক্যান করুন।</span>
+                  </div>
+                )}
                 <p>Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন। Auth state encrypted Durable Object storage-এ থাকে; raw chat history রাখা হয় না।</p>
-                <div className="flex gap-2"><button type="button" onClick={connectBaileys} disabled={baileysBusy || !canEdit} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50">{baileysBusy ? 'Connecting…' : 'Connect / Show QR'}</button><button type="button" onClick={disconnectChannel} disabled={baileysBusy} className="px-4 py-2 rounded-lg border border-slate-700 text-slate-300 disabled:opacity-50">Disconnect</button></div>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={connectBaileys} disabled={baileysBusy || !canEdit || baileysStatus?.enabled === false} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50">
+                    {baileysBusy ? 'Connecting…' : 'Connect / Show QR'}
+                  </button>
+                  <button type="button" onClick={() => void loadBaileysStatus(false)} disabled={baileysBusy} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-50">
+                    Refresh Status
+                  </button>
+                  <button type="button" onClick={disconnectChannel} disabled={baileysBusy} className="px-4 py-2 rounded-lg border border-rose-500/30 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50">
+                    Disconnect
+                  </button>
+                </div>
               </div>
             )}
 
@@ -594,8 +692,8 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Social DM Simulator
             </span>
-            <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20 capitalize">
-              {channel === 'baileys' ? 'Coming Soon' : activeChannel.name}
+            <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+              {channel === 'baileys' ? 'Unofficial · Ban Risk' : activeChannel.name}
             </span>
           </div>
 
