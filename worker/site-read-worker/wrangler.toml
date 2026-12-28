@@ -30,6 +30,12 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 binding = "AUTH_WORKER"
 service = "authworker"
 
+# Web Chat History (dashboard read): guest sessions live in the custom-web-ai-worker's
+# GuestWebChatShardObject DOs. Same-account service binding only — no new KV, no Neon.
+[[services]]
+binding = "CUSTOM_WEB_AI_WORKER"
+service = "custom-web-ai-worker"
+
 # Secrets (Dashboard -> Settings -> Variables and Secrets, never in this file):
 #   JWT_Secret  optional. When present the Worker verifies the session itself; when absent
 #               it delegates to authworker (`/api/auth/me` for owners, `/api/auth/nc/me`

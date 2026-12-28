@@ -72,6 +72,7 @@ import {
   cancelDeadline,
   closeInvoice,
 } from './invoice.js';
+import { facebookCookiesFromRequest } from './purchase-capi.js';
 import { clientMfsStub, readBrandInvoices, syncBrandInvoice } from './brand-invoices.js';
 import {
   broadcastLive,
@@ -386,6 +387,10 @@ async function handleInvoiceCreate(request, env) {
     customer_name: fields.values.customer_name || '',
     customer_phone: fields.values.customer_phone || '',
     customer_email: fields.values.customer_email || customer.email || '',
+    // First-party Meta cookies captured now so the server-side Purchase fired on
+    // `markInvoicePaid` (often from an SMS/DO path with no browser cookies) can
+    // still attach `_fbp`/`_fbc`. Empty strings when the browser sent none.
+    ...(() => { const c = facebookCookiesFromRequest(request); return { _fbp: c.fbp, _fbc: c.fbc }; })(),
     fields: fields.values,
     ref: sanitizeText(body.value.ref, 200),
     require_login: paylink.require_login === true,
@@ -1671,4 +1676,3 @@ export default {
     return handleOrderNotifyQueue(batch, env);
   },
 };
-

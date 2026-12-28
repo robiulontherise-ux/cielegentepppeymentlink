@@ -42,6 +42,7 @@ import {
   webAgentKeyView,
   webAgentProxyRecordKey,
 } from './webAgentKey.js';
+import { listGuestChatSessions, readGuestChatHistory } from './guestWebChat.js';
 import {
   CATEGORY_FEATURE_LABELS,
   defaultCategoryFeatures,
@@ -866,6 +867,34 @@ export const SITE_BUILDER_READ_ROUTES = [
       brandId: String(query.brand_id || '').trim(),
     }),
   },
+  // Web Chat History (dashboard): brand-ownership-checked guest session list.
+  // `requireBrand` returns 403 for a brand the signed-in owner does not own (IDOR-safe).
+  {
+    method: 'GET',
+    path: '/web-chat-history/sessions',
+    handler: async ({ env, auth, query }) => {
+      const owned = await requireBrand(env, auth, String(query.brand_id || '').trim());
+      if (owned.response) return owned;
+      const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+      if (!brandCode) return { ok: false, response: jsonError(400, 'missing_brand_unique_code', 'This brand has no brand_unique_code yet.') };
+      const result = await listGuestChatSessions(env, { brandCode, limit: query.limit || 100 });
+      return { ok: true, brand_unique_code: brandCode, sessions: result.sessions || [] };
+    },
+  },
+  {
+    method: 'GET',
+    path: '/web-chat-history',
+    handler: async ({ env, auth, query }) => {
+      const owned = await requireBrand(env, auth, String(query.brand_id || '').trim());
+      if (owned.response) return owned;
+      const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+      if (!brandCode) return { ok: false, response: jsonError(400, 'missing_brand_unique_code', 'This brand has no brand_unique_code yet.') };
+      const guestSessionId = String(query.guest_session_id || '').trim();
+      if (!guestSessionId) return { ok: false, response: jsonError(400, 'missing_guest_session_id', 'guest_session_id is required.') };
+      const result = await readGuestChatHistory(env, { brandCode, guestSessionId, limit: query.limit || 30 });
+      return { ok: true, brand_unique_code: brandCode, guest_session_id: guestSessionId, messages: result.messages || [] };
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1283,4 +1312,3 @@ export default {
   SITE_PUBLIC_ROUTES,
   readPortalCategoryFeatures,
 };
-

@@ -40,6 +40,7 @@ const MY_SITE_SECTION_TABS = new Set([
   'Server Side Tracking',
   'Web Custom Agent',
   'Social Custom Agent',
+  'Web Chat History',
   'Meta Ads Control',
 ]);
 
@@ -249,7 +250,7 @@ export default function Dashboard() {
       id: 'site',
       label: 'Site',
       fullLabel: 'My site section',
-      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Meta Ads Control'],
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control'],
     },
   ];
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];

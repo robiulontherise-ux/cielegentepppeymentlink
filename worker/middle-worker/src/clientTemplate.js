@@ -161,10 +161,9 @@ const ACCOUNT_BUTTONS = {
     { id: 'access', label: 'Access', href: '/account/access' },
   ],
   edtech: [
+    { id: 'courses', label: 'My Courses', href: '/account/courses' },
     { id: 'orders', label: 'Orders', href: '/account/orders' },
     { id: 'access', label: 'Access', href: '/account/access' },
-    { id: 'classes', label: 'Classes', href: '/account/classes' },
-    { id: 'live', label: 'Live Class', href: '/account/live-class' },
     { id: 'exams', label: 'Exams', href: '/account/exams' },
     { id: 'results', label: 'Results', href: '/account/results' },
   ],
@@ -283,6 +282,16 @@ function getLoginLink(env, requestUrl) {
   } catch (e) {
     return '/login';
   }
+}
+
+function authOriginOf(env) {
+  const exchange = getExchangeUrl(env);
+  if (exchange) {
+    try { return new URL(exchange).origin; } catch (e) { /* fall through */ }
+  }
+  const base = String(env.AUTH_LOGIN_URL || '').trim();
+  if (!base) return '';
+  try { return new URL(base).origin; } catch (e) { return ''; }
 }
 
 function getExchangeUrl(env) {
@@ -1047,10 +1056,6 @@ function renderAccountPage(options) {
 const ACCOUNT_PLACEHOLDERS = {
   '/account/orders': 'Your orders will appear here.',
   '/account/access': 'Active course / product access will appear here.',
-  '/account/classes': 'Your enrolled classes will appear here.',
-  '/account/live-class': 'Scheduled live classes will appear here.',
-  '/account/exams': 'Exams published by your teacher will appear here.',
-  '/account/results': 'Exam results and AI checked feedback will appear here.',
 };
 
 function renderAccountHome(design, loginHref, siteType) {
@@ -1066,6 +1071,174 @@ function renderAccountHome(design, loginHref, siteType) {
     activePath: '/account',
     body: '<div class="grid2">' + cards + '</div>',
   });
+}
+
+
+// ---------- My Courses (4 tabs) + rich student exam UI ----------
+// Tabs are driven ONLY by backend flags: state / archived / can_join_live /
+// can_start_exam. The live join URL and the exam PDF are never rendered as raw
+// links for students — the join opens after an explicit tap only when
+// can_join_live is true, and the PDF opens in a protected in-page viewer.
+
+function courseStateView(options) {
+  const sv = (options && options.stateView) || {};
+  const state = String(sv.state || 'active');
+  return {
+    state: state,
+    archived: sv.archived === true || state === 'archived',
+    can_join_live: sv.can_join_live === true,
+    can_start_exam: sv.can_start_exam === true,
+  };
+}
+
+function renderMyCoursesPage(options) {
+  const design = options.design;
+  const body = '<section class="hero"><h1>My Courses</h1>'
+    + '<p>Recorded classes, live classes, exams and your archive — all in one place.</p></section>'
+    + renderAccountNav(options.siteType, '/account/courses')
+    + '<div class="panel"><div class="row" role="tablist" aria-label="My Courses tabs">'
+    + '<button type="button" class="btn-primary" data-courses-tab="recorded">Recorded Classes</button>'
+    + '<button type="button" class="btn-ghost" data-courses-tab="live">Live Classes</button>'
+    + '<button type="button" class="btn-ghost" data-courses-tab="exams">Exams</button>'
+    + '<button type="button" class="btn-ghost" data-courses-tab="archive">Archive</button>'
+    + '</div><div id="coursesMsg" class="hint">Loading your courses...</div>'
+    + '<div id="coursesList"></div></div>'
+    + buildMyCoursesScript();
+  return renderLayout({
+    title: 'My Courses — ' + design.siteName,
+    design: design,
+    loginHref: options.loginHref,
+    activeUser: true,
+    siteType: options.siteType,
+    noindex: true,
+    body: body,
+  });
+}
+
+function buildMyCoursesScript() {
+  return '<script>(function(){'
+    + 'var listEl=document.getElementById("coursesList"),msgEl=document.getElementById("coursesMsg");'
+    + 'var courses=[];var activeTab="recorded";'
+    + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+    + 'function card(c){'
+    + 'var href="/account/course/"+encodeURIComponent(c.course_id);'
+    + 'var live=c.live||{};var exams=Array.isArray(c.exams)?c.exams:[];'
+    + 'var examHtml=exams.length?exams.map(function(e){return "<span class=pill>"+esc(e.title)+" ("+Number(e.duration_mins||0)+"m)</span>";}).join(" "):"<span class=pill>No exam published yet</span>";'
+    + 'return "<div class=panel><h3>"+esc(c.title||c.course_id)+"</h3>"'
+    + '"<p class=row><span class=pill>Recorded: "+Number(c.lessons_count||0)+" lessons</span>"'
+    +'"<span class=pill>"+(c.archived?"Archived":(c.state||"active"))+"</span></p>"'
+    +'"<p class=hint>Live: "+(live.scheduled?esc(live.schedule_at||"Scheduled"):"Not scheduled")+"</p>"'
+    +'"<p class=row>"+examHtml+"</p>"'
+    +'"<p class=row><a class=btn-primary href="+href+">Open Course</a>"'
+    +(c.can_join_live&&live.scheduled?'"<button type=button class=btn-ghost data-join-live data-course="+encodeURIComponent(c.course_id)+">Join Live Class</button>"':"")
+    +'</p></div>";}'
+    + 'function render(){'
+    + 'var rows=courses.filter(function(c){'
+    +'if(activeTab==="archive")return c.archived===true||c.state==="archived";'
+    +'if(c.archived===true||c.state==="archived")return false;'
+    +'if(activeTab==="live")return !!(c.live&&c.live.scheduled);'
+    +'if(activeTab==="exams")return Array.isArray(c.exams)&&c.exams.length>0;'
+    +'return true;});'
+    + 'if(!rows.length){listEl.innerHTML="<div class=empty>No courses here yet.</div>";return;}'
+    + 'listEl.innerHTML=rows.map(card).join("");'
+    + 'listEl.querySelectorAll("[data-join-live]").forEach(function(btn){btn.addEventListener("click",function(){'
+    +'window.location.href="/account/course/"+btn.getAttribute("data-course");});});}'
+    + 'document.querySelectorAll("[data-courses-tab]").forEach(function(btn){btn.addEventListener("click",function(){'
+    +'activeTab=btn.getAttribute("data-courses-tab");'
+    +'document.querySelectorAll("[data-courses-tab]").forEach(function(b){b.className=b===btn?"btn-primary":"btn-ghost";});render();});});'
+    + 'fetch("/account/api/courses",{credentials:"same-origin",headers:{"x-requested-with":"nc-courses"}})'
+    + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,data:d||{}};});})'
+    + '.then(function(r){if(!r.ok||!r.data||r.data.ok!==true){msgEl.textContent=(r.data&&r.data.message)||"Could not load your courses.";return;}'
+    +'courses=Array.isArray(r.data.courses)?r.data.courses:[];msgEl.textContent=courses.length?courses.length+" course(s)":"";render();})'
+    + '.catch(function(){msgEl.textContent="Network error. Please refresh.";});'
+    + '})();</script>';
+}
+
+function renderExamPanel(course, stateView) {
+  var cid = course.course_id || '';
+  var exams = Array.isArray(course.exams) ? course.exams : [];
+  var legacy = course.exam && typeof course.exam === 'object' ? course.exam : {};
+  var hasLegacyPdf = Boolean(legacy.pdf_url);
+  var canStart = stateView.can_start_exam && !stateView.archived;
+  var rows = exams.map(function (exam) {
+    return '<div class="panel"><h3>' + escHtml(exam.title || exam.id) + '</h3>'
+      + '<p class="row"><span class="pill">Mode: ' + escHtml(exam.mode || 'mcq') + '</span>'
+      + '<span class="pill">Duration: ' + Number(exam.duration_mins || 0) + 'm</span>'
+      + (exam.has_pdf ? '<span class="pill">PDF paper available</span>' : '')
+      + '</p>'
+      + '<p class="row">'
+      + (canStart ? '<button type="button" class="btn-primary" data-exam-start data-exam-id="' + escHtml(exam.id) + '">Start Exam</button>' : '<button type="button" class="btn-ghost" disabled>' + (stateView.archived ? 'Exams closed (archived)' : 'Exam not available') + '</button>')
+      + (exam.has_pdf ? '<button type="button" class="btn-ghost" data-exam-pdf data-exam-id="' + escHtml(exam.id) + '">View Exam PDF</button>' : '')
+      + '<button type="button" class="btn-ghost" data-exam-result data-exam-id="' + escHtml(exam.id) + '">My Result</button>'
+      + '</p><div class="hint" id="examMsg-' + escHtml(exam.id) + '"></div>'
+      + '<div id="examRunner-' + escHtml(exam.id) + '"></div></div>';
+  }).join('');
+  if (!rows && hasLegacyPdf) {
+    rows = '<div class="panel"><p class="row"><button type="button" class="btn-ghost" data-legacy-pdf>View Exam PDF</button></p></div>';
+  }
+  if (!rows) rows = '<div class="empty">Exam paper will be published by the teacher.</div>';
+  return '<div class="panel"><h2>Exams</h2>'
+    + (stateView.archived ? '<p class="hint">This course is archived. Recordings and old results stay readable; new exams are closed.</p>' : '')
+    + rows
+    + '<div id="examPdfModal" hidden>'
+    + '<div class="hint" id="examPdfWatermark"></div>'
+    + '<iframe id="examPdfFrame" title="Exam PDF" style="width:100%;height:70vh;border:1px solid #333"></iframe>'
+    + '<p class="row"><button type="button" class="btn-ghost" id="examPdfClose">Close PDF</button></p></div>'
+    + '<div id="examWarnModal" hidden role="alertdialog" aria-label="Exam time warning">'
+    + '<p id="examWarnText"></p><p class="row"><button type="button" class="btn-primary" id="examWarnOk">I understand</button></p></div>'
+    + buildExamScript(course.course_id || cid);
+}
+
+function buildExamScript(courseId) {
+  var safeId = String(courseId || '').replace(/[^a-z0-9_-]/gi, '');
+  return '<script>(function(){'
+    + 'var COURSE_ID=' + JSON.stringify(safeId) + ';'
+    + 'var timer=null,deadlineAt=0,warned={};'
+    + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+    + 'function say(id,text){var el=document.getElementById(id);if(el)el.textContent=text;}'
+    + 'function postJson(path,payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-exam"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'function getJson(path){return fetch(path,{credentials:"same-origin",headers:{"x-requested-with":"nc-exam"}}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'function showWarn(mins){var m=document.getElementById("examWarnModal"),t=document.getElementById("examWarnText");if(!m||!t)return;t.textContent="Only "+mins+" minute(s) left. Please finish and submit soon.";m.hidden=false;}'
+    + 'var warnOk=document.getElementById("examWarnOk");if(warnOk)warnOk.addEventListener("click",function(){var m=document.getElementById("examWarnModal");if(m)m.hidden=true;});'
+    + 'function tick(runnerId){var el=document.getElementById(runnerId+"-timer");if(!el)return;var left=Math.max(0,Math.floor((deadlineAt-Date.now())/1000));'
+    +'var mm=Math.floor(left/60),ss=left%60;el.textContent="Time left: "+mm+"m "+(ss<10?"0":"")+ss+"s";'
+    +'[30,15,1].forEach(function(mins){if(left<=mins*60&&left>(mins-1)*60&&!warned[mins]){warned[mins]=true;showWarn(mins);}});'
+    +'if(left<=0&&timer){clearInterval(timer);timer=null;say(runnerId+"-msg","Time is up. Submitting your exam...");var b=document.getElementById(runnerId+"-submit");if(b)b.click();}}'
+    + 'function openPdf(examId){var modal=document.getElementById("examPdfModal"),frame=document.getElementById("examPdfFrame"),wm=document.getElementById("examPdfWatermark");'
+    +'if(!modal||!frame)return;frame.src="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/exam-pdf?exam_id="+encodeURIComponent(examId);'
+    +'if(wm)wm.textContent="Student copy — "+COURSE_ID+" / "+examId+" (do not share)";modal.hidden=false;'
+    +'modal.oncontextmenu=function(e){e.preventDefault();};}'
+    + 'var closeBtn=document.getElementById("examPdfClose");if(closeBtn)closeBtn.addEventListener("click",function(){var m=document.getElementById("examPdfModal"),f=document.getElementById("examPdfFrame");if(m)m.hidden=true;if(f)f.removeAttribute("src");});'
+    + 'document.querySelectorAll("[data-exam-pdf]").forEach(function(btn){btn.addEventListener("click",function(){openPdf(btn.getAttribute("data-exam-id"));});});'
+    + 'document.querySelectorAll("[data-legacy-pdf]").forEach(function(btn){btn.addEventListener("click",function(){openPdf("");});});'
+    + 'document.querySelectorAll("[data-exam-result]").forEach(function(btn){btn.addEventListener("click",function(){var examId=btn.getAttribute("data-exam-id");'
+    +'getJson("/account/api/exams/result?course_id="+encodeURIComponent(COURSE_ID)+"&exam_id="+encodeURIComponent(examId)).then(function(r){'
+    +'var a=r.data&&r.data.attempt;say("examMsg-"+examId,a?("Latest attempt: "+(a.status||"")+" — "+(a.total_marks!==undefined?a.total_marks:"")+" / "+(a.max_marks||"")):(r.data&&r.data.message)||"No result yet.");});});});'
+    + 'document.querySelectorAll("[data-exam-start]").forEach(function(btn){btn.addEventListener("click",function(){'
+    +'var examId=btn.getAttribute("data-exam-id");var runnerId="examRunner-"+examId;var box=document.getElementById(runnerId);if(!box)return;'
+    +'say("examMsg-"+examId,"Starting exam...");'
+    +'postJson("/account/api/exams/start",{course_id:COURSE_ID,exam_id:examId}).then(function(r){'
+    +'if(!r.ok||!r.data||r.data.ok!==true){say("examMsg-"+examId,(r.data&&r.data.message)||"Could not start the exam.");return;}'
+    +'var exam=r.data.exam||{};var ts=r.data.time_state||{};deadlineAt=Number(ts.deadline_at)||0;warned={};'
+    +'var wm=document.getElementById("examPdfWatermark");if(wm&&r.data.student_email)wm.textContent="Student: "+r.data.student_email;'
+    +'var html="<div class=panel><p class=row><span class=pill id="+runnerId+"-timer>Time left: --</span></p>";'
+    +'if(exam.mode==="offline"){html+="<p class=hint>Upload clear photos of every answer page (OMR / written). AI checking starts after submit.</p><input type=file id="+runnerId+"-files accept=image/* multiple>";}'
+    +'else{var qs=Array.isArray(exam.questions)?exam.questions:[];qs.forEach(function(q,qi){html+="<div><p><strong>Q"+(qi+1)+". "+esc(q.text)+"</strong></p>";(q.options||[]).forEach(function(opt,oi){html+="<label><input type=radio name=q-"+qi+" value="+oi+"> "+esc(opt)+"</label><br>";});html+="</div>";});}'
+    +'html+="<p class=row><button type=button class=btn-primary id="+runnerId+"-submit>Submit Exam</button></p><div class=hint id="+runnerId+"-msg></div></div>";'
+    +'box.innerHTML=html;if(deadlineAt){tick(runnerId);if(timer)clearInterval(timer);timer=setInterval(function(){tick(runnerId);},1000);}'
+    +'var submit=document.getElementById(runnerId+"-submit");submit.addEventListener("click",function(){'
+    +'if(timer){clearInterval(timer);timer=null;}say(runnerId+"-msg","Submitting...");'
+    +'if(exam.mode==="offline"){var input=document.getElementById(runnerId+"-files");var files=input&&input.files?Array.prototype.slice.call(input.files):[];'
+    +'if(!files.length){say(runnerId+"-msg","Please choose at least one photo.");return;}'
+    +'Promise.all(files.slice(0,10).map(function(f){return new Promise(function(res,rej){var rd=new FileReader();rd.onloadend=function(){res(String(rd.result||""));};rd.onerror=rej;rd.readAsDataURL(f);});}))'
+    +'.then(function(images){return postJson("/account/api/exams/submit",{course_id:COURSE_ID,exam_id:examId,image_base64:images});})'
+    +'.then(function(sr){say(runnerId+"-msg",sr.ok?"Submitted! Your photos are being checked.":"Submit failed: "+((sr.data&&sr.data.message)||"unknown"));});}'
+    +'else{var answers=[];(exam.questions||[]).forEach(function(q,qi){var picked=document.querySelector("input[name=q-"+qi+"]:checked");answers.push(picked?Number(picked.value):null);});'
+    +'postJson("/account/api/exams/submit",{course_id:COURSE_ID,exam_id:examId,answers:answers}).then(function(sr){'
+    +'var g=sr.data&&sr.data.grade;var a=sr.data&&sr.data.attempt;'
+    +'say(runnerId+"-msg",sr.ok?("Submitted! Score: "+(g?g.total+" / "+g.max+" ("+g.correct+" correct)":"")+" "+(a?"Attempt #"+a.attempt:"")):"Submit failed: "+((sr.data&&sr.data.message)||"unknown"));});}'
+    +'});});});});'
+    + '})();</script>';
 }
 
 // ---------- /account/course/:course_id (hidden access page) ----------
@@ -1279,18 +1452,21 @@ function renderCoursePage(options) {
   const design = options.design;
   const course = options.course || {};
   const admin = options.admin === true;
+  const stateView = courseStateView(options);
   const live = course.live_class || {};
   const exam = course.exam || {};
   const telegram = course.telegram || {};
   const schedule = live.schedule_at
     ? '<span class="pill">' + escHtml(live.schedule_at) + '</span>'
     : '<span class="pill">Not scheduled</span>';
-  const joinHtml = live.join_url
-    ? '<a class="btn-primary" href="' + escHtml(safeUrl(live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class</a>'
-    : '<button class="btn-ghost" type="button" disabled>Join Live Class (coming soon)</button>';
-  const examHtml = exam.pdf_url
-    ? '<a class="btn-primary" href="' + escHtml(safeUrl(exam.pdf_url)) + '" target="_blank" rel="noopener noreferrer">Open Exam PDF</a>'
-    : '<div class="empty">Exam paper will be uploaded by the teacher.</div>';
+  // Controlled join: the raw meeting URL is never rendered for students. The button
+  // only appears when the backend flag can_join_live is true; tapping it reveals the
+  // link for that single navigation (admin preview keeps the direct link).
+  const joinHtml = admin && live.join_url
+    ? '<a class="btn-primary" href="' + escHtml(safeUrl(live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class (admin)</a>'
+    : (stateView.can_join_live && live.join_url
+      ? '<button class="btn-primary" type="button" data-join-live-btn>Join Live Class</button>'
+      : '<button class="btn-ghost" type="button" disabled>' + (stateView.archived ? 'Live classes closed (archived)' : 'Join Live Class (not available yet)') + '</button>');
   const telegramHtml = admin
     ? '<span class="pill">member_limit: ' + Number(telegram.member_limit || 1) + ' · tg_used: ' + (telegram.tg_used === true ? 'true' : 'false') + '</span>'
     : (telegram.tg_used === true
@@ -1304,11 +1480,7 @@ function renderCoursePage(options) {
     + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course) + '</div>'
     + '<div class="panel"><h2>Live Class</h2><p class="row">' + schedule + joinHtml + '</p>'
     + '<p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p></div>'
-    + '<div class="panel"><h2>Exam</h2><p class="row">'
-    + '<span class="pill">Window: ' + Number(exam.available_window_hours || 0) + 'h</span>'
-    + '<span class="pill">Duration: ' + Number(exam.duration_mins || 0) + 'm</span>'
-    + '<span class="pill">Grace: ' + Number(exam.grace_mins || 0) + 'm</span></p>'
-    + examHtml + '</div>'
+    + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Private Telegram</h2><p class="row">' + telegramHtml + '</p></div>'
     + (admin ? renderCourseAdminPanel(course) : '')
     + buildCourseScript(course);
@@ -1340,6 +1512,8 @@ function buildCourseScript(course) {
     + 'var CURRICULUM = ' + curriculumJson + ';'
     + 'function say(id, text){var el=document.getElementById(id);if(el)el.textContent=text;}'
     + 'function postJson(path, payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'var joinBtn=document.querySelector("[data-join-live-btn]");'
+    + 'if(joinBtn){joinBtn.addEventListener("click",function(){if(confirm("Join the live class now?")){joinBtn.textContent="Opening live class...";joinBtn.disabled=true;window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join";}});}'
     + 'var tg=document.getElementById("tgBtn");'
     + 'if(tg){tg.addEventListener("click",function(){say("tgMsg","Loading invite...");'
     + 'postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/telegram",{}).then(function(r){'
@@ -1584,6 +1758,87 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
+    // My Courses list (4-tab UI) — student's own JWT to the Middle Worker.
+    if (url.pathname === '/account/api/courses') {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/courses', {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          accept: 'application/json',
+        },
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
+    // Exam engine (start / submit / result / leaderboard) — student's own JWT.
+    if (url.pathname.startsWith('/account/api/exams/')) {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const action = url.pathname.slice('/account/api/exams/'.length);
+      if (!/^(start|submit|result|leaderboard)$/.test(action)) return jsonResponse({ message: 'Unknown exam action.' }, 404);
+      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/exams/' + action + url.search, {
+        method: request.method,
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+        },
+        body: request.method === 'GET' ? undefined : await request.text(),
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
+    // Logged-in Web AI history — student's own JWT to authworker (strict ownership there).
+    if (url.pathname === '/account/api/web-chat-history') {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const authBase = authOriginOf(env);
+      if (!authBase) return jsonResponse({ message: 'Auth service unavailable.' }, 503);
+      const target = request.method === 'GET'
+        ? authBase + '/api/auth/nc/web-chat-history?brand=' + encodeURIComponent(env.BRAND_UNIQUE_CODE || '') + url.search.replace(/^\?/, url.search ? '&' : '')
+        : authBase + '/api/auth/nc/web-chat-history';
+      const upstream = await fetch(target, {
+        method: request.method,
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+        },
+        body: request.method === 'GET' ? undefined : await request.text(),
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
+    // Protected exam PDF (in-page viewer) + gated live-join redirect.
+    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join'))) {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      const subPath = url.pathname.replace('/account/api/course/', '/api/nc/v1/account/course/') + url.search;
+      const upstream = await fetch(getMiddleBase(env) + subPath, {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+        },
+      });
+      const headers = { 'cache-control': 'no-store' };
+      const ct = upstream.headers.get('content-type');
+      if (ct) headers['content-type'] = ct;
+      const loc = upstream.headers.get('location');
+      if (loc) headers.location = loc;
+      return new Response(upstream.body, { status: upstream.status, headers: headers });
+    }
+
     // Customer-side account API (1-time Telegram invite) — same JWT, no WORKER_API_KEY exposed.
     if (url.pathname.startsWith('/account/api/course/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
@@ -1666,6 +1921,16 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       }), 200, { 'cache-control': 'no-store' });
     }
 
+    // ---- My Courses (4 tabs) + Exams / Results shortcuts (same real page) ----
+    if (url.pathname === '/account/courses' || url.pathname === '/account/classes' || url.pathname === '/account/live-class' || url.pathname === '/account/exams' || url.pathname === '/account/results') {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      return htmlResponse(renderMyCoursesPage({
+        design: design,
+        loginHref: loginHref,
+        siteType: siteType,
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
     if (url.pathname.startsWith('/account/') && ACCOUNT_PLACEHOLDERS[url.pathname]) {
       if (!sessionToken) return Response.redirect(loginHref, 302);
       return htmlResponse(renderAccountPage({
@@ -1704,6 +1969,12 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         siteType: siteType,
         course: accessData.course || {},
         admin: accessData.admin === true,
+        stateView: {
+          state: accessData.state || 'active',
+          archived: accessData.archived === true,
+          can_join_live: accessData.can_join_live === true,
+          can_start_exam: accessData.can_start_exam === true,
+        },
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -1909,7 +2180,7 @@ function agentWidgetScript(cfgJson) {
     + 'var fab=document.getElementById("sa-ai-fab"),box=document.getElementById("sa-ai-box"),log=document.getElementById("sa-ai-log");'
     + 'if(!fab||!box||window.__saAiOn)return;window.__saAiOn=1;'
     + 'box.querySelector("#sa-ai-top span").textContent=C.name;'
-    + 'var hist=[];'
+    + 'var hist=[];var guestId="";try{guestId=localStorage.getItem("sa_guest_session")||"";if(!guestId){guestId="g-"+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem("sa_guest_session",guestId);}}catch(e){guestId="g-"+Math.random().toString(36).slice(2);}'
     + 'function b(t,w){var d=document.createElement("div");d.className="sa-m "+(w==="u"?"sa-u":"sa-b");d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}'
     + 'function av(u,t){var d=document.createElement("div");d.className="sa-m sa-u";var a=document.createElement("audio");a.controls=true;a.src=u;a.style.maxWidth="190px";d.appendChild(a);if(t){var p=document.createElement("div");p.textContent=t;d.appendChild(p);}log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}'
     + 'function cards(ps){if(!ps||!ps.length)return;var h=document.createElement("div");h.className="sa-m sa-b";'
@@ -1923,7 +2194,7 @@ function agentWidgetScript(cfgJson) {
     + 'fab.addEventListener("click",function(){box.classList.toggle("on");if(box.classList.contains("on")&&!log.childElementCount)b(C.greeting,"b");});'
     + 'box.querySelector("#sa-ai-x").addEventListener("click",function(){box.classList.remove("on");});'
     + 'document.getElementById("sa-ai-frm").addEventListener("submit",function(e){e.preventDefault();var inp=document.getElementById("sa-ai-in");var t=(inp.value||"").trim();if(!t)return;b(t,"u");inp.value="";'
-    + 'post("/__sa_ai/message",{text:t,history:hist.slice(-6)}).then(function(d){var r=(d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।";b(r,"b");hist.push({role:"user",content:t});hist.push({role:"assistant",content:r});if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});});'
+    + 'post("/__sa_ai/message",{text:t,history:hist.slice(-6),guest_session_id:guestId}).then(function(d){var r=(d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।";b(r,"b");hist.push({role:"user",content:t});hist.push({role:"assistant",content:r});if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});});'
     + 'var rec=null,chunks=[],mic=document.getElementById("sa-ai-mic");'
     + 'mic.addEventListener("click",function(){if(rec&&rec.state==="recording"){rec.stop();return;}'
     + 'if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){b("Voice not supported.","b");return;}'
@@ -1931,7 +2202,7 @@ function agentWidgetScript(cfgJson) {
     + 'rec.ondataavailable=function(e){if(e.data&&e.data.size)chunks.push(e.data);};'
     + 'rec.onstop=function(){mic.classList.remove("rec");s.getTracks().forEach(function(t){t.stop();});'
     + 'var bl=new Blob(chunks,{type:rec.mimeType||"audio/webm"}),rd=new FileReader();'
-    + 'rd.onloadend=function(){av(URL.createObjectURL(bl),"🎙️ Voice note…");post("/__sa_ai/voice",{audio_base64:String(rd.result||""),mime_type:bl.type}).then(function(d){if(d&&d.transcript)b("“"+d.transcript+"”","u");b((d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।","b");if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});};'
+    + 'rd.onloadend=function(){av(URL.createObjectURL(bl),"🎙️ Voice note…");post("/__sa_ai/voice",{audio_base64:String(rd.result||""),mime_type:bl.type,guest_session_id:guestId}).then(function(d){if(d&&d.transcript)b("“"+d.transcript+"”","u");b((d&&d.reply)||"দুঃখিত, আবার চেষ্টা করুন।","b");if(d&&d.products)cards(d.products);}).catch(function(){b("Network error.","b");});};'
     + 'rd.readAsDataURL(bl);};rec.start();mic.classList.add("rec");}).catch(function(){b("Microphone permission denied.","b");});});'
     + '})();';
 }
@@ -2039,10 +2310,55 @@ async function withAgentWidget(response, request, env) {
 }
 
 // Same-origin proxy used by the widget (never a cross-origin call, never a secret).
+var SA_MAX_VOICE_BODY_BYTES = 3 * 1024 * 1024;
+var SA_MAX_AUDIO_BYTES = 2 * 1024 * 1024;
+var SA_MAX_AUDIO_CHARS = 4 * Math.ceil(SA_MAX_AUDIO_BYTES / 3);
+
+function saGuestSessionId(parsed) {
+  var raw = String((parsed && (parsed.guest_session_id || parsed.guestSessionId)) || '').trim();
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,119}$/.test(raw) ? raw : '';
+}
+
+// Best-effort logged-in history: the customer's own session JWT goes to authworker,
+// which resolves strictly that customer's DO (brand mismatch = 403 there). Guest
+// history is stored by the AI worker itself from guest_session_id. Never blocks reply.
+async function saAppendLoggedInHistory(env, request, brandCode, turn) {
+  try {
+    var token = '';
+    var authHeader = String(request.headers.get('authorization') || '');
+    if (authHeader.indexOf('Bearer ') === 0) token = authHeader.slice(7).trim();
+    if (!token) {
+      var cookie = String(request.headers.get('cookie') || '');
+      var m = cookie.match(/(?:^|;\s*)nc_session=([^;]*)/);
+      if (m) token = decodeURIComponent(m[1]);
+    }
+    if (!token) return;
+    var base = authOriginOf(env);
+    if (!base) return;
+    await fetch(base + '/api/auth/nc/web-chat-history', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      body: JSON.stringify({
+        brand_unique_code: brandCode,
+        user_text: String(turn.userText || '').slice(0, 2000),
+        assistant_text: String(turn.assistantText || '').slice(0, 2000),
+        transcript: String(turn.transcript || '').slice(0, 2000),
+      }),
+    });
+  } catch (e) { /* history is best-effort */ }
+}
+
 async function handleAgentProxy(request, env, url) {
   const brandCode = String(env.BRAND_UNIQUE_CODE || '');
   if (!brandCode) return jsonResponse({ ok: false, error: 'missing_brand' }, 400);
-  const parsed = await request.json().catch(function () { return null; });
+  var rawBody = '';
+  try { rawBody = await request.text(); } catch (e) { rawBody = ''; }
+  var isVoicePath = url.pathname === '/__sa_ai/voice';
+  if (rawBody.length > (isVoicePath ? SA_MAX_VOICE_BODY_BYTES : 256 * 1024)) {
+    return jsonResponse({ ok: false, error: 'payload_too_large' }, 413);
+  }
+  var parsed = null;
+  try { parsed = JSON.parse(rawBody || 'null'); } catch (e) { parsed = null; }
   if (!parsed || typeof parsed !== 'object') return jsonResponse({ ok: false, error: 'invalid_json' }, 400);
 
   let owner = String(env.SA_CLIENT_ID || '');
@@ -2064,15 +2380,25 @@ async function handleAgentProxy(request, env, url) {
   }
 
   const isVoice = url.pathname === '/__sa_ai/voice';
+  const guestSessionId = saGuestSessionId(parsed);
   if (isVoice) {
-    const audio = String(parsed.audio_base64 || '');
+    const audio = String(parsed.audio_base64 || '').trim();
     if (!audio) return jsonResponse({ ok: false, error: 'missing_audio' }, 400);
+    // 2 MiB decoded-audio guard (base64 inflates by ~4/3) — oversized voice is
+    // rejected outright instead of being silently truncated.
+    const padding = (audio.match(/=+$/) || [''])[0].length;
+    const decodedBytes = Math.floor(audio.length * 3 / 4) - padding;
+    if (audio.length > SA_MAX_AUDIO_CHARS || decodedBytes > SA_MAX_AUDIO_BYTES) {
+      return jsonResponse({ ok: false, error: 'payload_too_large' }, 413);
+    }
     const result = await agentProxy(env, '/internal/ai/web/voice', 'web_voice', {
       brand: brandCode, client_id: owner, brand_id: brandId,
-      audio_base64: audio.slice(0, 7 * 1024 * 1024),
+      audio_base64: audio,
       mime_type: String(parsed.mime_type || '').slice(0, 80), channel: 'web',
+      guest_session_id: guestSessionId,
     });
     if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
+    await saAppendLoggedInHistory(env, request, brandCode, { transcript: result.data.transcript || '', assistantText: result.data.reply || '' });
     return jsonResponse({
       ok: true, transcript: result.data.transcript || '', reply: result.data.reply || '',
       products: result.data.products || [], credits: result.data.credits || null,
@@ -2084,8 +2410,10 @@ async function handleAgentProxy(request, env, url) {
   const result = await agentProxy(env, '/internal/ai/web/message', 'web_message', {
     brand: brandCode, client_id: owner, brand_id: brandId, text: text, channel: 'web',
     history: Array.isArray(parsed.history) ? parsed.history.slice(-8) : [],
+    guest_session_id: guestSessionId,
   });
   if (!result.ok) return jsonResponse({ ok: false, error: result.error || 'ai_error' }, result.status >= 400 ? result.status : 502);
+  await saAppendLoggedInHistory(env, request, brandCode, { userText: text, assistantText: result.data.reply || '' });
   return jsonResponse({
     ok: true, reply: result.data.reply || '', products: result.data.products || [],
     language: result.data.language || '', credits: result.data.credits || null,

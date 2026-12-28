@@ -140,6 +140,38 @@ export class NoCodeAuthObject extends DurableObject {
     await this.ctx.storage.put('access_list', next);
     return next.length !== list.length;
   }
+
+  // ---------- Logged-in Web AI chat history ----------
+  // web_chat_history -> last 50 messages ({ role, content, created_at }), each capped
+  // at 2,000 chars. This DO is strictly one customer (brand + email/telegram), so
+  // history stored here can only ever be read back by that same customer.
+  async getWebChatHistory(limit = 50) {
+    const list = await this.ctx.storage.get('web_chat_history');
+    const rows = Array.isArray(list) ? list : [];
+    const max = Math.min(Math.max(Math.trunc(Number(limit)) || 50, 1), 50);
+    return rows.slice(-max);
+  }
+
+  async appendWebChatTurn({ userText = '', assistantText = '', transcript = '' } = {}) {
+    const clean = (value) => String(value ?? '').trim().slice(0, 2000);
+    const now = Date.now();
+    const entries = [];
+    const userContent = clean(transcript || userText);
+    if (userContent) entries.push({ role: 'user', content: userContent, created_at: now });
+    const reply = clean(assistantText);
+    if (reply) entries.push({ role: 'assistant', content: reply, created_at: now });
+    if (!entries.length) return this.getWebChatHistory();
+    const list = await this.ctx.storage.get('web_chat_history');
+    const rows = Array.isArray(list) ? list : [];
+    const next = [...rows, ...entries].slice(-50);
+    await this.ctx.storage.put('web_chat_history', next);
+    return next;
+  }
+
+  async clearWebChatHistory() {
+    await this.ctx.storage.delete('web_chat_history');
+    return [];
+  }
 }
 
 export default NoCodeAuthObject;

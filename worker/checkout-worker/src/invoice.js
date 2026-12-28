@@ -95,7 +95,7 @@ export async function readInvoiceByOrder(env, brandCode, orderId) {
 // Idempotent paid transition: only a pending invoice can be marked paid, so a repeated
 // SMS/webhook can never double-fulfil an order. The BrandInvoiceObject is updated (and
 // the customer's orders_list / access_list pushed) the moment the payment is verified.
-export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}, { ctx = null } = {}) {
+export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}, { ctx = null, meta = {} } = {}) {
   const invoice = await readInvoice(env, brandCode, invoiceNo);
   if (!invoice) return { ok: false, error: 'invoice_not_found', invoice: null };
   if (invoice.status === 'paid') return { ok: true, already: true, invoice };
@@ -115,7 +115,10 @@ export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}, { c
   }
   // Server-side `Purchase` (event_id = transaction_id = invoice_no for dedup). Runs in
   // `ctx.waitUntil` when available and NEVER blocks or fails the payment verification.
-  queuePurchaseCapi(env, ctx, updated);
+  // Direct dispatch inside checkoutworker via shared/capi.js (no gateway hop). The
+  // `_fbp`/`_fbc` cookies captured at invoice creation are used when the verify
+  // request (SMS/DO path) carries no browser cookies of its own.
+  queuePurchaseCapi(env, ctx, updated, meta);
   return { ok: true, already: false, invoice: updated };
 }
 
@@ -266,4 +269,3 @@ export async function readMfsStatus(env, brandCode, now = Date.now(), clientId =
     return { ...MFS_OFFLINE };
   }
 }
-

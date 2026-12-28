@@ -23,7 +23,7 @@ import {
   readRegisteredHosts,
 } from '../../shared/domainAllowlist.js';
 import { signedAiHeaders, AI_ACTIONS } from '../../shared/aiSignature.js';
-import { jsonError, jsonResponse, readJsonBody, readKvJson } from '../../shared/sectionRuntime.js';
+import { jsonError, jsonResponse, readJsonBody, readKvJson, MAX_VOICE_BODY_BYTES } from '../../shared/sectionRuntime.js';
 import {
   generateWebAgentKey, // eslint-disable-line no-unused-vars
   isWebAgentApiKey,
@@ -34,11 +34,47 @@ import {
   webAgentProxyRecordKey,
 } from '../../shared/webAgentKey.js';
 import { widgetScript } from './widget.js';
+import { appendGuestChatTurn, guestChatStub, listGuestChatSessions, readGuestChatHistory } from '../../shared/guestWebChat.js';
+
 
 export const SERVICE_NAME = 'custom-web-ai-worker';
 export const MAX_MESSAGE_CHARS = 1500;
 export const MAX_AUDIO_BYTES = 2 * 1024 * 1024;
 export const MAX_AUDIO_CHARS = 4 * Math.ceil(MAX_AUDIO_BYTES / 3);
+
+// Guest session id: client-supplied opaque id (validated), never trusted beyond
+// shard routing + (brand, session) scoping inside the DO.
+export function guestSessionIdFrom(body) {
+  const raw = String(body?.guest_session_id || body?.guestSessionId || '').trim();
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,119}$/.test(raw) ? raw : '';
+}
+
+// Direct DO read for this Worker's own internal history endpoints. The shared
+// helpers fall back to CUSTOM_WEB_AI_WORKER service-binding calls when no direct
+// GUEST_WEB_CHAT_STORE binding exists (dashboard workers); here we must never
+// recurse into ourselves, so read the DO stub directly.
+async function readGuestHistoryDirect(env, { brandCode = '', guestSessionId = '', limit = 30 } = {}) {
+  const stub = guestChatStub(env, brandCode, guestSessionId);
+  if (!stub || typeof stub.history !== 'function') return { ok: false, messages: [] };
+  try {
+    const result = await stub.history({ brand_code: brandCode, guest_session_id: guestSessionId, limit });
+    return { ok: result?.ok !== false, messages: Array.isArray(result?.messages) ? result.messages : [] };
+  } catch {
+    return { ok: false, messages: [] };
+  }
+}
+
+async function listGuestSessionsDirect(env, { brandCode = '', limit = 100 } = {}) {
+  // Inside this Worker env.GUEST_WEB_CHAT_STORE exists, so the shared helper
+  // reads all 8 shards directly (no service-binding hop, no recursion).
+  return listGuestChatSessions(env, { brandCode, limit });
+}
+
+// Fire-and-forget guest history write: never delays or fails the AI reply.
+function rememberGuestTurn(env, brandCode, guestSessionId, turn) {
+  if (!guestSessionId || !guestChatStub(env, brandCode, guestSessionId)) return;
+  appendGuestChatTurn(env, { brandCode, guestSessionId, ...turn }).catch(() => null);
+}
 
 // Best-effort per-isolate rate limit (no KV write per request).
 const buckets = new Map();
@@ -260,6 +296,10 @@ async function handleMessage(request, env) {
     const status = result.status === 503 ? 503 : (result.status >= 400 ? result.status : 502);
     return withCors(jsonError(status, result.error || 'ai_error', 'The AI reply could not be generated.'), checked.record, request);
   }
+  rememberGuestTurn(env, checked.record.brand_unique_code, guestSessionIdFrom(body), {
+    userText: text,
+    assistantText: result.data.reply || '',
+  });
   return withCors(jsonResponse({
     ok: true,
     service: SERVICE_NAME,
@@ -273,7 +313,9 @@ async function handleMessage(request, env) {
 
 // POST /api/web-agent/voice
 async function handleVoice(request, env) {
-  const parsed = await readJsonBody(request);
+  // Voice route ONLY: allow a <= 2 MiB audio payload (base64 inflates it past the
+  // normal 256 KiB JSON cap). Normal routes (/message) keep the tight cap.
+  const parsed = await readJsonBody(request, { maxBytes: MAX_VOICE_BODY_BYTES });
   if (!parsed.ok) return jsonError(parsed.error === 'payload_too_large' ? 413 : 400, parsed.error, 'Send a valid JSON body.');
   const body = parsed.value;
   const audio = String(body.audio_base64 || '').trim();
@@ -300,6 +342,10 @@ async function handleVoice(request, env) {
     const status = result.status === 503 ? 503 : (result.status >= 400 ? result.status : 502);
     return withCors(jsonError(status, result.error || 'ai_error', 'The voice reply could not be generated.'), checked.record, request);
   }
+  rememberGuestTurn(env, checked.record.brand_unique_code, guestSessionIdFrom(body), {
+    transcript: result.data.transcript || '',
+    assistantText: result.data.reply || '',
+  });
   return withCors(jsonResponse({
     ok: true,
     service: SERVICE_NAME,
@@ -327,6 +373,24 @@ async function handleHealth(env) {
   });
 }
 
+// Internal read for the dashboard (site-read-worker calls this over the
+// CUSTOM_WEB_AI_WORKER service binding AFTER its own brand-ownership check).
+// Service-binding calls carry no public Origin, so a browser can never reach
+// these paths directly — the public router below only exposes them to
+// same-account bindings (cf-connecting-ip absent + no Origin).
+async function handleInternalGuestHistory(request, env, url) {
+  const brandCode = String(url.searchParams.get('brand') || '').trim();
+  if (!brandCode) return jsonError(400, 'missing_brand', 'brand is required.');
+  if (url.pathname.endsWith('/sessions')) {
+    const result = await listGuestSessionsDirect(env, { brandCode, limit: url.searchParams.get('limit') || 100 });
+    return jsonResponse({ ok: true, brand_unique_code: brandCode, sessions: result.sessions || [] });
+  }
+  const guestSessionId = String(url.searchParams.get('guest_session_id') || '').trim();
+  if (!guestSessionId) return jsonError(400, 'missing_guest_session_id', 'guest_session_id is required.');
+  const result = await readGuestHistoryDirect(env, { brandCode, guestSessionId, limit: url.searchParams.get('limit') || 30 });
+  return jsonResponse({ ok: true, brand_unique_code: brandCode, guest_session_id: guestSessionId, messages: result.messages || [] });
+}
+
 export async function handleRequest(request, env = {}) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -346,6 +410,15 @@ export async function handleRequest(request, env = {}) {
   }
   if (method === 'POST' && path === '/api/web-agent/voice') {
     return handleVoice(request, env);
+  }
+  // Dashboard history reads arrive over a service binding (no Origin header).
+  // A public browser request always carries an Origin/Referer for these paths,
+  // so it is rejected instead of leaking another brand's guest history.
+  if (method === 'GET' && (path === '/internal/web-chat-history' || path === '/internal/web-chat-history/sessions')) {
+    if (request.headers.get('origin') || request.headers.get('referer')) {
+      return jsonError(403, 'internal_only', 'This endpoint is internal.');
+    }
+    return handleInternalGuestHistory(request, env, url);
   }
   if (['/health', '/api/web-agent/health', '/api/web-agent/widget.js', '/api/web-agent/message', '/api/web-agent/voice'].includes(path)) {
     return jsonError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.');

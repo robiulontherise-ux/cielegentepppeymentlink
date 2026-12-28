@@ -3108,6 +3108,124 @@ export async function handleInternalCourierAutoBook(request, env) {
   }, 200, request, env);
 }
 
+// GET /api/nc/v1/account/course/:course_id/live-join -> gated redirect to the live
+// room. Students never receive the raw join_url in page HTML; this endpoint checks
+// course access + can_join_live (state === 'active') and only then redirects.
+export async function handleAccountCourseLiveJoin(request, env, courseIdParam) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const course = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+  if (!course) return json({ message: 'Course not found.' }, 404, request, env);
+  const courseState = normalizeCourseState(course.state, 'active');
+  if (courseState !== 'active') {
+    return json({ message: 'Live classes are closed for this course.', code: 'ARCHIVED' }, 403, request, env);
+  }
+  const joinUrl = course.live_class?.join_url || '';
+  if (!joinUrl) return json({ message: 'Live class link is not published yet.' }, 404, request, env);
+  return new Response(null, {
+    status: 302,
+    headers: { location: joinUrl, 'cache-control': 'no-store', referrerPolicy: 'no-referrer' },
+  });
+}
+
+// GET /api/nc/v1/account/courses -> the signed-in student's accessible courses for the
+// 4-tab My Courses UI (Recorded Classes / Live Classes / Exams / Archive). Access is
+// the SAME gate as the single-course page: owner, an active KV grant, or an active DO
+// access_list entry. Every row carries the backend flags the UI is driven by:
+// state, archived, can_join_live, can_start_exam.
+export async function handleAccountCourses(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ message: 'Site not found.' }, 404, request, env);
+  const isOwner = site.owner_email === auth.email;
+  const ids = await readBrandKv(env, courseKeys.index(brandCode), []);
+  const list = Array.isArray(ids) ? ids : [];
+  const courses = [];
+  for (const rawId of list.slice(0, 200)) {
+    const courseId = normalizeCourseId(rawId);
+    if (!courseId) continue;
+    const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
+    if (!course) continue;
+    const courseState = normalizeCourseState(course.state, 'active');
+    const email = String(auth.email || '').trim().toLowerCase();
+    const revoked = Array.isArray(course.revoked_access) ? course.revoked_access : [];
+    if (!isOwner && revoked.includes(email)) continue;
+    if (!isOwner) {
+      const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
+      if (!kvGrant || kvGrant.status !== 'active') {
+        const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
+        const entry = access?.data?.access || null;
+        if (!access || !access.ok || !entry || entry.status !== 'active') continue;
+      }
+    }
+    const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(brandCode, courseId), null));
+    const lessons = Array.isArray(course.lessons) ? course.lessons : (Array.isArray(course.curriculum) ? course.curriculum : []);
+    const live = course.live_class && typeof course.live_class === 'object' ? course.live_class : {};
+    courses.push({
+      course_id: courseId,
+      title: course.title || `Course ${courseId}`,
+      state: courseState,
+      archived: courseState === 'archived',
+      can_join_live: courseState === 'active',
+      can_start_exam: courseState === 'active',
+      admin: isOwner,
+      lessons_count: lessons.length,
+      live: {
+        scheduled: Boolean(live.schedule_at),
+        schedule_at: live.schedule_at || '',
+        title: live.title || '',
+      },
+      exams: doc.groups.map((group) => ({
+        id: group.id,
+        title: group.title,
+        mode: group.mode,
+        duration_mins: group.duration_mins,
+        has_pdf: Boolean(group.pdf_url),
+        questions_count: Array.isArray(group.questions) ? group.questions.length : 0,
+      })),
+    });
+  }
+  return json({ ok: true, admin: isOwner, courses }, 200, request, env);
+}
+
+// GET /api/nc/v1/account/course/:course_id/exam-pdf?exam_id= -> protected in-page PDF.
+// Access-gated exactly like the course page; the PDF is streamed same-origin with
+// no-store so the raw teacher URL is never handed to the browser.
+export async function handleAccountCourseExamPdf(request, env, courseIdParam, url) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const examId = String(url?.searchParams?.get('exam_id') || '').trim();
+  if (!examId) return json({ message: 'exam_id is required.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const exam = findExamGroup(doc, examId);
+  const pdfUrl = exam?.pdf_url || '';
+  if (!exam || !pdfUrl) return json({ message: 'Exam PDF not found.' }, 404, request, env);
+  let upstream;
+  try {
+    upstream = await fetch(pdfUrl, { redirect: 'follow' });
+  } catch {
+    return json({ message: 'Exam PDF could not be loaded.' }, 502, request, env);
+  }
+  if (!upstream.ok || !upstream.body) return json({ message: 'Exam PDF could not be loaded.' }, 502, request, env);
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      'content-type': 'application/pdf',
+      'cache-control': 'no-store',
+      'content-disposition': 'inline',
+      'x-content-type-options': 'nosniff',
+      'x-student-id': String(access.auth.email || ''),
+    },
+  });
+}
+
 // ---------- EdTech exam routes (MCQ + offline Vision queue + ranking) ----------
 
 const examKeys = {
@@ -3442,6 +3560,15 @@ export default {
       const accountCourseTelegramMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/telegram$/);
       if (accountCourseTelegramMatch && method === 'POST') {
         return await handleAccountCourseTelegram(request, env, decodeURIComponent(accountCourseTelegramMatch[1]));
+      }
+      if (method === 'GET' && pathname === '/api/nc/v1/account/courses') return await handleAccountCourses(request, env);
+      const accountCourseLiveJoinMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/live-join$/);
+      if (accountCourseLiveJoinMatch && method === 'GET') {
+        return await handleAccountCourseLiveJoin(request, env, decodeURIComponent(accountCourseLiveJoinMatch[1]));
+      }
+      const accountCourseExamPdfMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/exam-pdf$/);
+      if (accountCourseExamPdfMatch && method === 'GET') {
+        return await handleAccountCourseExamPdf(request, env, decodeURIComponent(accountCourseExamPdfMatch[1]), url);
       }
       const accountCourseMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)$/);
       if (accountCourseMatch && method === 'GET') {

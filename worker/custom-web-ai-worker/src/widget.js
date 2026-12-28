@@ -53,6 +53,14 @@ export function widgetScript({ publicId = '', apiBase = '/api/web-agent', name =
 
   var log = panel.querySelector('#sa-ai-log');
   var history = [];
+  var guestSessionId = '';
+  try {
+    guestSessionId = localStorage.getItem('sa_guest_session') || '';
+    if (!guestSessionId) {
+      guestSessionId = 'g-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      localStorage.setItem('sa_guest_session', guestSessionId);
+    }
+  } catch (e) { guestSessionId = 'g-' + Math.random().toString(36).slice(2); }
   function bubble(text, who) {
     var el = document.createElement('div');
     el.className = 'sa-m ' + (who === 'user' ? 'sa-user' : 'sa-bot');
@@ -90,7 +98,7 @@ export function widgetScript({ publicId = '', apiBase = '/api/web-agent', name =
     fetch(C.api + '/message', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(Object.assign({ key: C.key, history: history.slice(-6) }, payload))
+      body: JSON.stringify(Object.assign({ key: C.key, history: history.slice(-6), guest_session_id: guestSessionId }, payload))
     }).then(function (res) { return res.json(); }).then(function (data) {
       var reply = (data && data.reply) || 'Sorry, please try again.';
       bubble(reply, 'bot');
@@ -134,7 +142,7 @@ export function widgetScript({ publicId = '', apiBase = '/api/web-agent', name =
           fetch(C.api + '/voice', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ key: C.key, audio_base64: String(reader.result || ''), mime_type: blob.type })
+            body: JSON.stringify({ key: C.key, audio_base64: String(reader.result || ''), mime_type: blob.type, guest_session_id: guestSessionId })
           }).then(function (res) { return res.json(); }).then(function (data) {
             if (data && data.transcript) bubble('“' + data.transcript + '”', 'user');
             bubble((data && data.reply) || 'Sorry, please try again.', 'bot');

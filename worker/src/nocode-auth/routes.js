@@ -1067,6 +1067,44 @@ async function handleOrderRecord(request, env, helpers) {
   return helpers.json({ ok: true, invoice_id: invoiceId, order_id: order.order_id || invoiceId, access }, 201);
 }
 
+// ---------- Logged-in Web AI chat history ----------
+//   GET  /api/auth/nc/web-chat-history?brand=..&limit=.. -> this customer's own last 50
+//   POST /api/auth/nc/web-chat-history  { brand_unique_code, user_text?, assistant_text?, transcript? }
+//        -> appends one turn (2,000-char cap per message, last 50 kept)
+// Strict ownership: the account DO is resolved from the verified JWT only, and a
+// brand mismatch is 403 — one customer can never read another customer's history.
+async function handleWebChatHistoryRead(request, env, helpers) {
+  const url = new URL(request.url);
+  const brandCode = String(url.searchParams.get('brand') || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return helpers.json({ message: 'A valid brand is required.' }, 400);
+  }
+  const session = await readBearerSession(request, env, helpers);
+  if (!session) return helpers.json({ message: 'Authentication required.' }, 401);
+  if (session.brandCode !== brandCode) return helpers.json({ message: 'Brand mismatch.' }, 403);
+  const account = await resolveNoCodeAccountDo(env, brandCode, { email: session.email, telegramChatId: session.telegramChatId });
+  const messages = await account.getWebChatHistory(url.searchParams.get('limit') || 50);
+  return helpers.json({ ok: true, brand_unique_code: brandCode, messages }, 200);
+}
+
+async function handleWebChatHistoryAppend(request, env, helpers) {
+  const body = await helpers.readJson(request);
+  const brandCode = String(body.brand_unique_code || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return helpers.json({ message: 'A valid brand_unique_code is required.' }, 400);
+  }
+  const session = await readBearerSession(request, env, helpers);
+  if (!session) return helpers.json({ message: 'Authentication required.' }, 401);
+  if (session.brandCode !== brandCode) return helpers.json({ message: 'Brand mismatch.' }, 403);
+  const account = await resolveNoCodeAccountDo(env, brandCode, { email: session.email, telegramChatId: session.telegramChatId });
+  const messages = await account.appendWebChatTurn({
+    userText: String(body.user_text || body.text || ''),
+    assistantText: String(body.assistant_text || body.reply || ''),
+    transcript: String(body.transcript || ''),
+  });
+  return helpers.json({ ok: true, brand_unique_code: brandCode, messages }, 200);
+}
+
 // ---------- Router ----------
 
 export async function handleNoCodeAuthRoute(request, env, helpers) {
@@ -1136,6 +1174,7 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
     '/api/auth/nc/exchange': handleExchange,
     '/api/auth/nc/access/telegram': handleTelegramClaim,
     '/api/auth/nc/orders/record': handleOrderRecord,
+    '/api/auth/nc/web-chat-history': handleWebChatHistoryAppend,
   };
 
   const handler = postRoutes[path];
@@ -1146,10 +1185,10 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
   if (method === 'GET' && path === '/api/auth/nc/access') return handleAccessStatus(request, env, helpers);
   if (method === 'GET' && path === '/api/auth/nc/orders') return handleOrdersList(request, env, helpers);
   if (method === 'GET' && path === '/api/auth/nc/me') return handleSessionIdentity(request, env, helpers);
+  if (method === 'GET' && path === '/api/auth/nc/web-chat-history') return handleWebChatHistoryRead(request, env, helpers);
 
   return helpers.json({ message: 'Not found.' }, 404);
 }
-
 
 
 

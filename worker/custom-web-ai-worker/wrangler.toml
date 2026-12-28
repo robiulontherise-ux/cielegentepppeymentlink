@@ -1,5 +1,5 @@
 name = "custom-web-ai-worker"
-main = "src/index.js"
+main = "src/worker-entry.js"
 compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
 keep_vars = true
@@ -33,6 +33,17 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 [[services]]
 binding = "AI_WORKER"
 service = "socialagent-ai-worker"
+
+# GuestWebChatShardObject — 8 FIXED hash shards per brand for anonymous Web AI chat
+# history (`webchat:{brand}:shard-{hash(guest_session_id) % 8}`, last 30 messages,
+# 2,000-char cap, 8 GB prune guard, no alarm). SQLite-backed, no new KV namespace.
+[[durable_objects.bindings]]
+binding = "GUEST_WEB_CHAT_STORE"
+class_name = "GuestWebChatShardObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GuestWebChatShardObject"]
 
 # Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets):
 # - HMAC_SECRET  byte-identical to socialagent-ai-worker / apiworker / checkoutworker.

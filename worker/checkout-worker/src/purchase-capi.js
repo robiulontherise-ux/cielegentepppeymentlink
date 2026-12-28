@@ -16,6 +16,24 @@ export function purchaseValue(invoice = {}) {
   return Number(invoice?.paid_amount ?? invoice?.total_amount ?? invoice?.payable_amount) || 0;
 }
 
+// Reads the first-party Meta cookies `_fbp` / `_fbc` from a request Cookie header.
+// Values are short opaque ids; anything unexpected is dropped, never echoed.
+export function facebookCookiesFromRequest(request) {
+  const header = String(request?.headers?.get?.('cookie') || request?.headers?.get?.('Cookie') || '');
+  const out = { fbp: '', fbc: '' };
+  for (const part of header.split(';')) {
+    const trimmed = part.trim();
+    const eq = trimmed.indexOf('=');
+    if (eq < 1) continue;
+    const name = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    try { value = decodeURIComponent(value); } catch { /* keep raw */ }
+    if (name === '_fbp' && !out.fbp && /^[A-Za-z0-9._-]{1,512}$/.test(value)) out.fbp = value;
+    if (name === '_fbc' && !out.fbc && /^[A-Za-z0-9._-]{1,512}$/.test(value)) out.fbc = value;
+  }
+  return out;
+}
+
 export async function sendPurchaseCapi(env, invoice, meta = {}) {
   const invoiceNo = String(invoice?.invoice_no || '').trim();
   if (!invoiceNo) return { ok: false, skipped: true, error: 'missing_invoice_no' };
@@ -38,8 +56,10 @@ export async function sendPurchaseCapi(env, invoice, meta = {}) {
       eventSourceUrl,
       ip: meta.ip || '',
       userAgent: meta.userAgent || '',
-      fbp: meta.fbp || '',
-      fbc: meta.fbc || '',
+      // Explicit meta (e.g. cookies read from the verify request) wins; otherwise fall
+      // back to the values captured on the invoice at creation time.
+      fbp: meta.fbp || invoice._fbp || invoice.fbp || '',
+      fbc: meta.fbc || invoice._fbc || invoice.fbc || '',
     });
   } catch (error) {
     return { ok: false, error: String(error?.message || error).slice(0, 160) };
@@ -59,6 +79,7 @@ export function queuePurchaseCapi(env, ctx, invoice, meta = {}) {
 
 export default {
   purchaseValue,
+  facebookCookiesFromRequest,
   sendPurchaseCapi,
   queuePurchaseCapi,
 };

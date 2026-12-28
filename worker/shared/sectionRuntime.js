@@ -30,6 +30,10 @@ const CLIENT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,119}$/;
 const BRAND_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,119}$/;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
 const MAX_BODY_BYTES = 256 * 1024;
+// Voice notes are the ONE route allowed a larger JSON body: a <= 2 MiB audio file
+// becomes ~2.8 MB of base64 text. Callers opt in explicitly per-route; every normal
+// JSON route keeps the tight 256 KiB cap above.
+export const MAX_VOICE_BODY_BYTES = 3 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // JSON responses
@@ -50,10 +54,10 @@ export function jsonError(status, error, message, extra = {}) {
   return jsonResponse({ ok: false, error, message, ...extra }, status);
 }
 
-export async function readJsonBody(request) {
+export async function readJsonBody(request, { maxBytes = MAX_BODY_BYTES } = {}) {
   const raw = await request.text().catch(() => '');
   if (!raw) return { ok: true, value: {} };
-  if (raw.length > MAX_BODY_BYTES) return { ok: false, error: 'payload_too_large' };
+  if (raw.length > maxBytes) return { ok: false, error: 'payload_too_large' };
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -605,6 +609,7 @@ export default {
   SECTION_JWT_ISSUER,
   SECTION_REQUEST_HEADER,
   SECTION_REQUEST_VALUE,
+  MAX_VOICE_BODY_BYTES,
   jsonResponse,
   jsonError,
   readJsonBody,
@@ -636,4 +641,3 @@ export default {
   healthBody,
   createSectionWorker,
 };
-

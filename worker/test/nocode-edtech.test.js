@@ -553,7 +553,7 @@ test('/account dashboard shows the fixed buttons for each site_type', async () =
     const edtech = await worker.fetch(new Request('https://shop.example/account', { headers: cookie }), clientEnv('edtech'), { waitUntil() {} });
     assert.equal(edtech.status, 200);
     const edtechHtml = await edtech.text();
-    for (const label of ['Orders', 'Access', 'Classes', 'Live Class', 'Exams', 'Results']) {
+    for (const label of ['My Courses', 'Orders', 'Access', 'Exams', 'Results']) {
       assert.match(edtechHtml, new RegExp(`>${label}<`), `${label} button is present for edtech`);
     }
 
@@ -629,7 +629,8 @@ test('/account/course/:id is Locked (403) without an active access entry and ope
     assert.equal(allowed.status, 200);
     const html = await allowed.text();
     assert.match(html, /Join Live Class/);
-    assert.match(html, /Open Exam PDF/);
+    assert.match(html, /View Exam PDF/);
+    assert.doesNotMatch(html, /Open Exam PDF/);
     assert.match(html, /iframe\.videodelivery\.net\/stream-uid/);
     assert.match(html, /Get Telegram Invite \(1-time\)/);
     assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
