@@ -1792,12 +1792,12 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
-    // Exam engine (start / submit / result / leaderboard) — student's own JWT.
+    // Exam engine (start / submit / result / leaderboard / report) — student's own JWT.
     if (url.pathname.startsWith('/account/api/exams/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const action = url.pathname.slice('/account/api/exams/'.length);
-      if (!/^(start|submit|result|leaderboard)$/.test(action)) return jsonResponse({ message: 'Unknown exam action.' }, 404);
+      if (!/^(start|submit|result|leaderboard|report|reports)$/.test(action)) return jsonResponse({ message: 'Unknown exam action.' }, 404);
       const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/exams/' + action + url.search, {
         method: request.method,
         headers: {
@@ -2451,5 +2451,4 @@ const RUNTIME_SOURCE_ALL = [
   RUNTIME_SOURCE_MAIN_B,
   RUNTIME_SOURCE_AGENT,
 ].join('');
-
 

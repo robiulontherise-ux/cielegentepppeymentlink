@@ -1421,7 +1421,7 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
-    // Exam engine (start / submit / result / leaderboard) — student's own JWT.
+    // Exam engine (start / submit / result / leaderboard / report) — student's own JWT.
     if (url.pathname.startsWith('/account/api/exams/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
