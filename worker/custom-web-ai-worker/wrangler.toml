@@ -38,7 +38,7 @@ service = "socialagent-ai-worker"
 # history (`webchat:{brand}:shard-{hash(guest_session_id) % 8}`, last 30 messages,
 # 2,000-char cap, 8 GB prune guard, no alarm). SQLite-backed, no new KV namespace.
 [[durable_objects.bindings]]
-binding = "GUEST_WEB_CHAT_STORE"
+name = "GUEST_WEB_CHAT_STORE"
 class_name = "GuestWebChatShardObject"
 
 [[migrations]]
