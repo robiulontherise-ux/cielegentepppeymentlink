@@ -214,15 +214,16 @@ jobs:
           else
             export CLOUDFLARE_API_TOKEN="$CF_TOKEN"
             export CLOUDFLARE_ACCOUNT_ID="$CF_ACCOUNT"
-            npx --yes wrangler r2 bucket domain add mecopay-brand-logos \
+            npx --yes wrangler@4 r2 bucket domain add mecopay-brand-logos \
               --domain brand-assets.socialagent.site --zone-id "$zone_id" --min-tls 1.2 --force
           fi
 
       - name: Deploy ${{ matrix.dir }}
         if: steps.check-cloudflare.outputs.deploy == 'true'
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: ${{ matrix.dir }}
-          command: deploy --keep-vars
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx --yes wrangler@4 deploy --keep-vars
