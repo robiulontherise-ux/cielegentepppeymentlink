@@ -24,6 +24,8 @@ import {
 import { isRetryableWebhookStatus, sendSignedWebhook } from '../checkout-worker/src/fulfillment.js';
 import { runMetaAdsAutoRules } from '../shared/metaAds.js';
 import { buildCapiRequests, dispatchPurchaseCapi, normalizePingPayload, readCapiConfig } from '../shared/capi.js';
+import { buildCatalogLink } from '../ai-worker/src/engine.js';
+import { readSocialContext } from '../checkout-worker/src/index.js';
 import {
   SOCIAL_CHAT_MAX_CHARS,
   SOCIAL_CHAT_MAX_MESSAGES,
@@ -303,6 +305,31 @@ test('a non-social invoice never enqueues a social confirmation', async () => {
   };
   await handleOrderNotifyQueue(batch, env);
   assert.equal(acked, 1, 'an undeliverable job is acked, never retried forever');
+});
+
+test('the ?s=1 social link never exposes the customer chat id, and only its own brand can use it', async () => {
+  const env = {
+    HMAC_SECRET: HMAC,
+    CHECKOUT_HOST: 'checkout.socialagent.site',
+    BRAND_KV: makeKv({ [`paylink:${BRAND}:pl_1`]: { link_id: 'pl_1', payable_amount: 100 } }),
+  };
+  const chatId = '987654321';
+  const link = await buildCatalogLink(env, {
+    brandCode: BRAND,
+    item: { link_id: 'pl_1' },
+    socialContext: { source: 'social', channel: 'telegram', chat_id: chatId, brand_code: BRAND },
+  });
+  assert.match(link, /^https:\/\/checkout\.socialagent\.site\/pay\//);
+  assert.match(link, /sctx=/);
+  assert.doesNotMatch(link, new RegExp(chatId), 'the chat id is never in the public URL');
+
+  const token = new URL(link).searchParams.get('sctx');
+  const context = await readSocialContext(env, token, BRAND);
+  assert.deepEqual(context, { source: 'social', channel: 'telegram', chat_id: chatId });
+  // A different brand cannot reuse the blob (brand_code is checked server-side).
+  assert.equal(await readSocialContext(env, token, OTHER), null);
+  // A forged / plain value is rejected outright.
+  assert.equal(await readSocialContext(env, 'not-a-ciphertext', BRAND), null);
 });
 
 
