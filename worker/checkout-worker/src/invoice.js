@@ -15,6 +15,7 @@ import { readBrandRecord } from '../../shared/brandStore.js';
 import { incrementCouponUsage } from '../../shared/coupons.js';
 import { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey } from './invoice-keys.js';
 import { markBrandInvoicePaid, clientMfsStub, syncBrandInvoice } from './brand-invoices.js';
+import { queuePurchaseCapi } from './purchase-capi.js';
 
 export { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey };
 
@@ -94,7 +95,7 @@ export async function readInvoiceByOrder(env, brandCode, orderId) {
 // Idempotent paid transition: only a pending invoice can be marked paid, so a repeated
 // SMS/webhook can never double-fulfil an order. The BrandInvoiceObject is updated (and
 // the customer's orders_list / access_list pushed) the moment the payment is verified.
-export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}) {
+export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}, { ctx = null } = {}) {
   const invoice = await readInvoice(env, brandCode, invoiceNo);
   if (!invoice) return { ok: false, error: 'invoice_not_found', invoice: null };
   if (invoice.status === 'paid') return { ok: true, already: true, invoice };
@@ -112,6 +113,9 @@ export async function markInvoicePaid(env, brandCode, invoiceNo, patch = {}) {
   if (updated.coupon_code) {
     await incrementCouponUsage(env?.BRAND_KV, updated.brand_unique_code, updated.coupon_code).catch(() => null);
   }
+  // Server-side `Purchase` (event_id = transaction_id = invoice_no for dedup). Runs in
+  // `ctx.waitUntil` when available and NEVER blocks or fails the payment verification.
+  queuePurchaseCapi(env, ctx, updated);
   return { ok: true, already: false, invoice: updated };
 }
 

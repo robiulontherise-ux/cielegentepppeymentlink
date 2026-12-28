@@ -50,9 +50,20 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 name = "AI_CREDITS_DO"
 class_name = "AiCreditObject"
 
+# SocialChatShardObject — 8 FIXED hash shards per brand
+# (`chat_store_${n}:${brand_code}`, n = hash(platform + ":" + chat_id) % 8). Bounded:
+# newest 10 messages per thread, 2,000-char cap, 8 GB oldest-500 prune. No alarm.
+[[durable_objects.bindings]]
+name = "SOCIAL_CHAT_STORE"
+class_name = "SocialChatShardObject"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["AiCreditObject"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["SocialChatShardObject"]
 
 # Paylink signature check (the `?s=1` product link is signed server-side).
 [[services]]

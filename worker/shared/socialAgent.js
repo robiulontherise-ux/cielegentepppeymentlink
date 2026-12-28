@@ -1,5 +1,8 @@
 // Social Agent — 100% BYOK (bring your own keys) storage helpers.
 //
+// Channels: Messenger, Instagram DM and the Telegram Bot. The WhatsApp Business Cloud API
+// channel is removed; the WhatsApp Baileys bridge is a separate service.
+//
 // Everything lives in the EXISTING `BRAND_KV` namespace. No new KV namespace, no new
 // Durable Object, no database table:
 //
@@ -34,7 +37,7 @@ const HKDF_SALT = 'social-agent-byok-v1';
 const HKDF_INFO = 'aes-gcm-256';
 const MASK = '••••';
 
-export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'telegram', 'whatsapp']);
+export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'telegram']);
 
 // ---------------------------------------------------------------------------
 // Random tokens
@@ -197,12 +200,6 @@ const CHANNEL_FIELDS = Object.freeze({
     { key: 'page_access_token', type: 'secret', last4: 'page_token_last4' },
     { key: 'meta_app_secret', type: 'secret', last4: 'app_secret_last4' },
   ],
-  whatsapp: [
-    { key: 'phone_number_id', type: 'text', max: 64 },
-    { key: 'waba_id', type: 'text', max: 64 },
-    { key: 'access_token', type: 'secret', last4: 'access_token_last4' },
-    { key: 'meta_app_secret', type: 'secret', last4: 'app_secret_last4' },
-  ],
   telegram: [
     { key: 'bot_token', type: 'secret', last4: 'bot_token_last4' },
   ],
@@ -224,7 +221,6 @@ export function emptySocialConfig(brandCode = '') {
     channels: {
       messenger: emptyChannel('messenger'),
       instagram: emptyChannel('instagram'),
-      whatsapp: emptyChannel('whatsapp'),
       telegram: { bot_token: '', bot_token_last4: '', bot_username: '', secret_token: '', connected_at: '' },
     },
     created_at: '',
@@ -294,7 +290,6 @@ export function channelConfigured(config, channel) {
   const entry = channels[channel] || {};
   if (channel === 'messenger') return Boolean(entry.page_id && entry.page_access_token && entry.meta_app_secret);
   if (channel === 'instagram') return Boolean(entry.account_id && entry.page_access_token && entry.meta_app_secret);
-  if (channel === 'whatsapp') return Boolean(entry.phone_number_id && entry.access_token && entry.meta_app_secret);
   if (channel === 'telegram') return Boolean(entry.bot_token && entry.bot_username);
   return false;
 }
@@ -341,15 +336,6 @@ export function publicSocialConfigView(config, { baseUrl = 'https://api.socialag
         account_id: entry.account_id || '',
         has_page_token: Boolean(entry.page_access_token),
         page_token_last4: entry.page_token_last4 || '',
-        has_app_secret: Boolean(entry.meta_app_secret),
-        app_secret_last4: entry.app_secret_last4 || '',
-      });
-    } else if (channel === 'whatsapp') {
-      Object.assign(item, {
-        phone_number_id: entry.phone_number_id || '',
-        waba_id: entry.waba_id || '',
-        has_access_token: Boolean(entry.access_token),
-        access_token_last4: entry.access_token_last4 || '',
         has_app_secret: Boolean(entry.meta_app_secret),
         app_secret_last4: entry.app_secret_last4 || '',
       });

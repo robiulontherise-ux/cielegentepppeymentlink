@@ -161,19 +161,42 @@ export async function readWebhookBrand(env, webhookCode) {
   };
 }
 
-// Keeps `meta:page:{id}` in sync so an inbound Messenger/IG/WhatsApp event can be mapped
-// back to the brand (and deletes the stale id when the user replaces it).
+// Keeps `meta:page:{id}` in sync so an inbound Messenger/IG event can be mapped back to
+// the brand (and deletes the stale id when the user replaces it).
+//
+// Cross-brand hijack guard: `meta:page:{id}` is a GLOBAL index, so before writing we read
+// the existing record. If it already belongs to a DIFFERENT `brand_unique_code` or
+// `client_id`, the write is refused with `page_id_already_claimed` (409 upstream) — one
+// brand can never steal another brand's page id and receive its inbound messages.
+// The stale `previousPageId` is only deleted AFTER the claim check passes, so a rejected
+// save never destroys the caller's own existing mapping.
 export async function syncMetaPageIndex(env, { brandCode, clientId, brandId, pageId, previousPageId }) {
   const next = String(pageId || '').trim();
   const previous = String(previousPageId || '').trim();
+  const brand = String(brandCode || '').trim();
+  const client = String(clientId || '').trim();
+  if (!next) {
+    if (previous) await deleteKvKey(env?.BRAND_KV, metaPageKey(previous));
+    return { ok: true, claimed: false };
+  }
+  const existing = await readKvJson(env?.BRAND_KV, metaPageKey(next), null);
+  if (existing) {
+    const existingBrand = String(existing.brand_unique_code || '').trim();
+    const existingClient = String(existing.client_id || '').trim();
+    const sameBrand = Boolean(brand) && existingBrand === brand;
+    const sameClient = !existingClient || existingClient === client;
+    if (!sameBrand || !sameClient) {
+      return { ok: false, error: 'page_id_already_claimed' };
+    }
+  }
   if (previous && previous !== next) await deleteKvKey(env?.BRAND_KV, metaPageKey(previous));
-  if (!next) return false;
-  return writeKvJson(env?.BRAND_KV, metaPageKey(next), {
-    brand_unique_code: brandCode,
-    client_id: clientId,
+  const written = await writeKvJson(env?.BRAND_KV, metaPageKey(next), {
+    brand_unique_code: brand,
+    client_id: client,
     brand_id: brandId,
     updated_at: new Date().toISOString(),
   });
+  return written ? { ok: true, claimed: true } : { ok: false, error: 'kv_write_failed' };
 }
 
 // Telegram auto-configuration: the ONLY credential the client pastes is the Bot Token.
@@ -266,24 +289,29 @@ async function handleSaveConfig(request, env) {
   const incoming = body.value.channels && typeof body.value.channels === 'object' ? body.value.channels : {};
   const warnings = [];
 
-  // Meta channels (Messenger / Instagram / WhatsApp Business API) — BYOK only.
-  for (const channel of ['messenger', 'instagram', 'whatsapp']) {
+  // Meta channels (Messenger / Instagram) — BYOK only. WhatsApp Business Cloud API is
+  // removed; the WhatsApp Baileys bridge ships separately (Prompt 5).
+  for (const channel of ['messenger', 'instagram']) {
     const input = incoming[channel];
     if (!input || typeof input !== 'object') continue;
-    const previousId = channel === 'whatsapp'
-      ? config.channels.whatsapp.phone_number_id
-      : config.channels[channel].page_id || config.channels[channel].account_id;
+    const previousId = config.channels[channel].page_id || config.channels[channel].account_id;
     config = await applyChannelInput(env, config, channel, input);
-    const nextId = channel === 'whatsapp'
-      ? config.channels.whatsapp.phone_number_id
-      : config.channels[channel].page_id || config.channels[channel].account_id;
-    await syncMetaPageIndex(env, {
+    const nextId = config.channels[channel].page_id || config.channels[channel].account_id;
+    const indexed = await syncMetaPageIndex(env, {
       brandCode: owned.brandCode,
       clientId: ctx.clientId,
       brandId,
       pageId: nextId,
       previousPageId: previousId,
     });
+    if (!indexed.ok) {
+      // One page id can never be claimed by two brands: refuse the whole save.
+      return apiError(
+        409,
+        indexed.error || 'page_id_already_claimed',
+        'This Meta page/account id is already connected to another brand.',
+      );
+    }
   }
 
   // Telegram: Bot Token ONLY. Validate with getMe, then register the webhook automatically.
@@ -370,8 +398,8 @@ async function handleDisconnect(request, env) {
   if (!body.ok) return apiError(400, body.error, 'Send a valid JSON object body.');
   const brandId = String(body.value.brand_id || '').trim();
   const channel = String(body.value.channel || '').trim().toLowerCase();
-  if (!['messenger', 'instagram', 'whatsapp', 'telegram'].includes(channel)) {
-    return apiError(400, 'invalid_channel', 'channel must be messenger, instagram, whatsapp or telegram.');
+  if (!['messenger', 'instagram', 'telegram'].includes(channel)) {
+    return apiError(400, 'invalid_channel', 'channel must be messenger, instagram or telegram.');
   }
   const owned = await requireOwnedBrand(env, ctx.clientId, brandId);
   if (!owned.ok) return owned.response;
@@ -401,22 +429,6 @@ async function handleDisconnect(request, env) {
       previousPageId: config.channels.instagram.account_id,
     });
     config.channels.instagram = { account_id: '', page_access_token: '', page_token_last4: '', meta_app_secret: '', app_secret_last4: '' };
-  } else {
-    await syncMetaPageIndex(env, {
-      brandCode: owned.brandCode,
-      clientId: ctx.clientId,
-      brandId,
-      pageId: '',
-      previousPageId: config.channels.whatsapp.phone_number_id,
-    });
-    config.channels.whatsapp = {
-      phone_number_id: '',
-      waba_id: '',
-      access_token: '',
-      access_token_last4: '',
-      meta_app_secret: '',
-      app_secret_last4: '',
-    };
   }
 
   const saved = await saveSocialConfig(env, config);
@@ -439,7 +451,8 @@ export async function handleSocialApi(request, env) {
       byok: true,
       storage: 'kv',
       encryption: hasEncryptionSecret(env),
-      channels: ['messenger', 'instagram', 'telegram', 'whatsapp'],
+      channels: ['messenger', 'instagram', 'telegram'],
+      whatsapp_baileys: 'coming_soon',
       time: new Date().toISOString(),
     });
   }

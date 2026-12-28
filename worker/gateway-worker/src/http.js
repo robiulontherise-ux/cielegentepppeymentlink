@@ -1,4 +1,4 @@
-import { escapeHtml } from './html.js';
+import { escapeHtml } from '../../shared/html.js';
 
 export function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {

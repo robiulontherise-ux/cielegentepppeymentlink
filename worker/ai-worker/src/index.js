@@ -26,6 +26,7 @@ import {
 import { consumeReplyCredit, notifyCreditAlert, readCredits, topupCredits } from './credits.js';
 import { AiQueueRetryError, generateAiReply, transcribeVoice } from './engine.js';
 import { composeSocialText, normalizeChannel, readSocialAgentConfig, sendSocialReply } from './social-send.js';
+import { appendSocialChatTurns, readSocialChatHistory } from './social-chat-store.js';
 import {
   AI_DLQ,
   AI_TEXT_QUEUE,
@@ -159,7 +160,7 @@ async function maybeAlert(env, context, record, serviceOn) {
 // Reply pipeline (service ON + credits > 0 -> AI -> atomic -1 -> alert)
 // ---------------------------------------------------------------------------
 
-export async function replyForBrand(env, context, { text = '', channel = 'web', history = [], config = null } = {}) {
+export async function replyForBrand(env, context, { text = '', channel = 'web', history = [], config = null, chatId = '' } = {}) {
   if (!context.serviceOn) {
     const wallet = await readCredits(env, context.code);
     await maybeAlert(env, context, wallet?.record || null, false);
@@ -190,6 +191,7 @@ export async function replyForBrand(env, context, { text = '', channel = 'web', 
     brandId: context.brandId,
     text,
     channel,
+    chatId,
     history,
     agentName: String(agent.agentName || agent.name || '').trim(),
     extraPrompt: String(agent.agentPrompt || '').trim(),
@@ -235,16 +237,38 @@ function base64ToBytes(value) {
   }
 }
 
+export const MAX_VOICE_BYTES = 2 * 1024 * 1024;
+export const VOICE_TOO_LARGE_NOTICE = 'Sorry, that voice note is too large (max 2 MB). Please send a text message or a shorter voice note. / ভয়েস নোটটি বড় হয়ে গেছে, অনুগ্রহ করে টেক্সট বা ছোট ভয়েস নোট পাঠান।';
+
 // One Queue message -> one reply. Throwing (AiQueueRetryError) makes the Queue retry,
 // then the dead-letter queue after `max_retries`.
 export async function processJob(env, job = {}) {
   const type = String(job.type || 'social').toLowerCase();
+  const channel = normalizeChannel(job.channel);
+  const senderId = String(job.sender_id || job.conversation_id || '').slice(0, 120);
   const context = await resolveBrandContext(env, {
     brand: job.brand,
     clientId: job.client_id,
     brandId: job.brand_id,
   });
   if (!context) return { ok: false, skipped: true, error: 'unknown_brand' };
+
+  // Voice-note safety guard: a >2 MB audio file is never handed to Whisper. The customer
+  // gets a polite text asking for a text message or a shorter voice note.
+  if (job.audio_base64) {
+    const audioBytes = base64ToBytes(job.audio_base64).byteLength;
+    if (audioBytes > MAX_VOICE_BYTES) {
+      if (type === 'social' && senderId) {
+        await sendSocialReply(env, {
+          channel,
+          recipient: senderId,
+          text: VOICE_TOO_LARGE_NOTICE,
+          brandCode: context.code,
+        }).catch(() => null);
+      }
+      return { ok: false, skipped: true, error: 'voice_too_large', bytes: audioBytes };
+    }
+  }
 
   let text = String(job.text || '').trim();
   let transcript = '';
@@ -256,7 +280,13 @@ export async function processJob(env, job = {}) {
   }
   if (!text) return { ok: false, skipped: true, error: 'empty_message' };
 
-  const channel = normalizeChannel(job.channel);
+  // Server-side chat history (sharded SQLite DO): the last 10 turns for this exact
+  // (brand, platform, chat_id) thread. A stored history wins over whatever the caller sent.
+  const storedHistory = type === 'social' && senderId
+    ? await readSocialChatHistory(env, { brandCode: context.code, platform: channel, chatId: senderId, limit: 10 })
+    : [];
+  const history = storedHistory.length ? storedHistory : job.history;
+
   // Brand-scoped KV cache (5-15 min): a common question answers in <50ms and does NOT
   // consume a second credit. A product/config update bumps the cache version.
   let result = await readCachedReply(env, { brandCode: context.code, text, channel });
@@ -266,7 +296,8 @@ export async function processJob(env, job = {}) {
     result = await replyForBrand(env, context, {
       text,
       channel,
-      history: job.history,
+      history,
+      chatId: senderId,
     });
     if (!result.ok) return { ok: false, error: result.error, credits: result.credits || null };
     await writeCachedReply(env, {
@@ -276,6 +307,17 @@ export async function processJob(env, job = {}) {
       payload: result,
     });
     result = { ...result, cache: 'miss' };
+  }
+
+  // Persist BOTH turns right after the AI responds (trim-on-write keeps 10 per thread).
+  if (type === 'social' && senderId) {
+    await appendSocialChatTurns(env, {
+      brandCode: context.code,
+      platform: channel,
+      chatId: senderId,
+      userText: text,
+      replyText: result.reply,
+    });
   }
 
   const conversationId = String(job.conversation_id || job.sender_id || 'default');
@@ -333,6 +375,8 @@ async function handleHealth(env = {}) {
     storage: 'kv+durable-objects+queues',
     hmac_secret: hmac.length >= 32,
     brand_proxy_secret: 'kv webagent:proxy:{brand}',
+    // Sharded Social chat history DO: 8 fixed shards per brand, 10-message thread trim.
+    social_chat_store: Boolean(env?.SOCIAL_CHAT_STORE),
     queues: {
       voice: AI_VOICE_QUEUE,
       text: AI_TEXT_QUEUE,

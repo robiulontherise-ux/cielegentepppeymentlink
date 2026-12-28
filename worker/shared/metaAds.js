@@ -504,61 +504,66 @@ export async function runMetaAdsAutoRules(env, { now = Date.now(), brandCodes = 
   const index = Array.isArray(brandCodes) ? brandCodes : await readEnabledBrandIndex(env);
   const results = [];
   for (const brandCode of index.slice(0, 100)) {
-    const config = await readMetaAdsConfig(env, brandCode);
-    if (!config.enabled || !config.auto_rules || !config.ad_account_id || !config.access_token) {
-      results.push({ brand: brandCode, skipped: 'not_enabled' });
-      continue;
+    // Per-brand isolation: one brand's KV/Graph error is recorded and the loop moves on,
+    // so a single broken token can never stop every other brand from being evaluated.
+    try {
+      results.push(await evaluateBrandAutoRules(env, brandCode, { now }));
+    } catch (error) {
+      results.push({ brand: brandCode, error: String(error?.message || error).slice(0, 160) });
     }
-    let snapshot = await readMetaAdsCache(env, brandCode);
-    const fetchedAt = Date.parse(String(snapshot?.fetched_at || '')) || 0;
-    if (!snapshot || !fetchedAt || now - fetchedAt > CACHE_TTL_SECONDS * 1000) {
-      const synced = await syncMetaAdsInsights(env, { brandCode, config, datePreset: 'today', now });
-      if (!synced.ok) {
-        results.push({ brand: brandCode, error: synced.error });
-        continue;
-      }
-      snapshot = synced.snapshot;
-    }
-
-    const plan = evaluateAutoRules({ config, snapshot, now });
-    if (!plan.actions.length) {
-      results.push({ brand: brandCode, actions: 0, skipped: plan.skipped });
-      continue;
-    }
-
-    const applied = [];
-    for (const action of plan.actions.slice(0, 25)) {
-      const result = await applyMetaAdsAction(env, {
-        brandCode,
-        config,
-        objectId: action.object_id,
-        objectType: action.object_type,
-        action: action.action,
-        reason: action.reason,
-        source: 'auto',
-        name: action.name,
-        now,
-      });
-      applied.push({ ...action, ok: result.ok, error: result.error || '' });
-    }
-    const paused = applied.some((item) => item.action === 'pause' && item.ok);
-    const next = {
-      ...config,
-      last_action_at: new Date(now).toISOString(),
-      last_pause_at: paused ? new Date(now).toISOString() : config.last_pause_at,
-    };
-    await saveMetaAdsConfig(env, next);
-
-    if (config.telegram_alert_enabled) {
-      const contact = await readKvJson(env?.BRAND_KV, `client:${config.client_id}:contact`, {});
-      const target = resolveAlertTarget(contact || {}, env);
-      if (target.channel === 'telegram' && target.chat_id) {
-        await sendTelegramAlert(env, { chatId: target.chat_id, text: alertTextFor({ brandCode, actions: applied }) });
-      }
-    }
-    results.push({ brand: brandCode, actions: applied.length, applied });
   }
   return { ok: true, evaluated: results.length, results };
+}
+
+async function evaluateBrandAutoRules(env, brandCode, { now = Date.now() } = {}) {
+  const config = await readMetaAdsConfig(env, brandCode);
+  if (!config.enabled || !config.auto_rules || !config.ad_account_id || !config.access_token) {
+    return { brand: brandCode, skipped: 'not_enabled' };
+  }
+  let snapshot = await readMetaAdsCache(env, brandCode);
+  const fetchedAt = Date.parse(String(snapshot?.fetched_at || '')) || 0;
+  if (!snapshot || !fetchedAt || now - fetchedAt > CACHE_TTL_SECONDS * 1000) {
+    const synced = await syncMetaAdsInsights(env, { brandCode, config, datePreset: 'today', now });
+    if (!synced.ok) return { brand: brandCode, error: synced.error };
+    snapshot = synced.snapshot;
+  }
+
+  const plan = evaluateAutoRules({ config, snapshot, now });
+  if (!plan.actions.length) {
+    return { brand: brandCode, actions: 0, skipped: plan.skipped };
+  }
+
+  const applied = [];
+  for (const action of plan.actions.slice(0, 25)) {
+    const result = await applyMetaAdsAction(env, {
+      brandCode,
+      config,
+      objectId: action.object_id,
+      objectType: action.object_type,
+      action: action.action,
+      reason: action.reason,
+      source: 'auto',
+      name: action.name,
+      now,
+    });
+    applied.push({ ...action, ok: result.ok, error: result.error || '' });
+  }
+  const paused = applied.some((item) => item.action === 'pause' && item.ok);
+  const next = {
+    ...config,
+    last_action_at: new Date(now).toISOString(),
+    last_pause_at: paused ? new Date(now).toISOString() : config.last_pause_at,
+  };
+  await saveMetaAdsConfig(env, next);
+
+  if (config.telegram_alert_enabled) {
+    const contact = await readKvJson(env?.BRAND_KV, `client:${config.client_id}:contact`, {});
+    const target = resolveAlertTarget(contact || {}, env);
+    if (target.channel === 'telegram' && target.chat_id) {
+      await sendTelegramAlert(env, { chatId: target.chat_id, text: alertTextFor({ brandCode, actions: applied }) });
+    }
+  }
+  return { brand: brandCode, actions: applied.length, applied };
 }
 
 export default {

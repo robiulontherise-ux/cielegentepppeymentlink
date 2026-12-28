@@ -1,6 +1,6 @@
 // AI surfaces: the No-Code auto-render widget (ON / OFF / 0 credits), custom-web-ai-worker
 // API key + Origin allowlist, checkoutworker return_url allowlist, apiworker ingest, and
-// the WhatsApp / TikTok dashboard options.
+// the Social Agent dashboard channels (WhatsApp Business Cloud API removed).
 //
 //   cd worker && node --test test/ai-surfaces.test.js
 
@@ -48,22 +48,24 @@ function jsonResponse(data) {
   return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
 }
 
-test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web/WhatsApp, no TikTok', async () => {
+test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web + Baileys (WhatsApp Cloud API removed)', async () => {
   const source = await readFile(path.join(here, '..', '..', 'src', 'components', 'my-site', 'SocialCustomAgent.tsx'), 'utf8');
   assert.doesNotMatch(source, /tiktok/i, 'TikTok is removed from Social Agent');
   assert.match(source, /badge: 'FREE'/);
   assert.match(source, /FREE \(3,000 replies\)/);
   assert.match(source, /FREE \(Unofficial\) · Coming Soon/);
-  assert.match(source, /badge: 'PAID'/);
-  assert.match(source, /Meta সরাসরি প্রতি কনভারসেশনে বিল করে/, 'WhatsApp PAID note is explicit');
+  // WhatsApp Business Cloud API is fully removed from the dashboard.
+  assert.doesNotMatch(source, /WhatsApp Business API/);
+  assert.doesNotMatch(source, /badge: 'PAID'/);
+  assert.doesNotMatch(source, /waba_id|phone_number_id|whatsapp_business_account/);
   assert.match(source, /Regenerate Webhook/);
   assert.match(source, /Webhook URL/);
   assert.match(source, /Verify Token/);
   assert.doesNotMatch(source, /mecopay_verify_token_2026/i);
   assert.doesNotMatch(source, /MecoPay/);
   assert.doesNotMatch(source, /mecopay\.space/);
-  // Only the four BYOK channels + Web + Baileys are listed.
-  for (const name of ['Messenger', 'Instagram DM', 'Telegram Bot', 'Web AI Agent', 'WhatsApp Business API', 'WhatsApp Baileys']) {
+  // Only the three BYOK channels + Web + the Baileys coming-soon card are listed.
+  for (const name of ['Messenger', 'Instagram DM', 'Telegram Bot', 'Web AI Agent', 'WhatsApp Baileys']) {
     assert.match(source, new RegExp(name.replace(/[()]/g, '\\$&')));
   }
 });

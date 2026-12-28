@@ -12,7 +12,7 @@ interface SocialCustomAgentProps {
   sharedContext?: SharedDashboardPageContext;
 }
 
-type ChannelId = 'messenger' | 'instagram' | 'telegram' | 'web' | 'whatsapp' | 'baileys';
+type ChannelId = 'messenger' | 'instagram' | 'telegram' | 'web' | 'baileys';
 
 interface ChannelDef {
   id: ChannelId;
@@ -59,15 +59,6 @@ const CHANNELS: ChannelDef[] = [
     badge: 'FREE (3,000 replies)',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
     summary: 'No-Code সাইট ও Custom Website-এ একই AI এজেন্ট (৩,০০০ ফ্রি রিপ্লাই)।',
-  },
-  {
-    id: 'whatsapp',
-    name: 'WhatsApp Business API',
-    icon: '🟢',
-    badge: 'PAID',
-    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-    meta: true,
-    summary: 'Meta সরাসরি বিল করে — এই চ্যানেল ফ্রি নয়। নিজের WABA ক্রেডেনশিয়াল লাগবে।',
   },
   {
     id: 'baileys',
@@ -121,29 +112,19 @@ const GUIDES: Record<ChannelId, { title: string; steps: string[]; note?: string 
       'ফ্রি প্ল্যানে ৩,০০০ রিপ্লাই; শেষ হলে টপ-আপ করুন।',
     ],
   },
-  whatsapp: {
-    title: 'WhatsApp Business API Guide (PAID)',
-    steps: [
-      'Meta Business Suite → WhatsApp Business Account (WABA) তৈরি করুন।',
-      'Phone Number ID ও WABA ID কপি করুন।',
-      'System User থেকে Permanent Access Token নিন।',
-      'App Secret সহ Webhook URL ও Verify Token Meta App-এ বসান।',
-    ],
-    note: 'Meta সরাসরি প্রতি কনভারসেশনে বিল করে — এটি ফ্রি চ্যানেল নয়।',
-  },
   baileys: {
     title: 'WhatsApp Baileys (Coming Soon)',
     steps: [
       'সাধারণ WhatsApp নম্বর QR স্ক্যান করে যুক্ত করার ফিচারটি এখনো তৈরি হচ্ছে।',
-      'ততক্ষণ WhatsApp Business API (PAID) ব্যবহার করুন।',
+      'চালু হলে এখানেই QR স্ক্যান করে আপনার নিজের নম্বর যুক্ত করতে পারবেন।',
     ],
+    note: 'WhatsApp Business Cloud API (Meta-বিলড) চ্যানেলটি সম্পূর্ণ সরিয়ে দেওয়া হয়েছে।',
   },
 };
 
 const EMPTY_FORM = {
   messenger: { page_id: '', page_access_token: '', meta_app_secret: '' },
   instagram: { account_id: '', page_access_token: '', meta_app_secret: '' },
-  whatsapp: { phone_number_id: '', waba_id: '', access_token: '', meta_app_secret: '' },
   telegram: { bot_token: '' },
 };
 
@@ -210,11 +191,6 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
         ...current,
         messenger: { ...current.messenger, page_id: data?.channels?.messenger?.page_id || '' },
         instagram: { ...current.instagram, account_id: data?.channels?.instagram?.account_id || '' },
-        whatsapp: {
-          ...current.whatsapp,
-          phone_number_id: data?.channels?.whatsapp?.phone_number_id || '',
-          waba_id: data?.channels?.whatsapp?.waba_id || '',
-        },
         telegram: { bot_token: '' },
       }));
     } catch (error: any) {
@@ -362,7 +338,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             Social Agent
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            নিজের Messenger, Instagram, Telegram ও WhatsApp Business API চ্যানেল যুক্ত করুন — ১০০% BYOK, কোনো সেন্ট্রাল App Key নেই।
+            নিজের Messenger, Instagram ও Telegram চ্যানেল যুক্ত করুন — ১০০% BYOK, কোনো সেন্ট্রাল App Key নেই।
           </p>
         </div>
         {brandOptions.length > 1 && (
@@ -512,56 +488,6 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
             )}
 
 
-            {channel === 'whatsapp' && (
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-200 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>WhatsApp Business API ফ্রি নয় — Meta সরাসরি প্রতি কনভারসেশনে বিল করে।</span>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Phone Number ID</label>
-                  <input
-                    type="text"
-                    value={form.whatsapp.phone_number_id}
-                    onChange={(e) => setForm((current: any) => ({ ...current, whatsapp: { ...current.whatsapp, phone_number_id: e.target.value } }))}
-                    placeholder="e.g. 105649XXXXXXXX"
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">WABA ID</label>
-                  <input
-                    type="text"
-                    value={form.whatsapp.waba_id}
-                    onChange={(e) => setForm((current: any) => ({ ...current, whatsapp: { ...current.whatsapp, waba_id: e.target.value } }))}
-                    placeholder="e.g. 102290129340398"
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Permanent Access Token</label>
-                  <input
-                    type="password"
-                    value={form.whatsapp.access_token}
-                    onChange={(e) => setForm((current: any) => ({ ...current, whatsapp: { ...current.whatsapp, access_token: e.target.value } }))}
-                    placeholder={maskPlaceholder(config?.channels?.whatsapp?.has_access_token, config?.channels?.whatsapp?.access_token_last4) || 'EAAG...'}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Meta App Secret</label>
-                  <input
-                    type="password"
-                    value={form.whatsapp.meta_app_secret}
-                    onChange={(e) => setForm((current: any) => ({ ...current, whatsapp: { ...current.whatsapp, meta_app_secret: e.target.value } }))}
-                    placeholder={maskPlaceholder(config?.channels?.whatsapp?.has_app_secret, config?.channels?.whatsapp?.app_secret_last4) || 'App Secret'}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-
             {channel === 'telegram' && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -601,7 +527,7 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
 
             {channel === 'baileys' && (
               <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl text-xs text-slate-400">
-                সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করার সুবিধাটি এখনো তৈরি হচ্ছে (Coming Soon)। ততক্ষণ WhatsApp Business API ব্যবহার করুন।
+                সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করার সুবিধাটি এখনো তৈরি হচ্ছে (Coming Soon)।
               </div>
             )}
 

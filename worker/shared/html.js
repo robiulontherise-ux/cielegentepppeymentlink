@@ -1,5 +1,5 @@
-// HTML/JSON escaping helpers shared by the gateway Worker.
-// Every value that reaches markup MUST go through one of these helpers.
+// HTML/JSON escaping helpers shared by the gateway Worker and the server-side CAPI
+// fan-out. Every value that reaches markup MUST go through one of these helpers.
 
 const HTML_ESCAPES = {
   '&': '&amp;',
@@ -57,3 +57,12 @@ export function removeElementHandler() {
     },
   };
 }
+
+export default {
+  escapeHtml,
+  escapeJsonForScript,
+  serializeJsonLd,
+  sanitizeText,
+  normalizeUrl,
+  removeElementHandler,
+};

@@ -18,6 +18,7 @@ import {
 } from '../../shared/aiCatalog.js';
 import { currentTimestamp, signCheckoutSignature } from '../../shared/checkoutSignature.js';
 import { readKvJson } from '../../shared/sectionRuntime.js';
+import { encryptSecret } from '../../shared/socialAgent.js';
 import { readBrandCatalog } from './catalog-store.js';
 
 export const DEFAULT_PRIMARY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
@@ -123,7 +124,11 @@ export async function transcribeVoice(env, bytes) {
 
 // The server-generated `?s=1` payment link. A stored paylink is signed with the shared
 // HMAC_SECRET; otherwise the No-Code product page is used. The model never sees this.
-export async function buildCatalogLink(env, { brandCode = '', item = {}, hostname = '' } = {}) {
+//
+// `socialContext` (`{ source:'social', channel, chat_id, brand_code }`) is encrypted with
+// AES-GCM before it reaches the URL (`&sctx=`), so the customer's chat id is NEVER exposed
+// in plain text in the public checkout link — checkoutworker decrypts it server-side.
+export async function buildCatalogLink(env, { brandCode = '', item = {}, hostname = '', socialContext = null } = {}) {
   const checkoutHost = String(env?.CHECKOUT_HOST || 'checkout.socialagent.site')
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/, '');
@@ -141,7 +146,12 @@ export async function buildCatalogLink(env, { brandCode = '', item = {}, hostnam
           payableAmount: paylink.payable_amount ?? paylink.amount ?? item.price ?? 0,
           ts,
         }, env.HMAC_SECRET);
-        return `https://${checkoutHost}/pay/${encodeURIComponent(code)}/${encodeURIComponent(linkId)}?s=1&sig=${sig}&ts=${ts}`;
+        let query = `s=1&sig=${sig}&ts=${ts}`;
+        if (socialContext && typeof socialContext === 'object') {
+          const sctx = await encryptSecret(env, JSON.stringify(socialContext));
+          if (sctx) query += `&sctx=${encodeURIComponent(sctx)}`;
+        }
+        return `https://${checkoutHost}/pay/${encodeURIComponent(code)}/${encodeURIComponent(linkId)}?${query}`;
       } catch {
         // fall through to the product page
       }
@@ -167,6 +177,7 @@ export async function generateAiReply(env, {
   brandId = '',
   text = '',
   channel = 'web',
+  chatId = '',
   history = [],
   agentName = '',
   extraPrompt = '',
@@ -201,9 +212,18 @@ export async function generateAiReply(env, {
   const parsed = parseAiJson(completion.text);
   const reply = sanitizeModelReply(parsed.reply);
   const selected = resolveProductIds(parsed.product_ids, items);
+  const socialChannel = ['messenger', 'instagram', 'telegram'].includes(String(channel || '').toLowerCase());
+  const socialContext = socialChannel && String(chatId || '').trim()
+    ? {
+      source: 'social',
+      channel: String(channel).toLowerCase(),
+      chat_id: String(chatId).trim().slice(0, 120),
+      brand_code: String(brandCode || '').trim(),
+    }
+    : null;
   const links = new Map();
   for (const item of selected) {
-    links.set(item.id, await buildCatalogLink(env, { brandCode, item, hostname }));
+    links.set(item.id, await buildCatalogLink(env, { brandCode, item, hostname, socialContext }));
   }
   const products = buildProductCards(selected, { linkFor: (item) => links.get(item.id) || '' });
 

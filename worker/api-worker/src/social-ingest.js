@@ -6,8 +6,10 @@
 //
 // Supported shapes:
 //   Messenger / Instagram : { object: "page"|"instagram", entry[].messaging[] }
-//   WhatsApp Cloud API    : { object: "whatsapp_business_account", entry[].changes[].value.messages[] }
 //   Telegram              : { update_id, message: { chat: { id }, text } }
+//
+// The WhatsApp Business Cloud API is removed. WhatsApp Baileys is a separate service and
+// never posts here.
 
 import { AI_ACTIONS, signedAiHeaders } from '../../shared/aiSignature.js';
 import { readKvJson } from '../../shared/sectionRuntime.js';
@@ -21,7 +23,6 @@ function text(value, max = 2000) {
 
 function metaChannel(object) {
   if (object === 'instagram') return 'instagram';
-  if (object === 'whatsapp_business_account') return 'whatsapp';
   return 'messenger';
 }
 
@@ -49,22 +50,7 @@ export function extractSocialMessages(payload, { fallbackChannel = 'messenger' }
         });
       }
 
-      // WhatsApp Cloud API
-      for (const change of Array.isArray(entry.changes) ? entry.changes.slice(0, 10) : []) {
-        const value = change?.value;
-        for (const message of Array.isArray(value?.messages) ? value.messages.slice(0, MAX_MESSAGES_PER_EVENT) : []) {
-          const sender = text(message?.from, 120);
-          const body = text(message?.text?.body || message?.button?.text || message?.interactive?.button_reply?.title);
-          if (!sender || !body) continue;
-          out.push({
-            channel: 'whatsapp',
-            sender_id: sender,
-            text: body,
-            conversation_id: sender,
-            message_id: text(message?.id, 120),
-          });
-        }
-      }
+      // WhatsApp Cloud API payloads are no longer parsed: `entry.changes[]` is ignored.
     }
     return out;
   }
@@ -98,18 +84,14 @@ export function extractSocialMessages(payload, { fallbackChannel = 'messenger' }
   return out;
 }
 
-// `page_id` / `phone_number_id` -> brand. The dashboard stores
-// `meta:page:{id}` in BRAND_KV; `?brand=` on the webhook URL always wins.
+// `page_id` -> brand. The dashboard stores `meta:page:{id}` in BRAND_KV; `?brand=` on the
+// webhook URL always wins.
 export async function resolveBrandForEvent(env, payload, { queryBrand = '' } = {}) {
   const direct = text(queryBrand, 80);
   if (direct) return { brand: direct, clientId: '', brandId: '' };
   const ids = [];
   for (const entry of Array.isArray(payload?.entry) ? payload.entry.slice(0, 5) : []) {
     if (entry?.id) ids.push(text(entry.id, 120));
-    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-      const id = change?.value?.metadata?.phone_number_id;
-      if (id) ids.push(text(id, 120));
-    }
   }
   for (const id of ids) {
     const record = await readKvJson(env?.BRAND_KV, `meta:page:${id}`, null);

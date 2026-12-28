@@ -426,7 +426,7 @@ export class ClientMfsObject extends DurableObject {
     };
     let invoice = null;
     if (brandCode && invoiceNo) {
-      const paid = await markInvoicePaid(this.env, brandCode, invoiceNo, patch);
+      const paid = await markInvoicePaid(this.env, brandCode, invoiceNo, patch, { ctx: this.ctx });
       invoice = paid.invoice || null;
     }
     // Yearly Personal MFS ledger — only the personal method group is counted, and the

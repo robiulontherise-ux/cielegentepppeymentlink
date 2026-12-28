@@ -18,7 +18,7 @@ import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
 // Customer order notification now goes through `order-notify-queue` (DLQ `notify-dlq`) so a
 // slow mail API can never delay a paid order. The inline send is only the dev fallback.
-import { enqueueOrderNotification } from './order-notify-queue.js';
+import { enqueueOrderNotification, enqueueSocialPaidConfirm } from './order-notify-queue.js';
 
 export function buildWebhookPayload(invoice) {
   return {
@@ -40,9 +40,25 @@ export function webhookSigningText({ invoice_no, status, amount, ref, ts }) {
   return `${invoice_no}|${status}|${amount}|${ref}|${ts}`;
 }
 
-async function postJson(url, body, headers = {}) {
+export const WEBHOOK_MAX_ATTEMPTS = 3;
+export const WEBHOOK_RETRY_DELAY_MS = 2000;
+export const WEBHOOK_TIMEOUT_MS = 5000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// A transient failure is worth another try; a 4xx (except 429) is not.
+export function isRetryableWebhookStatus(status) {
+  const code = Number(status) || 0;
+  if (code === 0) return true; // network error / abort / DNS
+  if (code === 429) return true; // rate limited
+  return code >= 500;
+}
+
+async function postJsonOnce(url, body, headers = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
   try {
     const response = await fetch(url, {
       method: 'POST',
@@ -56,6 +72,21 @@ async function postJson(url, body, headers = {}) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Merchant webhook delivery: up to 3 attempts, 2s apart, only for transient failures
+// (network error / 429 / 5xx). The 5s abort and the HMAC headers are unchanged, and a
+// plain 4xx is never retried.
+async function postJson(url, body, headers = {}) {
+  let last = { ok: false, status: 0, error: 'not_attempted' };
+  for (let attempt = 1; attempt <= WEBHOOK_MAX_ATTEMPTS; attempt += 1) {
+    last = await postJsonOnce(url, body, headers);
+    if (last.ok || !isRetryableWebhookStatus(last.status)) {
+      return { ...last, attempts: attempt };
+    }
+    if (attempt < WEBHOOK_MAX_ATTEMPTS) await sleep(WEBHOOK_RETRY_DELAY_MS);
+  }
+  return { ...last, attempts: WEBHOOK_MAX_ATTEMPTS };
 }
 
 export async function sendSignedWebhook(env, invoice) {
@@ -144,13 +175,24 @@ export async function runFulfillment(env, invoice) {
     notification = { skipped: true, reason: 'notification_failed', error: String(error?.message || error).slice(0, 160) };
   }
 
+  // Social invoice -> "payment received" reply into the SAME customer chat
+  // (`order-notify-queue`, max_retries 3, DLQ `notify-dlq`, idempotent per invoice_no).
+  let socialConfirm = { skipped: true, reason: 'not_social_invoice' };
+  try {
+    const brand = await readBrandRecord(env, invoice.brand_unique_code);
+    socialConfirm = await enqueueSocialPaidConfirm(env, { invoice, brand });
+  } catch (error) {
+    socialConfirm = { skipped: true, reason: 'social_confirm_failed', error: String(error?.message || error).slice(0, 160) };
+  }
+
   const updated = {
     ...invoice,
-    fulfillment: { no_code: noCode, webhook, delivery, notification },
+    fulfillment: { no_code: noCode, webhook, delivery, notification, social_confirm: socialConfirm },
     delivery,
     courier,
     courier_status: courier?.status || PENDING_COURIER_FALLBACK,
     order_notification: notification,
+    social_paid_confirm: socialConfirm,
     fulfilled_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };

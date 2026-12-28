@@ -58,6 +58,7 @@ import {
 import { publicMfsProviders, readMfsProviders } from '../../shared/mfsProviders.js';
 import { PAYMENT_PAUSED_MESSAGE, readBrandPause } from '../../shared/brandPause.js';
 import { normalizePayMethods, PAY_METHODS_KV_KEY } from '../../shared/payMethods.js';
+import { decryptSecret } from '../../shared/socialAgent.js';
 import { buildPaymentGuides } from '../../shared/supportGuides.js';
 import {
   createInvoiceNo,
@@ -254,6 +255,29 @@ async function handlePaylinkCreate(request, env) {
 
 // ---------- POST /api/invoices (Step 1 -> Step 2) ----------
 
+// The AI `?s=1` social link carries an AES-GCM `sctx` blob. It is decrypted HERE (server
+// side) so the customer's chat id never appears in the public URL, and it is only trusted
+// when the embedded brand code matches the invoice's brand. The merchant's
+// `telegram_chat_id` stays a completely separate field.
+export async function readSocialContext(env, sctx, brandCode) {
+  const raw = sanitizeText(sctx, 2048);
+  if (!raw) return null;
+  try {
+    const plain = await decryptSecret(env, raw);
+    if (!plain) return null;
+    const parsed = JSON.parse(plain);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (String(parsed.source || '') !== 'social') return null;
+    if (String(parsed.brand_code || '') !== String(brandCode || '')) return null;
+    const channel = String(parsed.channel || '').trim().toLowerCase();
+    const chatId = String(parsed.chat_id || '').trim();
+    if (!['messenger', 'instagram', 'telegram'].includes(channel) || !chatId) return null;
+    return { source: 'social', channel, chat_id: chatId.slice(0, 120) };
+  } catch {
+    return null;
+  }
+}
+
 async function handleInvoiceCreate(request, env) {
   const body = await readJsonBody(request);
   if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
@@ -262,6 +286,9 @@ async function handleInvoiceCreate(request, env) {
   const linkId = sanitizeText(body.value.link_id, 64);
   if (!brandCode || !linkId) return jsonError(400, 'missing_fields', 'brand_unique_code and link_id are required.');
   if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  // Social context from the AI `?s=1` link (server-decrypted, brand-checked).
+  const socialContext = await readSocialContext(env, body.value.sctx, brandCode);
 
   const brand = await readBrandRecord(env, brandCode);
   if (!brand.registered) return jsonError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
@@ -342,7 +369,11 @@ async function handleInvoiceCreate(request, env) {
     invoice_no: invoiceNo,
     order_id: invoiceNo,
     brand_unique_code: brandCode,
-    channel: 'web',
+    // A social `?s=1` link carries `{ source:'social', channel, chat_id }` (decrypted
+    // server-side above). A plain web checkout stays `channel: 'web'` with no chat id; the
+    // merchant's `telegram_chat_id` is a completely separate field and is never reused.
+    channel: socialContext ? socialContext.channel : 'web',
+    ...(socialContext ? { source: 'social', chat_id: socialContext.chat_id } : {}),
     link_id: linkId,
     status: pricing.requires_payment ? 'pending' : 'confirmed',
     product_type: pricing.product_type,

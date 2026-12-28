@@ -268,6 +268,10 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
         var button = document.getElementById('sa-submit');
         var key = 'sa_ct_' + (data.brand && data.brand.brand_unique_code ? data.brand.brand_unique_code : '');
         var token = '';
+        // The AI ?s=1 social link carries an encrypted sctx blob. It is forwarded
+        // untouched (never parsed here) so checkoutworker can decrypt it server-side.
+        var sctx = '';
+        try { sctx = new URL(window.location.href).searchParams.get('sctx') || ''; } catch (e) {}
         if (location.hash && location.hash.indexOf('#ct=') === 0) {
           token = decodeURIComponent(location.hash.slice(4));
           try { sessionStorage.setItem(key, token); } catch (e) {}
@@ -290,6 +294,7 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
               ts: data.signature.ts,
               ref: data.ref,
               customer_token: token,
+              sctx: sctx,
               fields: values
             })
           }).then(function (response) {

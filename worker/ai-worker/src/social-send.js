@@ -1,6 +1,9 @@
 // Delivers an AI reply back to the channel that received it, using the brand's OWN
 // encrypted BYOK credentials from `social:config:{brand_code}` in BRAND_KV.
 //
+// Channels: Messenger, Instagram DM, Telegram. The WhatsApp Business Cloud API is removed
+// (WhatsApp Baileys is a separate service, Prompt 5).
+//
 // Nothing is hardcoded and no token is ever logged. A delivery failure never fails the
 // queue job (the reply is already stored for the dashboard).
 //
@@ -12,14 +15,15 @@ import { readKvJson } from '../../shared/sectionRuntime.js';
 import { decryptSecret, normalizeSocialConfig, socialConfigKey } from '../../shared/socialAgent.js';
 import { telegramSendMessage } from '../../shared/telegramBot.js';
 
-export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'whatsapp', 'telegram', 'web']);
+export const SOCIAL_CHANNELS = Object.freeze(['messenger', 'instagram', 'telegram', 'web']);
 
 export function normalizeChannel(value) {
   const channel = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
   if (channel === 'facebook' || channel === 'fb' || channel === 'page') return 'messenger';
   if (channel === 'ig' || channel === 'instagram_dm') return 'instagram';
-  if (channel === 'wa' || channel === 'whatsapp_cloud') return 'whatsapp';
   if (channel === 'tg') return 'telegram';
+  // The WhatsApp Business Cloud API (`wa` / `whatsapp_cloud`) is removed: an old stored
+  // value is treated as a plain web reply instead of a deliverable channel.
   return SOCIAL_CHANNELS.includes(channel) ? channel : 'web';
 }
 
@@ -46,8 +50,6 @@ export async function readBrandSocialConfig(env, { brandCode = '' } = {}) {
     instagramPageToken: await decryptSecret(env, channels.instagram.page_access_token),
     metaPageToken: await decryptSecret(env, channels.messenger.page_access_token)
       || await decryptSecret(env, channels.instagram.page_access_token),
-    whatsappAccessToken: await decryptSecret(env, channels.whatsapp.access_token),
-    whatsappPhoneId: channels.whatsapp.phone_number_id || '',
     telegramBotToken: await decryptSecret(env, channels.telegram.bot_token),
   };
 }
@@ -96,18 +98,6 @@ export async function sendSocialReply(env, { channel = 'web', recipient = '', te
       messaging_type: 'RESPONSE',
       message: { text: body },
     });
-  }
-
-  if (target === 'whatsapp') {
-    const token = String(byok.whatsappAccessToken || legacy.whatsappAccessToken || '').trim();
-    const phoneId = String(byok.whatsappPhoneId || legacy.whatsappPhoneId || '').trim();
-    if (!token || !phoneId) return { ok: false, error: 'whatsapp_config_missing' };
-    return postJson(`https://graph.facebook.com/v21.0/${encodeURIComponent(phoneId)}/messages`, {
-      messaging_product: 'whatsapp',
-      to,
-      type: 'text',
-      text: { body },
-    }, { authorization: `Bearer ${token}` });
   }
 
   if (target === 'telegram') {

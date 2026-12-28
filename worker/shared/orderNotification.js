@@ -17,6 +17,9 @@ import {
 import { resolveAlertTarget, sendTelegramAlert } from './alertTarget.js';
 
 export const SUPPORT_PAGE_DEFAULT = 'https://socialagent.site/api/support-call/page';
+// Customer ORDER receipts are sent from the payments mailbox. OTP mail keeps
+// `auth@socialagent.site` / `no-reply@` and billing keeps `billing@socialagent.site`.
+export const ORDER_NOTIFY_DEFAULT_FROM = 'payments@socialagent.site';
 
 function truthy(value) {
   return value === true || value === 'true' || value === 1 || value === '1';
@@ -74,6 +77,7 @@ export async function sendOrderNotification(env, {
   courier = null,
   settings = null,
   digitalAccessUrl = '',
+  from = '',
 } = {}) {
   const switches = normalizeOrderNotificationSwitches(settings || brand?.raw || {});
   if (!switches.order_notification_email && !switches.order_notification_telegram) {
@@ -115,12 +119,17 @@ export async function sendOrderNotification(env, {
 
   if (switches.order_notification_email) {
     const to = String(invoice?.customer_email || '').trim();
-    const from = String(env?.EMAIL_FROM || 'auth@socialagent.site').trim();
+    // ORDER receipts never go out as `auth@` (that mailbox is OTP only). The caller
+    // (order-notify-queue) passes `payments@socialagent.site`; a missing value falls back
+    // to the payments default, never to `EMAIL_FROM` (which is the OTP sender).
+    const sender = String(
+      from || env?.ORDER_NOTIFY_EMAIL_FROM || ORDER_NOTIFY_DEFAULT_FROM,
+    ).trim() || ORDER_NOTIFY_DEFAULT_FROM;
     if (to && env?.EMAIL && typeof env.EMAIL.send === 'function') {
       const message = buildOrderNotificationEmail(payload);
       try {
         await env.EMAIL.send({
-          from: { email: from, name: brandName || 'Social Agent' },
+          from: { email: sender, name: brandName || 'Social Agent' },
           to,
           subject: message.subject,
           text: message.text,
@@ -151,6 +160,7 @@ export async function sendOrderNotification(env, {
 }
 
 export default {
+  ORDER_NOTIFY_DEFAULT_FROM,
   normalizeOrderNotificationSwitches,
   buildOrderSummary,
   supportPageUrl,

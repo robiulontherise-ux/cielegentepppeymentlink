@@ -52,7 +52,7 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 binding = "CHECKOUT_WORKER"
 service = "checkoutworker"
 
-# Verified Messenger / Instagram / WhatsApp / Telegram inbound messages are forwarded to
+# Verified Messenger / Instagram / Telegram inbound messages are forwarded to
 # `socialagent-ai-worker` (`POST /internal/ai/social/ingest`, HMAC-signed) through this
 # service binding. The webhook still answers 200 immediately; the AI Queue consumer does
 # the Whisper/Gemma work in the background.
@@ -60,19 +60,15 @@ service = "checkoutworker"
 binding = "AI_WORKER"
 service = "socialagent-ai-worker"
 
-# Dashboard session check for the TikTok OAuth start/status routes (same HttpOnly
-# cookie as the dashboard). apiworker never copies JWT_Secret.
+# Dashboard session check for the Social Agent routes (same HttpOnly cookie as the
+# dashboard). apiworker never copies JWT_Secret.
 [[services]]
 binding = "AUTH_WORKER"
 service = "authworker"
 
-# Optional encrypted Secret for the Telegram bot webhook:
-#   TELEGRAM_AI_WEBHOOK_SECRET  the `secret_token` registered with setWebhook for
-#                               https://api.socialagent.site/webhooks/telegram
-#                               (falls back to TELEGRAM_WEBHOOK_SECRET when absent).
-#
 # Required encrypted Secret (Cloudflare Dashboard -> Settings -> Variables and Secrets,
 # Type: Secret) — MUST be byte-identical to checkoutworker's HMAC_SECRET:
-#   HMAC_SECRET  (>= 32 characters; signs checkout URLs with the shared helper)
+#   HMAC_SECRET  (>= 32 characters; signs checkout URLs with the shared helper and
+#                 encrypts each brand's own BYOK Social Agent credentials at rest)
 #
 # Never commit it and never put it in this file.

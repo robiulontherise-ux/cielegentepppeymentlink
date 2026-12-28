@@ -1,15 +1,23 @@
-// Server-side (Conversions API) fan-out for Custom Website visitors.
+// Server-side Conversions API (CAPI) fan-out — SHARED by gatewayworker (browser
+// `/api/capi/ping`) and checkoutworker (server-side `Purchase`).
 //
-// Six channels are attempted for every `/api/capi/ping`:
+// Six channels are attempted for every event:
 //   Meta (Facebook) CAPI, Google Analytics 4 Measurement Protocol, TikTok Events API,
 //   X (Twitter) Ads, LinkedIn Conversions API, Pinterest Conversions API.
 // A channel is skipped when its config (or its required click id) is missing.
+//
+// Per-brand tokens ONLY: this module never reads a global `env.*_ACCESS_TOKEN` fallback.
 // Secrets never leave the Worker: nothing is logged and the result only carries status codes.
+//
+// Dedup: `event_id` is the dedup key on every channel and, for GA4, `transaction_id` is set
+// to the SAME value so a Purchase is counted once even when the browser pixel also fires.
 
 import { normalizeUrl, sanitizeText } from './html.js';
 
 export const CAPI_CHANNELS = ['meta', 'ga4', 'tiktok', 'x', 'linkedin', 'pinterest'];
 export const CAPI_MAX_PAYLOAD_BYTES = 8 * 1024;
+export const TRACKING_SETTINGS_PREFIX = 'section:site:';
+export const TRACKING_SETTINGS_SUFFIX = ':tracking_settings';
 
 const EVENT_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
@@ -53,6 +61,12 @@ export function normalizePingPayload(body, { hostname = '', now = Date.now() } =
     twclid: readString(source, ['twclid'], 512),
     li_fat_id: readString(source, ['li_fat_id'], 512),
     epik: readString(source, ['epik'], 512),
+    // `_fbp` / `_fbc` are first-party Meta cookies forwarded by the tracker so a
+    // server-side Purchase stays attributable even when the browser pixel is blocked.
+    fbp: readString(source, ['_fbp', 'fbp'], 512),
+    fbc: readString(source, ['_fbc', 'fbc'], 512),
+    email: readString(source, ['email', 'customer_email'], 320).toLowerCase(),
+    phone: readString(source, ['phone', 'customer_phone'], 32),
   };
 }
 
@@ -67,6 +81,18 @@ export function readCapiConfig(record) {
   return {};
 }
 
+
+async function sha256Hex(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}
+
 function userData(payload, meta) {
   return {
     client_ip_address: sanitizeText(meta.ip, 64) || undefined,
@@ -74,12 +100,24 @@ function userData(payload, meta) {
   };
 }
 
+// Hashed customer identifiers (Meta and GA4 both accept SHA-256 hex of the normalised
+// value). Only ever hashed — the plain email / phone never leaves the Worker.
+async function hashedUserData(payload, meta) {
+  const base = userData(payload, meta);
+  const email = String(meta.email ?? payload.email ?? '').trim().toLowerCase();
+  const phone = String(meta.phone ?? payload.phone ?? '').trim().replace(/[^\d+]/g, '');
+  const [em, ph] = await Promise.all([sha256Hex(email), sha256Hex(phone)]);
+  if (em) base.em = [em];
+  if (ph) base.ph = [ph];
+  return base;
+}
+
 function conversionValue(payload) {
   if (payload.value === null || !payload.currency) return null;
   return { value: payload.value, currency: payload.currency };
 }
 
-function buildMeta(config, payload, meta) {
+async function buildMeta(config, payload, meta) {
   const pixelId = readString(config, ['pixel_id', 'pixelId', 'dataset_id'], 64);
   const token = readString(config, ['access_token', 'accessToken', 'token'], 1024);
   if (!pixelId || !token) return null;
@@ -93,11 +131,14 @@ function buildMeta(config, payload, meta) {
     event_id: payload.event_id,
     event_source_url: payload.event_source_url || undefined,
     action_source: 'website',
-    user_data: userData(payload, meta),
+    user_data: await hashedUserData(payload, meta),
   };
-  if (payload.fbclid) {
+  if (payload.fbc) {
+    event.user_data.fbc = payload.fbc;
+  } else if (payload.fbclid) {
     event.user_data.fbc = `fb.1.${payload.event_time * 1000}.${payload.fbclid}`;
   }
+  if (payload.fbp) event.user_data.fbp = payload.fbp;
   const money = conversionValue(payload);
   if (money) event.custom_data = money;
 
@@ -137,6 +178,9 @@ function buildGa4(config, payload) {
     params.value = money.value;
     params.currency = money.currency;
   }
+  // GA4 dedup: `transaction_id` must equal the Meta `event_id` for a Purchase so the same
+  // order is counted once (browser gtag + server-side Measurement Protocol).
+  if (payload.event_name === 'Purchase') params.transaction_id = payload.event_id;
 
   return {
     channel: 'ga4',
@@ -152,12 +196,12 @@ function buildGa4(config, payload) {
   };
 }
 
-function buildTiktok(config, payload, meta) {
+async function buildTiktok(config, payload, meta) {
   const pixelCode = readString(config, ['pixel_code', 'pixelCode', 'pixel_id'], 64);
   const token = readString(config, ['access_token', 'accessToken', 'token'], 1024);
   if (!pixelCode || !token) return null;
 
-  const user = userData(payload, meta);
+  const user = await hashedUserData(payload, meta);
   if (payload.ttclid) user.ttclid = payload.ttclid;
 
   return {
@@ -184,12 +228,12 @@ function buildTiktok(config, payload, meta) {
   };
 }
 
-function buildX(config, payload, meta) {
+async function buildX(config, payload, meta) {
   const pixelId = readString(config, ['pixel_id', 'pixelId', 'tag_id'], 64);
   const token = readString(config, ['access_token', 'accessToken', 'bearer_token', 'token'], 1024);
   if (!pixelId || !token) return null;
 
-  const user = userData(payload, meta);
+  const user = await hashedUserData(payload, meta);
   if (payload.twclid) user.twclid = payload.twclid;
 
   return {
@@ -211,7 +255,7 @@ function buildX(config, payload, meta) {
   };
 }
 
-function buildLinkedin(config, payload) {
+async function buildLinkedin(config, payload) {
   const conversionId = readString(config, ['conversion_id', 'conversionId'], 64);
   const token = readString(config, ['access_token', 'accessToken', 'token'], 1024);
   // LinkedIn requires a first-party tracking UUID; without `li_fat_id` the event cannot
@@ -241,12 +285,12 @@ function buildLinkedin(config, payload) {
   };
 }
 
-function buildPinterest(config, payload, meta) {
+async function buildPinterest(config, payload, meta) {
   const adAccountId = readString(config, ['ad_account_id', 'adAccountId', 'advertiser_id'], 64);
   const token = readString(config, ['access_token', 'accessToken', 'token'], 1024);
   if (!adAccountId || !token) return null;
 
-  const user = userData(payload, meta);
+  const user = await hashedUserData(payload, meta);
   if (payload.epik) user.click_id = payload.epik;
 
   return {
@@ -281,20 +325,20 @@ const BUILDERS = {
   pinterest: buildPinterest,
 };
 
-export function buildChannelRequest(channel, config, payload, meta = {}) {
+export async function buildChannelRequest(channel, config, payload, meta = {}) {
   const builder = BUILDERS[channel];
   if (!builder || !config || typeof config !== 'object') return null;
   try {
-    return builder(config, payload, meta) || null;
+    return (await builder(config, payload, meta)) || null;
   } catch {
     return null;
   }
 }
 
-export function buildCapiRequests(config, payload, meta = {}) {
+export async function buildCapiRequests(config, payload, meta = {}) {
   const requests = [];
   for (const channel of CAPI_CHANNELS) {
-    const request = buildChannelRequest(channel, config?.[channel], payload, meta);
+    const request = await buildChannelRequest(channel, config?.[channel], payload, meta);
     if (request) requests.push(request);
   }
   return requests;
@@ -315,7 +359,7 @@ function timeoutSignal(env) {
 
 // Fan-out used inside ctx.waitUntil(). Returns only { channel, ok, status }.
 export async function dispatchCapi(env, config, payload, meta = {}) {
-  const requests = buildCapiRequests(config, payload, meta);
+  const requests = await buildCapiRequests(config, payload, meta);
   if (requests.length === 0) return [];
 
   const signal = timeoutSignal(env);
@@ -330,3 +374,107 @@ export async function dispatchCapi(env, config, payload, meta = {}) {
     }),
   );
 }
+
+// ---------------------------------------------------------------------------
+// Per-brand tracking config lookup (SOCIAL_AGENT_WEBSITE_SERVICE_KV)
+// ---------------------------------------------------------------------------
+
+function trackingSettingsKey(clientId, brandId) {
+  const client = String(clientId || '').trim().toLowerCase();
+  const brand = String(brandId || '').trim();
+  if (!client || !brand) return '';
+  return `${TRACKING_SETTINGS_PREFIX}${client}:${brand}${TRACKING_SETTINGS_SUFFIX}`;
+}
+
+// `hostname -> record.capi`, then `section:site:{client_id}:{brand_id}:tracking_settings`.
+// Only per-brand tokens are ever returned: there is no global token fallback.
+export async function readBrandTrackingConfig(env, { hostname = '', clientId = '', brandId = '' } = {}) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.get !== 'function') return {};
+  const host = String(hostname || '').trim().toLowerCase();
+  if (host) {
+    try {
+      const raw = await kv.get(host);
+      const record = raw ? JSON.parse(raw) : null;
+      const capi = readCapiConfig(record);
+      if (Object.keys(capi).length) return capi;
+    } catch {
+      // fall through to the section document
+    }
+  }
+  const key = trackingSettingsKey(clientId, brandId);
+  if (key) {
+    try {
+      const raw = await kv.get(key);
+      const document = raw ? JSON.parse(raw) : null;
+      return readCapiConfig(document?.record ? document : { record: document || {} });
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+// Server-side `Purchase` straight from checkoutworker (no extra hop to gatewayworker).
+// NEVER throws and never blocks payment verification: a CAPI failure is reported as a
+// status list only.
+export async function dispatchPurchaseCapi(env, {
+  hostname = '',
+  clientId = '',
+  brandId = '',
+  invoiceNo = '',
+  value = 0,
+  currency = '',
+  customerEmail = '',
+  customerPhone = '',
+  eventSourceUrl = '',
+  ip = '',
+  userAgent = '',
+  fbp = '',
+  fbc = '',
+  config = null,
+  now = Date.now(),
+} = {}) {
+  const eventId = String(invoiceNo || '').trim();
+  if (!eventId) return { ok: false, skipped: true, error: 'missing_event_id' };
+  const tracking = config && typeof config === 'object' ? config : await readBrandTrackingConfig(env, { hostname, clientId, brandId });
+  if (!tracking || !Object.keys(tracking).length) return { ok: true, skipped: true, error: 'no_tracking_config' };
+
+  const amount = Number(value) || 0;
+  const code = String(currency || '').trim().toUpperCase();
+  const payload = {
+    event_name: 'Purchase',
+    event_id: eventId,
+    transaction_id: eventId,
+    event_time: Math.floor(now / 1000),
+    event_source_url: normalizeUrl(eventSourceUrl),
+    referrer: '',
+    page_title: '',
+    hostname: String(hostname || '').trim().toLowerCase(),
+    value: amount > 0 ? amount : null,
+    currency: /^[A-Z]{3}$/.test(code) ? code : '',
+    fbclid: '', gclid: '', ttclid: '', twclid: '', li_fat_id: '', epik: '',
+    fbp: sanitizeText(fbp, 512),
+    fbc: sanitizeText(fbc, 512),
+    email: String(customerEmail || '').trim().toLowerCase(),
+    phone: String(customerPhone || '').trim(),
+  };
+  try {
+    const results = await dispatchCapi(env, tracking, payload, { ip, userAgent, email: payload.email, phone: payload.phone });
+    return { ok: true, event_id: eventId, transaction_id: eventId, results };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 160) };
+  }
+}
+
+export default {
+  CAPI_CHANNELS,
+  CAPI_MAX_PAYLOAD_BYTES,
+  normalizePingPayload,
+  readCapiConfig,
+  readBrandTrackingConfig,
+  buildChannelRequest,
+  buildCapiRequests,
+  dispatchCapi,
+  dispatchPurchaseCapi,
+};

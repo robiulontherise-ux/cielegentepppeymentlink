@@ -4,7 +4,7 @@
 // data-site attribute. No inline JavaScript is injected, so a customer CSP that allows
 // `'self'` keeps working, and every value is HTML-escaped before it reaches markup.
 
-import { escapeHtml } from './html.js';
+import { escapeHtml } from '../../shared/html.js';
 
 export const TRACKER_PATH = '/api/capi/ping';
 export const TRACKER_SCRIPT_PATH = '/api/capi/tracker.js';
@@ -84,6 +84,23 @@ export const TRACKER_SCRIPT = `(function () {
     return ids;
   }
 
+  function firstPartyCookies() {
+    var out = {};
+    try {
+      var parts = String(document.cookie || '').split(';');
+      for (var i = 0; i < parts.length; i += 1) {
+        var piece = parts[i];
+        var eq = piece.indexOf('=');
+        if (eq < 0) continue;
+        var name = piece.slice(0, eq).trim();
+        if (name !== '_fbp' && name !== '_fbc') continue;
+        var value = piece.slice(eq + 1).trim();
+        if (value) out[name] = decodeURIComponent(value).slice(0, 512);
+      }
+    } catch (error) {}
+    return out;
+  }
+
   function send(eventName, extra) {
     if (!eventName || sent[eventName]) return;
     sent[eventName] = true;
@@ -99,6 +116,12 @@ export const TRACKER_SCRIPT = `(function () {
     var ids = clickIds();
     for (var key in ids) {
       if (Object.prototype.hasOwnProperty.call(ids, key)) payload[key] = ids[key];
+    }
+    // First-party Meta cookies: a server-side Purchase stays attributable when the
+    // browser pixel is blocked. Read defensively — a cookie failure is silent.
+    var cookies = firstPartyCookies();
+    for (var ckey in cookies) {
+      if (Object.prototype.hasOwnProperty.call(cookies, ckey)) payload[ckey] = cookies[ckey];
     }
     if (extra) {
       for (var k in extra) {

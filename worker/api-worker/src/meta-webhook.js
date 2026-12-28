@@ -1,7 +1,7 @@
 // Meta + Telegram inbound webhooks — opaque `webhook_code` routing, 100% BYOK.
 //
 //   GET  /webhooks/meta/{webhook_code}       Meta "Verify and save" handshake
-//   POST /webhooks/meta/{webhook_code}       Messenger / Instagram / WhatsApp events
+//   POST /webhooks/meta/{webhook_code}       Messenger / Instagram events
 //   POST /webhooks/telegram/{webhook_code}   Telegram bot updates
 //
 // The public URL never contains a brand id or a slug — only the opaque code stored at
@@ -108,7 +108,8 @@ export async function verifyMetaSignature(rawBody, header, secret) {
 function metaChannelOf(event) {
   const object = String(event?.object || '').toLowerCase();
   if (object === 'instagram') return 'instagram';
-  if (object === 'whatsapp_business_account') return 'whatsapp';
+  // The WhatsApp Business Cloud API object is no longer supported: it falls through to
+  // `messenger`, where the signature check fails closed for an unclaimed brand.
   return 'messenger';
 }
 
@@ -116,10 +117,8 @@ function metaChannelOf(event) {
 async function brandAppSecret(env, config, channel) {
   const channels = config?.channels || {};
   const order = channel === 'instagram'
-    ? ['instagram', 'messenger', 'whatsapp']
-    : channel === 'whatsapp'
-      ? ['whatsapp', 'messenger', 'instagram']
-      : ['messenger', 'instagram', 'whatsapp'];
+    ? ['instagram', 'messenger']
+    : ['messenger', 'instagram'];
   for (const name of order) {
     const plain = await decryptSecret(env, channels[name]?.meta_app_secret);
     if (plain) return plain;

@@ -22,7 +22,7 @@
 import { isBotRequest } from './bot.js';
 import { errorPage, json, serviceSuspendedPage } from './http.js';
 import { normalizeHostname, pickOriginUrl, readServiceHost } from './registry.js';
-import { CAPI_CHANNELS, dispatchCapi, normalizePingPayload, readCapiConfig } from './capi.js';
+import { CAPI_CHANNELS, dispatchCapi, normalizePingPayload, readCapiConfig } from '../../shared/capi.js';
 import { handleSyncCache, SYNC_CACHE_PATH } from './sync-cache.js';
 import {
   injectTimeTracker,
