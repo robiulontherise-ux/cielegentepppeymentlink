@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 import EdTechMediaPricing from '../components/EdTechMediaPricing.jsx';
 import {
@@ -479,6 +479,14 @@ export default function EmailLogin() {
           {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}
         </div>
       </section>
+      <footer className="mt-10 border-t border-white/10 py-6 text-center text-xs text-slate-400">
+        <div className="flex flex-wrap items-center justify-center gap-5">
+          <Link to="/privacy" className="hover:text-white transition">Privacy Policy</Link>
+          <Link to="/terms" className="hover:text-white transition">Terms of Service</Link>
+          <Link to="/data-deletion" className="hover:text-white transition">Data Deletion</Link>
+          <a href="/assets/social-agent-meta-icon.png" download="social-agent-meta-icon.png" className="hover:text-emerald-300 transition">Download Logo (PNG)</a>
+        </div>
+      </footer>
     </main>
   );
 }

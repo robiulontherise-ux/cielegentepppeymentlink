@@ -1,0 +1,189 @@
+ completed the read-only inspection. Below is the audit. No files were created/edited/deleted, nothing was deployed, no KV/DO/R2/Neon write was executed, and no secret value is printed anywhere in this report.
+
+READ-ONLY AUDIT REPORT — cielegentepppeymentlink (branch main, 26b7a83, working tree clean)
+Environment facts used: wrangler 4.177.0 (via npx; no global install), docker 29.9.2-2 → DOCKER_UP. Only read-only validation I ran: wrangler deploy --dry-run --outdir /tmp/dryrun-gw on worker/gateway-worker → bundles cleanly (Total Upload: 44.66 KiB / gzip: 11.53 KiB, all 3 bindings resolved, --dry-run: exiting now). I did not run wrangler whoami / any real deploy because that would require handling your token (forbidden by the audit rules), and I did not touch Neon.
+
+1) Social Chat History & Sharding
+Storage location — FOUND (but it is not a chat history store).
+
+What	Where	Detail
+Only persisted artifact of a Social conversation	BRAND_KV key ai:reply:{brand_code}:{conversation_id}	worker/ai-worker/src/index.js:42-43 (REPLY_STORE_PREFIX, REPLY_STORE_TTL_SECONDS = 3600), written in storeReply() worker/ai-worker/src/index.js:210-223
+Content stored	{ reply, products, language, channel, model, transcript, created_at } — assistant reply only, no user message	worker/ai-worker/src/index.js:282-294
+Inbound message body	never persisted — forwarded and dropped	worker/api-worker/src/social-ingest.js:129-155; worker/ai-worker/src/index.js:447-492
+Reply cache (not history)	ai:cache:{brand}:v{n}:{channel}:{hash} TTL 300–900 s	worker/shared/aiQueues.js:16-20, 53-67
+Per-brand / global / sharded: MISSING. There is no Durable Object and no SQLite table for social chat. Repo-wide there is no chat_history, chat:history, webchat or guest: key (grep → 0 hits). The only chat DOs in the repo are unrelated: InfluencerChatObject (worker/accessmaintainworker/src/influencer-chat-object.js:29, payout chat) and SupportCallHubObject.
+Messages kept per (brand_code, platform, chat_id): 1 (the latest assistant reply), and it expires after 3600 s.
+Trim / char limit / TTL / alarm / databaseSize guard for chat: MISSING. No ctx.storage.sql.databaseSize guard anywhere except the invoice/inventory shards: worker/checkout-worker/src/shard-store-object.js:81-90, worker/checkout-worker/src/shard-store-core.js:8-22, 111-115. No alarm() in the AI worker at all.
+Inbound text cap that does exist (not a store cap): 2000 chars in worker/api-worker/src/social-ingest.js:18-20; 4000 in worker/ai-worker/src/index.js:475 and worker/api-worker/src/meta-webhook.js:267.
+What would need to change to enforce your target (exact files):
+
+New DO class worker/ai-worker/src/social-chat-shard-object.js — extends DurableObject, this.ctx.storage.sql, table messages(id PK, brand_code, platform, chat_id, role, content, created_at) + index on (brand_code, platform, chat_id, created_at). Mirror the proven pattern in worker/checkout-worker/src/shard-store-object.js:49-150.
+Shard selection hash(platform+":"+chat_id) % 8 → ns.idFromName(\chat_store_${n}:${brand_code}`); 8 fixed shards per brand (no rollover manifest needed, unlike worker/checkout-worker/src/shard-registry.js:39-56`).
+Register in worker/ai-worker/wrangler.toml: [[durable_objects.bindings]] name="SOCIAL_CHAT_STORE" class_name="SocialChatShardObject" + [[migrations]] tag="v1" new_sqlite_classes=["SocialChatShardObject"].
+Trim on write (no alarm): after INSERT, DELETE FROM messages WHERE brand_code=? AND platform=? AND chat_id=? AND id NOT IN (SELECT id FROM messages WHERE brand_code=? AND platform=? AND chat_id=? ORDER BY created_at DESC LIMIT 10).
+2,000-char cap: content.slice(0,2000) at the write site (and tighten worker/api-worker/src/social-ingest.js:18 + worker/ai-worker/src/index.js:475 from 2000/4000 → 2000).
+Size guard on write: if (this.ctx.storage.sql.databaseSize >= 8*1024*1024*1024) DELETE the oldest batch (e.g. 500 rows by created_at ASC) — same shape as worker/checkout-worker/src/shard-store-object.js:81-90.
+Wire the read path so the model uses stored history instead of the browser: replace history: job.history / history: body.history at worker/ai-worker/src/index.js:269, 524, 590 and the browser-supplied hist.slice(-6) at worker/nocode-client-worker/src/index.js:1538 + history.slice(-8) at worker/nocode-client-worker/src/index.js:1698 / worker/custom-web-ai-worker/src/index.js:256.
+2) Web AI Chat History (Logged-In vs Guest)
+Where No-Code Web AI history is stored: MISSING. worker/nocode-client-worker/src/index.js:1698 forwards the browser's history array (slice(-8)) to the AI worker; nothing is persisted server-side.
+Where Custom Website AI history is stored: MISSING. worker/custom-web-ai-worker/src/index.js:250-257 forwards body.history.slice(-8) from the widget (worker/custom-web-ai-worker/src/widget.js); no server store. The AI worker only keeps the last reply (ai:reply:{brand}:{conversation}, 1 h TTL) — worker/ai-worker/src/index.js:210-223, 281-294.
+Logged-in customer (user DO) vs guest (brand guest shard DO) separation: MISSING. Neither exists. NoCodeAuthObject (worker/src/nocode-auth/object.js:17) holds orders_list / access_list only — no chat. There is no guest shard DO anywhere (grep guest: / guest_shard → 0 hits).
+Dashboard UI to view Web AI chat history visitor-wise: MISSING. Site section routes are /mode,/domain,/tracking,/catalog,/courses,/categories,/coupons,/settings,/posts,/site-categories,/pages,/tracking-settings,/agent-config,/meta-ads,/web-agent-key,/public-settings,/public-rows (worker/shared/sectionSite.js:183-902, 1262-1275) — no conversation/history route; grep conversation in src/components/my-site/* → 0 hits.
+custom-web-ai-worker / webagent:proxy:{brand} HMAC flow: OK.
+Secret resolution: resolveAiSecret() prefers platform HMAC_SECRET, else the per-brand webagent:proxy:{brand} record — worker/custom-web-ai-worker/src/index.js:128-136.
+AI worker accepts the per-brand secret only for that brand (verifyWithProxySecret) — worker/ai-worker/src/index.js:85-92, 103-104.
+Key records webagent:key: / webagent:hash: / webagent:brand: / webagent:proxy: — worker/shared/webAgentKey.js:18-24, 57-75; generation/rotation routes worker/shared/sectionSite.js:863, 1274-1275.
+Gate order (key → origin allow-list → credits/service-on → rate limit) — worker/custom-web-ai-worker/src/index.js:202-237; rate limit 40/min per key+IP :44-61, 216-220.
+3) Invoice, Auth Identification & Source Routing
+Brand / customer identification (No-Code): PARTIAL — FOUND as follows.
+
+Hostname → brand: SOCIAL_AGENT_WEBSITE_SERVICE_KV hostname -> {brand_unique_code, status} — worker/src/nocode-auth/routes.js:5-8, 79-99, 102-108, verified on login at :466-467, 1097; brand resolution for checkout pages worker/shared/brandStore.js:267-290.
+Logged-in customer: JWT sub = email + payload.brand_unique_code must equal the brand — worker/checkout-worker/src/index.js:139-147 (resolveCustomer).
+Guest checkout: no token → verified:false, allowed unless paylink.require_login === true — worker/checkout-worker/src/index.js:299-302.
+Manual/Paylink create is JWT-gated and brand-scoped — worker/checkout-worker/src/index.js:207-252 (brand_mismatch 403 at :219-221).
+Trace per flow (create → verify → notify, and URL format):
+
+Flow	Create	Verify	Notify / fulfilment	URL format
+(a) SaaS Billing (platform_billing_brand_id)	billingworker POST /api/pay/sessions — worker/billing-worker/src/index.js:1205; invoice billing_invoice:{invoice_no} index	SMS → checkoutworker HMAC → POST /internal/billing/sms-match (worker/checkout-worker/src/index.js:943-1005, 1007+; billing side worker/billing-worker/src/index.js:998-1037); email (Rizon/RedotPay) POST /internal/pay/email :960-996	settleSessionPayment + topupPlatformAiCredits (worker/billing-worker/src/index.js:1039-1060), billing email worker/billing-worker/src/notify-queue.js:104-121	pay_url = /invoice/{invoice_no}?sig=&ts= on billing.socialagent.site — worker/billing-worker/src/index.js:462, 728, 1192
+(b) No-Code website (logged-in + guest)	POST /api/invoices — worker/checkout-worker/src/index.js:257-445; invoice channel: 'web' at :345	HMAC signed link (verifySignedLink, channel pay) :283-294; quote/cancel re-check :451-478	markInvoicePaid → markBrandInvoicePaid (worker/checkout-worker/src/invoice.js:97-116) → runFulfillment (worker/checkout-worker/src/client-mfs-object.js:414-473 → worker/checkout-worker/src/fulfillment.js:120-163)	/pay/{brand}/{link_id}?sig=&ts= → /web/{brand}/{invoice_no}?sig=&ts=, /social/{brand}/{order_id}?sig=&ts= — worker/checkout-worker/src/signature.js:38-67
+(c) Social Agent payment link	same paylink create; AI attaches server-signed link	?s=1&sig=&ts= with channel pay — worker/ai-worker/src/engine.js:124-146	see §3 finding below	https://checkout.socialagent.site/pay/{brand}/{link_id}?s=1&sig=&ts= — worker/ai-worker/src/engine.js:144
+(d) Manual payment link	POST /api/paylinks/create (JWT) — worker/checkout-worker/src/index.js:207-252; record paylink:{brand}:{link_id} TTL 365 d — worker/checkout-worker/src/paylink.js:32-34, 175-182, worker/checkout-worker/src/invoice.js:29-32	signature channel:'pay' :285-294	as (b)	/pay/{brand}/{link_id}?sig=&ts=
+(e) Custom Website API call	POST /v1/create-checkout or /api/checkout — worker/api-worker/src/index.js:304; payload source: 'apiworker' — worker/api-worker/src/checkout.js:195; invoice channel: 'web' worker/api-worker/src/index.js:202	HMAC signCheckoutSignature :221-233	syncBrandInvoice :240 then same DO/fulfilment path	https://checkout.socialagent.site/web/{brand}/{invoice_no}?sig=&ts= — worker/api-worker/src/index.js:233
+Social Payment Link metadata + auto-confirmation reply: MISSING (this is the gap).
+
+The invoice record has no source, no channel: 'social', no chat_id. It is hardcoded channel: 'web' at worker/checkout-worker/src/index.js:345 (and worker/api-worker/src/index.js:202). The only chat_id field is the merchant's telegram_chat_id (group delivery) — worker/checkout-worker/src/index.js:383, used in worker/checkout-worker/src/fulfillment.js:96-118.
+runFulfillment() sends: No-Code hook, signed merchant webhook, Telegram group invite, courier, order-notify queue — worker/checkout-worker/src/fulfillment.js:120-163. There is no call back into sendSocialReply() (worker/ai-worker/src/social-send.js:79-121) on PAID.
+Exactly what is missing: (i) carry {source:'social', channel, chat_id, brand_code} from the AI reply/?s=1 link into POST /api/invoices and persist it on the invoice (worker/checkout-worker/src/index.js:341-390); (ii) on markInvoicePaid/settleMatch enqueue a social_paid_confirm job (new queue or reuse order-notify-queue, worker/checkout-worker/wrangler.toml:107-117); (iii) a consumer that decrypts the brand BYOK token and calls sendSocialReply() for that exact chat_id.
+ClientMfsObject / WebSocket Hibernation / locks / ৳4L cap / retry:
+
+Hibernation: OK — this.ctx.acceptWebSocket(server) for checkout + MFS sockets, webSocketMessage/webSocketClose/webSocketError — worker/checkout-worker/src/client-mfs-object.js:560-662.
+Sender/TrxID locks: OK — PHONE_VERIFY_WINDOW_MS = 10 min, TRX_VERIFY_WINDOW_MS = 24 h (worker/checkout-worker/src/client-mfs-core.js:26-27); phone lock map :767-791; TrxID window filter :810, 942-950; Bangla-QR 10-min sender lock :417-449, 959-963.
+৳4,00,000/yr Personal MFS cap: OK — PERSONAL_MFS_WARNING_LIMIT = 300000, PERSONAL_MFS_YEARLY_LIMIT = 400000 (worker/checkout-worker/src/client-mfs-core.js:31-36), view/limit :259-293, 355-356, permanent lock :649, 922; per-brand ledger inside the DO worker/checkout-worker/src/client-mfs-object.js:343-441.
+Retry 3× 2s on invoice verification failures: MISSING. There is no 3-attempt/2-second loop anywhere (grep 2000/attempt → 0 in the notify/verify paths). What does exist is Queue-level retry only: max_retries = 3 + dead_letter_queue = "notify-dlq" (worker/checkout-worker/wrangler.toml:111-117) and message.retry() in worker/checkout-worker/src/order-notify-queue.js:89-94. The merchant webhook is a single attempt with a 5 s abort — worker/checkout-worker/src/fulfillment.js:43-59, 61-85.
+4) Gateway Worker & Direct Shared CAPI
+Leftover Supabase URL / auth / hardcoded anon key: NO (OK). Only a comment: worker/gateway-worker/src/sync-cache.js:3. No SUPABASE_URL, no key literal, no createClient.
+Leftover mecopay.space / mecopay.pages.dev / MECOPAY_KV / global env.*_ACCESS_TOKEN: NO (OK) in worker/gateway-worker/** (grep → 0 hits; ACCESS_TOKEN → 0 hits). Mother-site origin is https://mainbdsed.pages.dev (worker/gateway-worker/wrangler.toml:28).
+Events capi.js sends: PARTIAL. Only whatever event_name arrives at POST /api/capi/ping, default PageView — worker/gateway-worker/src/capi.js:32-57, worker/gateway-worker/src/index.js:366-421. The injected browser tracker sends PageView, ViewContent (50 % scroll) and PageLeave (pagehide) — worker/gateway-worker/src/tracker.js:126-142. TimeSpent does NOT exist. Purchase is NEVER sent from anywhere (repo-wide grep Purchase → only enablePurchasedServices in worker/billing-worker/src/pricing-core.js:390). sendTimeSpentToCapi does not exist (grep → 0 hits).
+Dedup IDs: PARTIAL. event_id is generated/echoed and sent to Meta (:93), TikTok (:176), X (:205), LinkedIn (:235), Pinterest (:264). GA4 has no transaction_id — it only sets client_id/session_id from event_id (worker/gateway-worker/src/capi.js:119-153), so GA4 purchase dedupe is not possible.
+TimeTrackerInjector XSS: OK. escapeHtml(hostname) into data-site (worker/gateway-worker/src/tracker.js:12-14), injected only for text/html (:33-38), and it injects an external same-origin script (no inline JS, no path interpolation at all — path is read client-side from window.location.href at :94).
+Click-ID preservation: PARTIAL. Server parses/forwards fbclid, gclid, ttclid, twclid, li_fat_id, epik (worker/gateway-worker/src/capi.js:50-55) and the browser tracker collects the same six from the query string (worker/gateway-worker/src/tracker.js:74-85). Meta fbc is synthesised from fbclid (:98-100). fbp is never read or sent, and _fbc/_fbp cookies are not read (no cookie parsing anywhere in tracker.js/capi.js).
+Extraction to worker/shared/capi.js + direct dispatchPurchaseCapi() from checkoutworker: FEASIBLE (OK).
+capi.js is dependency-clean apart from ./html.js (normalizeUrl, sanitizeText) — worker/gateway-worker/src/capi.js:9; worker/gateway-worker/src/html.js:1-59 is a pure helper, so moving both into worker/shared/ is a pure file move.
+Caveat on config source: CAPI config is not in BRAND_KV. It is SOCIAL_AGENT_WEBSITE_SERVICE_KV hostname -> record.capi — written by trackingGatewayView() → syncTrackingToGateway() (worker/shared/sectionStore.js:1064-1097, worker/shared/sectionSite.js:647-664), read by worker/gateway-worker/src/registry.js:88-98 + readCapiConfig() worker/gateway-worker/src/capi.js:61-68. The richer source is section:site:{client_id}:{brand_id}:tracking_settings (worker/shared/sectionSite.js:11, 812, 990-1015).
+checkoutworker already has the binding and the routing keys: SOCIAL_AGENT_WEBSITE_SERVICE_KV (worker/checkout-worker/wrangler.toml:46-48) and brand.hostname / brand.clientId (worker/shared/brandStore.js:171, 180). So dispatchPurchaseCapi(env, capiConfig, payload) can run inside ctx.waitUntil from markInvoicePaid/settleMatch with zero extra hop. What is missing today is only (i) the shared module and (ii) a brand.hostname → record.capi read (or the section:site:...:tracking_settings read) inside checkoutworker.
+5) WhatsApp Business API Removal List + Existing Baileys Code
+Files/routes/keys/UI referencing WA Business API / Cloud API / phone_number_id / waba_id (complete list):
+
+File:line	What
+worker/shared/socialAgent.js:200-205	whatsapp channel field schema (phone_number_id, waba_id, access_token, meta_app_secret)
+worker/shared/socialAgent.js:297	channelConfigured('whatsapp')
+worker/shared/socialAgent.js:347-355	public view exposes phone_number_id / waba_id
+worker/api-worker/src/social.js:269-287	save loop includes 'whatsapp'
+worker/api-worker/src/social.js:373-375, 404-419	disconnect branch for whatsapp
+worker/api-worker/src/social.js:442	/health advertises channels: [... 'whatsapp']
+worker/api-worker/src/meta-webhook.js:108-113, 116-128	whatsapp_business_account → channel; per-channel app-secret order
+worker/api-worker/src/social-ingest.js:9, 22-26, 52-67, 101-113	WA Cloud payload extraction + phone_number_id → brand index
+worker/ai-worker/src/social-send.js:15, 21, 49-50, 101-111	outbound WA Cloud /{phone_number_id}/messages
+worker/api-worker/wrangler.toml:32-33, 55-58	comments naming WhatsApp
+src/components/my-site/SocialCustomAgent.tsx:15, 64-79, 124-146, 213-217, 249, 260, 311, 365, 515-557, 602-604, 609	UI: 'whatsapp' + 'baileys' channels, WABA guide, Phone Number ID / WABA ID / Access Token / App Secret inputs
+worker/test/ai-surfaces.test.js:51-69	test asserts 'WhatsApp Business API' and 'WhatsApp Baileys' are present in SocialCustomAgent.tsx → will fail when removed
+KV keys to clean: social:config:{brand_code} → channels.whatsapp.* (worker/shared/socialAgent.js:6-9, 200-205), and meta:page:{phone_number_id} entries created for WA (worker/api-worker/src/social.js:273-286 → worker/shared/socialAgent.js:177-179).
+
+Existing Baileys / WhatsApp bridge / QR / container / DO code: MISSING (none).
+
+Repo-wide baileys → only worker/test/ai-surfaces.test.js:65-66 and the UI "Coming Soon" card (src/components/my-site/SocialCustomAgent.tsx:73-79, 134-138, 602-604). No bridge worker, no QR pairing, no whatsapp-web.js, no wa_/baileys: KV key, no DO, no Dockerfile.
+The only "QR" code is payment Bangla-QR (unrelated): worker/shared/banglaQr.js, worker/checkout-worker/src/client-mfs-core.js:959-963.
+SuperAdminPanel.jsx: MISSING. grep whatsapp|baileys|container in src/components/payment-hub/SuperAdminPanel.jsx → 0 hits (its sections are pay-methods / platform billing brand / invoices / support / Rizon mail).
+
+6) Cloudflare Containers & Codespace Readiness
+Check	Result
+npx wrangler --version	4.177.0 — native [[containers]] + this.ctx.container support (no @cloudflare/containers package needed; that npm Container class is the legacy API Cloudflare now tells you to migrate from)
+which docker / version / daemon	/usr/bin/docker, Docker version 29.9.2-2, DOCKER_UP
+Dockerfile in repo	MISSING (find -name 'Dockerfile*' → none outside node_modules)
+[[containers]] in any wrangler.toml	MISSING (24 wrangler files, 0 hits)
+@cloudflare/containers in any package.json	MISSING (/package.json deps are React/Vite/Tailwind only; /worker/package.json = pg only)
+ctx.container usage	MISSING (grep → 0 hits)
+Can locationHint: "apac-se" + basic (1 GiB, ¼ vCPU, 4 GB) + max_instances be configured cleanly in a new worker/baileys-bridge-worker/? — YES, with two caveats (OK).
+
+basic is an exact predefined instance type: ¼ vCPU / 1 GiB / 4 GB (Cloudflare "Limits and Instance Types" table). ✅
+apac-se is a valid Durable Object location hint (wnam, enam, sam, weur, eeur, apac, apac-ne, apac-se, oc, afr, me) — passed as ns.get(id, { locationHint: "apac-se" }), first get() only. ✅
+Caveat 1: max_instances is a [[containers]] field — fine. But application-level [containers.constraints] regions = [...] only works with the default scheduling policy (valid codes are ENAM/WNAM/EEUR/WEUR/APAC/SAM/ME/OC/AFR — APAC-SE is not a container region code). With the durable_object policy (ctx.container.start()), regional constraints are unsupported; you steer placement via the DO location hint / jurisdiction instead. So apac-se belongs on the DO, not in [containers.constraints].
+Caveat 2: Containers require the Workers Paid plan, wrangler deploy will need to build & push an image (wrangler containers), and the image build needs Docker (present). A Baileys bridge also needs a persistent writable auth state → keep it in the DO's SQLite/R2, not the container FS.
+Ready-made repo patterns to copy: [[containers]]-less but identical DO wiring in worker/checkout-worker/wrangler.toml:86-100 ([[migrations]] new_sqlite_classes) or worker/email-routing-worker/wrangler.toml:36-43 ([exports.X] type="durable-object" storage="sqlite").
+7) Social Agent BYOK & Webhook Collision (apiworker)
+meta:page:{page_id} collision across two brands: FOUND — YES, it can collide. syncMetaPageIndex() writes meta:page:{id} unconditionally with no ownership check — worker/api-worker/src/social.js:166-177 (called at :280-286). Last writer wins, so if brand B enters brand A's page_id, brand A's inbound Messenger/IG/WA events are re-routed to brand B (worker/api-worker/src/social-ingest.js:114-124 reads that key). Only a same-brand replace deletes the stale key (:169). Mitigation exists only in that the webhook ?brand= query wins (worker/api-worker/src/social-ingest.js:103-105) — but the dashboard-generated URL has no ?brand (worker/shared/socialAgent.js:302-307).
+social:webhook:{webhook_code} enforcement (zero brand_id in public URLs): OK.
+Key: worker/shared/socialAgent.js:26, 169-171; URL: ${base}/webhooks/{kind}/{code} — :302-307 (only meta / telegram are ever generated, :320-323).
+Public paths /webhooks/meta/{code} and /webhooks/telegram/{code} — worker/api-worker/src/meta-webhook.js:31-32, 47-57; unknown code → 404 :148-149; a code-less URL is refused worker/api-worker/src/index.js:299-300.
+No brand_id / slug / verify-token in any public URL. Code is 24 random bytes base64url (worker/shared/socialAgent.js:21, 31, 55-57).
+Leftover central META_* / TIKTOK_* / TELEGRAM_AI_WEBHOOK_SECRET reads: NONE in code (OK), but a stale doc block remains.
+worker/api-worker/wrangler.toml:32-33 states no central META_*/TIKTOK_* are read; :69-72 still documents TELEGRAM_AI_WEBHOOK_SECRET as an optional secret (comment only — no env.TELEGRAM_AI_WEBHOOK_SECRET reference in any .js).
+worker/api-worker/test/meta-webhook.test.js:165-174 proves a present META_APP_SECRET is deliberately ignored.
+Per-brand-only verification: worker/api-worker/src/meta-webhook.js:115-128, 183-190, 224-229.
+socialagent-ai-worker: zero META_* / TIKTOK_* reads (it only decrypts the brand's own BYOK ciphertexts — worker/ai-worker/src/social-send.js:38-53).
+8) Meta Ads Control Cron (site-write-worker)
+Item	Verdict
+*/30 * * * * cron registered	OK — worker/site-write-worker/wrangler.toml:27; scheduled() → runMetaAdsAutoRules in ctx.waitUntil — worker/site-write-worker/src/index.js:26-30
+meta_ads:enabled_brands compact index (no namespace scan)	OK — worker/shared/metaAds.js:7, 23, 178-192; cron reads it once :503-506
+Default OFF	OK — enabled: false, auto_rules: false in emptyMetaAdsConfig worker/shared/metaAds.js:69-70; guard :508-511
+Safe decryption (no plaintext fallback)	OK — ciphertext must start enc:v1: worker/shared/metaAds.js:91; decryptSecret() returns '' for anything else / missing secret worker/shared/socialAgent.js:123-146
+Cooldown guard ≥ 60 min	OK — MIN_COOLDOWN_MINUTES = 60 :27, normalised :95, enforced :414-419
+Per-brand try/catch isolation	PARTIAL — the loop worker/shared/metaAds.js:506-560 has no per-brand try/catch; a throw aborts the remaining brands. In practice the callees swallow their own errors (graphGet :260-275, graphPost :277-293, writeMetaAdsCache :145-155, appendMetaAdsLog :165-175, readLocalOrderStats :210-219), and the whole cron is wrapped in .catch(() => ({ ok: false })) at worker/site-write-worker/src/index.js:27 — but isolation is not explicit.
+Never re-flips an already paused/active object	OK — worker/shared/metaAds.js:447-464 (status checks before emitting actions)
+Bounded action log (50)	OK — :25, 165-175
+9) EdTech UI, Legal Routes & mecopay.apk White-Label
+Student "My Courses" 4-tab UI: MISSING. There is no such UI. The account menu is 6 items for edtech (orders, access, classes, live, exams, results) — worker/middle-worker/src/index.js:143-156 and worker/nocode-client-worker/src/index.js:25-28. /account/classes, /account/live-class, /account/exams, /account/results are placeholder strings only — worker/nocode-client-worker/src/index.js:681-684, worker/middle-worker/src/clientTemplate.js:1052-1053. "My Courses" appears only as a catalog category label (worker/shared/sectionStore.js:755, src/components/payment-hub/CategoryFeaturesPanel.jsx:20) — not a tabbed student screen.
+
+Rich Exam UI: PARTIAL (backend OK, student UI MISSING).
+
+Backend OK: MCQ + offline modes worker/middle-worker/src/exam.js:16, 56-60; 30/15/1 warning minutes :29-30, 223; offline PDF/OMR/written R2 keys :107-109; Vision AI eval prompt :309-388; manual override/recheck :394+; server timer DO worker/middle-worker/src/exam-session-object.js:18; routes POST /api/nc/v1/exams/start / /submit, admin exams + override — worker/middle-worker/src/index.js:3111-3330; queue edtech-exam-eval-queue + AI binding + private bucket socialagent-exam-files — worker/middle-worker/wrangler.toml:80-108.
+PDF blocker: MISSING. No download/screenshot/lock guard exists (grep block|deny|forbid|no_download in exam.js → 0 hits). The student page renders a plain public link: '<a class="btn-primary" href="' + escHtml(safeUrl(exam.pdf_url)) + '" target="_blank" …>Open Exam PDF</a>' — worker/middle-worker/src/clientTemplate.js:1291-1293 (duplicated in worker/nocode-client-worker/src/index.js:922-924).
+MCQ/OMR/written upload UI: MISSING on the student side — only the teacher upload form exists (worker/middle-worker/src/clientTemplate.js:1232-1236, 1360-1368); no start/timer/30-15-1 modal/written-upload JS is shipped to students (grep exam in clientTemplate.js → only lines above). Plan doc still says not implemented: worker/docs/EDTECH_EXAM_PLAN.md:1-5 (out of date vs. exam.js).
+/privacy, /terms, /data-deletion routes: MISSING. src/main.jsx has exactly 4 routes (/, /login, /dashboard, *) — src/main.jsx:9-14. Repo-wide data-deletion / Data Deletion → 0 hits; no privacy page in public/ either.
+
+src/pages/LegalPages.jsx: MISSING (src/pages/ = Dashboard.jsx, EmailLogin.jsx, dashboard.css). No file to edit / nothing to protect.
+
+mecopay.apk / mecopay_tracking_config_ in src/:
+
+File:line	Value	Class
+src/components/my-section/AppsTab.jsx:46	apkDownloadUrl = 'https://github.com/robiulontherise-ux/mecopay.apk/raw/refs/heads/main/app-release.apk'	USER-VISIBLE (Android app download button)
+src/components/my-site/ServerSideTrackingSettings.tsx:360	localStorage.setItem(\mecopay_tracking_config_${ownerId}_${brandId}`, …)`	INTERNAL (browser localStorage key)
+src/components/my-section/my-section.css:2	comment "Ported from mecopay Account Tabs"	internal comment
+src/components/payment-hub/PaymentHubWorkspace.jsx:111, 114	comments referencing mecopay dashboard pages	internal comment
+Extra white-label residue (not in src/): worker/R2 names still mecopay-brand-consumer (worker/brand-consumer/wrangler.toml:1) and bucket mecopay-brand-logos (worker/wrangler.toml:100, worker/middle-worker/wrangler.toml:78, worker/pay-write-worker/wrangler.toml:33, worker/accessmaintainworker/wrangler.toml:44) — internal, not user-visible.
+
+10) Email Service, Paid Plan & Live R2 / Billing Config
+Exact from addresses (verified in code + vars):
+
+Worker / file	from	Name header
+worker/src/index.js:402-419 (authworker)	env.EMAIL_FROM → auth@socialagent.site (worker/wrangler.toml:30)	'Social Agent'
+worker/src/nocode-auth/routes.js:478-490	env.EMAIL_FROM → auth@socialagent.site (same var)	hostname (the brand's domain)
+worker/billing-worker/src/notify-queue.js:23, 104, 121	ALERT_EMAIL_FROM → billing@socialagent.site (worker/billing-worker/wrangler.toml:26)	'Social Agent Billing'
+worker/checkout-worker/src/order-notify-queue.js:22	constant ORDER_NOTIFY_EMAIL_FROM = 'payments@socialagent.site' — defined + exported but never used in the send path (grep: only :22 and :129)	—
+actual order-notify send	worker/shared/orderNotification.js:118 → env.EMAIL_FROM || 'auth@socialagent.site' ⇒ auth@socialagent.site (worker/checkout-worker/wrangler.toml:33)	brandName || 'Social Agent' (:123)
+worker/email-routing-worker/src/index.js:476-490	replies as the mailbox that received the mail: normalizeMailbox(message.recipient_email) (i.e. report@ / info@ / support@ on INBOX_DOMAIN = socialagent.site, worker/email-routing-worker/wrangler.toml:19)	'Social Agent Support'
+worker/rizon-email-worker	no outbound from — inbound only (email() handler; from is the parsed sender, worker/rizon-email-worker/src/index.js:60-86, 131-140); the only literal no-reply@rizon.com is a test vector at :265	
+Hardcoded Free-plan email restriction: MISSING (none exists). Grep for 'free'/plan.*free/free.*plan across worker/ + src/ returns only UI badges (src/components/my-section/ServiceBillingTab.jsx:436, worker/test/ai-surfaces.test.js:54) and the delivery-zone enum 'free' (worker/shared/orderPricing.js:11, 39). worker/billing-worker/src/pricing-core.js has no plan→email gate (only service/price ids: :34, 122, 125). Email sending is gated by configuration presence, not plan: worker/src/index.js:402-404 (throws if EMAIL binding or EMAIL_FROM missing).
+
+platform_billing_brand_id handling: OK.
+
+Canonical store: SOCIAL_AGENT_WEBSITE_SERVICE_KV platform:pay-methods — read in worker/checkout-worker/src/index.js:950-962; normalised in worker/shared/payMethods.js:73, 125-127; written by Super Admin via worker/accessmaintainworker/src/index.js:650, 673-712; UI src/components/payment-hub/SuperAdminPanel.jsx:195, 352-358.
+SMS for that brand is diverted to billingworker's HMAC-only route instead of the client DO — worker/checkout-worker/src/index.js:943-948, 977-1005, 1007+; worker/billing-worker/src/index.js:998-1037; the billing brand must equal platform_billing_brand_id — worker/billing-worker/src/index.js:1133.
+R2 custom-domain URLs: OK (all present as vars).
+
+https://brand-assets.socialagent.site → worker/wrangler.toml:32 (BRAND_LOGO_PUBLIC_BASE_URL).
+https://site-assets.socialagent.site → worker/middle-worker/wrangler.toml:23, worker/pay-write-worker/wrangler.toml:18, worker/accessmaintainworker/wrangler.toml:23-24, fallback constant worker/shared/payMethods.js:17.
+Private (no public domain) buckets: socialagent-email-inbox (worker/email-routing-worker/wrangler.toml:44-46), socialagent-exam-files (worker/middle-worker/wrangler.toml:80-84).
+Deploy-error check (read-only, no deploy performed)
+worker/gateway-worker wrangler deploy --dry-run → OK, config parses, 3 bindings resolve, bundle 44.66 KiB (11.53 KiB gzip).
+Working tree is clean on main at 26b7a83, so any deploy would ship exactly the committed code.
+24 wrangler.toml files exist (1 per worker + worker/wrangler.toml = authworker), each with its own [vars]; no [[containers]], no Dockerfile.
+Per .clinerules I deliberately did not export/use CLOUDFLARE_API_TOKEN, did not run wrangler whoami, and did not deploy anything — a real deploy needs your terminal-exported token + npx wrangler deploy --keep-vars in each worker dir.
+Highest-impact gaps found (summary)
+No chat history storage at all (social and web) — only a 1-hour last-reply KV blob.
+Social payment link loses its origin — invoice is hardcoded channel:'web', no chat_id, and no PAID confirmation reply to the customer chat.
+No Purchase / TimeSpent CAPI event and no GA4 transaction_id → no purchase dedupe; fbp/_fbc cookies not read.
+meta:page:{id} has no uniqueness/ownership guard → cross-brand hijack of inbound DMs.
+No legal routes (/privacy, /terms, /data-deletion) and no LegalPages.jsx.
+Exam UI (student 4-tab My Courses, MCQ runner, 30/15/1 modal, written upload, PDF blocker) is not built, though the exam backend is.
+ORDER_NOTIFY_EMAIL_FROM is dead code — real order mail goes out as auth@socialagent.site, not payments@socialagent.site.
