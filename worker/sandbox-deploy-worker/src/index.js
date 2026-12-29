@@ -101,6 +101,14 @@ function clearEphemeralCredentials(jobId) {
 }
 
 const CONTAINER_IDLE_MS = 10 * 60 * 1000;
+const CONTAINER_READY_TIMEOUT_MS = 25_000;
+const CONTAINER_READY_POLL_MS = 500;
+
+const NON_TRANSIENT_CLONE_ERROR_RE = /could not resolve host|name or service not known|temporary failure in name resolution|repository not found|authentication failed|permission denied|invalid_repo_url|missing_gh_token|remote branch .* not found|not found in upstream/i;
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export class SandboxRunnerObject extends DurableObject {
   constructor(ctx, env) {
@@ -113,18 +121,58 @@ export class SandboxRunnerObject extends DurableObject {
     };
   }
 
+  _getContainerTransport() {
+    if (!this.ctx.container) return null;
+    return this.ctx.container.getTcpPort
+      ? this.ctx.container.getTcpPort(CONTAINER_PORT)
+      : this.ctx.container;
+  }
+
   async _ensureContainerStarted() {
     if (!this.ctx.container) return;
-    try {
-      this.ctx.container.start?.({ env: this.envVars });
-    } catch {
-      // Already running or unavailable in unit tests.
+    if (this.ctx.container.running !== true) {
+      try {
+        this.ctx.container.start?.({ env: this.envVars, enableInternet: true });
+      } catch {
+        // Already starting/running or unavailable in unit tests.
+      }
     }
     try {
       this.ctx.container.setInactivityTimeout?.(CONTAINER_IDLE_MS);
     } catch {
       // noop
     }
+  }
+
+  async _waitForContainerReady({ timeoutMs = CONTAINER_READY_TIMEOUT_MS } = {}) {
+    await this._ensureContainerStarted();
+    const transport = this._getContainerTransport();
+    if (!transport || typeof transport.fetch !== 'function') {
+      return { ok: false, status: 503, error: 'container_unavailable' };
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    let lastError = 'Container did not become ready on port 8090.';
+
+    while (Date.now() < deadline) {
+      // Re-issue start if container stopped mid-retry.
+      await this._ensureContainerStarted();
+      try {
+        const res = await transport.fetch(new Request(`http://localhost:${CONTAINER_PORT}/health`, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+        }));
+        if (res.ok) return { ok: true };
+        lastError = `Container health check returned HTTP ${res.status}.`;
+      } catch (err) {
+        lastError = err?.message || 'Container port 8090 not ready yet.';
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleepMs(Math.min(CONTAINER_READY_POLL_MS, remaining));
+    }
+
+    return { ok: false, status: 503, error: `Container startup timed out after ${Math.round(timeoutMs / 1000)}s: ${lastError}` };
   }
 
   async _destroyContainer() {
@@ -200,7 +248,14 @@ export class SandboxRunnerObject extends DurableObject {
   }
 
   async _callContainer(path, payload = {}) {
-    await this._ensureContainerStarted();
+    if (path !== '/cancel') {
+      const ready = await this._waitForContainerReady();
+      if (!ready.ok) {
+        return { ok: false, status: ready.status || 503, data: { ok: false, error: ready.error } };
+      }
+    } else if (!this.ctx.container) {
+      return { ok: false, status: 503, data: { ok: false, error: 'container_unavailable' } };
+    }
     const targetUrl = `http://localhost:${CONTAINER_PORT}${path}`;
     const init = {
       method: 'POST',
@@ -210,9 +265,7 @@ export class SandboxRunnerObject extends DurableObject {
       },
       body: JSON.stringify(payload),
     };
-    const transport = this.ctx.container?.getTcpPort
-      ? this.ctx.container.getTcpPort(CONTAINER_PORT)
-      : this.ctx.container;
+    const transport = this._getContainerTransport();
     if (!transport || typeof transport.fetch !== 'function') {
       return { ok: false, status: 503, data: { ok: false, error: 'container_unavailable' } };
     }
@@ -467,7 +520,7 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
     let deployedFrontend = false;
 
     try {
-      const cloned = await step.do('clone-repo', async () => {
+      const cloned = await step.do('clone-repo', { retries: { limit: 1, delay: '2 seconds' } }, async () => {
         const up = await callRunner('/internal/update', {
           jobId: job.id,
           status: 'running',
@@ -481,10 +534,22 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
           op: '/clone',
           payload: { repoUrl: job.repoUrl, baseBranch: job.baseBranch },
         });
-        if (!res.ok) throw new Error(res.data?.error || 'Git clone failed.');
+        if (!res.ok) {
+          const cloneErr = sanitizeLogLine(res.data?.error || res.data?.output || 'Git clone failed.', [
+            this.env.GH_TOKEN,
+            this.env.DEFAULT_CF_TOKEN,
+          ]);
+          // Do not retry non-transient DNS/auth/config errors in a tight loop;
+          // return cleanly so the real redacted git stderr is surfaced immediately.
+          if (res.status < 500 || NON_TRANSIENT_CLONE_ERROR_RE.test(cloneErr)) {
+            return { failed: true, error: cloneErr };
+          }
+          throw new Error(cloneErr);
+        }
         return res.data;
       });
       if (cloned?.cancelled) return { ok: false, cancelled: true };
+      if (cloned?.failed) throw new Error(cloned.error || 'Git clone failed.');
 
       const fileTree = Array.isArray(cloned?.fileTree) ? cloned.fileTree : [];
       const workerDirsWithWrangler = Array.isArray(cloned?.workerDirs) ? cloned.workerDirs : [];
