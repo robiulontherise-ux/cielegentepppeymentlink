@@ -2,11 +2,25 @@ import { useRef, useState, useEffect } from "react";
 import { showToast } from "./uiBridge";
 import { localDataClient as supabase } from "./uiBridge";
 import { payApi } from "../../lib/sectionApi";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
 import { Search, Trash2, Copy, Download, Eye, X, CheckCircle2, ExternalLink, Maximize2, Minimize2 } from "lucide-react";
 // Invoices are read/written through `/api/pay/read|write/invoices`, which reuses the
 // existing checkoutworker `InvoiceStoreObject` + `BrandInvoiceObject` Durable Objects.
 // No Supabase table, no Neon.
-export default function Invoices({ brands, sharedContext, readOnly = false, showAllColumns = false }) {
+export default function Invoices({
+  brands = [],
+  sharedContext,
+  selectedBrandId = "",
+  setSelectedBrandId,
+  readOnly = false,
+  showAllColumns = false,
+}) {
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState("");
@@ -24,6 +38,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
   const [bulkError, setBulkError] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const invoiceRootRef = useRef(null);
+  const activeBrandId = sharedContext?.brandId || selectedBrandId || "";
   const isSharedReadOnly = Boolean(sharedContext && (readOnly || !sharedContext.actions.includes("edit")));
   const verifySharedAccess = async (action) => {
     if (!sharedContext) return;
@@ -72,7 +87,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("edit");
-      const deleted = await payApi.deleteInvoices(sharedContext?.brandId || "", selectedInvoiceIds);
+      const deleted = await payApi.deleteInvoices(activeBrandId, selectedInvoiceIds);
       if (!deleted.deleted) throw new Error("No matching invoices were deleted.");
       setInvoices((prev) => prev.filter((inv) => !selectedInvoiceIds.includes(inv.id)));
       setSelectedInvoiceIds([]);
@@ -91,7 +106,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
   useEffect(() => {
     void fetchInvoices();
     void fetchGateways();
-  }, [sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey]);
+  }, [sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey, activeBrandId]);
   const handleViewInvoice = async (inv) => {
     setSelectedInvoice(inv);
     setSmsEventData(null);
@@ -112,7 +127,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
       await verifySharedAccess("view");
-      const numbers = await payApi.listPaymentNumbers(sharedContext?.brandId || "");
+      const numbers = await payApi.listPaymentNumbers(activeBrandId);
       const unique = Array.from(new Set(numbers.map((row) => String(row.provider || "").toUpperCase()).filter(Boolean)));
       setClientGateways(unique);
     } catch (err) {
@@ -126,7 +141,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("view");
-      const brandId = sharedContext?.brandId || "";
+      const brandId = activeBrandId;
       const invoicesData = await payApi.listInvoices({ brandId });
       let linksData = [];
       try {
@@ -160,7 +175,7 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
       if (!user) throw new Error("Authentication required.");
       await verifySharedAccess("edit");
       const target = invoices.find((inv) => inv.id === invoiceId) || selectedInvoice;
-      const brandId = sharedContext?.brandId || target?.brand_id || "";
+      const brandId = sharedContext?.brandId || target?.brand_id || activeBrandId;
       if (newStatus.toLowerCase() === "cancelled") {
         await payApi.cancelInvoice({
           brandId,
@@ -393,6 +408,12 @@ export default function Invoices({ brands, sharedContext, readOnly = false, show
     className="w-full bg-slate-900/60 border border-slate-700 text-slate-200 text-sm rounded-lg pl-9 pr-4 py-2.5 focus:border-blue-500 outline-none"
   />
         </div>
+        {!sharedContext && <select aria-label="Filter invoices by brand" value={activeBrandId} onChange={(e) => setSelectedBrandId?.(e.target.value)} className="bg-slate-900 border border-slate-700 text-slate-200 text-sm rounded-lg px-4 py-2.5 outline-none focus:border-cyan-400">
+            <option value="">All Brands</option>
+            {brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>
+                {brandOptionLabel(b)}
+              </option>)}
+          </select>}
         <select value={methodFilter} onChange={(e) => setMethodFilter(e.target.value)} className="bg-slate-900 border border-slate-700 text-slate-300 text-sm rounded-lg px-4 py-2.5 outline-none hidden sm:block">
           <option>All Methods</option>
           {clientGateways.map((gw) => <option key={gw} value={gw}>{gw}</option>)}

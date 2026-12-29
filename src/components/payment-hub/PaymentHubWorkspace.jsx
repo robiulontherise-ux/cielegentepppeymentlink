@@ -12,6 +12,7 @@ import DigitalService from './DigitalServiceTelegram';
 import FullCodService from './FullCodService';
 import CourierService from './CourierService';
 import NotificationsSettings from './NotificationsSettings';
+import TransactionsTab from './TransactionsTab';
 import AnalyticsTab from './AnalyticsTab';
 import { setPaymentHubUser } from './uiBridge';
 import { fetchAccessMe, fetchMyTeleSalesAccess } from './accessClient';
@@ -25,6 +26,8 @@ export default function PaymentHubWorkspace({
   teleSalesGrant = null,
   user,
   brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
 }) {
   const userEmail = user?.email || '';
   const [toast, setToast] = useState(null);
@@ -137,7 +140,13 @@ export default function PaymentHubWorkspace({
   } else if (activeSubSection === 'Payment Links') {
     content = <PaymentLinks brands={brands} />;
   } else if (activeSubSection === 'Invoices') {
-    content = <Invoices brands={brands} />;
+    content = (
+      <Invoices
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Tele Sales Access') {
     if (telesalesRoute.status !== 'ready') {
       content = (
@@ -189,13 +198,21 @@ export default function PaymentHubWorkspace({
   } else if (activeSubSection === 'Notifications' || activeSubSection === 'SMS + WhatsApp Service') {
     content = <NotificationsSettings user={user} brands={brands} />;
   } else if (activeSubSection === 'Transactions') {
-    // Matches mecopay shared-dashboard/pages/transactions.tsx: invoice-backed transaction table
-    content = <Invoices brands={brands} />;
-  } else if (activeSubSection === 'Transaction Analysis') {
-    // Matches mecopay shared-dashboard/pages/transaction_analysis.tsx: invoice-backed transaction analysis table
-    content = <Invoices brands={brands} />;
-  } else if (activeSubSection === 'Analytics') {
-    content = <AnalyticsTab />;
+    content = (
+      <TransactionsTab
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
+  } else if (activeSubSection === 'Transaction Analysis' || activeSubSection === 'Analytics') {
+    content = (
+      <AnalyticsTab
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   }
 
   const ariaLabel = roleView

@@ -755,6 +755,7 @@ export default function Dashboard() {
             user={user}
             brands={brands}
             selectedBrandId={selectedBrandId}
+            setSelectedBrandId={setSelectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
@@ -764,6 +765,7 @@ export default function Dashboard() {
             user={user}
             brands={brands}
             selectedBrandId={selectedBrandId}
+            setSelectedBrandId={setSelectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
