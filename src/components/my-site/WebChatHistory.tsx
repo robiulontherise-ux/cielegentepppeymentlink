@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MessageSquareText, RefreshCw } from 'lucide-react';
 import { showToast } from './siteBridge';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 import type { SharedDashboardPageContext } from './types';
 
 interface WebChatHistoryProps {
@@ -121,9 +128,13 @@ export default function WebChatHistory({ user, brands = [], sharedContext }: Web
         <span>Brand</span>
         <select value={selectedBrandId} onChange={(event) => setSelectedBrandId(event.target.value)}>
           <option value="">Select a brand</option>
-          {(brands || []).map((brand: any) => (
-            <option key={String(brand?.id)} value={String(brand?.id)}>
-              {brand?.name || brand?.brand_name || brand?.id}
+          {(brands || []).map((brand: any, idx: number) => (
+            <option
+              key={brandOptionKey(brand, idx)}
+              value={brandOptionValue(brand)}
+              disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+            >
+              {brandOptionLabel(brand)}
             </option>
           ))}
         </select>

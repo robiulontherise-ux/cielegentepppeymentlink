@@ -12,28 +12,20 @@ import { setSiteSectionUser } from './siteBridge';
 import '../payment-hub/payment-hub.css';
 import './my-site.css';
 
-function readSharedBrands(userEmail) {
-  try {
-    const safe = (userEmail || 'guest').trim().toLowerCase();
-    const raw = window.localStorage.getItem(`sa_my_section_v1:${safe}`);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return Array.isArray(parsed?.brands) ? parsed.brands : [];
-  } catch {
-    return [];
-  }
-}
-
-export default function MySiteWorkspace({ activeSubSection, user }) {
-  const userEmail = user?.email || '';
-  const [brands, setBrands] = useState(() => readSharedBrands(userEmail));
+export default function MySiteWorkspace({
+  activeSubSection,
+  user,
+  brands = [],
+  setBrands,
+  refreshBrands,
+}) {
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
 
-  // Ensure active user & shared brands stay synced across Dashboard sections
+  // Ensure active user stays synced across Dashboard sections
   useEffect(() => {
     setSiteSectionUser(user);
-    setBrands(readSharedBrands(userEmail));
-  }, [user, userEmail, activeSubSection]);
+  }, [user, activeSubSection]);
 
   // Listen for toast notifications dispatched by any My Site tab
   useEffect(() => {
@@ -70,13 +62,13 @@ export default function MySiteWorkspace({ activeSubSection, user }) {
 
   let content = null;
   if (activeSubSection === 'Website Builder') {
-    content = <WebsiteBuilderHub user={user} brands={brands} />;
+    content = <WebsiteBuilderHub user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
   } else if (activeSubSection === 'Custom Domain Buy') {
     content = <CustomDomainBuy user={user} brands={brands} />;
   } else if (activeSubSection === 'Integrate Custom Domain') {
-    content = <IntegrateCustomDomain user={user} brands={brands} />;
+    content = <IntegrateCustomDomain user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
   } else if (activeSubSection === 'Server Side Tracking') {
-    content = <ServerSideTrackingSettings user={user} brands={brands} />;
+    content = <ServerSideTrackingSettings user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
   } else if (activeSubSection === 'Web Custom Agent') {
     content = <WebCustomAgent user={user} brands={brands} />;
   } else if (activeSubSection === 'Social Custom Agent') {

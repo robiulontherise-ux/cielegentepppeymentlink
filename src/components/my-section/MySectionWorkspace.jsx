@@ -36,7 +36,15 @@ function loadState(userEmail) {
   }
 }
 
-export default function MySectionWorkspace({ activeSubSection, user }) {
+export default function MySectionWorkspace({
+  activeSubSection,
+  user,
+  brands = [],
+  setBrands,
+  refreshBrands,
+  brandNotice = null,
+  clearBrandNotice,
+}) {
   const userEmail = user?.email || '';
   const [state, setState] = useState(() => loadState(userEmail));
   const [toast, setToast] = useState(null);
@@ -58,52 +66,13 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
     setToast({ id, message, type });
     window.setTimeout(() => {
       setToast((current) => (current && current.id === id ? null : current));
-    }, 3000);
-  }, []);
-
-  const setBrands = useCallback((updater) => {
-    setState((prev) => ({
-      ...prev,
-      brands: typeof updater === 'function' ? updater(prev.brands) : updater,
-    }));
+    }, 3500);
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    if (!userEmail) {
-      setBrands([]);
-      return () => { cancelled = true; };
-    }
-    fetch('/api/brands', { credentials: 'same-origin' })
-      .then(async (response) => {
-        const result = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(result.message || 'Unable to load Brands.');
-        return result.brands || [];
-      })
-      .then((brands) => { if (!cancelled) setBrands(brands); })
-      .catch(() => { if (!cancelled) setBrands([]); });
-    return () => { cancelled = true; };
-  }, [userEmail, setBrands]);
-
-  const hasProcessingBrand = state.brands.some((brand) => brand.status === 'processing');
-  useEffect(() => {
-    if (!userEmail || !hasProcessingBrand) return undefined;
-    let cancelled = false;
-    const refreshBrands = async () => {
-      try {
-        const response = await fetch('/api/brands', { credentials: 'same-origin' });
-        const result = await response.json().catch(() => ({}));
-        if (response.ok && !cancelled) setBrands(result.brands || []);
-      } catch {
-        // Keep the current processing status and retry on the next poll.
-      }
-    };
-    const timer = window.setInterval(refreshBrands, 4000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [userEmail, hasProcessingBrand, setBrands]);
+    if (!brandNotice?.message) return;
+    showToast(brandNotice.message, brandNotice.type || 'success');
+  }, [brandNotice, showToast]);
 
   const setWebhooks = useCallback((updater) => {
     setState((prev) => ({
@@ -155,14 +124,17 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
       <DashboardTab
         devices={state.devices}
         gatewayNumbers={state.gatewayNumbers}
-        brands={state.brands}
+        brands={brands}
       />
     );
   } else if (activeSubSection === 'Brand') {
     content = (
       <BrandTab
-        brands={state.brands}
+        brands={brands}
         setBrands={setBrands}
+        refreshBrands={refreshBrands}
+        brandNotice={brandNotice}
+        clearBrandNotice={clearBrandNotice}
         onDeleteBrandCleanup={handleDeleteBrandCleanup}
         showToast={showToast}
       />
@@ -184,7 +156,7 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
   } else if (activeSubSection === 'Webhook Settings') {
     content = (
       <WebhookSettingsTab
-        brands={state.brands}
+        brands={brands}
         webhooks={state.webhooks}
         setWebhooks={setWebhooks}
         showToast={showToast}
@@ -194,7 +166,7 @@ export default function MySectionWorkspace({ activeSubSection, user }) {
     content = (
       <AppsTab
         user={user}
-        brands={state.brands}
+        brands={brands}
         devices={state.devices}
         setDevices={setDevices}
         hmacSecret={state.hmacSecret}

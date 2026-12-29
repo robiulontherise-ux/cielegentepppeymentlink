@@ -199,20 +199,17 @@ test('live_class_join and live_class_create are independent toggles', () => {
 test('Teacher Self-Panel reads KV only and teachers are blocked from money routes', async () => {
   const brandKv = listKv();
   const socialKv = listKv();
-  await brandKv.put(`teacher:access:${emailHash('teacher@example.com')}`, JSON.stringify({
+  const teacherDoc = JSON.stringify({
     email: 'teacher@example.com',
     role: 'teacher',
+    status: 'active',
     brands: [{ brand_id: BRAND_ID, brand_unique_code: BRAND_CODE, brand_name: 'Acme' }],
     scope: [{ course_id: 'math-101', subjects: ['Algebra'] }],
     features: ['live_class_join', 'syllabus_view', 'exam_khata_review'],
-  }));
-  await socialKv.put(`teacher:access:${emailHash('teacher@example.com')}`, JSON.stringify({
-    email: 'teacher@example.com',
-    role: 'teacher',
-    brands: [{ brand_id: BRAND_ID, brand_unique_code: BRAND_CODE, brand_name: 'Acme' }],
-    scope: [{ course_id: 'math-101', subjects: ['Algebra'] }],
-    features: ['live_class_join', 'syllabus_view', 'exam_khata_review'],
-  }));
+    access_version: 1,
+  });
+  await brandKv.put(`teacher:access:${emailHash('teacher@example.com')}`, teacherDoc);
+  await socialKv.put(`teacher:access:${emailHash('teacher@example.com')}`, teacherDoc);
   const db = accessDb({ owner: OWNER, role: roleRow('teacher', [], 'active', 'teacher@example.com') });
   const env = baseEnv(db, { BRAND_KV: brandKv, SOCIAL_AGENT_WEBSITE_SERVICE_KV: socialKv });
 
@@ -243,9 +240,11 @@ test('teacher without live_class_create cannot create a class link (403)', async
   const mirrorDoc = JSON.stringify({
     email: 'teacher@example.com',
     role: 'teacher',
+    status: 'active',
     brands: [{ brand_id: BRAND_ID, brand_unique_code: BRAND_CODE, brand_name: 'Acme' }],
     scope: [{ course_id: 'math-101', subjects: [] }],
     features: ['live_class_join'],
+    access_version: 1,
   });
   await brandKv.put(`teacher:access:${emailHash('teacher@example.com')}`, mirrorDoc);
   await socialKv.put(`teacher:access:${emailHash('teacher@example.com')}`, mirrorDoc);
@@ -328,9 +327,11 @@ test('teacher exam-report endpoints: assigned teacher reviews, others get 403', 
   const teacherMirror = (email, subjects = ['Algebra']) => JSON.stringify({
     email,
     role: 'teacher',
+    status: 'active',
     brands: [{ brand_id: BRAND_ID, brand_unique_code: BRAND_CODE, brand_name: 'Acme' }],
     scope: [{ course_id: 'math-101', subjects }],
     features: ['exam_khata_review'],
+    access_version: 1,
   });
   await brandKv.put(`teacher:access:${emailHash('algebra@example.com')}`, teacherMirror('algebra@example.com'));
   await studentKv.put(`teacher:access:${emailHash('algebra@example.com')}`, teacherMirror('algebra@example.com'));

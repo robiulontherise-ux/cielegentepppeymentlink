@@ -6,12 +6,19 @@ import {
   fetchTeleSalesCallLogs,
   fetchTeleSalesInvoices,
   fetchTeleSalesMembers,
-  fetchMyTeleSalesAccess,
   grantTeleSalesAccess,
   revokeTeleSalesAccess,
   runTeleSalesAction,
   saveTeleSalesCallLog,
 } from "./accessClient";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+  pickReadyBrandId,
+} from "../../lib/brandSelection";
 
 // 18 invoice fields + authenticity_type for gadget orders (matches the Worker).
 const FIELDS = [
@@ -58,10 +65,8 @@ function invoiceKey(invoice) {
   return invoice.invoice_number || invoice.id || "";
 }
 
-export default function TeleSalesAccessPanel({ brands }) {
+export default function TeleSalesAccessPanel({ brands = [] }) {
   const [brandId, setBrandId] = useState("");
-  const [myAccess, setMyAccess] = useState(null);
-  const [selfDesk, setSelfDesk] = useState(false);
   const [fullInvoice, setFullInvoice] = useState(false);
   const [memberEmail, setMemberEmail] = useState("");
   const [pageAccess, setPageAccess] = useState("none");
@@ -81,40 +86,17 @@ export default function TeleSalesAccessPanel({ brands }) {
   const [runningAction, setRunningAction] = useState("");
 
   useEffect(() => {
-    if (!brandId && brands.length) setBrandId(String(brands[0].id));
-  }, [brands, brandId]);
+    setBrandId((prev) => pickReadyBrandId(brands, prev));
+  }, [brands]);
 
-  // Self-Desk detection: a granted teammate (not the brand owner) sees ONLY
-  // their desk — the grant/revoke management panel stays completely hidden.
-  useEffect(() => {
-    if (!brandId) return;
-    let cancelled = false;
-    (async () => {
-      const result = await fetchMyTeleSalesAccess(brandId);
-      if (cancelled) return;
-      const access = result.ok ? result.data.access : null;
-      setMyAccess(access);
-      const ownerLike = Boolean(access && access.granted_by_email && access.member_email
-        && access.granted_by_email.toLowerCase() === access.member_email.toLowerCase() && !access.id);
-      setSelfDesk(Boolean(access && !ownerLike));
-    })();
-    return () => { cancelled = true; };
-  }, [brandId]);
-
-  const myCapabilities = useMemo(
-    () => (Array.isArray(myAccess?.capabilities) ? myAccess.capabilities : []),
-    [myAccess],
+  const canCallLog = true;
+  const visibleActions = useMemo(
+    () => ACTIONS.filter(([key]) => key !== "call_log"),
+    [],
   );
-  const canCallLog = !selfDesk || myCapabilities.includes("call_log") || myAccess?.call_log === true;
-  const visibleActions = useMemo(() => {
-    if (!selfDesk) return ACTIONS.filter(([key]) => key !== "call_log");
-    const allowed = new Set([...(myAccess?.allowed_actions || []), ...myCapabilities]);
-    return ACTIONS.filter(([key]) => key === "call_log" ? canCallLog : allowed.has(key));
-  }, [selfDesk, myAccess, myCapabilities, canCallLog]);
 
   const loadMembers = useCallback(async (quiet = false) => {
     if (!brandId) return;
-    if (selfDesk) return;
     if (!quiet) setLoadingMembers(true);
     const result = await fetchTeleSalesMembers(brandId);
     if (!quiet) setLoadingMembers(false);
@@ -123,7 +105,7 @@ export default function TeleSalesAccessPanel({ brands }) {
       return;
     }
     setMembers(Array.isArray(result.data.members) ? result.data.members : []);
-  }, [brandId, selfDesk]);
+  }, [brandId]);
 
   const loadInvoices = useCallback(async () => {
     if (!brandId) return;
@@ -156,9 +138,9 @@ export default function TeleSalesAccessPanel({ brands }) {
 
   useEffect(() => {
     if (!brandId) return;
-    if (!selfDesk) void loadMembers();
+    void loadMembers();
     void loadInvoices();
-  }, [brandId, loadMembers, loadInvoices, selfDesk]);
+  }, [brandId, loadMembers, loadInvoices]);
 
   useEffect(() => {
     if (selectedInvoiceId) void loadCallLogs(selectedInvoiceId);
@@ -309,13 +291,6 @@ export default function TeleSalesAccessPanel({ brands }) {
       </header>
 
       <div className="mt-6 space-y-6">
-        {selfDesk && (
-          <p className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3 text-sm text-cyan-100">
-            TeleSales Self-Desk — showing only the invoice fields and actions granted to you. Amounts or fields
-            that are not granted stay hidden.
-          </p>
-        )}
-        {!selfDesk && (<>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm text-slate-300">Brand
             <select
@@ -324,7 +299,15 @@ export default function TeleSalesAccessPanel({ brands }) {
               disabled={!brands.length}
               className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-white"
             >
-              {brands.map((brand) => <option key={brand.id} value={String(brand.id)}>{brand.name || brand.id}</option>)}
+              {brands.map((brand, idx) => (
+                <option
+                  key={brandOptionKey(brand, idx)}
+                  value={brandOptionValue(brand)}
+                  disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+                >
+                  {brandOptionLabel(brand)}
+                </option>
+              ))}
             </select>
           </label>
           <label className="text-sm text-slate-300">Teammate account email
@@ -450,7 +433,6 @@ export default function TeleSalesAccessPanel({ brands }) {
             </div>
           )}
         </div>
-        </>)}
 
         <div className="border-t border-slate-800 pt-5">
           <div className="mb-3 flex items-center justify-between gap-3">

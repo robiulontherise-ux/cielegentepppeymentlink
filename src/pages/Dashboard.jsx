@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './dashboard.css';
 import MySectionWorkspace from '../components/my-section/MySectionWorkspace';
 import PaymentHubWorkspace from '../components/payment-hub/PaymentHubWorkspace';
 import MySiteWorkspace from '../components/my-site/MySiteWorkspace';
+import {
+  detectBrandTransitions,
+  hasProcessingBrands,
+  readBrandsCache,
+  writeBrandsCache,
+} from '../lib/brandSelection';
 
 const MY_SECTION_TABS = new Set([
   'Dashboard',
@@ -45,6 +51,7 @@ const MY_SITE_SECTION_TABS = new Set([
 ]);
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
+const BRAND_POLL_INTERVAL_MS = 2500;
 
 const COUNTRIES = [
   { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' },
@@ -99,6 +106,10 @@ export default function Dashboard() {
   const photoInput = useRef(null);
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [brands, setBrandsState] = useState([]);
+  const [brandNotice, setBrandNotice] = useState(null);
+  const brandsRef = useRef([]);
+  const brandsFetchedForRef = useRef('');
   const [ipCountryIso, setIpCountryIso] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -110,12 +121,62 @@ export default function Dashboard() {
   const [activeSubSection, setActiveSubSection] = useState(() => readInitialDashboardTab().sub);
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
 
+  const userEmail = user?.email || '';
+
+  const clearBrandNotice = useCallback(() => {
+    setBrandNotice(null);
+  }, []);
+
+  const applyBrandsUpdate = useCallback((updater, emailForCache = '') => {
+    const targetEmail = (emailForCache || userEmail || '').trim().toLowerCase();
+    setBrandsState((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : (Array.isArray(updater) ? updater : []);
+      const events = detectBrandTransitions(prev, next);
+      if (events.length) {
+        const latest = events[events.length - 1];
+        setBrandNotice({
+          id: Date.now(),
+          type: latest.type === 'completed' ? 'success' : 'error',
+          message: latest.message,
+          brandName: latest.brand?.name || '',
+        });
+      }
+      brandsRef.current = next;
+      if (targetEmail) writeBrandsCache(targetEmail, next);
+      return next;
+    });
+  }, [userEmail]);
+
+  const setBrands = useCallback((updater) => {
+    applyBrandsUpdate(updater);
+  }, [applyBrandsUpdate]);
+
+  const refreshBrands = useCallback(async (emailOverride = '') => {
+    const targetEmail = (emailOverride || userEmail || '').trim().toLowerCase();
+    if (!targetEmail) return [];
+    try {
+      const payload = await requestJson('/api/brands');
+      const list = Array.isArray(payload.brands) ? payload.brands : [];
+      applyBrandsUpdate(list, targetEmail);
+      return list;
+    } catch {
+      return brandsRef.current;
+    }
+  }, [applyBrandsUpdate, userEmail]);
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
         const session = await requestJson('/api/auth/me');
         if (!session?.user?.email) throw Object.assign(new Error('Please sign in to continue.'), { status: 401 });
+        const email = session.user.email.trim().toLowerCase();
+        // Hydrate cached brands immediately for zero flash before GET /api/brands resolves.
+        const cached = readBrandsCache(email);
+        if (active && cached.length) {
+          brandsRef.current = cached;
+          setBrandsState(cached);
+        }
         const [result, location] = await Promise.all([
           requestJson('/api/auth/profile'),
           requestJson('/api/auth/profile/location').catch(() => ({ countryIso: '' })),
@@ -144,6 +205,30 @@ export default function Dashboard() {
     })();
     return () => { active = false; };
   }, [navigate]);
+
+  // Fetch GET /api/brands ONCE per login/refresh; tabs consume shared React state.
+  useEffect(() => {
+    const email = userEmail.trim().toLowerCase();
+    if (!email) {
+      brandsFetchedForRef.current = '';
+      brandsRef.current = [];
+      setBrandsState([]);
+      return;
+    }
+    if (brandsFetchedForRef.current === email) return;
+    brandsFetchedForRef.current = email;
+    void refreshBrands(email);
+  }, [userEmail, refreshBrands]);
+
+  // Poll GET /api/brands every 2.5s ONLY while at least one brand is processing.
+  const pollingActive = Boolean(userEmail) && hasProcessingBrands(brands);
+  useEffect(() => {
+    if (!pollingActive) return undefined;
+    const timer = window.setInterval(() => {
+      void refreshBrands();
+    }, BRAND_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [pollingActive, refreshBrands]);
 
   useEffect(() => () => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
@@ -427,11 +512,31 @@ export default function Dashboard() {
           )}
           </section>
         ) : activeSection === 'my' && MY_SECTION_TABS.has(activeSubSection) ? (
-          <MySectionWorkspace activeSubSection={activeSubSection} user={user} />
+          <MySectionWorkspace
+            activeSubSection={activeSubSection}
+            user={user}
+            brands={brands}
+            setBrands={setBrands}
+            refreshBrands={refreshBrands}
+            brandNotice={brandNotice}
+            clearBrandNotice={clearBrandNotice}
+          />
         ) : activeSection === 'payment' && PAYMENT_SECTION_TABS.has(activeSubSection) ? (
-          <PaymentHubWorkspace activeSubSection={activeSubSection} user={user} />
+          <PaymentHubWorkspace
+            activeSubSection={activeSubSection}
+            user={user}
+            brands={brands}
+            setBrands={setBrands}
+            refreshBrands={refreshBrands}
+          />
         ) : activeSection === 'site' && MY_SITE_SECTION_TABS.has(activeSubSection) ? (
-          <MySiteWorkspace activeSubSection={activeSubSection} user={user} />
+          <MySiteWorkspace
+            activeSubSection={activeSubSection}
+            user={user}
+            brands={brands}
+            setBrands={setBrands}
+            refreshBrands={refreshBrands}
+          />
         ) : activeSubSection ? (
           <section className="profile-content" aria-labelledby="module-page-title">
             <div className="profile-page-heading">

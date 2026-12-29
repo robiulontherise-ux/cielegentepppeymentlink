@@ -23,6 +23,8 @@ import {
   baseEnv,
   request,
   roleRow,
+  seedRoleMirror,
+  seedTeacherMirror,
 } from './helpers.js';
 
 const OWNER = { brand_id: BRAND_ID, client_id: '11111111-1111-4111-8111-111111111111', email: 'owner@example.com', name: 'Owner' };
@@ -43,8 +45,8 @@ function teacherMembership(overrides = {}) {
   };
 }
 
-function teacherEnv(extra = {}) {
-  return baseEnv(
+async function teacherEnv(extra = {}) {
+  const env = baseEnv(
     accessDb({ role: roleRow('teacher', [], 'active', TEACHER_EMAIL), owner: OWNER, teachers: [teacherMembership()] }),
     {
       BRAND_KV: {
@@ -69,6 +71,20 @@ function teacherEnv(extra = {}) {
       ...extra,
     },
   );
+  await seedRoleMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, TEACHER_EMAIL, {
+    role: 'teacher',
+    permissions: [],
+    status: 'active',
+    access_version: 1,
+  });
+  await seedTeacherMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, TEACHER_EMAIL, {
+    brands: [{ brand_id: BRAND_ID, brand_unique_code: 'acme', brand_name: 'Acme Academy' }],
+    scope: [{ course_id: '*', subjects: [] }],
+    features: ['live_class_join', 'live_class_create', 'syllabus_view'],
+    status: 'active',
+    access_version: 1,
+  });
+  return env;
 }
 
 test('the role keys are the four existing sources, teacher included', () => {
@@ -100,7 +116,7 @@ test('profiles.permissions drives the Sub-Admin buttons and never the teacher', 
 test('/api/access/me returns the teacher role with no admin permission', async () => {
   const response = await handleRequest(
     request('/api/access/me', { token: authToken(TEACHER_EMAIL) }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 200);
   const json = await response.json();
@@ -111,7 +127,7 @@ test('/api/access/me returns the teacher role with no admin permission', async (
 test('a teacher is rejected on the TeleSales invoice panel (403 teacher_payment_denied)', async () => {
   const response = await handleRequest(
     request(`/api/access/telesales/invoices?brand_id=${BRAND_ID}`, { token: authToken(TEACHER_EMAIL) }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 403);
   const json = await response.json();
@@ -125,7 +141,7 @@ test('a teacher is rejected on a TeleSales invoice action', async () => {
       token: authToken(TEACHER_EMAIL),
       body: { brand_id: BRAND_ID, invoice_id: '33333333-3333-4333-8333-333333333333', action: 'verify_manual' },
     }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 403);
   assert.equal((await response.json()).error, 'teacher_payment_denied');
@@ -134,7 +150,7 @@ test('a teacher is rejected on a TeleSales invoice action', async () => {
 test('/api/access/teacher/me returns only live classes + syllabus, never invoice fields', async () => {
   const response = await handleRequest(
     request('/api/access/teacher/me', { token: authToken(TEACHER_EMAIL) }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 200);
   const json = await response.json();
@@ -161,7 +177,7 @@ test('the teacher self-service join link verifies with the Middle Worker token f
       token: authToken(TEACHER_EMAIL),
       body: { course_id: 'math-101' },
     }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 201);
   const json = await response.json();
@@ -199,7 +215,7 @@ test('a teacher cannot grant another teacher (brand access is owner/super-admin 
       token: authToken(TEACHER_EMAIL),
       body: { brand_id: BRAND_ID, teacher_email: 'other@example.com' },
     }),
-    teacherEnv(),
+    await teacherEnv(),
   );
   assert.equal(response.status, 403);
   assert.equal((await response.json()).error, 'permission_denied');

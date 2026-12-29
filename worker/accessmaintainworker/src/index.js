@@ -248,6 +248,10 @@ async function kvDelete(kv, key) {
   }
 }
 
+function roleMirrorKey(hash) {
+  return `role:access:${hash}`;
+}
+
 function telesalesMirrorKey(brandId, hash) {
   return `telesales:access:${String(brandId || '').trim()}:${hash}`;
 }
@@ -271,100 +275,372 @@ function examReportIndexKey(brandCode, courseId, subjectId) {
   return `exam_reports:${part(brandCode)}:${part(courseId)}:${part(subjectId) || '*'}`;
 }
 
-async function writeTelesalesMirror(env, access) {
-  if (!access || access.status !== 'active') return false;
-  const hash = await emailHash(access.member_email);
-  if (!hash) return false;
-  return kvPutJson(accessKv(env), telesalesMirrorKey(access.brand_id, hash), {
-    ...access,
-    mirrored_at: new Date().toISOString(),
-  });
+function nextAccessVersion(...candidates) {
+  let max = 0;
+  for (const value of candidates) {
+    const num = Number(value);
+    if (Number.isFinite(num) && num > max) max = Math.trunc(num);
+  }
+  return max + 1;
 }
 
-async function deleteTelesalesMirror(env, brandId, email) {
+function kvMirrorFailure(target = 'access') {
+  return jsonError(
+    503,
+    'kv_mirror_failed',
+    `The database change succeeded, but updating live ${target} access failed. Retry now.`,
+    { retryable: true },
+  );
+}
+
+function sameStringArray(a, b) {
+  const left = [...(Array.isArray(a) ? a : [])].map(String).sort();
+  const right = [...(Array.isArray(b) ? b : [])].map(String).sort();
+  return left.length === right.length && left.every((val, idx) => val === right[idx]);
+}
+
+function teacherScopeEntriesForMirror(brands = [], scope = []) {
+  const keys = [];
+  const cleanScope = normalizeTeacherScope(scope);
+  for (const brand of Array.isArray(brands) ? brands : []) {
+    const code = String(brand?.brand_unique_code || '').trim();
+    if (!code) continue;
+    if (!cleanScope.length) {
+      keys.push({
+        key: teacherScopeKey(code, '*', '*'),
+        code,
+        course_id: '*',
+        subject: '*',
+      });
+      continue;
+    }
+    for (const entry of cleanScope) {
+      if (entry.course_id === TEACHER_ALL_COURSES) {
+        keys.push({
+          key: teacherScopeKey(code, '*', entry.subjects[0] || '*'),
+          code,
+          course_id: '*',
+          subject: entry.subjects[0] || '*',
+        });
+        continue;
+      }
+      if (!entry.subjects.length) {
+        keys.push({
+          key: teacherScopeKey(code, entry.course_id, '*'),
+          code,
+          course_id: entry.course_id,
+          subject: '*',
+        });
+      } else {
+        for (const subject of entry.subjects) {
+          keys.push({
+            key: teacherScopeKey(code, entry.course_id, subject),
+            code,
+            course_id: entry.course_id,
+            subject,
+          });
+        }
+      }
+    }
+  }
+  return keys;
+}
+
+// ---------- Platform role KV mirror (`role:access:{email_hash}`) ----------
+
+async function readRoleMirrorRaw(env, email) {
   const hash = await emailHash(email);
-  if (!hash) return false;
-  return kvDelete(accessKv(env), telesalesMirrorKey(brandId, hash));
+  if (!hash) return null;
+  return kvGetJson(accessKv(env), roleMirrorKey(hash));
+}
+
+async function writeRoleMirror(env, row, { statusOverride = '', grantedByEmail = '' } = {}) {
+  const email = normalizeEmail(row?.email);
+  if (!email) return { ok: false, access_version: 0, role: null };
+  const hash = await emailHash(email);
+  if (!hash) return { ok: false, access_version: 0, role: null };
+  const prev = await kvGetJson(accessKv(env), roleMirrorKey(hash));
+  const version = nextAccessVersion(prev?.access_version, row?.access_version);
+  const now = new Date().toISOString();
+  const baseView = roleView({
+    ...row,
+    email,
+    status: statusOverride || row?.status || 'active',
+    granted_by_email: grantedByEmail || row?.granted_by_email || '',
+    updated_at: now,
+    access_version: version,
+  });
+  if (!baseView) return { ok: false, access_version: 0, role: null };
+  const mirror = {
+    ...baseView,
+    access_version: version,
+    updated_at: now,
+    mirrored_at: now,
+  };
+  const ok = await kvPutJson(accessKv(env), roleMirrorKey(hash), mirror);
+  return { ok, access_version: version, role: mirror };
+}
+
+async function revokeRoleMirror(env, email, { role = '', grantedByEmail = '' } = {}) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return { ok: false, access_version: 0, role: null };
+  const hash = await emailHash(normalized);
+  if (!hash) return { ok: false, access_version: 0, role: null };
+  const prev = await kvGetJson(accessKv(env), roleMirrorKey(hash));
+  const version = nextAccessVersion(prev?.access_version);
+  const now = new Date().toISOString();
+  const mirror = {
+    email: normalized,
+    role: role || prev?.role || null,
+    status: 'revoked',
+    permissions: [],
+    granted_by_email: normalizeEmail(grantedByEmail || prev?.granted_by_email || ''),
+    access_version: version,
+    created_at: prev?.created_at || '',
+    updated_at: now,
+    mirrored_at: now,
+    revoked_at: now,
+  };
+  const ok = await kvPutJson(accessKv(env), roleMirrorKey(hash), mirror);
+  return { ok, access_version: version, role: mirror };
+}
+
+async function ensureRoleMirror(env, row) {
+  const view = roleView(row);
+  if (!view) return { ok: true, skipped: true };
+  const prev = await readRoleMirrorRaw(env, view.email);
+  const matches = prev
+    && prev.role === view.role
+    && prev.status === view.status
+    && sameStringArray(prev.permissions, view.permissions);
+  if (matches) return { ok: true, access_version: Number(prev.access_version) || 1, role: prev };
+  return writeRoleMirror(env, view);
+}
+
+// ---------- TeleSales KV mirror (`telesales:access:{brand_id}:{email_hash}`) ----------
+
+async function readTelesalesMirrorRaw(env, brandId, email) {
+  const hash = await emailHash(email);
+  if (!hash) return null;
+  return kvGetJson(accessKv(env), telesalesMirrorKey(brandId, hash));
+}
+
+async function writeTelesalesMirror(env, access, { clientId = '' } = {}) {
+  if (!access || access.status === 'revoked') return { ok: false, access_version: 0, access: null };
+  const hash = await emailHash(access.member_email);
+  if (!hash) return { ok: false, access_version: 0, access: null };
+  const key = telesalesMirrorKey(access.brand_id, hash);
+  const prev = await kvGetJson(accessKv(env), key);
+  const version = nextAccessVersion(prev?.access_version, access.access_version);
+  const now = new Date().toISOString();
+  const cleanView = telesalesAccessView({
+    ...access,
+    updated_at: now,
+    access_version: version,
+  });
+  const resolvedClientId = String(clientId || access.client_id || prev?.client_id || '').trim();
+  const mirror = {
+    ...cleanView,
+    client_id: resolvedClientId,
+    access_version: version,
+    updated_at: now,
+    mirrored_at: now,
+  };
+  const ok = await kvPutJson(accessKv(env), key, mirror);
+  return { ok, access_version: version, access: cleanView, mirror };
+}
+
+async function revokeTelesalesMirror(env, brandId, email, { clientId = '', grantedByEmail = '' } = {}) {
+  const normalized = normalizeEmail(email);
+  const hash = await emailHash(normalized);
+  if (!hash) return { ok: false, access_version: 0, access: null };
+  const key = telesalesMirrorKey(brandId, hash);
+  const prev = await kvGetJson(accessKv(env), key);
+  const version = nextAccessVersion(prev?.access_version);
+  const now = new Date().toISOString();
+  const mirror = {
+    id: prev?.id || '',
+    brand_id: String(brandId || '').trim(),
+    client_id: String(clientId || prev?.client_id || '').trim(),
+    member_email: normalized,
+    page_access: 'none',
+    allowed_fields: [],
+    allowed_actions: [],
+    capabilities: [],
+    call_log: false,
+    status: 'revoked',
+    granted_by_email: normalizeEmail(grantedByEmail || prev?.granted_by_email || ''),
+    access_version: version,
+    updated_at: now,
+    mirrored_at: now,
+    revoked_at: now,
+  };
+  const ok = await kvPutJson(accessKv(env), key, mirror);
+  return { ok, access_version: version, access: telesalesAccessView(mirror), mirror };
+}
+
+async function ensureTelesalesMirror(env, access, { clientId = '' } = {}) {
+  const view = telesalesAccessView(access);
+  if (!view || !view.member_email || !view.brand_id) return { ok: true, skipped: true };
+  if (view.status === 'revoked') {
+    const prev = await readTelesalesMirrorRaw(env, view.brand_id, view.member_email);
+    if (prev && prev.status === 'revoked') return { ok: true, access_version: Number(prev.access_version) || 1 };
+    return revokeTelesalesMirror(env, view.brand_id, view.member_email, { clientId });
+  }
+  const prev = await readTelesalesMirrorRaw(env, view.brand_id, view.member_email);
+  const resolvedClientId = String(clientId || access.client_id || '').trim();
+  const matches = prev
+    && prev.status === view.status
+    && prev.page_access === view.page_access
+    && prev.call_log === view.call_log
+    && (!resolvedClientId || prev.client_id === resolvedClientId)
+    && sameStringArray(prev.allowed_fields, view.allowed_fields)
+    && sameStringArray(prev.allowed_actions, view.allowed_actions)
+    && sameStringArray(prev.capabilities, view.capabilities);
+  if (matches) return { ok: true, access_version: Number(prev.access_version) || 1, access: telesalesAccessView(prev) };
+  return writeTelesalesMirror(env, view, { clientId: resolvedClientId });
 }
 
 async function readTelesalesMirror(env, brandId, email) {
-  const hash = await emailHash(email);
-  if (!hash) return null;
-  const mirror = await kvGetJson(accessKv(env), telesalesMirrorKey(brandId, hash));
+  const mirror = await readTelesalesMirrorRaw(env, brandId, email);
   if (!mirror || mirror.status !== 'active') return null;
   return telesalesAccessView(mirror);
 }
 
+// ---------- Teacher KV mirror (`teacher:access:{email_hash}` + `BRAND_KV` scope index) ----------
+
+async function readTeacherMirrorRaw(env, email) {
+  const hash = await emailHash(email);
+  if (!hash) return null;
+  return kvGetJson(accessKv(env), teacherMirrorKey(hash));
+}
+
+async function readTeacherMirror(env, email) {
+  const mirror = await readTeacherMirrorRaw(env, email);
+  if (!mirror || mirror.role !== TEACHER_ROLE || mirror.status !== 'active') return null;
+  return mirror;
+}
+
 // Writes `teacher:access:{email_hash}` plus one `teacher:scope:{brand}:{course}:{subject}`
-// index entry per granted course/subject. Empty scope = legacy whole-brand grant.
+// index entry per granted course/subject. Removes stale scope entries and fails closed.
 async function writeTeacherMirror(env, { email, brands = [], scope = [], features = [] } = {}) {
   const normalized = normalizeEmail(email);
-  if (!normalized) return false;
+  if (!normalized) return { ok: false, access_version: 0, mirror: null };
   const hash = await emailHash(normalized);
-  if (!hash) return false;
+  if (!hash) return { ok: false, access_version: 0, mirror: null };
+  const kv = accessKv(env);
+  const brandKv = brandKvForMirror(env);
+  const prev = await kvGetJson(kv, teacherMirrorKey(hash));
+  const version = nextAccessVersion(prev?.access_version);
+  const now = new Date().toISOString();
+  const cleanBrands = (Array.isArray(brands) ? brands : []).map((row) => ({
+    brand_id: row.brand_id || '',
+    brand_unique_code: row.brand_unique_code || '',
+    brand_name: row.brand_name || '',
+  }));
   const cleanScope = normalizeTeacherScope(scope);
   const cleanFeatures = normalizeTeacherFeatures(features);
   const mirror = {
     email: normalized,
     role: TEACHER_ROLE,
     status: 'active',
-    brands: (Array.isArray(brands) ? brands : []).map((row) => ({
-      brand_id: row.brand_id || '',
-      brand_unique_code: row.brand_unique_code || '',
-      brand_name: row.brand_name || '',
-    })),
+    brands: cleanBrands,
     scope: cleanScope,
     features: cleanFeatures,
-    mirrored_at: new Date().toISOString(),
+    access_version: version,
+    updated_at: now,
+    mirrored_at: now,
   };
-  const kv = accessKv(env);
   const ok = await kvPutJson(kv, teacherMirrorKey(hash), mirror);
-  if (!ok) return false;
-  const brandKv = brandKvForMirror(env);
-  for (const brand of mirror.brands) {
-    const code = String(brand.brand_unique_code || '').trim();
-    if (!code) continue;
-    if (!cleanScope.length) {
-      await kvPutJson(brandKv, teacherScopeKey(code, '*', '*'), {
-        brand_unique_code: code, course_id: '*', subject: '*', teacher_email: normalized, scope: [], features: cleanFeatures,
-      });
-      continue;
-    }
-    for (const entry of cleanScope) {
-      if (entry.course_id === TEACHER_ALL_COURSES) {
-        await kvPutJson(brandKv, teacherScopeKey(code, '*', entry.subjects[0] || '*'), {
-          brand_unique_code: code, course_id: '*', subject: entry.subjects[0] || '*', teacher_email: normalized, scope: cleanScope, features: cleanFeatures,
-        });
-        continue;
-      }
-      if (!entry.subjects.length) {
-        await kvPutJson(brandKv, teacherScopeKey(code, entry.course_id, '*'), {
-          brand_unique_code: code, course_id: entry.course_id, subject: '*', teacher_email: normalized, scope: cleanScope, features: cleanFeatures,
-        });
-      } else {
-        for (const subject of entry.subjects) {
-          await kvPutJson(brandKv, teacherScopeKey(code, entry.course_id, subject), {
-            brand_unique_code: code, course_id: entry.course_id, subject, teacher_email: normalized, scope: cleanScope, features: cleanFeatures,
-          });
-        }
-      }
+  if (!ok) return { ok: false, access_version: version, mirror: null };
+
+  const prevEntries = prev && Array.isArray(prev.brands)
+    ? teacherScopeEntriesForMirror(prev.brands, prev.scope || [])
+    : [];
+  const nextEntries = teacherScopeEntriesForMirror(cleanBrands, cleanScope);
+  const nextKeySet = new Set(nextEntries.map((entry) => entry.key));
+
+  for (const entry of nextEntries) {
+    const scopeOk = await kvPutJson(brandKv, entry.key, {
+      brand_unique_code: entry.code,
+      course_id: entry.course_id,
+      subject: entry.subject,
+      teacher_email: normalized,
+      scope: cleanScope,
+      features: cleanFeatures,
+      status: 'active',
+      access_version: version,
+      updated_at: now,
+    });
+    if (!scopeOk) return { ok: false, access_version: version, mirror: null };
+  }
+  for (const old of prevEntries) {
+    if (nextKeySet.has(old.key)) continue;
+    const existing = await kvGetJson(brandKv, old.key);
+    if (existing && normalizeEmail(existing.teacher_email) === normalized) {
+      await kvDelete(brandKv, old.key);
     }
   }
-  return true;
+  return { ok: true, access_version: version, mirror };
 }
 
-async function readTeacherMirror(env, email) {
-  const hash = await emailHash(email);
-  if (!hash) return null;
-  const mirror = await kvGetJson(accessKv(env), teacherMirrorKey(hash));
-  if (!mirror || mirror.role !== TEACHER_ROLE) return null;
-  return mirror;
+async function revokeTeacherMirror(env, email) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return { ok: false, access_version: 0, mirror: null };
+  const hash = await emailHash(normalized);
+  if (!hash) return { ok: false, access_version: 0, mirror: null };
+  const kv = accessKv(env);
+  const brandKv = brandKvForMirror(env);
+  const prev = await kvGetJson(kv, teacherMirrorKey(hash));
+  const version = nextAccessVersion(prev?.access_version);
+  const now = new Date().toISOString();
+  const mirror = {
+    email: normalized,
+    role: TEACHER_ROLE,
+    status: 'revoked',
+    brands: [],
+    scope: [],
+    features: [],
+    access_version: version,
+    updated_at: now,
+    mirrored_at: now,
+    revoked_at: now,
+  };
+  const ok = await kvPutJson(kv, teacherMirrorKey(hash), mirror);
+  if (!ok) return { ok: false, access_version: version, mirror: null };
+  const prevEntries = prev && Array.isArray(prev.brands)
+    ? teacherScopeEntriesForMirror(prev.brands, prev.scope || [])
+    : [];
+  for (const old of prevEntries) {
+    const existing = await kvGetJson(brandKv, old.key);
+    if (existing && normalizeEmail(existing.teacher_email) === normalized) {
+      await kvDelete(brandKv, old.key);
+    }
+  }
+  return { ok: true, access_version: version, mirror };
 }
 
-async function deleteTeacherMirror(env, email) {
-  const hash = await emailHash(email);
-  if (!hash) return false;
-  return kvDelete(accessKv(env), teacherMirrorKey(hash));
+async function ensureTeacherMirror(env, { email, brands = [], scope = [], features = [] } = {}) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return { ok: true, skipped: true };
+  const prev = await readTeacherMirrorRaw(env, normalized);
+  const nextBrands = (Array.isArray(brands) ? brands : []).map((b) => String(b?.brand_id || '')).sort();
+  const prevBrands = (Array.isArray(prev?.brands) ? prev.brands : []).map((b) => String(b?.brand_id || '')).sort();
+  const nextScope = JSON.stringify(normalizeTeacherScope(scope));
+  const prevScope = JSON.stringify(normalizeTeacherScope(prev?.scope));
+  const nextFeatures = normalizeTeacherFeatures(features);
+  const prevFeatures = normalizeTeacherFeatures(prev?.features);
+  if (
+    prev
+    && prev.role === TEACHER_ROLE
+    && prev.status === 'active'
+    && sameStringArray(prevBrands, nextBrands)
+    && prevScope === nextScope
+    && sameStringArray(prevFeatures, nextFeatures)
+  ) {
+    return { ok: true, access_version: Number(prev.access_version) || 1, mirror: prev };
+  }
+  return writeTeacherMirror(env, { email: normalized, brands, scope, features });
 }
 
 // Teachers assigned to one exact course + subject (KV index only, zero Neon).
@@ -380,6 +656,7 @@ async function teachersForCourseSubject(env, brandCode, courseId, subjectId) {
   const emails = new Set();
   for (const key of [...new Set(candidates)]) {
     const hit = await kvGetJson(brandKv, key);
+    if (hit && hit.status === 'revoked') continue;
     const email = normalizeEmail(hit?.teacher_email || '');
     if (email) emails.add(email);
   }
@@ -436,6 +713,73 @@ function requirePermission(request, env, key) {
 async function authorizeBrand(request, env, brandId, { allowMember = false, denyTeacher = false } = {}) {
   const session = await requireSession(request, env);
   if (session.error) return session;
+  if (!brandId) return { error: jsonError(400, 'invalid_brand_id', 'Choose a valid brand.') };
+
+  if (allowMember) {
+    // Strictly KV-only for granted TeleSales & Teacher member self-access (zero Neon fallback).
+    const [roleMirror, teacherMirror, telesalesMirror] = await Promise.all([
+      readRoleMirrorRaw(env, session.email),
+      readTeacherMirrorRaw(env, session.email),
+      readTelesalesMirrorRaw(env, brandId, session.email),
+    ]);
+    const activeRole = roleMirror && roleMirror.status === 'active' ? roleView(roleMirror) : null;
+    const isActiveTeacherKv = isTeacher(activeRole)
+      || (teacherMirror && teacherMirror.role === TEACHER_ROLE && teacherMirror.status === 'active');
+
+    if (denyTeacher && isActiveTeacherKv && !isSuperAdmin(activeRole)) {
+      return {
+        error: jsonError(403, 'teacher_payment_denied', 'A teacher can only access live classes and the syllabus.'),
+      };
+    }
+    if (telesalesMirror) {
+      if (telesalesMirror.status === 'active') {
+        const cleanAccess = telesalesAccessView(telesalesMirror);
+        return {
+          ...session,
+          owner: {
+            brand_id: brandId,
+            client_id: String(telesalesMirror.client_id || ''),
+            email: normalizeEmail(telesalesMirror.granted_by_email || ''),
+          },
+          isOwner: false,
+          role: activeRole,
+          access: cleanAccess,
+          access_version: Number(telesalesMirror.access_version) || 1,
+          fromKv: true,
+        };
+      }
+      return {
+        error: jsonError(403, 'permission_denied', 'Your TeleSales access is no longer active.', {
+          revoked: telesalesMirror.status === 'revoked',
+          access_version: Number(telesalesMirror.access_version) || 0,
+        }),
+      };
+    }
+    if (isSuperAdmin(activeRole)) {
+      const owner = await brandOwner(env, brandId);
+      if (!owner) return { error: jsonError(404, 'brand_not_found', 'This brand does not exist.') };
+      return {
+        ...session,
+        owner,
+        isOwner: normalizeEmail(owner.email) === session.email,
+        role: activeRole,
+        access_version: Number(roleMirror?.access_version) || 1,
+      };
+    }
+    // Check brand owner only when no TeleSales mirror exists; never fall back to Neon for TeleSales grants.
+    const owner = await brandOwner(env, brandId);
+    if (owner && normalizeEmail(owner.email) === session.email) {
+      return { ...session, owner, isOwner: true, role: activeRole };
+    }
+    return {
+      error: jsonError(403, 'permission_denied', 'Your TeleSales access is no longer active.', {
+        revoked: false,
+        access_version: 0,
+      }),
+    };
+  }
+
+  // Management routes remain authoritative against Neon (owner / super_admin).
   const owner = await brandOwner(env, brandId);
   if (!owner) return { error: jsonError(404, 'brand_not_found', 'This brand does not exist.') };
   const role = await safeFindRole(env, session.email);
@@ -443,23 +787,10 @@ async function authorizeBrand(request, env, brandId, { allowMember = false, deny
   if (isOwner || isSuperAdmin(role)) {
     return { ...session, owner, isOwner, role };
   }
-  // A teacher only ever gets live class + syllabus: never an invoice, a payment
-  // or an order, even if a TeleSales grant row exists for the same email.
   if (denyTeacher && isTeacher(role)) {
     return {
       error: jsonError(403, 'teacher_payment_denied', 'A teacher can only access live classes and the syllabus.'),
     };
-  }
-  if (allowMember) {
-    // KV mirror first (zero hot-path Neon read); Neon only seeds a missing mirror.
-    let access = await readTelesalesMirror(env, brandId, session.email);
-    if (!access) {
-      access = await getTelesalesAccess(env, brandId, session.email);
-      if (access && access.status === 'active') await writeTelesalesMirror(env, access);
-    }
-    if (access && access.status === 'active') {
-      return { ...session, owner, isOwner: false, role, access };
-    }
   }
   return { error: jsonError(403, 'permission_denied', 'You do not have access to this brand.') };
 }
@@ -489,15 +820,82 @@ function ownerAccessView(brandId, email) {
 async function handleMe(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  const role = await safeFindRole(env, session.email);
-  const view = roleView(role);
+  // Strictly KV-only self-read (zero Neon fallback per request).
+  const roleMirror = await readRoleMirrorRaw(env, session.email);
+  if (roleMirror) {
+    const version = Number(roleMirror.access_version) || 0;
+    if (roleMirror.status === 'active') {
+      const view = roleView({ ...roleMirror, access_version: version || 1 });
+      return jsonResponse({
+        ok: true,
+        email: session.email,
+        client_id: session.clientId,
+        role: view,
+        permissions: view ? view.permissions : [],
+        permission_keys: PERMISSION_KEYS,
+        access_version: version || 1,
+        revoked: false,
+        source: 'kv',
+      });
+    }
+    return jsonResponse({
+      ok: true,
+      email: session.email,
+      client_id: session.clientId,
+      role: null,
+      permissions: [],
+      permission_keys: PERMISSION_KEYS,
+      access_version: version,
+      revoked: roleMirror.status === 'revoked',
+      source: 'kv',
+    });
+  }
+  const teacherMirror = await readTeacherMirrorRaw(env, session.email);
+  if (teacherMirror && teacherMirror.role === TEACHER_ROLE) {
+    const version = Number(teacherMirror.access_version) || 0;
+    if (teacherMirror.status === 'active') {
+      const view = roleView({
+        email: session.email,
+        role: TEACHER_ROLE,
+        status: 'active',
+        permissions: [],
+        updated_at: teacherMirror.updated_at || '',
+        access_version: version || 1,
+      });
+      return jsonResponse({
+        ok: true,
+        email: session.email,
+        client_id: session.clientId,
+        role: view,
+        permissions: [],
+        permission_keys: PERMISSION_KEYS,
+        access_version: version || 1,
+        revoked: false,
+        source: 'kv',
+      });
+    }
+    return jsonResponse({
+      ok: true,
+      email: session.email,
+      client_id: session.clientId,
+      role: null,
+      permissions: [],
+      permission_keys: PERMISSION_KEYS,
+      access_version: version,
+      revoked: teacherMirror.status === 'revoked',
+      source: 'kv',
+    });
+  }
   return jsonResponse({
     ok: true,
     email: session.email,
     client_id: session.clientId,
-    role: view,
-    permissions: view ? view.permissions : [],
+    role: null,
+    permissions: [],
     permission_keys: PERMISSION_KEYS,
+    access_version: 0,
+    revoked: false,
+    source: 'kv',
   });
 }
 
@@ -505,6 +903,10 @@ async function handleListRoles(request, env) {
   const auth = await requirePermission(request, env, 'subadmins.manage');
   if (auth.error) return auth.error;
   const rows = await listRoles(env);
+  for (const row of rows) {
+    const synced = await ensureRoleMirror(env, row);
+    if (!synced.ok) return kvMirrorFailure('role');
+  }
   return jsonResponse({
     ok: true,
     roles: rows,
@@ -533,7 +935,27 @@ async function handleUpsertRole(request, env) {
     return jsonError(400, 'brand_required', 'Choose the brand this teacher belongs to.');
   }
   const row = await upsertRole(env, { ...normalized.value, grantedByEmail: auth.email, brandId });
-  return jsonResponse({ ok: true, role: row });
+  const mirrored = await writeRoleMirror(env, row || { ...normalized.value, granted_by_email: auth.email });
+  if (!mirrored.ok) return kvMirrorFailure('role');
+  if (normalized.value.role === TEACHER_ROLE && normalized.value.status === 'active') {
+    const current = await getTeacherAccessByEmail(env, normalized.value.email).catch(() => ({ brands: [], scope: [], features: [] }));
+    const teacherSynced = await writeTeacherMirror(env, {
+      email: normalized.value.email,
+      brands: current.brands,
+      scope: current.scope,
+      features: current.features,
+    });
+    if (!teacherSynced.ok) return kvMirrorFailure('teacher');
+  } else if (normalized.value.role === TEACHER_ROLE && normalized.value.status !== 'active') {
+    const revokedTeacher = await revokeTeacherMirror(env, normalized.value.email);
+    if (!revokedTeacher.ok) return kvMirrorFailure('teacher');
+  }
+  return jsonResponse({
+    ok: true,
+    role: mirrored.role,
+    access_version: mirrored.access_version,
+    mirror: 'kv',
+  });
 }
 
 async function handleRevokeRole(request, env) {
@@ -544,11 +966,30 @@ async function handleRevokeRole(request, env) {
   const email = normalizeEmail(body.email);
   if (!email) return jsonError(400, 'invalid_email', 'A valid email is required.');
   if (email === auth.email) return jsonError(400, 'cannot_revoke_self', 'You cannot revoke your own role.');
+  const requestedRole = String(body.role || '').trim().toLowerCase();
   const removed = await deleteRole(env, email, {
-    role: String(body.role || '').trim().toLowerCase(),
+    role: requestedRole,
     brandId: String(body.brand_id || '').trim(),
   });
-  return jsonResponse({ ok: true, removed });
+  const revoked = await revokeRoleMirror(env, email, { role: requestedRole, grantedByEmail: auth.email });
+  if (!revoked.ok) return kvMirrorFailure('role');
+  if (requestedRole === TEACHER_ROLE || !requestedRole) {
+    const existingTeacher = await readTeacherMirrorRaw(env, email);
+    if (existingTeacher && existingTeacher.status === 'active') {
+      const remaining = await getTeacherAccessByEmail(env, email).catch(() => ({ brands: [], scope: [], features: [] }));
+      const teacherMirrored = remaining.brands.length
+        ? await writeTeacherMirror(env, { email, ...remaining })
+        : await revokeTeacherMirror(env, email);
+      if (!teacherMirrored.ok) return kvMirrorFailure('teacher');
+    }
+  }
+  return jsonResponse({
+    ok: true,
+    removed,
+    status: 'revoked',
+    access_version: revoked.access_version,
+    mirror: 'kv',
+  });
 }
 
 // ---------- TeleSales access (EMAIL ONLY) ----------
@@ -559,6 +1000,10 @@ async function handleTelesalesList(request, env) {
   const auth = await authorizeBrand(request, env, brandId);
   if (auth.error) return auth.error;
   const members = await listTelesales(env, brandId);
+  for (const member of members) {
+    const synced = await ensureTelesalesMirror(env, member, { clientId: auth.owner?.client_id || auth.clientId });
+    if (!synced.ok) return kvMirrorFailure('telesales');
+  }
   return jsonResponse({
     ok: true,
     brand_id: brandId,
@@ -584,8 +1029,9 @@ async function handleTelesalesGrant(request, env) {
     fullInvoice: body.full_invoice === true,
   });
   if (!grant.ok) return jsonError(400, grant.error, 'Select a page access level and at least one field for actions.');
+  const ownerClientId = auth.owner?.client_id || auth.clientId;
   const access = await upsertTelesales(env, {
-    clientId: auth.owner?.client_id || auth.clientId,
+    clientId: ownerClientId,
     brandId,
     memberEmail,
     pageAccess: grant.value.page_access,
@@ -595,9 +1041,15 @@ async function handleTelesalesGrant(request, env) {
     callLog: grant.value.call_log,
     grantedByEmail: auth.email,
   });
-  // Neon first (above), then the KV mirror the Self-Desk reads from.
-  const mirrored = access ? await writeTelesalesMirror(env, access) : false;
-  return jsonResponse({ ok: true, access, mirror: mirrored ? 'kv' : null }, 201);
+  // Neon first (above), then synchronous fail-closed KV mirror write.
+  const mirrored = access ? await writeTelesalesMirror(env, access, { clientId: ownerClientId }) : { ok: false, access_version: 0, access: null };
+  if (!mirrored.ok) return kvMirrorFailure('telesales');
+  return jsonResponse({
+    ok: true,
+    access: mirrored.access,
+    access_version: mirrored.access_version,
+    mirror: 'kv',
+  }, 201);
 }
 
 async function handleTelesalesRevoke(request, env) {
@@ -609,8 +1061,18 @@ async function handleTelesalesRevoke(request, env) {
   const memberEmail = normalizeEmail(body.member_email);
   if (!memberEmail) return jsonError(400, 'invalid_email', 'A valid teammate email is required.');
   const removed = await revokeTelesales(env, brandId, memberEmail);
-  if (removed) await deleteTelesalesMirror(env, brandId, memberEmail);
-  return jsonResponse({ ok: true, removed });
+  const revoked = await revokeTelesalesMirror(env, brandId, memberEmail, {
+    clientId: auth.owner?.client_id || auth.clientId,
+    grantedByEmail: auth.email,
+  });
+  if (!revoked.ok) return kvMirrorFailure('telesales');
+  return jsonResponse({
+    ok: true,
+    removed,
+    status: 'revoked',
+    access_version: revoked.access_version,
+    mirror: 'kv',
+  });
 }
 
 async function handleTelesalesMyAccess(request, env) {
@@ -621,10 +1083,12 @@ async function handleTelesalesMyAccess(request, env) {
   const access = auth.isOwner || isSuperAdmin(auth.role)
     ? ownerAccessView(brandId, auth.email)
     : telesalesAccessView(auth.access);
+  const accessVersion = Number(access?.access_version || auth.access_version || 0);
   return jsonResponse({
     ok: true,
     brand_id: brandId,
     access,
+    access_version: accessVersion,
     field_keys: INVOICE_FIELDS,
     action_keys: access ? access.allowed_actions : [],
     capability_keys: access ? access.capabilities : [],
@@ -667,6 +1131,7 @@ async function handleTelesalesInvoices(request, env) {
     brand_id: brandId,
     invoices: rows.map((invoice) => filterInvoiceFields(invoice, access)),
     access,
+    access_version: Number(access?.access_version || auth.access_version || 0),
     action_keys: access.allowed_actions,
     source: store.ok && store.rows.length ? 'do_store' : 'neon',
   });
@@ -1070,6 +1535,10 @@ async function handleInfluencersGet(request, env) {
   const auth = await requirePermission(request, env, 'influencers.manage');
   if (auth.error) return auth.error;
   const data = await listInfluencers(env);
+  for (const row of data.roles || []) {
+    const synced = await ensureRoleMirror(env, row);
+    if (!synced.ok) return kvMirrorFailure('influencer');
+  }
   return jsonResponse({
     ok: true,
     influencers: data.coupons.map((row) => ({
@@ -1144,6 +1613,14 @@ async function handleInfluencerUpsert(request, env) {
     permissions: [],
     grantedByEmail: auth.email,
   });
+  const roleMirrored = await writeRoleMirror(env, roleRow || {
+    email,
+    role: 'influencer',
+    status,
+    permissions: [],
+    granted_by_email: auth.email,
+  });
+  if (!roleMirrored.ok) return kvMirrorFailure('influencer');
   // KV mirror (`coupon:{CODE}`): billingworker then validates the coupon with ONE KV
   // read (< 5 ms) instead of a Neon round-trip. Neon stays the source of truth.
   const mirror = result.coupon
@@ -1158,6 +1635,7 @@ async function handleInfluencerUpsert(request, env) {
       status: result.coupon.status || couponStatus,
     })
     : { ok: false, error: 'no_coupon' };
+  if (result.coupon && !mirror.ok) return kvMirrorFailure('coupon');
   return jsonResponse({
     ok: true,
     influencer: {
@@ -1167,7 +1645,9 @@ async function handleInfluencerUpsert(request, env) {
       coupon: result.coupon,
     },
     coupon_kv: mirror.ok ? mirror.coupon : null,
-    role: roleView(roleRow),
+    role: roleMirrored.role,
+    access_version: roleMirrored.access_version,
+    mirror: 'kv',
   }, 201);
 }
 
@@ -1257,6 +1737,10 @@ async function handleSubAdminsGet(request, env) {
   const auth = await requirePermission(request, env, 'subadmins.manage');
   if (auth.error) return auth.error;
   const rows = await listRoles(env, 'sub_admin');
+  for (const row of rows) {
+    const synced = await ensureRoleMirror(env, row);
+    if (!synced.ok) return kvMirrorFailure('sub_admin');
+  }
   return jsonResponse({
     ok: true,
     sub_admins: rows,
@@ -1277,7 +1761,14 @@ async function handleSubAdminUpsert(request, env) {
   });
   if (!normalized.ok) return jsonError(400, normalized.error, 'Choose a valid email, status and permission list.');
   const row = await upsertRole(env, { ...normalized.value, grantedByEmail: auth.email });
-  return jsonResponse({ ok: true, sub_admin: roleView(row) }, 201);
+  const mirrored = await writeRoleMirror(env, row || { ...normalized.value, granted_by_email: auth.email });
+  if (!mirrored.ok) return kvMirrorFailure('sub_admin');
+  return jsonResponse({
+    ok: true,
+    sub_admin: mirrored.role,
+    access_version: mirrored.access_version,
+    mirror: 'kv',
+  }, 201);
 }
 
 // ---------- teachers (EMAIL ONLY: live class + syllabus, never payments) ----------
@@ -1361,6 +1852,21 @@ async function handleTeachersList(request, env) {
   const auth = await authorizeBrand(request, env, brandId);
   if (auth.error) return auth.error;
   const teachers = await listTeachers(env, brandId);
+  for (const row of teachers) {
+    if (row.status !== 'active' || !row.teacher_email) continue;
+    const current = await getTeacherAccessByEmail(env, row.teacher_email).catch(() => ({
+      brands: [{ brand_id: brandId, brand_unique_code: row.brand_unique_code || '', brand_name: row.brand_name || '' }],
+      scope: row.scope || [],
+      features: row.features || [],
+    }));
+    const synced = await ensureTeacherMirror(env, {
+      email: row.teacher_email,
+      brands: current.brands,
+      scope: current.scope,
+      features: current.features,
+    });
+    if (!synced.ok) return kvMirrorFailure('teacher');
+  }
   return jsonResponse({
     ok: true,
     brand_id: brandId,
@@ -1389,20 +1895,49 @@ async function handleTeacherGrant(request, env) {
     features,
     grantedByEmail: auth.email,
   });
-  // Neon first (above), then the KV mirror the Teacher Self-Panel reads from.
-  let mirror = false;
+  // Neon first (above), then synchronous fail-closed KV mirror write.
+  let mirrorResult = { ok: false, access_version: 0 };
   if (status === 'active') {
     const current = await getTeacherAccessByEmail(env, teacherEmail).catch(() => ({ brands: [], scope, features }));
-    mirror = await writeTeacherMirror(env, {
+    mirrorResult = await writeTeacherMirror(env, {
       email: teacherEmail,
       brands: current.brands.length ? current.brands : [{ brand_id: brandId, brand_unique_code: teacher?.brand_unique_code || '', brand_name: teacher?.brand_name || '' }],
       scope: current.scope.length ? current.scope : scope,
       features: current.features.length ? current.features : features,
     });
+    if (!mirrorResult.ok) return kvMirrorFailure('teacher');
+    const roleMirrored = await writeRoleMirror(env, {
+      email: teacherEmail,
+      role: TEACHER_ROLE,
+      status: 'active',
+      permissions: [],
+      granted_by_email: auth.email,
+    });
+    if (!roleMirrored.ok) return kvMirrorFailure('teacher');
   } else {
-    mirror = await deleteTeacherMirror(env, teacherEmail);
+    const remaining = await getTeacherAccessByEmail(env, teacherEmail).catch(() => ({ brands: [], scope: [], features: [] }));
+    if (remaining.brands.length) {
+      mirrorResult = await writeTeacherMirror(env, {
+        email: teacherEmail,
+        brands: remaining.brands,
+        scope: remaining.scope,
+        features: remaining.features,
+      });
+    } else {
+      mirrorResult = await revokeTeacherMirror(env, teacherEmail);
+      if (mirrorResult.ok) {
+        const roleRevoked = await revokeRoleMirror(env, teacherEmail, { role: TEACHER_ROLE, grantedByEmail: auth.email });
+        if (!roleRevoked.ok) return kvMirrorFailure('teacher');
+      }
+    }
+    if (!mirrorResult.ok) return kvMirrorFailure('teacher');
   }
-  return jsonResponse({ ok: true, teacher, mirror: mirror ? 'kv' : null }, 201);
+  return jsonResponse({
+    ok: true,
+    teacher,
+    access_version: mirrorResult.access_version,
+    mirror: 'kv',
+  }, 201);
 }
 
 async function handleTeacherRevoke(request, env) {
@@ -1414,33 +1949,47 @@ async function handleTeacherRevoke(request, env) {
   const teacherEmail = normalizeEmail(body.teacher_email || body.email);
   if (!teacherEmail) return jsonError(400, 'invalid_email', 'A valid teacher email is required.');
   const removed = await revokeTeacher(env, brandId, teacherEmail);
-  if (removed) await deleteTeacherMirror(env, teacherEmail);
-  return jsonResponse({ ok: true, removed });
+  const remaining = await getTeacherAccessByEmail(env, teacherEmail).catch(() => ({ brands: [], scope: [], features: [] }));
+  let mirrorResult;
+  if (remaining.brands.length) {
+    mirrorResult = await writeTeacherMirror(env, {
+      email: teacherEmail,
+      brands: remaining.brands,
+      scope: remaining.scope,
+      features: remaining.features,
+    });
+  } else {
+    mirrorResult = await revokeTeacherMirror(env, teacherEmail);
+    if (mirrorResult.ok) {
+      const roleRevoked = await revokeRoleMirror(env, teacherEmail, { role: TEACHER_ROLE, grantedByEmail: auth.email });
+      if (!roleRevoked.ok) return kvMirrorFailure('teacher');
+    }
+  }
+  if (!mirrorResult.ok) return kvMirrorFailure('teacher');
+  return jsonResponse({
+    ok: true,
+    removed,
+    status: remaining.brands.length ? 'active' : 'revoked',
+    access_version: mirrorResult.access_version,
+    mirror: 'kv',
+  });
 }
 
 // GET /api/access/teacher/me — the teacher's own live classes and syllabus ONLY.
-// KV mirror first (zero hot-path Neon read); Neon only seeds a missing mirror.
+// Strictly KV-only self-read (zero Neon fallback).
 async function handleTeacherMe(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  let mirror = await readTeacherMirror(env, session.email);
-  let brands = [];
-  let scope = [];
-  let features = [];
-  if (mirror) {
-    brands = Array.isArray(mirror.brands) ? mirror.brands : [];
-    scope = normalizeTeacherScope(mirror.scope);
-    features = normalizeTeacherFeatures(mirror.features);
-  } else {
-    const role = await safeFindRole(env, session.email);
-    if (!isTeacher(role)) return jsonError(403, 'role_required', 'This email is not an active teacher.');
-    const current = await getTeacherAccessByEmail(env, session.email);
-    brands = current.brands;
-    scope = current.scope;
-    features = current.features;
-    await writeTeacherMirror(env, { email: session.email, brands, scope, features });
-    mirror = { role: TEACHER_ROLE };
+  const mirror = await readTeacherMirrorRaw(env, session.email);
+  if (!mirror || mirror.role !== TEACHER_ROLE || mirror.status !== 'active') {
+    return jsonError(403, 'role_required', 'Your Teacher access is no longer active.', {
+      revoked: mirror?.status === 'revoked',
+      access_version: Number(mirror?.access_version) || 0,
+    });
   }
+  const brands = Array.isArray(mirror.brands) ? mirror.brands : [];
+  const scope = normalizeTeacherScope(mirror.scope);
+  const features = normalizeTeacherFeatures(mirror.features);
   const classes = await readTeacherClasses(env, brands);
   const scopedClasses = scope.length
     ? classes.filter((entry) => teacherScopeAllows(scope, entry.course_id, entry.subject || ''))
@@ -1448,7 +1997,8 @@ async function handleTeacherMe(request, env) {
   return jsonResponse({
     ok: true,
     teacher: teacherAccessView({ email: session.email, brands, classes, scope, features }),
-    role: mirror.role ? { role: TEACHER_ROLE, status: 'active', permissions: [] } : null,
+    role: { role: TEACHER_ROLE, status: 'active', permissions: [], access_version: Number(mirror.access_version) || 1 },
+    access_version: Number(mirror.access_version) || 1,
     class_count: scopedClasses.length,
     join_roles: TEACHER_JOIN_ROLES,
     feature_keys: TEACHER_FEATURES,
@@ -1456,28 +2006,20 @@ async function handleTeacherMe(request, env) {
 }
 
 // POST /api/access/teacher/join-link — a logged-in teacher signs their OWN host
-// link. It is the exact same HMAC token the 1-click guest Teacher Join Link uses
-// (`/api/nc/v1/live/join?token=`), so both stay compatible.
+// link. Strictly KV-only role/scope verification (zero Neon fallback).
 async function handleTeacherJoinLink(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  let mirror = await readTeacherMirror(env, session.email);
-  let brands = [];
-  let scope = [];
-  let features = [];
-  if (mirror) {
-    brands = Array.isArray(mirror.brands) ? mirror.brands : [];
-    scope = normalizeTeacherScope(mirror.scope);
-    features = normalizeTeacherFeatures(mirror.features);
-  } else {
-    const role = await safeFindRole(env, session.email);
-    if (!isTeacher(role)) return jsonError(403, 'role_required', 'This email is not an active teacher.');
-    const current = await getTeacherAccessByEmail(env, session.email);
-    brands = current.brands;
-    scope = current.scope;
-    features = current.features;
-    await writeTeacherMirror(env, { email: session.email, brands, scope, features });
+  const mirror = await readTeacherMirrorRaw(env, session.email);
+  if (!mirror || mirror.role !== TEACHER_ROLE || mirror.status !== 'active') {
+    return jsonError(403, 'role_required', 'Your Teacher access is no longer active.', {
+      revoked: mirror?.status === 'revoked',
+      access_version: Number(mirror?.access_version) || 0,
+    });
   }
+  const brands = Array.isArray(mirror.brands) ? mirror.brands : [];
+  const scope = normalizeTeacherScope(mirror.scope);
+  const features = normalizeTeacherFeatures(mirror.features);
   const secret = String(env.HMAC_SECRET || '');
   if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
   const body = (await readJson(request)) || {};
@@ -1581,17 +2123,14 @@ async function handleExamReportMine(request, env) {
 async function handleTeacherExamReports(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  const mirror = await readTeacherMirror(env, session.email);
-  let scope = [];
-  if (mirror) {
-    scope = normalizeTeacherScope(mirror.scope);
-  } else {
-    const role = await safeFindRole(env, session.email);
-    if (!isTeacher(role)) return jsonError(403, 'role_required', 'This email is not an active teacher.');
-    const current = await getTeacherAccessByEmail(env, session.email);
-    scope = current.scope;
-    await writeTeacherMirror(env, { email: session.email, brands: current.brands, scope, features: current.features });
+  const mirror = await readTeacherMirrorRaw(env, session.email);
+  if (!mirror || mirror.role !== TEACHER_ROLE || mirror.status !== 'active') {
+    return jsonError(403, 'role_required', 'Your Teacher access is no longer active.', {
+      revoked: mirror?.status === 'revoked',
+      access_version: Number(mirror?.access_version) || 0,
+    });
   }
+  const scope = normalizeTeacherScope(mirror.scope);
   const url = new URL(request.url);
   const brandCode = String(url.searchParams.get('brand_code') || '').trim();
   const courseId = String(url.searchParams.get('course_id') || '').trim();
@@ -1615,17 +2154,14 @@ async function handleTeacherExamReportReview(request, env) {
   const examId = String(body.exam_id || '').trim();
   const reportId = String(body.report_id || '').trim();
   if (!brandCode || !courseId || !examId || !reportId) return jsonError(400, 'missing_scope', 'brand_code, course_id, exam_id and report_id are required.');
-  const mirror = await readTeacherMirror(env, session.email);
-  let scope = [];
-  if (mirror) {
-    scope = normalizeTeacherScope(mirror.scope);
-  } else {
-    const role = await safeFindRole(env, session.email);
-    if (!isTeacher(role)) return jsonError(403, 'role_required', 'This email is not an active teacher.');
-    const current = await getTeacherAccessByEmail(env, session.email);
-    scope = current.scope;
-    await writeTeacherMirror(env, { email: session.email, brands: current.brands, scope, features: current.features });
+  const mirror = await readTeacherMirrorRaw(env, session.email);
+  if (!mirror || mirror.role !== TEACHER_ROLE || mirror.status !== 'active') {
+    return jsonError(403, 'role_required', 'Your Teacher access is no longer active.', {
+      revoked: mirror?.status === 'revoked',
+      access_version: Number(mirror?.access_version) || 0,
+    });
   }
+  const scope = normalizeTeacherScope(mirror.scope);
   if (scope.length && !teacherScopeAllows(scope, courseId, subjectId)) {
     return jsonError(403, 'teacher_scope_denied', 'This course/subject is not assigned to you.');
   }
@@ -1654,8 +2190,14 @@ async function handleTeacherExamReportReview(request, env) {
 async function handleInfluencerMe(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  const role = await findRole(env, session.email);
-  if (!isInfluencer(role)) return jsonError(403, 'role_required', 'This email is not an active influencer.');
+  // Strictly KV-only role check (zero Neon role fallback).
+  const roleMirror = await readRoleMirrorRaw(env, session.email);
+  if (!roleMirror || roleMirror.status !== 'active' || !isInfluencer(roleMirror)) {
+    return jsonError(403, 'role_required', 'Your Influencer access is no longer active.', {
+      revoked: roleMirror?.status === 'revoked',
+      access_version: Number(roleMirror?.access_version) || 0,
+    });
+  }
   const rows = await influencerDashboard(env, session.email);
   const coupons = rows.map((row) => ({
     ...couponRecordView(row),
@@ -1679,6 +2221,7 @@ async function handleInfluencerMe(request, env) {
   return jsonResponse({
     ok: true,
     email: session.email,
+    access_version: Number(roleMirror.access_version) || 1,
     coupons,
     stats: totals,
     admin_only_fields: INFLUENCER_ADMIN_ONLY_FIELDS,
@@ -1694,11 +2237,16 @@ function influencerChatStub(env) {
 async function requireInfluencerSession(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session;
-  const role = await findRole(env, session.email);
-  if (!isInfluencer(role)) {
-    return { error: jsonError(403, 'role_required', 'This email is not an active influencer.') };
+  const roleMirror = await readRoleMirrorRaw(env, session.email);
+  if (!roleMirror || roleMirror.status !== 'active' || !isInfluencer(roleMirror)) {
+    return {
+      error: jsonError(403, 'role_required', 'Your Influencer access is no longer active.', {
+        revoked: roleMirror?.status === 'revoked',
+        access_version: Number(roleMirror?.access_version) || 0,
+      }),
+    };
   }
-  return { ...session, role };
+  return { ...session, role: roleView(roleMirror) };
 }
 
 // GET /api/access/influencer/chat — ONLY the caller's own thread (JWT `sub`).
@@ -1900,8 +2448,13 @@ async function handleSupportAuthorize(request, env) {
 async function handleInfluencerCouponUpdate(request, env) {
   const session = await requireSession(request, env);
   if (session.error) return session.error;
-  const role = await findRole(env, session.email);
-  if (!isInfluencer(role)) return jsonError(403, 'role_required', 'This email is not an active influencer.');
+  const roleMirror = await readRoleMirrorRaw(env, session.email);
+  if (!roleMirror || roleMirror.status !== 'active' || !isInfluencer(roleMirror)) {
+    return jsonError(403, 'role_required', 'Your Influencer access is no longer active.', {
+      revoked: roleMirror?.status === 'revoked',
+      access_version: Number(roleMirror?.access_version) || 0,
+    });
+  }
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
   const forbidden = influencerAdminOnlyFieldsPresent(body);

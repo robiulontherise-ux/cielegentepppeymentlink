@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { GraduationCap, Loader2, RefreshCw, Trash2, UserPlus, Video } from "lucide-react";
 import { showToast } from "./uiBridge";
 import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
+import {
   createTeacherJoinLink,
   fetchTeacherExamReports,
   fetchTeacherMe,
@@ -292,8 +299,14 @@ export default function TeacherAccessPanel({ brands = [] }) {
             onChange={(event) => setBrandId(event.target.value)}
             className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2.5 text-white"
           >
-            {brands.map((brand) => (
-              <option key={brand.id} value={String(brand.id)}>{brand.name || brand.id}</option>
+            {brands.map((brand, idx) => (
+              <option
+                key={brandOptionKey(brand, idx)}
+                value={brandOptionValue(brand)}
+                disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+              >
+                {brandOptionLabel(brand)}
+              </option>
             ))}
           </select>
         </label>

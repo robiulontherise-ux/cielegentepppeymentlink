@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import GatewaySettings from './GatewaySettings';
 import PaymentLinks from './PaymentLinks';
 import Invoices from './Invoices';
 import TeleSalesAccessPanel from './TeleSalesAccessPanel';
+import TeleSalesSelfServiceDashboard from './TeleSalesSelfServiceDashboard';
 import TeacherAccessPanel from './TeacherAccessPanel';
 import InfluencerDashboard from './InfluencerDashboard';
 import SuperAdminPanel from './SuperAdminPanel';
@@ -13,32 +14,56 @@ import CourierService from './CourierService';
 import NotificationsSettings from './NotificationsSettings';
 import AnalyticsTab from './AnalyticsTab';
 import { setPaymentHubUser } from './uiBridge';
+import { fetchAccessMe, fetchMyTeleSalesAccess } from './accessClient';
+import { pickReadyBrandId } from '../../lib/brandSelection';
+import { REVOKED_MESSAGE, resolveTeleSalesRoute } from './telesalesViewModel';
 import './payment-hub.css';
 
-function readSharedBrands(userEmail) {
-  try {
-    const safe = (userEmail || 'guest').trim().toLowerCase();
-    const raw = window.localStorage.getItem(`sa_my_section_v1:${safe}`);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return Array.isArray(parsed?.brands) ? parsed.brands : [];
-  } catch {
-    return [];
-  }
-}
-
-export default function PaymentHubWorkspace({ activeSubSection, user }) {
+export default function PaymentHubWorkspace({ activeSubSection, user, brands = [] }) {
   const userEmail = user?.email || '';
-  const [brands, setBrands] = useState(() => readSharedBrands(userEmail));
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [confirmInput, setConfirmInput] = useState('');
   const [confirmCheckbox, setConfirmCheckbox] = useState(false);
+  const [telesalesRoute, setTelesalesRoute] = useState({ status: 'idle', view: 'loading', access: null, brandId: '', accessVersion: 0 });
 
-  // Sync active user context for localDataClient & refresh shared brands on tab switches
+  // Sync active user context for localDataClient
   useEffect(() => {
     setPaymentHubUser(user);
-    setBrands(readSharedBrands(userEmail));
-  }, [user, userEmail, activeSubSection]);
+  }, [user, activeSubSection]);
+
+  // Role-aware Tele Sales Access routing (management vs self-service vs access-denied).
+  useEffect(() => {
+    if (activeSubSection !== 'Tele Sales Access') return undefined;
+    let cancelled = false;
+    const readyBrandId = pickReadyBrandId(brands);
+    setTelesalesRoute((prev) => (prev.status === 'ready' && prev.brandId === readyBrandId ? prev : {
+      status: 'loading',
+      view: 'loading',
+      access: null,
+      brandId: readyBrandId,
+      accessVersion: 0,
+    }));
+    (async () => {
+      const meResult = await fetchAccessMe();
+      const meData = meResult.ok ? meResult.data : {};
+      const roleKey = String(meData?.role?.role || '').trim().toLowerCase();
+      let accessResult = null;
+      if (readyBrandId && roleKey !== 'super_admin' && roleKey !== 'teacher' && roleKey !== 'influencer') {
+        accessResult = await fetchMyTeleSalesAccess(readyBrandId);
+      }
+      if (cancelled) return;
+      const resolved = resolveTeleSalesRoute({ meData, accessResult });
+      setTelesalesRoute({
+        status: 'ready',
+        view: resolved.view,
+        access: resolved.access,
+        brandId: readyBrandId,
+        accessVersion: Number(accessResult?.data?.access_version || meData?.access_version || 0),
+      });
+    })();
+    return () => { cancelled = true; };
+  }, [activeSubSection, brands, userEmail]);
 
   // Listen for toast notifications dispatched by any Payment Hub tab
   useEffect(() => {
@@ -92,7 +117,45 @@ export default function PaymentHubWorkspace({ activeSubSection, user }) {
   } else if (activeSubSection === 'Invoices') {
     content = <Invoices brands={brands} />;
   } else if (activeSubSection === 'Tele Sales Access') {
-    content = <TeleSalesAccessPanel brands={brands} userId={user?.id || userEmail || 'local-owner'} />;
+    if (telesalesRoute.status !== 'ready') {
+      content = (
+        <div className="mt-6 flex items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-sm text-slate-300">
+          <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
+          Checking TeleSales access…
+        </div>
+      );
+    } else if (telesalesRoute.view === 'manager') {
+      content = <TeleSalesAccessPanel brands={brands} userId={user?.id || userEmail || 'local-owner'} />;
+    } else if (telesalesRoute.view === 'telesales') {
+      content = (
+        <TeleSalesSelfServiceDashboard
+          brands={brands}
+          user={user}
+          initialBrandId={telesalesRoute.brandId}
+          initialAccess={telesalesRoute.access}
+          initialAccessVersion={telesalesRoute.accessVersion}
+        />
+      );
+    } else {
+      content = (
+        <div
+          role="alert"
+          className="mt-6 flex items-start gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/10 p-6 text-sm text-rose-200"
+        >
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-bold text-white">
+              {telesalesRoute.view === 'revoked' ? REVOKED_MESSAGE : 'Access denied'}
+            </p>
+            <p className="mt-1 text-slate-300">
+              {telesalesRoute.view === 'revoked'
+                ? 'Please contact the brand owner or Super Admin to restore access.'
+                : 'Your account does not have Tele Sales access for this brand.'}
+            </p>
+          </div>
+        </div>
+      );
+    }
   } else if (activeSubSection === 'Teacher Access') {
     content = <TeacherAccessPanel brands={brands} />;
   } else if (activeSubSection === 'Influencer Dashboard') {

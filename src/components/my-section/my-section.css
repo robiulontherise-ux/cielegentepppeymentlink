@@ -814,6 +814,86 @@
 
 @keyframes msSpin { to { transform: rotate(360deg); } }
 .ms-spin { animation: msSpin 1s linear infinite; }
+@keyframes msPulseBar {
+  0% { opacity: 0.45; transform: scaleX(0.92); }
+  50% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0.45; transform: scaleX(0.92); }
+}
+
+.ms-brand-pending-card {
+  margin-bottom: 1.25rem;
+  padding: 1.15rem 1.25rem;
+  border-radius: 0.9rem;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(14, 116, 144, 0.16));
+  color: #e0f2fe;
+}
+.ms-brand-pending-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+.ms-brand-pending-steps {
+  display: grid;
+  gap: 0.55rem;
+}
+.ms-brand-step {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  color: #cbd5e1;
+}
+.ms-brand-step.active { color: #e0f2fe; font-weight: 600; }
+.ms-brand-pulse-bar {
+  margin-top: 0.9rem;
+  height: 0.35rem;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  overflow: hidden;
+}
+.ms-brand-pulse-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #34d399, #0ea5e9);
+  transform-origin: left center;
+  animation: msPulseBar 1.6s ease-in-out infinite;
+}
+.ms-brand-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.85rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.ms-brand-banner-main { display: inline-flex; align-items: center; gap: 0.55rem; }
+.ms-brand-banner.success {
+  background: rgba(6, 78, 59, 0.35);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+.ms-brand-banner.error {
+  background: rgba(136, 19, 55, 0.32);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+}
+.ms-brand-banner button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  padding: 0.15rem;
+}
 
 /* Responsive */
 @media (max-width: 1024px) {

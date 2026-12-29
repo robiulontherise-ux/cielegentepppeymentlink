@@ -4,6 +4,13 @@ import {
   BookOpen, X, CheckCircle2, AlertTriangle, Link2, ShieldCheck, Bot,
 } from 'lucide-react';
 import { showToast, supabase } from './siteBridge';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 import type { SharedDashboardPageContext } from './types';
 
 interface SocialCustomAgentProps {
@@ -435,8 +442,15 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
               onChange={(e) => setSelectedBrandId(e.target.value)}
               className="bg-transparent text-sm text-white font-medium focus:outline-none cursor-pointer"
             >
-              {brandOptions.map((b: any) => (
-                <option key={b.id} value={b.id} className="bg-slate-900 text-white">{b.name}</option>
+              {brandOptions.map((b: any, idx: number) => (
+                <option
+                  key={brandOptionKey(b, idx)}
+                  value={brandOptionValue(b)}
+                  disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                  className="bg-slate-900 text-white"
+                >
+                  {brandOptionLabel(b)}
+                </option>
               ))}
             </select>
           </div>

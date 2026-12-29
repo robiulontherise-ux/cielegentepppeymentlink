@@ -1,4 +1,8 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+export function emailHash(email) {
+  return createHash('sha256').update(String(email || '').trim().toLowerCase()).digest('hex');
+}
 
 export const JWT_SECRET = 'unit-test-jwt-secret-with-at-least-32-chars';
 export const HMAC_SECRET = 'unit-test-hmac-secret-with-at-least-32-chars';
@@ -142,3 +146,66 @@ export function accessDb({
   });
 }
 
+export async function seedRoleMirror(kv, email, {
+  role = 'super_admin',
+  permissions = [],
+  status = 'active',
+  access_version = 1,
+  granted_by_email = 'admin@example.com',
+} = {}) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const now = new Date().toISOString();
+  await kv.put(`role:access:${emailHash(normalized)}`, JSON.stringify({
+    email: normalized,
+    role,
+    status,
+    permissions: status === 'revoked' ? [] : permissions,
+    granted_by_email,
+    access_version,
+    created_at: '',
+    updated_at: now,
+    mirrored_at: now,
+    ...(status === 'revoked' ? { revoked_at: now } : {}),
+  }));
+}
+
+export async function seedTelesalesMirror(kv, brandId, email, overrides = {}) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const now = new Date().toISOString();
+  const status = overrides.status || 'active';
+  await kv.put(`telesales:access:${String(brandId).trim()}:${emailHash(normalized)}`, JSON.stringify({
+    id: overrides.id || 'ts-1',
+    brand_id: String(brandId).trim(),
+    client_id: overrides.client_id || CLIENT_ID,
+    member_email: normalized,
+    page_access: overrides.page_access || 'none',
+    allowed_fields: status === 'revoked' ? [] : (overrides.allowed_fields || []),
+    allowed_actions: status === 'revoked' ? [] : (overrides.allowed_actions || []),
+    capabilities: status === 'revoked' ? [] : (overrides.capabilities || []),
+    call_log: status === 'revoked' ? false : Boolean(overrides.call_log),
+    status,
+    granted_by_email: overrides.granted_by_email || 'owner@example.com',
+    access_version: Number(overrides.access_version) || 1,
+    updated_at: now,
+    mirrored_at: now,
+    ...(status === 'revoked' ? { revoked_at: now } : {}),
+  }));
+}
+
+export async function seedTeacherMirror(kv, email, overrides = {}) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const now = new Date().toISOString();
+  const status = overrides.status || 'active';
+  await kv.put(`teacher:access:${emailHash(normalized)}`, JSON.stringify({
+    email: normalized,
+    role: 'teacher',
+    status,
+    brands: status === 'revoked' ? [] : (overrides.brands || []),
+    scope: status === 'revoked' ? [] : (overrides.scope || []),
+    features: status === 'revoked' ? [] : (overrides.features || ['live_class_join', 'syllabus_view']),
+    access_version: Number(overrides.access_version) || 1,
+    updated_at: now,
+    mirrored_at: now,
+    ...(status === 'revoked' ? { revoked_at: now } : {}),
+  }));
+}

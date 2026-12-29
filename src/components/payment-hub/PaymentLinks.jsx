@@ -3,6 +3,13 @@ import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { showConfirm } from "./uiBridge";
 import { payApi } from "../../lib/sectionApi";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
 import { Copy, ExternalLink, Edit, Trash2, Plus, X } from "lucide-react";
 // Payment links live in KV `section:pay:{client}:payment_links` and are served by
 // `/api/pay/read|write/payment-links` — no Supabase, no Neon.
@@ -315,7 +322,15 @@ export default function PaymentLinks({ brands, sharedContext }) {
                 <div>
                   <label className="block text-sm text-slate-300 mb-1">Brand *</label>
                     <select value={selectedBrandId} onChange={(e) => setSelectedBrandId(e.target.value)} disabled={Boolean(sharedContext)} className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-70">
-                    {Array.isArray(brands) && brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {Array.isArray(brands) && brands.map((b, idx) => (
+                      <option
+                        key={brandOptionKey(b, idx)}
+                        value={brandOptionValue(b)}
+                        disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                      >
+                        {brandOptionLabel(b)}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>

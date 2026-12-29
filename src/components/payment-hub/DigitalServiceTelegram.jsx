@@ -2,6 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Calendar, CheckCircle2, ChevronDown, RefreshCw, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import { localDataClient as supabase, showToast } from './uiBridge';
 import { payApi } from '../../lib/sectionApi';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 
 // Digital Service (Payment Hub) now exposes ONLY Telegram:
 //   - one-time joining ON/OFF
@@ -130,8 +137,14 @@ export default function DigitalServiceTelegram({ brands = [], user, sharedContex
                 onChange={(event) => setSelectedBrandId(event.target.value)}
                 className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-xs font-semibold text-white focus:outline-none focus:border-indigo-500 cursor-pointer appearance-none pr-8"
               >
-                {brands.map((brand) => (
-                  <option key={brand.id} value={brand.id}>{brand.name || 'Unnamed Brand'}</option>
+                {brands.map((brand, idx) => (
+                  <option
+                    key={brandOptionKey(brand, idx)}
+                    value={brandOptionValue(brand)}
+                    disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+                  >
+                    {brandOptionLabel(brand)}
+                  </option>
                 ))}
               </select>
               <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />

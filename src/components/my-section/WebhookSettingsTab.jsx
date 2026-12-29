@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { CheckCircle2, Copy, Inbox, Plus, Trash2 } from 'lucide-react';
 import { copyToClipboard, generateSecureToken } from './shared';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 
 export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebhooks, showToast }) {
   const [form, setForm] = useState({ brand_id: '', payload_url: '', webhook_secret: '' });
@@ -102,8 +109,12 @@ export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebh
             >
               <option value="">Select a brand</option>
               {brands.map((b, idx) => (
-                <option key={b.id || idx} value={String(b.id)}>
-                  {b.name}
+                <option
+                  key={brandOptionKey(b, idx)}
+                  value={brandOptionValue(b)}
+                  disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                >
+                  {brandOptionLabel(b)}
                 </option>
               ))}
             </select>

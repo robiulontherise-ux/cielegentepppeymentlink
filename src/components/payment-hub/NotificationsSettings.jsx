@@ -2,6 +2,13 @@ import { useEffect, useState } from 'react';
 import { Bot, CheckCircle2, Code, Eye, Mail, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
 import { showToast } from './uiBridge';
 import { payApi } from '../../lib/sectionApi';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 
 // Notifications has exactly TWO channels: Telegram and Email.
 // WhatsApp, Domestic SMS and Global SMS were removed. The legacy columns are always
@@ -171,8 +178,14 @@ export default function NotificationsSettings({ user, brands = [] }) {
           onChange={(event) => setSelectedBrandId(event.target.value)}
           className="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2 text-slate-200 text-sm font-medium focus:outline-none focus:border-emerald-500"
         >
-          {brands.length === 0 ? <option value="">No brand created</option> : brands.map((brand) => (
-            <option key={brand.id} value={brand.id}>{brand.name}</option>
+          {brands.length === 0 ? <option value="">No brand created</option> : brands.map((brand, idx) => (
+            <option
+              key={brandOptionKey(brand, idx)}
+              value={brandOptionValue(brand)}
+              disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+            >
+              {brandOptionLabel(brand)}
+            </option>
           ))}
         </select>
       </div>

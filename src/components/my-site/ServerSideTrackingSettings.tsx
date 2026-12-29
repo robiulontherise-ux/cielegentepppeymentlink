@@ -3,7 +3,14 @@ import { Activity, Save, CheckCircle2, RefreshCw, Zap, ShieldCheck, Globe, Build
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
 import { getSiteSettings, getTrackingSettings, saveTrackingSettings } from "../../lib/siteStore";
-import { myApi } from "../../lib/sectionApi";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+  pickReadyBrandId,
+} from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
 interface ServerSideTrackingSettingsProps {
@@ -132,49 +139,17 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
     showToast(`+${days} days added to ${platform.toUpperCase()} tracking!`, 'success');
   };
 
-  // Initialize and ensure selected brand is populated
-  useEffect(() => {
-    const initBrands = async () => {
-      if (sharedContext) {
-        setBrandList([sharedContext.brand]);
-        setSelectedBrandId(sharedContext.brandId);
-      } else if (brands && brands.length > 0) {
-        setBrandList(brands);
-        if (!selectedBrandId) {
-          setSelectedBrandId(brands[0].id);
-        }
-      } else if (user?.id) {
-        try {
-          // BRAND_KV brands through my-read-worker (no database).
-          const res = await myApi.listBrands();
-          const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
-          if (rows.length > 0) {
-            setBrandList(rows);
-            if (!selectedBrandId) {
-              setSelectedBrandId(rows[0].id);
-            }
-          }
-        } catch (err) {
-          console.error('Error fetching brands in tracking settings:', err);
-        }
-      }
-    };
-
-    initBrands();
-  }, [brands, user?.id, sharedContext]);
-
-  // Keep brand list synced if parent brands prop updates
+  // Sync brand list directly from shared Dashboard state (zero redundant /api/brands fetch).
   useEffect(() => {
     if (sharedContext) {
       setBrandList([sharedContext.brand]);
       setSelectedBrandId(sharedContext.brandId);
-    } else if (brands && brands.length > 0) {
-      setBrandList(brands);
-      if (!selectedBrandId) {
-        setSelectedBrandId(brands[0].id);
-      }
+      return;
     }
-  }, [brands, selectedBrandId, sharedContext]);
+    const nextList = Array.isArray(brands) ? brands : [];
+    setBrandList(nextList);
+    setSelectedBrandId((prev) => pickReadyBrandId(nextList, prev));
+  }, [brands, sharedContext]);
 
   // Load tracking data from Supabase server_side_tracking table
   useEffect(() => {
@@ -490,9 +465,14 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
               className="w-full sm:w-auto bg-slate-950 border border-indigo-500/30 text-white font-semibold text-xs rounded-xl px-3.5 py-2.5 outline-none focus:border-indigo-400 transition-all shadow-inner cursor-pointer"
             >
               {brandList && brandList.length > 0 ? (
-                brandList.map((b) => (
-                  <option key={b.id} value={b.id} className="bg-slate-900 text-white">
-                    {b.name || 'Unnamed Brand'}
+                brandList.map((b, idx) => (
+                  <option
+                    key={brandOptionKey(b, idx)}
+                    value={brandOptionValue(b)}
+                    disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                    className="bg-slate-900 text-white"
+                  >
+                    {brandOptionLabel(b)}
                   </option>
                 ))
               ) : (

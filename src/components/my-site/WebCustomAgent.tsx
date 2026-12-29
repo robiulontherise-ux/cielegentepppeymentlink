@@ -20,6 +20,13 @@ import {
 import { showToast } from "./siteBridge";
 import { supabase } from "./siteBridge";
 import { getAgentConfig, saveAgentConfig } from "../../lib/siteStore";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
 interface WebCustomAgentProps {
@@ -288,9 +295,14 @@ export default function WebCustomAgent({ user, brands = [], sharedContext }: Web
               onChange={(e) => setSelectedBrandId(e.target.value)}
               className="bg-transparent text-sm text-white font-medium focus:outline-none cursor-pointer"
             >
-              {brands.map((b) => (
-                <option key={b.id} value={b.id} className="bg-slate-900 text-white">
-                  {b.name}
+              {brands.map((b, idx) => (
+                <option
+                  key={brandOptionKey(b, idx)}
+                  value={brandOptionValue(b)}
+                  disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                  className="bg-slate-900 text-white"
+                >
+                  {brandOptionLabel(b)}
                 </option>
               ))}
             </select>

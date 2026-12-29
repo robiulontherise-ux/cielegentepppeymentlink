@@ -3,7 +3,14 @@ import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, F
 import MySiteApp from "../../mysite/App";
 import { supabase, showToast } from "./siteBridge";
 import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
-import { myApi } from "../../lib/sectionApi";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+  pickReadyBrandId,
+} from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
 interface WebsiteBuilderHubProps {
@@ -86,24 +93,12 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
       setIsLoading(false);
       return;
     }
-    if (activeView === 'brand_selection') {
-      const fetchBrands = async () => {
-        setIsLoading(true);
-        try {
-          // BRAND_KV (`brand:{client_id}:{brand_id}`) through my-read-worker — no database.
-          const res = await myApi.listBrands();
-          const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
-          setBrands(rows);
-          if (rows.length > 0) setSelectedBrand(rows[0].id);
-        } catch (error) {
-          console.error("Error fetching brands:", error);
-        } finally {
-          setIsLoading(false);
-        }
-      };
-      fetchBrands();
-    }
-  }, [activeView, user?.id, isSharedMode, suppliedBrands.length, sharedContext?.brandId]);
+    // Consume shared brands state lifted to Dashboard.jsx (no redundant /api/brands fetch).
+    const nextBrands = Array.isArray(suppliedBrands) ? suppliedBrands : [];
+    setBrands(nextBrands);
+    setSelectedBrand((previous) => pickReadyBrandId(nextBrands, previous));
+    setIsLoading(false);
+  }, [activeView, isSharedMode, suppliedBrands, sharedContext?.brandId]);
 
   const handleConfirmCreate = async () => {
     if (isSharedMode) {
@@ -207,8 +202,14 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
                 className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-4 py-3 focus:outline-none focus:border-cyan-500 transition-colors mb-4"
               >
                 {brands.length === 0 && <option value="">No brands found - please create one first</option>}
-                {brands.map((brand: any) => (
-                  <option key={brand.id} value={brand.id}>{brand.name}</option>
+                {brands.map((brand: any, idx: number) => (
+                  <option
+                    key={brandOptionKey(brand, idx)}
+                    value={brandOptionValue(brand)}
+                    disabled={isBrandProcessing(brand) || isBrandFailed(brand) || !brand?.id}
+                  >
+                    {brandOptionLabel(brand)}
+                  </option>
                 ))}
               </select>
 

@@ -271,15 +271,23 @@ export function roleView(row) {
   const email = normalizeEmail(row.email);
   const role = ROLE_KEYS.includes(row.role) ? row.role : '';
   if (!email || !role) return null;
-  return {
+  const rawStatus = String(row.status || 'active').trim().toLowerCase();
+  const status = rawStatus === 'revoked' ? 'revoked' : (rawStatus === 'suspended' ? 'suspended' : 'active');
+  const out = {
     email,
     role,
-    status: row.status === 'suspended' ? 'suspended' : 'active',
-    permissions: role === 'super_admin' ? [...PERMISSION_KEYS] : normalizePermissions(row.permissions),
+    status,
+    permissions: status === 'revoked'
+      ? []
+      : (role === 'super_admin' ? [...PERMISSION_KEYS] : normalizePermissions(row.permissions)),
     granted_by_email: normalizeEmail(row.granted_by_email || ''),
     created_at: row.created_at || '',
     updated_at: row.updated_at || '',
   };
+  if (row.access_version !== undefined && row.access_version !== null && Number.isFinite(Number(row.access_version))) {
+    out.access_version = Math.max(Math.trunc(Number(row.access_version)), 0);
+  }
+  return out;
 }
 
 export function isActiveRole(row) {
@@ -404,7 +412,7 @@ export function telesalesAccessView(row) {
   const capabilities = normalizeTelesalesCapabilities(
     Array.isArray(row.capabilities) && row.capabilities.length ? row.capabilities : [...actions, ...(row.call_log === true ? ['call_log'] : [])],
   );
-  return {
+  const out = {
     id: row.id || '',
     brand_id: row.brand_id || '',
     member_email: normalizeEmail(row.member_email),
@@ -417,6 +425,10 @@ export function telesalesAccessView(row) {
     granted_by_email: normalizeEmail(row.granted_by_email || ''),
     updated_at: row.updated_at || '',
   };
+  if (row.access_version !== undefined && row.access_version !== null && Number.isFinite(Number(row.access_version))) {
+    out.access_version = Math.max(Math.trunc(Number(row.access_version)), 0);
+  }
+  return out;
 }
 
 export function canViewInvoicePage(access) {

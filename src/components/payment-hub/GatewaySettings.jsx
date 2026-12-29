@@ -3,6 +3,13 @@ import { showToast } from "./uiBridge";
 import { showConfirm } from "./uiBridge";
 import { notifyMerchantWebhook } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
 import { payApi } from "../../lib/sectionApi";
 import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
 
@@ -1113,7 +1120,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
         onChange={(e) => setSelectedBrandId(e.target.value)}
         className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:outline-none focus:border-cyan-500 font-semibold"
       >
-                          {Array.isArray(brands) && brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                          {Array.isArray(brands) && brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>{brandOptionLabel(b)}</option>)}
                         </select>
                       </div>
 
@@ -1212,7 +1219,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
       }}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-500 font-semibold"
     >
-                    {Array.isArray(brands) && brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {Array.isArray(brands) && brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>{brandOptionLabel(b)}</option>)}
                   </select>
                   <p className="text-[11px] text-slate-500 mt-1">
                     Queried from your registered brands. Credentials will be securely tied to this brand.
@@ -1433,7 +1440,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
     onChange={(e) => setSelectedBrandId(e.target.value)}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:outline-none focus:border-blue-500"
   >
-                    {Array.isArray(brands) && brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    {Array.isArray(brands) && brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>{brandOptionLabel(b)}</option>)}
                   </select>
                 </div>
 

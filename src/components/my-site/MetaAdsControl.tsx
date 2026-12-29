@@ -4,6 +4,13 @@ import {
   AlertTriangle, TrendingUp, ShieldCheck, Trash2,
 } from 'lucide-react';
 import { showToast } from './siteBridge';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 import type { SharedDashboardPageContext } from './types';
 
 interface MetaAdsControlProps {
@@ -218,8 +225,15 @@ export default function MetaAdsControl({ user, brands = [], sharedContext }: Met
               onChange={(e) => setSelectedBrandId(e.target.value)}
               className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none"
             >
-              {brands.map((b: any) => (
-                <option key={b.id} value={b.id} className="bg-slate-900 text-white">{b.name}</option>
+              {brands.map((b: any, idx: number) => (
+                <option
+                  key={brandOptionKey(b, idx)}
+                  value={brandOptionValue(b)}
+                  disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                  className="bg-slate-900 text-white"
+                >
+                  {brandOptionLabel(b)}
+                </option>
               ))}
             </select>
           )}

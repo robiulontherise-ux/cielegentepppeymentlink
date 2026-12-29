@@ -22,8 +22,15 @@ import {
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
 import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
-import { myApi } from "../../lib/sectionApi";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+  pickReadyBrandId,
+} from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
 interface IntegrateCustomDomainProps {
@@ -100,34 +107,12 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
     if (allowed !== true) throw new Error(`Active shared ${action} access for Custom Domain was not verified.`);
   };
 
-  // Sync / fetch brands
+  // Sync brands directly from shared Dashboard state (zero redundant /api/brands fetch).
   useEffect(() => {
-    if (brands && brands.length > 0) {
-      setBrandList(brands);
-      if (!selectedBrandId) {
-        setSelectedBrandId(brands[0].id);
-      }
-    } else if (!sharedContext && user?.id) {
-      fetchBrands();
-    }
-  }, [brands, user, sharedContext]);
-
-  const fetchBrands = async () => {
-    if (!user?.id) return;
-    try {
-      // BRAND_KV brands through my-read-worker (no database).
-      const res = await myApi.listBrands();
-      const rows = Array.isArray((res as any)?.brands) ? (res as any).brands : [];
-      if (rows.length > 0) {
-        setBrandList(rows);
-        if (!selectedBrandId) {
-          setSelectedBrandId(rows[0].id);
-        }
-      }
-    } catch (e) {
-      console.warn('Error fetching brands for custom domain:', e);
-    }
-  };
+    const nextList = Array.isArray(brands) ? brands : [];
+    setBrandList(nextList);
+    setSelectedBrandId((prev) => pickReadyBrandId(nextList, prev));
+  }, [brands]);
 
   useEffect(() => {
     if (selectedBrandId) {
@@ -429,9 +414,14 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
             onChange={(e) => setSelectedBrandId(e.target.value)}
             className="bg-transparent text-sm text-white font-bold focus:outline-none cursor-pointer"
           >
-            {brandList.map((b) => (
-              <option key={b.id} value={b.id} className="bg-slate-950 text-white font-medium">
-                {b.name}
+            {brandList.map((b, idx) => (
+              <option
+                key={brandOptionKey(b, idx)}
+                value={brandOptionValue(b)}
+                disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                className="bg-slate-950 text-white font-medium"
+              >
+                {brandOptionLabel(b)}
               </option>
             ))}
           </select>

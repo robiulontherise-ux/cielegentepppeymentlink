@@ -1,5 +1,12 @@
 import { useState, useEffect } from "react";
 import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from "../../lib/brandSelection";
+import {
   Truck,
   Key,
   PackageCheck,
@@ -334,8 +341,13 @@ export default function CourierService({ brands = [], user, sharedContext }) {
     onChange={(e) => setSelectedBrandId(e.target.value)}
     className="bg-transparent text-sm text-white font-medium focus:outline-none cursor-pointer"
   >
-                {brands.map((b) => <option key={b.id} value={b.id} className="bg-slate-900 text-white">
-                    {b.name}
+                {brands.map((b, idx) => <option
+                    key={brandOptionKey(b, idx)}
+                    value={brandOptionValue(b)}
+                    disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                    className="bg-slate-900 text-white"
+                  >
+                    {brandOptionLabel(b)}
                   </option>)}
               </select>
             </div>}

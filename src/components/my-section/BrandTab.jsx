@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   BellRing,
   CheckCircle2,
   ChevronDown,
@@ -22,7 +23,14 @@ const ALERT_NOTE = 'এমন Telegram অ্যাকাউন্ট কান�
 const ALERT_POLL_INTERVAL_MS = 3000;
 const ALERT_POLL_MAX_MS = 5 * 60 * 1000;
 
-export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, showToast }) {
+export default function BrandTab({
+  brands,
+  setBrands,
+  brandNotice = null,
+  clearBrandNotice,
+  onDeleteBrandCleanup,
+  showToast,
+}) {
   const logoInputRef = useRef(null);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -30,12 +38,25 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [pendingStep, setPendingStep] = useState(1);
   const [alertStatus, setAlertStatus] = useState(null);
   const [alertLoading, setAlertLoading] = useState(false);
   const [alertConnecting, setAlertConnecting] = useState(false);
   const alertPollRef = useRef(null);
 
-  const hasBrandOperation = brands.some((brand) => brand.status === 'processing');
+  const processingBrands = brands.filter((brand) => brand.status === 'processing');
+  const failedBrands = brands.filter((brand) => brand.status === 'failed');
+  const hasBrandOperation = processingBrands.length > 0;
+
+  useEffect(() => {
+    if (!hasBrandOperation) {
+      setPendingStep(1);
+      return undefined;
+    }
+    setPendingStep(1);
+    const timer = window.setTimeout(() => setPendingStep(2), 1200);
+    return () => window.clearTimeout(timer);
+  }, [hasBrandOperation]);
 
   // Service-alert Telegram status (tier 1 of the alert priority).
   const loadAlertStatus = useCallback(async (quiet = true) => {
@@ -210,7 +231,13 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
       setBrands((prev) => isUpdate
         ? prev.map((item) => (String(item.id) === String(editingId) ? savedBrand : item))
         : [...prev, savedBrand]);
-      showToast(isUpdate ? 'Brand updated.' : 'Brand queued for database creation.', 'success');
+      if (isUpdate) {
+        showToast('Brand updated.', 'success');
+      } else if (savedBrand.status === 'completed' && savedBrand.id) {
+        showToast('Brand created successfully!', 'success');
+      } else {
+        showToast('Creating your brand…', 'success');
+      }
       setShowModal(false);
       setEditingId(null);
     } catch (error) {
@@ -303,6 +330,58 @@ export default function BrandTab({ brands, setBrands, onDeleteBrandCleanup, show
           {alertStatus?.connected ? 'Change Telegram' : 'Connect Telegram for Service Alert'}
         </button>
       </div>
+
+      {brandNotice?.message && (
+        <div
+          className={`ms-brand-banner ${brandNotice.type === 'error' ? 'error' : 'success'}`}
+          role={brandNotice.type === 'error' ? 'alert' : 'status'}
+        >
+          <span className="ms-brand-banner-main">
+            {brandNotice.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+            <span>{brandNotice.message}</span>
+          </span>
+          <button type="button" onClick={() => clearBrandNotice?.()} aria-label="Dismiss status message">
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
+      {processingBrands.length > 0 && (
+        <div className="ms-brand-pending-card" role="status" aria-live="polite">
+          <div className="ms-brand-pending-head">
+            <Loader2 size={18} className="ms-spin" />
+            <span>Setting up {processingBrands[0]?.name || 'your brand'}</span>
+          </div>
+          <div className="ms-brand-pending-steps">
+            <div className={`ms-brand-step ${pendingStep >= 1 ? 'active' : ''}`}>
+              {pendingStep > 1
+                ? <CheckCircle2 size={16} />
+                : <Loader2 size={16} className="ms-spin" />}
+              <span>Checking your brand name for conflicts…</span>
+            </div>
+            <div className={`ms-brand-step ${pendingStep >= 2 ? 'active' : ''}`}>
+              {pendingStep >= 2
+                ? <Loader2 size={16} className="ms-spin" />
+                : <Clock size={16} />}
+              <span>Creating your brand…</span>
+            </div>
+          </div>
+          <div className="ms-brand-pulse-bar" aria-hidden="true">
+            <div className="ms-brand-pulse-fill" />
+          </div>
+        </div>
+      )}
+
+      {failedBrands.length > 0 && !brandNotice?.message && (
+        <div className="ms-brand-banner error" role="alert">
+          <span className="ms-brand-banner-main">
+            <AlertCircle size={18} />
+            <span>
+              {failedBrands[0]?.error || `Could not create "${failedBrands[0]?.name || 'your brand'}". Please try again.`}
+            </span>
+          </span>
+        </div>
+      )}
 
       <div className="ms-card-table">
         <div className="ms-table-scroll ms-min-table">

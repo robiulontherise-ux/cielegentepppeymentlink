@@ -13,6 +13,8 @@ import {
   fakeDb,
   request,
   roleRow,
+  seedRoleMirror,
+  seedTelesalesMirror,
 } from './helpers.js';
 
 const OWNER = { brand_id: BRAND_ID, client_id: CLIENT_ID, email: 'owner@example.com', name: 'Owner' };
@@ -37,13 +39,21 @@ test('an unauthenticated /api/access/me answers 401', async () => {
   assert.equal((await response.json()).error, 'unauthorized');
 });
 
-test('/api/access/me returns the role read from public.profiles', async () => {
+test('/api/access/me returns the role read from the KV mirror (KV-only)', async () => {
   const env = baseEnv(accessDb({ role: roleRow('sub_admin', ['pricing.edit'], 'active', 'sub@example.com') }));
+  await seedRoleMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'sub@example.com', {
+    role: 'sub_admin',
+    permissions: ['pricing.edit'],
+    status: 'active',
+    access_version: 2,
+  });
   const response = await handleRequest(request('/api/access/me', { token: authToken('sub@example.com') }), env);
   assert.equal(response.status, 200);
   const json = await response.json();
   assert.equal(json.role.role, 'sub_admin');
   assert.deepEqual(json.role.permissions, ['pricing.edit']);
+  assert.equal(json.source, 'kv');
+  assert.equal(json.access_version, 2);
 });
 
 test('a sub_admin without qr.manage is rejected with 403 permission_denied', async () => {
@@ -188,6 +198,12 @@ test('POST /api/access/influencers rejects discount_pct + commission_pct above 1
 
 test('an influencer cannot edit max_uses / discount_pct / commission_pct (403 admin_only_field)', async () => {
   const env = baseEnv(accessDb({ role: roleRow('influencer', [], 'active', 'inf@example.com') }));
+  await seedRoleMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'inf@example.com', {
+    role: 'influencer',
+    permissions: [],
+    status: 'active',
+    access_version: 1,
+  });
   const response = await handleRequest(
     request('/api/access/influencer/coupon', {
       method: 'PATCH',
@@ -274,6 +290,11 @@ test('TeleSales members only see the granted invoice fields and buttons', async 
     return { rows: [], rowCount: 0 };
   });
   const env = baseEnv(db);
+  await seedTelesalesMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, BRAND_ID, 'member@example.com', {
+    ...telesales,
+    client_id: CLIENT_ID,
+    access_version: 3,
+  });
   const response = await handleRequest(
     request(`/api/access/telesales/invoices?brand_id=${BRAND_ID}`, { token: authToken('member@example.com') }),
     env,
@@ -282,6 +303,7 @@ test('TeleSales members only see the granted invoice fields and buttons', async 
   const json = await response.json();
   assert.deepEqual(json.invoices, [{ id: invoice.id, invoice_number: 'INV-1', amount: 500 }]);
   assert.deepEqual(json.action_keys, []);
+  assert.equal(json.access_version, 3);
 
   const denied = await handleRequest(
     request('/api/access/telesales/actions', {
@@ -324,6 +346,11 @@ test('TeleSales call history is proxied to the client Durable Object, never Neon
         });
       },
     },
+  });
+  await seedTelesalesMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, BRAND_ID, 'member@example.com', {
+    ...telesales,
+    client_id: CLIENT_ID,
+    access_version: 1,
   });
   const response = await handleRequest(
     request(`/api/access/telesales/call-logs?brand_id=${BRAND_ID}&invoice_no=INV-1`, {
