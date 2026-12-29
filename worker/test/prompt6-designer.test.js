@@ -825,22 +825,33 @@ test('storefront renderer includes the rating badge + scoped designer blocks and
   assert.doesNotMatch(source, /(^|[,{]\s*)(html|body|:root)\s*[,{][^}]*p6-/);
 });
 
-test('Dashboard + MySiteWorkspace mount the Designer Studio tab', async () => {
+test('Dashboard sidebar has NO standalone Designer tab — the Designer lives inside the Website Builder Admin Panel', async () => {
   const dashboard = await readFile(path.join(ROOT, 'src', 'pages', 'Dashboard.jsx'), 'utf8');
-  assert.match(dashboard, /'AI Post & Page Designer'/);
+  assert.doesNotMatch(dashboard, /'AI Post & Page Designer'/);
   const workspace = await readFile(path.join(ROOT, 'src', 'components', 'my-site', 'MySiteWorkspace.jsx'), 'utf8');
-  assert.match(workspace, /DesignerStudio/);
-  assert.match(workspace, /AI Post & Page Designer/);
+  assert.doesNotMatch(workspace, /DesignerStudio/);
+  assert.doesNotMatch(workspace, /AI Post & Page Designer/);
+  // The full Designer experience is mounted inside the No-Code Website
+  // Builder Admin Panel's new-post / edit-post editor instead.
+  const admin = await readFile(path.join(ROOT, 'src', 'mysite', 'components', 'AdminPanel.tsx'), 'utf8');
+  assert.match(admin, /AI Design Command Bar/);
+  assert.match(admin, /handleDesignerGenerate/);
+  assert.match(admin, /designerRedAlert/);
+  assert.match(admin, /ShapeShifterUploader/);
+  assert.match(admin, /\/api\/site\/write\/designer/);
 });
 
-test('Designer UI mirrors the server safety rules (social allowlist, code validator, no window.alert)', async () => {
-  const studio = await readFile(path.join(ROOT, 'src', 'components', 'my-site', 'DesignerStudio.jsx'), 'utf8');
+test('Admin Panel Designer UI mirrors the server safety rules (social allowlist, code validator, no window.alert)', async () => {
+  const studio = await readFile(path.join(ROOT, 'src', 'mysite', 'components', 'AdminPanel.tsx'), 'utf8');
   assert.doesNotMatch(studio, /window\.alert\s*\(/);
+  assert.doesNotMatch(studio, /window\.confirm\s*\(/);
   assert.match(studio, /non_social_link/);
   assert.match(studio, /forbidden_tag/);
   assert.match(studio, /unscoped_global_css/);
   assert.match(studio, /Publish/);
   assert.match(studio, /Rollback/);
+  // Code-mode preview is sandboxed without scripts.
+  assert.match(studio, /sandbox=""/);
 
   const shaper = await readFile(path.join(ROOT, 'src', 'components', 'my-site', 'ShapeShifterUploader.jsx'), 'utf8');
   assert.doesNotMatch(shaper, /window\.alert\s*\(/);
@@ -855,7 +866,7 @@ test('no Neon/Hyperdrive/pg/new-KV and no removed legacy surfaces in Designer co
     'worker/shared/sectionDesigner.js',
     'worker/ai-worker/src/designer-workflow.js',
     'worker/ai-worker/src/designer-workflow-core.js',
-    'src/components/my-site/DesignerStudio.jsx',
+    'src/mysite/components/AdminPanel.tsx',
     'src/components/my-site/ShapeShifterUploader.jsx',
   ];
   for (const file of files) {

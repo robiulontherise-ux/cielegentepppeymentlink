@@ -42,7 +42,6 @@ const MY_SITE_SECTION_TABS = new Set([
   'Social Custom Agent',
   'Web Chat History',
   'Meta Ads Control',
-  'AI Post & Page Designer',
 ]);
 
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
@@ -251,7 +250,7 @@ export default function Dashboard() {
       id: 'site',
       label: 'Site',
       fullLabel: 'My site section',
-      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control', 'AI Post & Page Designer'],
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control'],
     },
   ];
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];

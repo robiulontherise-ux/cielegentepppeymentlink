@@ -7,6 +7,7 @@ import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
+import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -34,6 +35,205 @@ import {
   Search,
   Globe
 } from 'lucide-react';
+
+// Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
+// new-post / edit-post editor (never a standalone dashboard tab). The
+// helpers below mirror worker/shared/designerCore.js exactly: the same
+// social-domain allowlist, the same code-safety rules (no <script>,
+// javascript:, data:text/html, on*= handlers, unscoped global CSS or
+// non-social <iframe>/links), the same safe block schema and the same
+// credit costs (35 full generation / 12 single-block regeneration).
+// Generated content always lands as a DRAFT in this form — publishing
+// only happens when the merchant clicks Publish (inline confirm).
+const DESIGNER_BASE = '/api/site/write/designer';
+const DESIGNER_CREDIT_FULL = 35;
+const DESIGNER_CREDIT_BLOCK = 12;
+const DESIGNER_BLOCK_TYPES = [
+  'hero', 'feature_grid', 'testimonial', 'pricing', 'faq', 'cta',
+  'product_showcase', 'course_showcase', 'post_body', 'custom_safe_code',
+] as const;
+const DESIGNER_SOCIAL_HOSTS = [
+  'facebook.com', 'fb.com', 'fb.watch', 'youtube.com', 'youtu.be', 'rumble.com',
+  'instagram.com', 't.me', 'telegram.me', 'x.com', 'twitter.com', 'linkedin.com',
+];
+
+type DesignerBlock = {
+  id: string;
+  type: string;
+  placement: string;
+  category: string;
+  columns: number;
+  heading: string;
+  subheading: string;
+  body: string;
+  image_url: string;
+  image_alt: string;
+  cta_label: string;
+  cta_url: string;
+  items: string[];
+  links: Array<{ label?: string; url?: string }>;
+  code: string;
+  item_slugs: string[];
+  faqs: Array<{ q: string; a: string }>;
+  author: string;
+  role: string;
+  rating: number;
+  price: number;
+  currency: string;
+};
+
+function designerIsSocialHost(hostname: string): boolean {
+  const host = String(hostname || '').toLowerCase().replace(/^www\./, '');
+  return DESIGNER_SOCIAL_HOSTS.some((allowed) => host === allowed || host.endsWith('.' + allowed));
+}
+
+function designerValidateLink(value: unknown, field: string): { code: string; message: string } | null {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  if (/^(javascript:|data:text\/html|vbscript:)/i.test(raw)) {
+    return { code: 'unsafe_link_scheme', message: `Unsafe link scheme in ${field}: only https social links or internal paths are allowed.` };
+  }
+  if (raw.startsWith('#') || raw.startsWith('?') || raw.startsWith('/') || /^(mailto|tel):/i.test(raw)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  try {
+    const parsed = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { code: 'unsafe_link_scheme', message: `Unsafe link scheme in ${field}.` };
+    }
+    if (designerIsSocialHost(parsed.hostname)) return null;
+    return {
+      code: 'non_social_link',
+      message: `Non-social external link blocked in ${field}: ${parsed.hostname}. Only social platform links (Facebook, YouTube, Rumble, Instagram, Telegram, X, LinkedIn…) or internal brand paths are allowed inside a post.`,
+    };
+  } catch {
+    return { code: 'invalid_link', message: `Invalid link in ${field}.` };
+  }
+}
+
+function designerValidateCode(code: unknown): { code: string; message: string } | null {
+  const source = String(code || '');
+  if (!source.trim()) return null;
+  const forbidden = ['script', 'style', 'object', 'embed', 'form', 'input', 'button', 'select', 'textarea', 'base', 'link', 'meta', 'title', 'frame', 'frameset', 'applet'];
+  for (const tag of forbidden) {
+    if (new RegExp(`<\\s*${tag}(\\s|>|/)`, 'i').test(source)) {
+      return { code: 'forbidden_tag', message: `Forbidden <${tag}> tag: scripts, forms and page-level tags are not allowed inside a post block.` };
+    }
+  }
+  if (/javascript\s*:/i.test(source)) return { code: 'unsafe_scheme', message: 'javascript: URLs are forbidden.' };
+  if (/data\s*:\s*text\/html/i.test(source)) return { code: 'unsafe_scheme', message: 'data:text/html URLs are forbidden.' };
+  const handler = source.match(/\bon[a-z]+\s*=/i);
+  if (handler) return { code: 'inline_handler', message: `Inline event handler "${handler[0].replace(/\s*=\s*$/, '')}" is forbidden: remove all on*= attributes.` };
+  if (/\bsrcdoc\s*=/i.test(source)) return { code: 'forbidden_attribute', message: 'srcdoc attribute is forbidden.' };
+  const iframeRe = /<\s*iframe\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`>]+))/gi;
+  let iframe: RegExpExecArray | null;
+  let sawSocialIframe = false;
+  while ((iframe = iframeRe.exec(source)) !== null) {
+    const src = (iframe[1] ?? iframe[2] ?? iframe[3] ?? '').trim();
+    let host = '';
+    try { host = new URL(src.startsWith('//') ? `https:${src}` : src).hostname; } catch { host = ''; }
+    if (!host || !designerIsSocialHost(host)) {
+      return { code: 'non_social_iframe', message: `Non-social <iframe> blocked${host ? ` (${host})` : ''}: only allowlisted social embeds are allowed.` };
+    }
+    sawSocialIframe = true;
+  }
+  if (/<\s*iframe\b/i.test(source) && !sawSocialIframe) {
+    return { code: 'non_social_iframe', message: 'Blocked <iframe> without an allowlisted social src.' };
+  }
+  if (/(?:^|[,{]\s*)(html|body|\*|:root)\s*[,{]/i.test(source) || /^\s*(html|body|\*|:root)\s*\{/i.test(source)) {
+    return { code: 'unscoped_global_css', message: 'Unscoped global CSS selector: html / body / * / :root overrides are not allowed. Scope every rule inside the post container.' };
+  }
+  const hrefRe = /\b(?:href|src|action|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`>]+))/gi;
+  let href: RegExpExecArray | null;
+  while ((href = hrefRe.exec(source)) !== null) {
+    const verdict = designerValidateLink((href[1] ?? href[2] ?? href[3] ?? '').trim(), 'custom_safe_code');
+    if (verdict) return verdict;
+  }
+  return null;
+}
+
+function designerRedAlert(blocks: DesignerBlock[], codeModeContent?: string): { code: string; message: string } | null {
+  for (const block of blocks || []) {
+    const linkChecks = [
+      { value: block.body, field: `${block.type}.body` },
+      { value: block.cta_url, field: `${block.type}.cta_url` },
+      ...(Array.isArray(block.links) ? block.links.map((link, i) => ({ value: link?.url, field: `${block.type}.links[${i}].url` })) : []),
+    ];
+    for (const check of linkChecks) {
+      const urls = String(check.value || '').match(/\b(?:https?:\/\/|www\.)[^\s<>"')]+/gi) || [];
+      for (const url of urls) {
+        const verdict = designerValidateLink(url, check.field);
+        if (verdict) return verdict;
+      }
+      if (/^(https?:)?\/\//i.test(String(check.value || '').trim()) || String(check.value || '').trim().startsWith('/')) {
+        const verdict = designerValidateLink(String(check.value).trim(), check.field);
+        if (verdict) return verdict;
+      }
+    }
+    if (block.type === 'custom_safe_code') {
+      const verdict = designerValidateCode(block.code);
+      if (verdict) return verdict;
+    }
+  }
+  if (typeof codeModeContent === 'string' && codeModeContent.trim()) {
+    return designerValidateCode(codeModeContent);
+  }
+  return null;
+}
+
+function designerEmptyBlock(type = 'post_body'): DesignerBlock {
+  return {
+    id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    type, placement: 'middle', category: 'general', columns: 3,
+    heading: '', subheading: '', body: '', image_url: '', image_alt: '',
+    cta_label: '', cta_url: '', items: [], links: [], code: '',
+    item_slugs: [], faqs: [], author: '', role: '', rating: 0, price: 0, currency: 'BDT',
+  };
+}
+
+function designerNormalizeBlock(raw: any): DesignerBlock {
+  const base = designerEmptyBlock(String(raw?.type || 'post_body'));
+  return {
+    ...base,
+    id: String(raw?.id || base.id),
+    placement: ['top', 'middle', 'bottom'].includes(raw?.placement) ? raw.placement : 'middle',
+    category: String(raw?.category || 'general'),
+    columns: Math.min(4, Math.max(1, Number(raw?.columns) || 3)),
+    heading: String(raw?.heading || ''),
+    subheading: String(raw?.subheading || ''),
+    body: String(raw?.body || ''),
+    image_url: String(raw?.image_url || ''),
+    image_alt: String(raw?.image_alt || ''),
+    cta_label: String(raw?.cta_label || ''),
+    cta_url: String(raw?.cta_url || ''),
+    items: Array.isArray(raw?.items) ? raw.items.map((item: any) => String(item)) : [],
+    links: Array.isArray(raw?.links) ? raw.links : [],
+    code: String(raw?.code || ''),
+    item_slugs: Array.isArray(raw?.item_slugs) ? raw.item_slugs.map((s: any) => String(s)) : [],
+    faqs: Array.isArray(raw?.faqs) ? raw.faqs.map((f: any) => ({ q: String(f?.q || ''), a: String(f?.a || '') })) : [],
+    author: String(raw?.author || ''),
+    role: String(raw?.role || ''),
+    rating: Number(raw?.rating) || 0,
+    price: Number(raw?.price) || 0,
+    currency: String(raw?.currency || 'BDT'),
+  };
+}
+
+async function designerApi(path: string, options: { method?: string; body?: any } = {}): Promise<any> {
+  const response = await fetch(`${DESIGNER_BASE}${path}`, {
+    method: options.method || 'GET',
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', 'content-type': 'application/json', 'x-requested-with': 'sa-section' },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || data.ok === false) {
+    const error: any = new Error(data?.message || data?.error || 'Request failed.');
+    error.status = response.status;
+    error.data = data;
+    throw error;
+  }
+  return data;
+}
 
 interface AdminPanelProps {
   categories: Category[];
@@ -505,6 +705,123 @@ ${defaultHomeContent}`
   const [isLiveCode, setIsLiveCode] = useState(false);
   const [codeLanguage, setCodeLanguage] = useState('live_html');
 
+  // Prompt 6 — AI Designer state (inside the new-post / edit-post editor).
+  // Everything here edits THIS post form; generation lands as a draft in
+  // the form fields and is never auto-published.
+  const [designerPrompt, setDesignerPrompt] = useState('');
+  const [designerBlocks, setDesignerBlocks] = useState<DesignerBlock[]>([]);
+  const [designerSeo, setDesignerSeo] = useState<any>(null);
+  const [designerShape, setDesignerShape] = useState<any>({ shape: 'none', radius_pct: 0 });
+  const [designerBusy, setDesignerBusy] = useState(false);
+  const [designerNote, setDesignerNote] = useState('');
+  const [designerPreviewMode, setDesignerPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [designerKind, setDesignerKind] = useState<'ecommerce' | 'edtech'>('ecommerce');
+  const [designerBootstrap, setDesignerBootstrap] = useState<any>(null);
+  const [confirmPublishPost, setConfirmPublishPost] = useState(false);
+  const [showThumbnailShaper, setShowThumbnailShaper] = useState(false);
+  const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
+
+  // The site-write-worker's designer routes are tenant-scoped by brand_id
+  // (assertBrandOwned). In the No-Code bridge siteSettings carries the
+  // brand's UUID as brand_id; brand_unique_code is the storefront code.
+  const designerBrandId = String((siteSettings as any)?.brand_id || '').trim();
+  const designerSiteKind: 'ecommerce' | 'edtech' = (siteSettings as any)?.site_type === 'edtech' ? 'edtech' : 'ecommerce';
+  const designerSiteRef = {
+    brand_unique_code: (siteSettings as any)?.brand_unique_code || '',
+    subdomain: (siteSettings as any)?.subdomain || '',
+    domain: (siteSettings as any)?.domain || '',
+  };
+  const designerRedAlert = designerRedAlert(designerBlocks, isLiveCode ? postContent : undefined);
+
+  const resetDesignerState = () => {
+    setDesignerPrompt('');
+    setDesignerBlocks([]);
+    setDesignerSeo(null);
+    setDesignerShape({ shape: 'none', radius_pct: 0 });
+    setDesignerBusy(false);
+    setDesignerNote('');
+    setDesignerPreviewMode('desktop');
+    setDesignerKind(designerSiteKind);
+    setConfirmPublishPost(false);
+    setShowThumbnailShaper(false);
+    setDraggedBlockId(null);
+  };
+
+  const patchDesignerBlock = (id: string, patch: Partial<DesignerBlock>) => {
+    setDesignerBlocks((current) => current.map((block) => (block.id === id ? { ...block, ...patch } : block)));
+  };
+
+  const moveDesignerBlock = (index: number, direction: -1 | 1) => {
+    setDesignerBlocks((current) => {
+      const next = [...current];
+      const target = index + direction;
+      if (target < 0 || target >= next.length) return current;
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  // Bootstrap the designer for this brand (composer gating + saved draft).
+  const loadDesignerBootstrap = async () => {
+    if (!designerBrandId) return;
+    try {
+      const data = await designerApi(`/bootstrap?brand_id=${encodeURIComponent(designerBrandId)}`);
+      setDesignerBootstrap(data);
+      if (data.site_kind) setDesignerKind(data.site_kind === 'edtech' ? 'edtech' : 'ecommerce');
+      if (data.draft && Array.isArray(data.draft.blocks) && data.draft.blocks.length && !designerBlocks.length) {
+        applyDesignerDraft(data.draft, { silent: true });
+      }
+    } catch {
+      // Bootstrap is best-effort: the editor still works fully offline/local.
+      setDesignerBootstrap(null);
+    }
+  };
+
+  // Apply a server draft (generation result / example / rollback) into THIS
+  // post form as a DRAFT — title, slug, summary, SEO, blocks, shape, thumb.
+  const applyDesignerDraft = (draft: any, opts: { silent?: boolean } = {}) => {
+    if (!draft || typeof draft !== 'object') return;
+    const blocks = Array.isArray(draft.blocks) ? draft.blocks.map(designerNormalizeBlock) : [];
+    setDesignerBlocks(blocks);
+    if (draft.seo) setDesignerSeo(draft.seo);
+    if (draft.shape) setDesignerShape(draft.shape);
+    if (draft.site_kind) setDesignerKind(draft.site_kind === 'edtech' ? 'edtech' : 'ecommerce');
+    if (draft.title) {
+      setPostTitle(String(draft.title));
+      const slug = String(draft.seo?.slug || String(draft.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''));
+      if (slug && !editingPost) setPostSlug(slug);
+    }
+    if (draft.summary) setSeoDescription(String(draft.summary).slice(0, 180));
+    if (draft.seo?.meta_title) setSeoTitle(String(draft.seo.meta_title));
+    if (draft.seo?.meta_description) setSeoDescription(String(draft.seo.meta_description));
+    if (Array.isArray(draft.keywords) && draft.keywords.length) setSeoKeywords(draft.keywords.join(', '));
+    if (draft.thumbnail) setPostThumbnail(String(draft.thumbnail));
+    if (draft.category && categories.length) {
+      const match = categories.find((c) => c.slug === draft.category || c.id === draft.category);
+      if (match) setPostCategory(match.id);
+    }
+    if (blocks.length) {
+      const bodyText = blocks
+        .map((block) => [block.heading, block.body].filter(Boolean).join('\n'))
+        .filter(Boolean)
+        .join('\n\n');
+      if (bodyText && !isLiveCode) setPostContent(bodyText);
+    }
+    if (!opts.silent) showNotice('AI draft applied to this post as a Draft — review it, then click Publish when ready. Nothing was auto-published.');
+  };
+
+  const designerDraftPayload = () => ({
+    title: postTitle.trim(),
+    summary: seoDescription.trim(),
+    category: categories.find((c) => c.id === postCategory)?.slug || 'general',
+    site_kind: designerKind,
+    thumbnail: postThumbnail.trim(),
+    keywords: seoKeywords.split(',').map((k) => k.trim()).filter(Boolean),
+    blocks: designerBlocks,
+    shape: designerShape,
+  });
+
   // Form State for Category Creation / Edit
   const [catName, setCatName] = useState('');
   const [catSlug, setCatSlug] = useState('');
@@ -517,6 +834,149 @@ ${defaultHomeContent}`
   const showNotice = (msg: string) => {
     setStatusNotice(msg);
     setTimeout(() => setStatusNotice(null), 3500);
+  };
+
+  // ---- Prompt 6 AI Designer actions (inside new-post / edit-post) ----
+  // Full generation = 35 credits, single-block regeneration = 12 credits.
+  // The durable 4-step Cloudflare Workflow saves the result as a DRAFT;
+  // this form then polls the bootstrap route and applies it locally.
+  // Nothing here ever publishes by itself.
+  const handleDesignerGenerate = async (singleBlockId = '') => {
+    if (!designerBrandId) {
+      showNotice('AI generation needs this site\'s brand — open the editor from a configured Website Builder site.');
+      return;
+    }
+    if (designerRedAlert) {
+      showNotice(designerRedAlert.message);
+      return;
+    }
+    setDesignerBusy(true);
+    setDesignerNote(singleBlockId ? 'Regenerating this block (12 credits)…' : 'Generating your post draft (35 credits)…');
+    try {
+      const data = await designerApi('/generate', {
+        method: 'POST',
+        body: {
+          brand_id: designerBrandId,
+          site_kind: designerKind,
+          prompt: designerPrompt,
+          title: postTitle.trim(),
+          language: 'en',
+          category: categories.find((c) => c.id === postCategory)?.slug || 'general',
+          block_id: singleBlockId,
+        },
+      });
+      showNotice(`AI generation started (${data.credits_cost} credits). The draft will appear in this editor shortly — it is never auto-published.`);
+      // Poll the bootstrap draft until the workflow's validation-draft-save
+      // step lands (bounded, so the editor never spins forever).
+      const startedAt = Date.now();
+      const poll = async (): Promise<void> => {
+        if (Date.now() - startedAt > 90000) {
+          setDesignerNote('Generation is still running in the background — click “Load saved AI draft” in a moment.');
+          setDesignerBusy(false);
+          return;
+        }
+        try {
+          const boot = await designerApi(`/bootstrap?brand_id=${encodeURIComponent(designerBrandId)}`);
+          setDesignerBootstrap(boot);
+          const updated = boot.draft?.updated_at ? Date.parse(boot.draft.updated_at) : 0;
+          if (boot.draft && updated >= startedAt - 5000) {
+            applyDesignerDraft(boot.draft);
+            setDesignerNote('AI draft applied — review it below, then Publish when ready.');
+            setDesignerBusy(false);
+            return;
+          }
+        } catch { /* keep polling */ }
+        window.setTimeout(() => { void poll(); }, 4000);
+      };
+      window.setTimeout(() => { void poll(); }, 4000);
+    } catch (error: any) {
+      showNotice(error?.message || 'Generation could not start.');
+      setDesignerNote('');
+      setDesignerBusy(false);
+    }
+  };
+
+  const handleDesignerSaveDraft = async () => {
+    if (!designerBrandId) {
+      showNotice('Save Draft needs this site\'s brand id.');
+      return;
+    }
+    if (designerRedAlert) {
+      showNotice(designerRedAlert.message);
+      return;
+    }
+    setDesignerBusy(true);
+    try {
+      const data = await designerApi('/draft', {
+        method: 'POST',
+        body: { brand_id: designerBrandId, site_kind: designerKind, draft: designerDraftPayload() },
+      });
+      if (data.draft) applyDesignerDraft(data.draft, { silent: true });
+      showNotice(data.valid ? 'AI draft saved for this brand.' : `Draft saved with a warning: ${data.red_alert?.message || 'validation issue'}`);
+    } catch (error: any) {
+      showNotice(error?.message || 'Could not save the AI draft.');
+    } finally {
+      setDesignerBusy(false);
+    }
+  };
+
+  const handleDesignerPublish = async () => {
+    if (!designerBrandId) {
+      showNotice('Publish needs this site\'s brand id.');
+      return;
+    }
+    if (designerRedAlert) {
+      showNotice(designerRedAlert.message);
+      setConfirmPublishPost(false);
+      return;
+    }
+    setDesignerBusy(true);
+    try {
+      const data = await designerApi('/publish', {
+        method: 'POST',
+        body: { brand_id: designerBrandId, draft: designerDraftPayload() },
+      });
+      showNotice(`Published: ${data.post?.slug || 'post'} is live on your No-Code site.`);
+      setConfirmPublishPost(false);
+      await loadDesignerBootstrap();
+      setActiveTab(isCustomPage ? 'pages' : 'posts');
+    } catch (error: any) {
+      showNotice(error?.message || 'Publish was blocked.');
+      setConfirmPublishPost(false);
+    } finally {
+      setDesignerBusy(false);
+    }
+  };
+
+  const handleDesignerRollback = async () => {
+    if (!designerBrandId) return;
+    setDesignerBusy(true);
+    try {
+      const data = await designerApi('/rollback', { method: 'POST', body: { brand_id: designerBrandId } });
+      if (data.draft) applyDesignerDraft(data.draft, { silent: true });
+      showNotice('Rolled back to the previous published version.');
+      await loadDesignerBootstrap();
+    } catch (error: any) {
+      showNotice(error?.message || 'Rollback failed.');
+    } finally {
+      setDesignerBusy(false);
+    }
+  };
+
+  const handleDesignerLoadExample = async (kind: 'ecommerce' | 'edtech') => {
+    if (!designerBrandId) {
+      showNotice('Examples need this site\'s brand id.');
+      return;
+    }
+    setDesignerBusy(true);
+    try {
+      const data = await designerApi('/load-example', { method: 'POST', body: { brand_id: designerBrandId, site_kind: kind } });
+      if (data.draft) applyDesignerDraft(data.draft);
+    } catch (error: any) {
+      showNotice(error?.message || 'Could not load the example.');
+    } finally {
+      setDesignerBusy(false);
+    }
   };
 
   const handleStartNewPost = (isPage = false) => {
@@ -556,6 +1016,8 @@ Write comprehensive lecture notes, problem sets, and key insights here.
 ##  Practice Exercises
 1. Problem statement
 `);
+    resetDesignerState();
+    void loadDesignerBootstrap();
     setActiveTab('new-post');
   };
 
@@ -587,6 +1049,20 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostSerial(typeof p.serial === 'number' ? p.serial : '');
     setCourseId(p.course_id || '');
     setPostPrice(typeof p.price === 'number' ? p.price : 0);
+    // Prompt 6: restore structured designer blocks/shape when this post
+    // was published by the AI Designer (stored on the Post record).
+    const anyPost: any = p as any;
+    const savedBlocks = Array.isArray(anyPost.design_blocks) ? anyPost.design_blocks : anyPost.digital_settings?.design_blocks;
+    resetDesignerState();
+    if (Array.isArray(savedBlocks) && savedBlocks.length) {
+      setDesignerBlocks(savedBlocks.map(designerNormalizeBlock));
+    }
+    const savedShape = anyPost.shape || anyPost.digital_settings?.shape;
+    if (savedShape && typeof savedShape === 'object') setDesignerShape(savedShape);
+    const savedSeo = anyPost.design_seo || anyPost.digital_settings?.design_seo;
+    if (savedSeo && typeof savedSeo === 'object') setDesignerSeo(savedSeo);
+    if (savedBlocks?.length && p.product_type === 'digital') setDesignerKind('edtech');
+    void loadDesignerBootstrap();
     setActiveTab('edit-post');
   };
 
@@ -600,6 +1076,13 @@ Write comprehensive lecture notes, problem sets, and key insights here.
 
   const handleSavePostForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Prompt 6 safety gate: a RED ALERT (unsafe code / non-social external
+    // link) blocks Save & Publish immediately — in Code mode AND in the
+    // Normal-mode designer blocks. The server re-validates on publish.
+    if (designerRedAlert) {
+      showNotice(`Blocked — ${designerRedAlert.message}`);
+      return;
+    }
     if (!postContent.trim()) {
       showNotice('Please provide content before publishing.');
       return;
@@ -617,10 +1100,23 @@ Write comprehensive lecture notes, problem sets, and key insights here.
       return;
     }
 
+    // Normal mode with designer blocks: serialize the structured blocks
+    // into the post body so every storefront (incl. plain-text fallback)
+    // shows the full design, while design_blocks carries the structure.
+    const blocksBodyText = !isLiveCode && designerBlocks.length
+      ? designerBlocks
+        .map((block) => [block.heading, block.subheading, block.body].filter(Boolean).join('\n'))
+        .filter(Boolean)
+        .join('\n\n')
+      : '';
+    const effectiveContent = blocksBodyText && blocksBodyText.trim() !== postContent.trim()
+      ? `${postContent.trim()}\n\n${blocksBodyText}`
+      : postContent;
+
     const finalContent = isLiveCode
       ? `<!-- CODE:${codeLanguage || 'live_html'} -->
-${postContent}`
-      : postContent;
+${effectiveContent}`
+      : effectiveContent;
 
     // Calculate effective SEO summary and tags
     const effectiveSummary = seoDescription.trim() || extractSnippet(postContent);
@@ -650,6 +1146,14 @@ ${postContent}`
       is_custom_page: isCustomPage,
       product_type: productType,
       digital_settings: digitalSettings,
+      // Prompt 6 structured designer fields (same names the backend
+      // mirror + storefront renderer consume). Kept as extra keys via
+      // the typed cast below so older Post consumers stay untouched.
+      ...(designerBlocks.length ? {
+        design_blocks: designerBlocks,
+        design_seo: designerSeo || undefined,
+        shape: designerShape,
+      } as any : {}),
       // Inventory (3 ON/OFF controls) — kept apart from the courier settings.
       stock: Number(productStock),
       stock_auto_decrement: stockAutoDecrement,
@@ -1728,6 +2232,120 @@ ${postContent}`
               </div>
             </div>
 
+            {/* Prompt 6 — AI Design Command Bar (inside new-post / edit-post).
+                DeepSeek 4-step Workflow (35 credits full / 12 single block)
+                generates the complete structured post as a DRAFT into this
+                form. Never auto-publishes: the merchant clicks Publish. */}
+            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold text-white">AI Design Command Bar</h3>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  {designerSiteKind === 'edtech' ? 'EdTech site' : 'E-commerce site'} · DeepSeek 20 RPM
+                </span>
+                <span className="text-[11px] text-slate-400">
+                  Full generation {DESIGNER_CREDIT_FULL} credits · Single block {DESIGNER_CREDIT_BLOCK} credits · Result lands here as a Draft (never auto-published)
+                </span>
+              </div>
+              <textarea
+                value={designerPrompt}
+                onChange={(e) => setDesignerPrompt(e.target.value)}
+                rows={2}
+                placeholder="Describe the post you want — e.g. “A product page for waterproof smart watch with price, features and FAQ” or “BUET admission math course page with syllabus and enrollment CTA”…"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500"
+              />
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={designerBusy || Boolean(designerRedAlert)}
+                  onClick={() => void handleDesignerGenerate('')}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  {designerBusy ? 'Working…' : `Generate full post (${DESIGNER_CREDIT_FULL} credits)`}
+                </button>
+                <button
+                  type="button"
+                  disabled={designerBusy || Boolean(designerRedAlert)}
+                  onClick={() => void handleDesignerSaveDraft()}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  Save Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={designerBusy}
+                  onClick={() => void loadDesignerBootstrap()}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  Load saved AI draft
+                </button>
+                <button
+                  type="button"
+                  disabled={designerBusy || !designerBootstrap?.has_published}
+                  onClick={() => void handleDesignerRollback()}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  Rollback
+                </button>
+                {!confirmPublishPost ? (
+                  <button
+                    type="button"
+                    disabled={designerBusy || Boolean(designerRedAlert)}
+                    onClick={() => setConfirmPublishPost(true)}
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    Publish AI draft…
+                  </button>
+                ) : (
+                  <>
+                    <span className="text-xs text-slate-300">Publish this AI draft live?</span>
+                    <button
+                      type="button"
+                      disabled={designerBusy}
+                      onClick={() => void handleDesignerPublish()}
+                      className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                    >
+                      Yes, publish
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmPublishPost(false)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+              </div>
+              {/* Website-type gating: E-commerce sites = E-commerce only.
+                  EdTech sites = EdTech primary + E-commerce side button. */}
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] text-slate-400">Built-in examples (fully editable):</span>
+                {designerSiteKind === 'edtech' ? (
+                  <>
+                    <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('edtech')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                      EdTech example
+                    </button>
+                    <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                      E-commerce post
+                    </button>
+                    <span className="text-[11px] text-slate-500">EdTech composer is primary for this site; use the side button for shop-style posts.</span>
+                  </>
+                ) : (
+                  <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                    E-commerce example
+                  </button>
+                )}
+              </div>
+              {designerNote && <p className="text-[11px] text-emerald-300">{designerNote}</p>}
+              {designerRedAlert && (
+                <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/50 text-red-300 text-xs">
+                  <strong>Blocked — fix this before Save/Publish:</strong> {designerRedAlert.message}
+                  <span className="block text-[10px] opacity-80 mt-1">Code: {designerRedAlert.code}</span>
+                </div>
+              )}
+            </div>
+
             {/* Basic Info Grid */}
             <div className="grid md:grid-cols-2 gap-4">
               <div>
@@ -1836,6 +2454,28 @@ ${postContent}`
                     </button>
                   </div>
                 </div>
+                {/* Prompt 6 — ShapeShifter (Round Corners 0–100 + Circle Crop)
+                    directly inside the Thumbnail Image section. The cropped
+                    transparent PNG uploads through the existing R2 endpoint;
+                    shape metadata is saved with the post as CSS fallback. */}
+                <button
+                  type="button"
+                  onClick={() => setShowThumbnailShaper((value) => !value)}
+                  className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold cursor-pointer"
+                >
+                  {showThumbnailShaper ? 'Hide ShapeShifter' : 'Shape image (Round / Circle)'}
+                </button>
+                {showThumbnailShaper && (
+                  <div className="mt-2">
+                    <ShapeShifterUploader
+                      site={designerSiteRef}
+                      folder="posts"
+                      initialShape={designerShape}
+                      onShapeChange={(meta: any) => setDesignerShape(meta)}
+                      onUploaded={({ url }: any) => { if (url && !String(url).startsWith('data:')) setPostThumbnail(url); }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
             
@@ -2205,6 +2845,123 @@ ${postContent}`
                       <BtnStyles />
                     </Toolbar>
                   </Editor>
+
+                  {/* Prompt 6 — Normal/Visual mode structured blocks:
+                      add, drag-and-drop or ↑/↓ reorder, edit, regenerate
+                      single block (12 credits), delete; placement
+                      top/middle/bottom + items-per-row + category. */}
+                  <div className="border-t border-slate-300 bg-white p-4 space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-700">AI Design Blocks</span>
+                      <span className="text-[10px] text-slate-500">Drag the ⠿ handle or use ↑ ↓ to reorder · placement top / middle / bottom · items-per-row (columns)</span>
+                      <span className="ml-auto flex gap-1.5">
+                        <button type="button" onClick={() => setDesignerPreviewMode('desktop')} className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'desktop' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'}`}>Desktop</button>
+                        <button type="button" onClick={() => setDesignerPreviewMode('mobile')} className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'mobile' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'}`}>Mobile</button>
+                      </span>
+                    </div>
+                    {designerBlocks.map((block, index) => (
+                      <div
+                        key={block.id}
+                        draggable
+                        onDragStart={(e) => { setDraggedBlockId(block.id); e.dataTransfer.effectAllowed = 'move'; }}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (!draggedBlockId || draggedBlockId === block.id) return;
+                          setDesignerBlocks((current) => {
+                            const next = [...current];
+                            const from = next.findIndex((entry) => entry.id === draggedBlockId);
+                            const to = next.findIndex((entry) => entry.id === block.id);
+                            if (from < 0 || to < 0) return current;
+                            const [moved] = next.splice(from, 1);
+                            next.splice(to, 0, moved);
+                            return next;
+                          });
+                          setDraggedBlockId(null);
+                        }}
+                        onDragEnd={() => setDraggedBlockId(null)}
+                        className="rounded-xl border border-slate-300 bg-slate-50 p-3 space-y-2"
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span title="Drag to reorder" className="cursor-grab text-slate-400 select-none px-1">⠿</span>
+                          <select value={block.type} onChange={(e) => patchDesignerBlock(block.id, { type: e.target.value })} className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-800">
+                            {DESIGNER_BLOCK_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+                          </select>
+                          <select value={block.placement || 'middle'} onChange={(e) => patchDesignerBlock(block.id, { placement: e.target.value })} className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" aria-label="Block placement">
+                            <option value="top">top</option><option value="middle">middle</option><option value="bottom">bottom</option>
+                          </select>
+                          <label className="text-[11px] text-slate-500">Cols
+                            <input type="number" min="1" max="4" value={block.columns || 3} onChange={(e) => patchDesignerBlock(block.id, { columns: Number(e.target.value) })} className="w-14 ml-1 px-1.5 py-1 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" aria-label="Items per row" />
+                          </label>
+                          <label className="text-[11px] text-slate-500">Category
+                            <input value={block.category || 'general'} onChange={(e) => patchDesignerBlock(block.id, { category: e.target.value })} className="w-24 ml-1 px-1.5 py-1 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" />
+                          </label>
+                          <span className="ml-auto flex gap-1">
+                            <button type="button" onClick={() => moveDesignerBlock(index, -1)} className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer" title="Move up">↑</button>
+                            <button type="button" onClick={() => moveDesignerBlock(index, 1)} className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer" title="Move down">↓</button>
+                            <button type="button" disabled={designerBusy || Boolean(designerRedAlert)} onClick={() => void handleDesignerGenerate(block.id)} className="px-2 py-1 rounded-lg bg-emerald-600/15 border border-emerald-500/40 text-emerald-700 text-xs font-bold disabled:opacity-50 cursor-pointer">Regenerate ({DESIGNER_CREDIT_BLOCK})</button>
+                            <button type="button" onClick={() => setDesignerBlocks((current) => current.filter((entry) => entry.id !== block.id))} className="px-2 py-1 rounded-lg bg-red-500/10 border border-red-300 text-red-600 text-xs font-bold cursor-pointer">Delete</button>
+                          </span>
+                        </div>
+                        <input value={block.heading || ''} onChange={(e) => patchDesignerBlock(block.id, { heading: e.target.value })} placeholder="Heading" className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900" />
+                        <textarea value={block.body || ''} onChange={(e) => patchDesignerBlock(block.id, { body: e.target.value })} placeholder="Body text (links must be social or internal /…)" rows={3} className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900" />
+                        {block.type === 'custom_safe_code' && (
+                          <textarea value={block.code || ''} onChange={(e) => patchDesignerBlock(block.id, { code: e.target.value })} placeholder="Custom HTML/CSS/Tailwind (sandboxed — no script, no on*=, no global CSS)" rows={4} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono text-xs" />
+                        )}
+                        <div className="grid grid-cols-2 gap-2">
+                          <input value={block.cta_label || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_label: e.target.value })} placeholder="Button label" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          <input value={block.cta_url || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_url: e.target.value })} placeholder="Button link (social or /internal)" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                        </div>
+                        {(block.type === 'product_showcase' || block.type === 'course_showcase') && (
+                          <input value={(block.item_slugs || []).join(', ')} onChange={(e) => patchDesignerBlock(block.id, { item_slugs: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} placeholder="Item slugs (comma separated, from your catalog)" className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                        )}
+                        {block.type === 'pricing' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <input type="number" value={block.price || 0} onChange={(e) => patchDesignerBlock(block.id, { price: Number(e.target.value) })} placeholder="Price" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                            <input value={block.currency || 'BDT'} onChange={(e) => patchDesignerBlock(block.id, { currency: e.target.value })} placeholder="Currency" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          </div>
+                        )}
+                        {block.type === 'testimonial' && (
+                          <div className="grid grid-cols-3 gap-2">
+                            <input value={block.author || ''} onChange={(e) => patchDesignerBlock(block.id, { author: e.target.value })} placeholder="Author" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                            <input value={block.role || ''} onChange={(e) => patchDesignerBlock(block.id, { role: e.target.value })} placeholder="Role" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                            <input type="number" min="0" max="5" step="0.5" value={block.rating || 0} onChange={(e) => patchDesignerBlock(block.id, { rating: Number(e.target.value) })} placeholder="Rating 0–5" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          </div>
+                        )}
+                        {/* Per-block live preview (escaped text rendering) */}
+                        <div className={`rounded-lg border border-slate-200 bg-white p-3 ${designerPreviewMode === 'mobile' ? 'max-w-[390px] mx-auto' : ''}`}>
+                          {block.image_url && <img src={block.image_url} alt={block.image_alt || block.heading || ''} className="w-full max-h-44 object-cover rounded-lg mb-2" />}
+                          {block.heading && <p className="font-bold text-slate-900 text-sm">{block.heading}</p>}
+                          {block.body && <p className="text-slate-600 text-xs whitespace-pre-wrap">{block.body}</p>}
+                          {block.type === 'testimonial' && Number(block.rating) > 0 && (
+                            <p className="text-amber-500 text-xs">{'★'.repeat(Math.max(0, Math.min(5, Math.round(Number(block.rating) || 0))))} {block.author ? `— ${block.author}` : ''}</p>
+                          )}
+                          {block.type === 'pricing' && Number(block.price) > 0 && <p className="font-extrabold text-slate-900 text-sm">{block.price} {block.currency || 'BDT'}</p>}
+                          {block.type === 'faq' && Array.isArray(block.faqs) && block.faqs.map((faq, i) => (
+                            <p key={i} className="text-xs text-slate-700"><strong>{faq.q}</strong> — {faq.a}</p>
+                          ))}
+                          {Array.isArray(block.items) && block.items.length > 0 && (
+                            <div className="grid gap-1.5 mt-1" style={{ gridTemplateColumns: `repeat(${designerPreviewMode === 'mobile' ? 1 : Math.min(4, Math.max(1, Number(block.columns) || 3))},1fr)` }}>
+                              {block.items.map((item, i) => <div key={i} className="rounded bg-slate-100 px-2 py-1.5 text-[11px] text-slate-700">{item}</div>)}
+                            </div>
+                          )}
+                          {block.cta_url && <span className="inline-block mt-2 px-3 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">{block.cta_label || 'Learn more'}</span>}
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setDesignerBlocks((current) => [...current, designerEmptyBlock()])}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold cursor-pointer"
+                    >
+                      + Add block
+                    </button>
+                    {designerBlocks.length > 0 && (
+                      <p className="text-[11px] text-slate-500">
+                        SEO: {designerSeo?.meta_title || seoTitle || postTitle || '—'} · JSON-LD {designerSeo ? (designerSeo.json_ld_valid ? `valid (${designerSeo.json_ld_type})` : 'pending') : 'generated on publish'}
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -2214,20 +2971,26 @@ ${postContent}`
                       All Languages Supported (Live Code Mode)
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      You can paste <strong>HTML, CSS, JS</strong> or any interactive web landing page code here. The live preview updates on the right automatically!
+                      Paste <strong>HTML / CSS / Tailwind</strong> here. The live preview updates on the right automatically. Unsafe code (<strong>&lt;script&gt;</strong>, <strong>javascript:</strong>, <strong>data:text/html</strong>, <strong>on*=</strong>, unscoped global CSS, non-social iframes/links) is blocked instantly with a red alert — Save &amp; Publish stay disabled until it is fixed. Social links (Facebook, YouTube, Instagram, Telegram…) and internal paths are allowed.
                     </p>
                   </div>
+                  {designerRedAlert && (
+                    <div role="alert" className="p-3.5 rounded-lg bg-red-500/15 border border-red-500/60 text-red-300 text-xs">
+                      <strong>Blocked — unsafe code:</strong> {designerRedAlert.message}
+                      <span className="block text-[10px] opacity-80 mt-1">Code: {designerRedAlert.code} · Save &amp; Publish are blocked until this is fixed.</span>
+                    </div>
+                  )}
                   <div className="grid lg:grid-cols-2 gap-4">
                     <div className="flex flex-col">
                       <div className="bg-slate-800 px-3 py-1.5 text-[11px] font-bold text-slate-300 border border-b-0 border-slate-700 rounded-t-xl">
-                        Code Editor (HTML / CSS / JS)
+                        Code Editor (HTML / CSS / Tailwind)
                       </div>
                       <textarea
                         id="code-editor-textarea"
                         rows={18}
                         value={postContent}
                         onChange={(e) => setPostContent(e.target.value)}
-                        placeholder="Paste your HTML, JS, CSS, Python, C++ or any other raw code here..."
+                        placeholder="Paste your HTML, CSS or Tailwind code here (no <script>, no on*= handlers, no non-social external links)..."
                         className="w-full flex-1 p-4 rounded-b-xl bg-slate-900 border border-slate-800 text-slate-100 font-mono text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500"
                         style={{ minHeight: '420px' }}
                       />
@@ -2244,11 +3007,11 @@ ${postContent}`
                       </div>
                       <div className="flex-1 bg-white relative overflow-hidden min-h-[420px]">
                         <iframe
-                          srcDoc={postContent || '<div style="padding:40px;text-align:center;color:#888;font-family:sans-serif;">কন্টেন্ট বা কোড লিখলে এখানে রিয়েল-টাইম প্রিভিউ ভেসে উঠবে...</div>'}
+                          srcDoc={designerRedAlert ? '<div style="padding:40px;text-align:center;color:#b91c1c;font-family:sans-serif;font-weight:bold;">Blocked — unsafe code. Fix the red alert above to preview.</div>' : (postContent || '<div style="padding:40px;text-align:center;color:#888;font-family:sans-serif;">কন্টেন্ট বা কোড লিখলে এখানে রিয়েল-টাইম প্রিভিউ ভেসে উঠবে...</div>')}
                           className="w-full h-full border-none"
                           style={{ minHeight: '420px' }}
                           title="Live Code Preview"
-                          sandbox="allow-scripts allow-same-origin allow-forms"
+                          sandbox=""
                         />
                       </div>
                     </div>

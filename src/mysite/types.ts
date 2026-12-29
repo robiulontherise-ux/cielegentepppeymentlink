@@ -53,6 +53,10 @@ export interface Post {
       page_id: string; // The ID of the post/page that contains the content
       icon?: string;
     }>;
+    // Prompt 6 AI Designer structured fields (mirror of the top-level keys).
+    design_blocks?: any[];
+    design_seo?: any;
+    shape?: any;
   };
   summary?: string;
   tags?: string[];
@@ -65,6 +69,12 @@ export interface Post {
   seo_description?: string;
   seo_keywords?: string[];
   category_slug?: string;
+  // Prompt 6 AI Designer (Admin Panel new-post / edit-post): structured
+  // safe blocks + SEO/JSON-LD + ShapeShifter metadata. The No-Code
+  // storefront renderer consumes design_blocks when present.
+  design_blocks?: any[];
+  design_seo?: any;
+  shape?: any;
 }
 
 export interface Purchase {
