@@ -11,9 +11,15 @@ import {
 import {
   classifyProductType,
   computeTransactionStats,
+  createDefaultPeriodFilter,
+  filterInvoicesByPeriod,
   formatBdt,
+  formatInvoiceDateTime,
+  getAvailableYears,
   getInvoiceAmount,
+  getLocalTimeZone,
   normalizeStatus,
+  parseUtcTimestamp,
   resolveInvoiceBrandName,
   resolveInvoiceProductName,
 } from './transactionStats';
@@ -32,7 +38,27 @@ const TYPE_BADGE_CLASSES = {
   Other: 'bg-slate-500/10 text-slate-300 border-slate-500/20',
 };
 
-export default function TransactionsTab({ brands = [], selectedBrandId = '', setSelectedBrandId }) {
+const PERIOD_MODES = [
+  { id: 'all', label: 'All Time' },
+  { id: 'day', label: 'Daily' },
+  { id: 'month', label: 'Monthly' },
+  { id: 'year', label: 'Yearly' },
+  { id: 'range', label: 'Custom Range' },
+];
+
+export default function TransactionsTab({
+  brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
+  periodFilter: controlledPeriod,
+  setPeriodFilter: setControlledPeriod,
+  timeZone: providedTimeZone = '',
+}) {
+  const timeZone = useMemo(() => providedTimeZone || getLocalTimeZone(), [providedTimeZone]);
+  const [localPeriod, setLocalPeriod] = useState(() => createDefaultPeriodFilter(timeZone));
+  const periodFilter = controlledPeriod || localPeriod;
+  const setPeriodFilter = setControlledPeriod || setLocalPeriod;
+
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
@@ -61,44 +87,134 @@ export default function TransactionsTab({ brands = [], selectedBrandId = '', set
     };
   }, [activeBrandId]);
 
-  const stats = useMemo(() => computeTransactionStats(invoices, brands), [invoices, brands]);
+  const availableYears = useMemo(
+    () => getAvailableYears(invoices, timeZone),
+    [invoices, timeZone],
+  );
+
+  const filteredInvoices = useMemo(
+    () => filterInvoicesByPeriod(invoices, periodFilter, timeZone),
+    [invoices, periodFilter, timeZone],
+  );
+
+  const stats = useMemo(
+    () => computeTransactionStats(filteredInvoices, brands, timeZone),
+    [filteredInvoices, brands, timeZone],
+  );
 
   const sortedInvoices = useMemo(
     () =>
-      [...invoices].sort((a, b) => {
-        const ta = Date.parse(a?.created_at || '') || 0;
-        const tb = Date.parse(b?.created_at || '') || 0;
+      [...filteredInvoices].sort((a, b) => {
+        const ta = parseUtcTimestamp(a?.created_at)?.getTime() || 0;
+        const tb = parseUtcTimestamp(b?.created_at)?.getTime() || 0;
         return tb - ta;
       }),
-    [invoices],
+    [filteredInvoices],
   );
+
+  const updatePeriod = (patch) => {
+    setPeriodFilter((prev) => ({ ...(prev || createDefaultPeriodFilter(timeZone)), ...patch }));
+  };
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-white">Transactions Ledger</h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Read-only accounting totals and per-brand / per-product breakdowns.
-          </p>
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-bold text-white">Transactions Ledger</h2>
+            <p className="text-sm text-slate-400 mt-1">
+              Read-only accounting totals and per-brand / per-product breakdowns.
+            </p>
+          </div>
+          <span className="text-[11px] text-slate-400 whitespace-nowrap">
+            Local time: <strong className="text-slate-300">{timeZone}</strong>
+          </span>
         </div>
-        <select
-          aria-label="Filter transactions by brand"
-          value={activeBrandId}
-          onChange={(e) => setSelectedBrandId?.(e.target.value)}
-          className="bg-slate-900 border border-slate-700 text-slate-200 text-sm rounded-lg px-4 py-2.5 outline-none focus:border-cyan-400 min-w-[200px]"
-        >
-          <option value="">All Brands</option>
-          {brands.map((b, idx) => (
-            <option
-              key={brandOptionKey(b, idx)}
-              value={brandOptionValue(b)}
-              disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+
+        {/* Shared Brand & Period Selector Bar */}
+        <div className="flex flex-wrap items-center gap-3 bg-slate-900/50 border border-slate-800 rounded-xl p-3">
+          <select
+            aria-label="Filter transactions by brand"
+            value={activeBrandId}
+            onChange={(e) => setSelectedBrandId?.(e.target.value)}
+            className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3.5 py-2 outline-none focus:border-cyan-400 min-w-[180px]"
+          >
+            <option value="">All Brands</option>
+            {brands.map((b, idx) => (
+              <option
+                key={brandOptionKey(b, idx)}
+                value={brandOptionValue(b)}
+                disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+              >
+                {brandOptionLabel(b)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Select period mode"
+            value={periodFilter.mode}
+            onChange={(e) => updatePeriod({ mode: e.target.value })}
+            className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3.5 py-2 outline-none focus:border-cyan-400"
+          >
+            {PERIOD_MODES.map((m) => (
+              <option key={m.id} value={m.id}>{m.label}</option>
+            ))}
+          </select>
+
+          {periodFilter.mode === 'day' && (
+            <input
+              type="date"
+              aria-label="Select day"
+              value={periodFilter.date || ''}
+              onChange={(e) => updatePeriod({ date: e.target.value })}
+              className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 outline-none focus:border-cyan-400"
+            />
+          )}
+
+          {periodFilter.mode === 'month' && (
+            <input
+              type="month"
+              aria-label="Select month"
+              value={periodFilter.month || ''}
+              onChange={(e) => updatePeriod({ month: e.target.value })}
+              className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 outline-none focus:border-cyan-400"
+            />
+          )}
+
+          {periodFilter.mode === 'year' && (
+            <select
+              aria-label="Select year"
+              value={periodFilter.year || ''}
+              onChange={(e) => updatePeriod({ year: e.target.value })}
+              className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3.5 py-2 outline-none focus:border-cyan-400"
             >
-              {brandOptionLabel(b)}
-            </option>
-          ))}
-        </select>
+              {availableYears.map((y) => (
+                <option key={y} value={y}>{y}</option>
+              ))}
+            </select>
+          )}
+
+          {periodFilter.mode === 'range' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="date"
+                aria-label="Start date"
+                value={periodFilter.fromDate || ''}
+                onChange={(e) => updatePeriod({ fromDate: e.target.value })}
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 outline-none focus:border-cyan-400"
+              />
+              <span className="text-xs text-slate-400">to</span>
+              <input
+                type="date"
+                aria-label="End date"
+                value={periodFilter.toDate || ''}
+                onChange={(e) => updatePeriod({ toDate: e.target.value })}
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-sm rounded-lg px-3 py-2 outline-none focus:border-cyan-400"
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       {errorMessage && (
@@ -141,7 +257,7 @@ export default function TransactionsTab({ brands = [], selectedBrandId = '', set
           {/* Time Totals */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
-              { label: 'Today (Asia/Dhaka)', data: stats.today },
+              { label: `Today (${timeZone})`, data: stats.today },
               { label: 'This Month', data: stats.thisMonth },
               { label: 'This Year', data: stats.thisYear },
             ].map((item) => (
@@ -163,12 +279,14 @@ export default function TransactionsTab({ brands = [], selectedBrandId = '', set
             ))}
           </div>
 
-          {invoices.length === 0 ? (
+          {filteredInvoices.length === 0 ? (
             <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-10 text-center">
               <ReceiptText className="w-8 h-8 text-slate-500 mx-auto mb-3" />
-              <p className="text-base font-semibold text-white">No transactions yet</p>
+              <p className="text-base font-semibold text-white">No transactions in this period</p>
               <p className="text-sm text-slate-400 mt-1">
-                {activeBrandId ? 'This brand has no invoices recorded yet.' : 'No invoices have been recorded across your brands yet.'}
+                {activeBrandId
+                  ? 'No invoices match the selected brand and period.'
+                  : 'No invoices match the selected period.'}
               </p>
             </div>
           ) : (
@@ -299,15 +417,6 @@ export default function TransactionsTab({ brands = [], selectedBrandId = '', set
                         const productType = classifyProductType(inv);
                         const invNo = inv.invoice_no || inv.invoice_number || inv.id || `INV-${idx + 1}`;
                         const customer = inv.customer_name || inv.customer_email || inv.sender_number || inv.customer_phone || 'N/A';
-                        const dateStr = inv.created_at
-                          ? new Date(inv.created_at).toLocaleString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                            hour: 'numeric',
-                            minute: '2-digit',
-                          })
-                          : '—';
                         return (
                           <tr key={String(inv.id || invNo || idx)}>
                             <td className="px-4 py-3 font-mono text-white whitespace-nowrap">{String(invNo).slice(0, 18)}</td>
@@ -331,7 +440,9 @@ export default function TransactionsTab({ brands = [], selectedBrandId = '', set
                                 {inv.status || statusKey}
                               </span>
                             </td>
-                            <td className="px-4 py-3 text-slate-400 whitespace-nowrap">{dateStr}</td>
+                            <td className="px-4 py-3 text-slate-400 whitespace-nowrap">
+                              {formatInvoiceDateTime(inv.created_at, timeZone)}
+                            </td>
                           </tr>
                         );
                       })}

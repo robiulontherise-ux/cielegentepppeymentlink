@@ -1,9 +1,10 @@
 // Pure accounting & chart aggregation helpers for invoice-backed Transactions & Analytics.
+// Converts stored UTC timestamps to the user's browser local timezone (fallback Asia/Dhaka).
 // Zero React or browser-global dependencies so it stays deterministic and testable.
 
 export const PRODUCT_TYPE_ORDER = ['Physical', 'Digital', 'Course / EdTech', 'Full COD', 'Other'];
 
-const DHAKA_TZ = 'Asia/Dhaka';
+export const DEFAULT_TIME_ZONE = 'Asia/Dhaka';
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const COMPLETED_STATUSES = new Set(['paid', 'completed', 'complete', 'success', 'succeeded']);
@@ -18,45 +19,180 @@ const FAILED_STATUSES = new Set([
   'rejected',
 ]);
 
-const dhakaDateFormatter = (() => {
+export const getLocalTimeZone = () => {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: DHAKA_TZ,
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TIME_ZONE;
+  } catch {
+    return DEFAULT_TIME_ZONE;
+  }
+};
+
+const formatterCache = new Map();
+
+function getPartsFormatter(timeZone) {
+  const safeZone = typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : DEFAULT_TIME_ZONE;
+  if (formatterCache.has(safeZone)) return formatterCache.get(safeZone);
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: safeZone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
+      hour: '2-digit',
+      hour12: false,
     });
+    formatterCache.set(safeZone, formatter);
+    return formatter;
   } catch {
+    if (safeZone !== DEFAULT_TIME_ZONE) return getPartsFormatter(DEFAULT_TIME_ZONE);
     return null;
   }
-})();
+}
+
+export function parseUtcTimestamp(value) {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const d = new Date(value);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  // Date-only value -> treat as UTC midnight.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T00:00:00Z`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // Naive SQL/ISO timestamp without timezone designator (e.g. "2026-12-29 18:30:00"
+  // or "2026-12-29T18:30:00.123") -> assume UTC by appending "Z".
+  let normalized = trimmed;
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed)) {
+    normalized = `${trimmed.replace(' ', 'T')}Z`;
+  }
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export function getDatePartsInTimeZone(value, timeZone = getLocalTimeZone()) {
+  const date = parseUtcTimestamp(value);
+  if (!date) return null;
+  const formatter = getPartsFormatter(timeZone);
+  if (formatter) {
+    try {
+      const parts = formatter.formatToParts(date);
+      const year = parts.find((p) => p.type === 'year')?.value || '';
+      const month = parts.find((p) => p.type === 'month')?.value || '';
+      const day = parts.find((p) => p.type === 'day')?.value || '';
+      const rawHour = parts.find((p) => p.type === 'hour')?.value || '0';
+      const hour = Number(rawHour) === 24 ? 0 : (Number(rawHour) || 0);
+      if (year && month && day) {
+        return {
+          dateKey: `${year}-${month}-${day}`,
+          monthKey: `${year}-${month}`,
+          yearKey: year,
+          hour: Math.max(0, Math.min(23, hour)),
+        };
+      }
+    } catch {
+      // fall through to UTC ISO parts
+    }
+  }
+  const iso = date.toISOString();
+  return {
+    dateKey: iso.slice(0, 10),
+    monthKey: iso.slice(0, 7),
+    yearKey: iso.slice(0, 4),
+    hour: date.getUTCHours(),
+  };
+}
+
+export function toLocalDateKey(value, timeZone = getLocalTimeZone()) {
+  return getDatePartsInTimeZone(value, timeZone)?.dateKey || '';
+}
 
 export function toDhakaDateKey(value, fallbackDate = null) {
-  let date = null;
-  if (value instanceof Date) {
-    date = value;
-  } else if (typeof value === 'string' || typeof value === 'number') {
-    const parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) date = parsed;
-    else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value)) {
-      return value.slice(0, 10);
+  return toLocalDateKey(value, DEFAULT_TIME_ZONE) || (fallbackDate ? toLocalDateKey(fallbackDate, DEFAULT_TIME_ZONE) : '');
+}
+
+export function createDefaultPeriodFilter(timeZone = getLocalTimeZone(), now = new Date()) {
+  const parts = getDatePartsInTimeZone(now, timeZone) || getDatePartsInTimeZone(new Date(), DEFAULT_TIME_ZONE);
+  return {
+    mode: 'month',
+    date: parts.dateKey,
+    month: parts.monthKey,
+    year: parts.yearKey,
+    fromDate: parts.dateKey,
+    toDate: parts.dateKey,
+  };
+}
+
+export function filterInvoicesByPeriod(invoices = [], filter = null, timeZone = getLocalTimeZone()) {
+  const list = Array.isArray(invoices) ? invoices : [];
+  if (!filter || !filter.mode || filter.mode === 'all') return list;
+
+  const mode = String(filter.mode);
+  const targetDate = String(filter.date || '').trim();
+  const targetMonth = String(filter.month || '').trim();
+  const targetYear = String(filter.year || '').trim();
+  let fromDate = String(filter.fromDate || '').trim();
+  let toDate = String(filter.toDate || '').trim();
+  if (mode === 'range' && fromDate && toDate && fromDate > toDate) {
+    const swap = fromDate;
+    fromDate = toDate;
+    toDate = swap;
+  }
+
+  return list.filter((inv) => {
+    if (!inv || typeof inv !== 'object') return false;
+    const parts = getDatePartsInTimeZone(inv.created_at, timeZone);
+    if (!parts) return false;
+    if (mode === 'day') return Boolean(targetDate) && parts.dateKey === targetDate;
+    if (mode === 'month') return Boolean(targetMonth) && parts.monthKey === targetMonth;
+    if (mode === 'year') return Boolean(targetYear) && parts.yearKey === targetYear;
+    if (mode === 'range') {
+      if (fromDate && parts.dateKey < fromDate) return false;
+      if (toDate && parts.dateKey > toDate) return false;
+      return true;
     }
+    return true;
+  });
+}
+
+export function getAvailableYears(invoices = [], timeZone = getLocalTimeZone(), now = new Date()) {
+  const currentYear = getDatePartsInTimeZone(now, timeZone)?.yearKey || String(now.getUTCFullYear());
+  const years = new Set([currentYear]);
+  for (const inv of Array.isArray(invoices) ? invoices : []) {
+    const y = getDatePartsInTimeZone(inv?.created_at, timeZone)?.yearKey;
+    if (y && /^\d{4}$/.test(y)) years.add(y);
   }
-  if (!date || Number.isNaN(date.getTime())) {
-    return fallbackDate ? toDhakaDateKey(fallbackDate) : '';
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+}
+
+export function formatInvoiceDateTime(value, timeZone = getLocalTimeZone()) {
+  const date = parseUtcTimestamp(value);
+  if (!date) return '—';
+  try {
+    return date.toLocaleString('en-US', {
+      timeZone,
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
   }
-  if (dhakaDateFormatter) {
-    try {
-      const parts = dhakaDateFormatter.formatToParts(date);
-      const year = parts.find((p) => p.type === 'year')?.value;
-      const month = parts.find((p) => p.type === 'month')?.value;
-      const day = parts.find((p) => p.type === 'day')?.value;
-      if (year && month && day) return `${year}-${month}-${day}`;
-    } catch {
-      // fall through to ISO UTC date
-    }
-  }
-  return date.toISOString().slice(0, 10);
 }
 
 export function normalizeStatus(rawStatus) {
@@ -187,12 +323,19 @@ function shortDateLabel(dateKey) {
   return `${monthName} ${d || ''}`.trim();
 }
 
-export function computeTransactionStats(invoices = [], brands = [], now = new Date()) {
+export function computeTransactionStats(invoices = [], brandsOrTimeZone = [], maybeTimeZone = null, now = new Date()) {
   const list = Array.isArray(invoices) ? invoices : [];
-  const todayKey = toDhakaDateKey(now);
-  const thisMonthKey = todayKey.slice(0, 7);
-  const thisYearKey = todayKey.slice(0, 4);
-  const currentYear = Number(thisYearKey) || now.getUTCFullYear();
+  const brands = Array.isArray(brandsOrTimeZone) ? brandsOrTimeZone : [];
+  const timeZone = typeof brandsOrTimeZone === 'string'
+    ? brandsOrTimeZone
+    : (typeof maybeTimeZone === 'string' ? maybeTimeZone : getLocalTimeZone());
+  const refNow = maybeTimeZone instanceof Date ? maybeTimeZone : now;
+
+  const nowParts = getDatePartsInTimeZone(refNow, timeZone) || getDatePartsInTimeZone(new Date(), DEFAULT_TIME_ZONE);
+  const todayKey = nowParts.dateKey;
+  const thisMonthKey = nowParts.monthKey;
+  const thisYearKey = nowParts.yearKey;
+  const currentYear = Number(thisYearKey) || refNow.getUTCFullYear();
 
   const statusTotals = emptyBucket();
   const today = emptyBucket();
@@ -216,7 +359,14 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
     });
   }
 
-  // Build last 7 days series (oldest -> today)
+  // 24-hour local-time buckets (00-23)
+  const hourly = [];
+  for (let h = 0; h < 24; h += 1) {
+    const label = `${String(h).padStart(2, '0')}`;
+    hourly.push(emptySeriesPoint(label, `${label}:00`));
+  }
+
+  // Last 7 days series in local timezone (oldest -> today)
   const dailyMap = new Map();
   const daily = [];
   for (let offset = -6; offset <= 0; offset += 1) {
@@ -226,7 +376,7 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
     daily.push(point);
   }
 
-  // Build 12 months series for current Asia/Dhaka year
+  // 12 months series for current local year
   const monthlyMap = new Map();
   const monthly = [];
   for (let m = 0; m < 12; m += 1) {
@@ -247,9 +397,10 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
     if (!inv || typeof inv !== 'object') continue;
     const status = normalizeStatus(inv.status);
     const amount = getInvoiceAmount(inv);
-    const dateKey = toDhakaDateKey(inv.created_at);
-    const monthKey = dateKey ? dateKey.slice(0, 7) : '';
-    const yearKey = dateKey ? dateKey.slice(0, 4) : '';
+    const parts = getDatePartsInTimeZone(inv.created_at, timeZone);
+    const dateKey = parts?.dateKey || '';
+    const monthKey = parts?.monthKey || '';
+    const yearKey = parts?.yearKey || '';
 
     addToBucket(statusTotals, status, amount);
 
@@ -313,6 +464,9 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
     typeEntry[`${status}Amount`] += amount;
 
     // Series buckets
+    if (parts) {
+      addToSeriesPoint(hourly[parts.hour], status, amount);
+    }
     if (dateKey && dailyMap.has(dateKey)) {
       addToSeriesPoint(dailyMap.get(dateKey), status, amount);
     }
@@ -337,6 +491,7 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
   const yearly = Array.from(yearlyMap.values()).sort((a, b) => a.key.localeCompare(b.key));
 
   return {
+    timeZone,
     totalCount: statusTotals.count,
     totalAmount: statusTotals.amount,
     completed: statusTotals.completed,
@@ -349,6 +504,7 @@ export function computeTransactionStats(invoices = [], brands = [], now = new Da
     byProduct,
     byProductType,
     series: {
+      hourly,
       daily,
       monthly,
       yearly,

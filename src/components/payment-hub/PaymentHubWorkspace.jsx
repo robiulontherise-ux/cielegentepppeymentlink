@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2, ShieldAlert, X } from 'lucide-react';
 import GatewaySettings from './GatewaySettings';
 import PaymentLinks from './PaymentLinks';
@@ -17,6 +17,7 @@ import AnalyticsTab from './AnalyticsTab';
 import { setPaymentHubUser } from './uiBridge';
 import { fetchAccessMe, fetchMyTeleSalesAccess } from './accessClient';
 import { pickReadyBrandId } from '../../lib/brandSelection';
+import { createDefaultPeriodFilter, getLocalTimeZone } from './transactionStats';
 import { REVOKED_MESSAGE, resolveTeleSalesRoute } from './telesalesViewModel';
 import './payment-hub.css';
 
@@ -35,6 +36,8 @@ export default function PaymentHubWorkspace({
   const [confirmInput, setConfirmInput] = useState('');
   const [confirmCheckbox, setConfirmCheckbox] = useState(false);
   const [telesalesRoute, setTelesalesRoute] = useState({ status: 'idle', view: 'loading', access: null, brandId: '', accessVersion: 0 });
+  const timeZone = useMemo(() => getLocalTimeZone(), []);
+  const [periodFilter, setPeriodFilter] = useState(() => createDefaultPeriodFilter(timeZone));
 
   // Sync active user context for localDataClient
   useEffect(() => {
@@ -203,6 +206,9 @@ export default function PaymentHubWorkspace({
         brands={brands}
         selectedBrandId={selectedBrandId}
         setSelectedBrandId={setSelectedBrandId}
+        periodFilter={periodFilter}
+        setPeriodFilter={setPeriodFilter}
+        timeZone={timeZone}
       />
     );
   } else if (activeSubSection === 'Transaction Analysis' || activeSubSection === 'Analytics') {
@@ -211,6 +217,9 @@ export default function PaymentHubWorkspace({
         brands={brands}
         selectedBrandId={selectedBrandId}
         setSelectedBrandId={setSelectedBrandId}
+        periodFilter={periodFilter}
+        setPeriodFilter={setPeriodFilter}
+        timeZone={timeZone}
       />
     );
   }
