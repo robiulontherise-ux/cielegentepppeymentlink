@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, QrCode, RefreshCw, Send, ShieldCheck, Upload } from 'lucide-react';
 import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
+import SandboxDeploymentTab from './SandboxDeploymentTab';
 import {
   destroyBaileysShard,
   fetchAccessMe,
@@ -59,6 +60,7 @@ const TABS = [
   ['rizonmail', 'Rizon Payment Mail'],
   ['inbox', 'Email Routing Inbox'],
   ['baileys', 'WhatsApp / Baileys'],
+  ['deployment', 'Deployment'],
   ['subadmins', 'Sub-Admins'],
 ];
 
@@ -182,7 +184,7 @@ export default function SuperAdminPanel() {
   // Hide restricted tabs from roles that cannot access them; the server still 403s.
   const visibleTabs = TABS.filter(([key]) => {
     if (key === 'rizonmail' || key === 'inbox') return emailView;
-    if (key === 'baileys') return isSuper;
+    if (key === 'baileys' || key === 'deployment') return isSuper;
     if (key === 'categories') return isSuper || permissions.includes('pricing.edit');
     return true;
   });
@@ -1894,6 +1896,10 @@ export default function SuperAdminPanel() {
             )}
           </div>
         </div>
+      )}
+
+      {tab === 'deployment' && isSuper && (
+        <SandboxDeploymentTab isSuper={isSuper} />
       )}
 
       {tab === 'subadmins' && (

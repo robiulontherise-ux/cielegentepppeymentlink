@@ -1,0 +1,54 @@
+name = "sandbox-deploy-worker"
+main = "src/index.js"
+compatibility_date = "2026-12-22"
+compatibility_flags = ["nodejs_compat"]
+keep_vars = true
+workers_dev = false
+
+routes = [
+  { pattern = "socialagent.site/api/sandbox*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/sandbox*", zone_name = "socialagent.site" },
+]
+
+[vars]
+ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+AI_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+SANDBOX_MAX_ATTEMPTS = "3"
+SANDBOX_TIMEOUT_MS = "900000"
+SANDBOX_SLEEP_AFTER = "10m"
+
+[ai]
+binding = "AI"
+
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
+[[services]]
+binding = "ACCESS_WORKER"
+service = "accessmaintainworker"
+
+[[containers]]
+class_name = "SandboxRunnerObject"
+image = "./container/Dockerfile"
+instance_type = "standard-2"
+max_instances = 1
+
+[[durable_objects.bindings]]
+name = "SANDBOX_RUNNER"
+class_name = "SandboxRunnerObject"
+
+[[workflows]]
+name = "sandbox-deploy-workflow"
+binding = "SANDBOX_WORKFLOW"
+class_name = "SandboxDeployWorkflow"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SandboxRunnerObject"]
+
+# Required encrypted Secrets (set in Cloudflare Dashboard -> Settings -> Variables and Secrets;
+# NEVER commit secret values or paste them into wrangler.toml):
+# - GH_TOKEN          Fine-Grained GitHub PAT (Contents Read & Write for target repo)
+# - DEFAULT_CF_TOKEN  Cloudflare API Token for default same-account Worker/Pages deploys
+# - DEFAULT_ACC_ID    Default Cloudflare Account ID
