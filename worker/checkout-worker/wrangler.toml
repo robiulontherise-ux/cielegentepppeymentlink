@@ -135,6 +135,12 @@ service = "nocode-middle-worker"
 binding = "BILLING_WORKER"
 service = "billingworker"
 
+# Shared brand WhatsApp (Baileys) order notifications: signed `baileys_send` calls to
+# `/internal/baileys/send` with `flush_now: false` (1.5-2.5s pacing).
+[[services]]
+binding = "BAILEYS_BRIDGE_WORKER"
+service = "baileys-bridge-worker"
+
 # Required encrypted Secrets (Cloudflare Dashboard -> Settings -> Variables and Secrets):
 # - JWT_Secret   (>= 32 chars, byte-identical to authworker; verifies /api/paylinks/create
 #                 and customer session tokens. Never given to a No-Code Client Worker.)

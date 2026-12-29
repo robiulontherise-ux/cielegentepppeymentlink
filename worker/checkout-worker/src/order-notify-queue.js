@@ -62,7 +62,13 @@ export function buildOrderNotifyJob(invoice, { courier = null, digitalAccessUrl 
       product_type: text(invoice?.product_type, 40),
       product_name: text(invoice?.product_name, 200),
       items,
+      customer_name: text(invoice?.customer_name, 120),
       customer_email: text(invoice?.customer_email, 200),
+      customer_phone: text(invoice?.customer_phone, 40),
+      // Customer's own Telegram chat id ONLY — never reuse the merchant's alert chat id.
+      customer_telegram_chat_id: text(invoice?.customer_telegram_chat_id, 64),
+      trx_id: text(invoice?.trx_id || invoice?.transaction_id, 120),
+      cod_due: Number(invoice?.cod_due) || 0,
       paid_amount: Number(invoice?.paid_amount ?? invoice?.total_amount ?? invoice?.payable_amount) || 0,
       currency: text(invoice?.currency, 8) || 'BDT',
       delivery: invoice?.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {},
@@ -179,8 +185,9 @@ export async function handleOrderNotifyQueue(batch, env) {
       }
       const brand = await readBrandRecord(env, job.brand_unique_code);
       const switches = normalizeOrderNotificationSwitches(brand?.raw || {});
-      if (!switches.order_notification_email && !switches.order_notification_telegram) {
-        // The merchant switched it OFF after the order was paid: nothing to send.
+      const whatsappOn = brand?.raw?.whatsapp_notifications_enabled === true || brand?.raw?.whatsapp_notifications_enabled === 'true';
+      if (!switches.order_notification_email && !switches.order_notification_telegram && !whatsappOn) {
+        // The merchant switched everything OFF after the order was paid: nothing to send.
         message.ack();
         continue;
       }
@@ -192,7 +199,7 @@ export async function handleOrderNotifyQueue(batch, env) {
         digitalAccessUrl: job.digital_access_url,
         from: ORDER_NOTIFY_EMAIL_FROM,
       });
-      const delivered = result?.email?.ok === true || result?.telegram?.ok === true;
+      const delivered = result?.whatsapp?.ok === true || result?.email?.ok === true || result?.telegram?.ok === true;
       if (delivered || result?.skipped) message.ack();
       else message.retry();
     } catch {
@@ -201,11 +208,12 @@ export async function handleOrderNotifyQueue(batch, env) {
   }
 }
 
-// Called from runFulfillment(). Returns `{ queued: true }` when the job was accepted, or
-// `{ skipped: true, reason: 'switches_off' }` when both merchant switches are OFF.
+// Called from runFulfillment() and Full COD order creation. Returns `{ queued: true }` when
+// the job was accepted, or `{ skipped: true, reason: 'switches_off' }` when all switches are OFF.
 export async function enqueueOrderNotification(env, { invoice, brand, courier = null, digitalAccessUrl = '' } = {}) {
   const switches = normalizeOrderNotificationSwitches(brand?.raw || {});
-  if (!switches.order_notification_email && !switches.order_notification_telegram) {
+  const whatsappOn = brand?.raw?.whatsapp_notifications_enabled === true || brand?.raw?.whatsapp_notifications_enabled === 'true';
+  if (!switches.order_notification_email && !switches.order_notification_telegram && !whatsappOn) {
     return { skipped: true, reason: 'switches_off' };
   }
   const job = buildOrderNotifyJob(invoice, { courier, digitalAccessUrl });

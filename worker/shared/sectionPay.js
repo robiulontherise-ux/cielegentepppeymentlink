@@ -67,6 +67,8 @@ function brandOf(record, brandId) {
     international_api: record?.international_api === true,
     auto_courier_on_full_cod: record?.auto_courier_on_full_cod === true,
     auto_courier_on_advance: record?.auto_courier_on_advance === true,
+    whatsapp_notifications_enabled: record?.whatsapp_notifications_enabled === true,
+    whatsapp_social_agent_enabled: record?.whatsapp_social_agent_enabled !== false,
   };
 }
 
@@ -279,10 +281,17 @@ export const PAY_READ_ROUTES = [
     path: '/notifications',
     handler: async ({ env, auth, clientId, query }) => {
       const brandId = String(query.brand_id || '').trim();
-      const denied = await requireBrand(env, auth, brandId);
-      if (denied) return denied;
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
       const settings = await readSettings(PAY_KV(env), key(clientId, 'notifications', brandId), {});
-      return { ok: true, settings: normalizeNotificationSettings(settings) };
+      const merged = {
+        ...settings,
+        whatsapp_notifications_enabled: settings.whatsapp_notifications_enabled ?? owned.brand?.whatsapp_notifications_enabled ?? false,
+        whatsapp_social_agent_enabled: owned.brand?.whatsapp_social_agent_enabled !== undefined
+          ? owned.brand.whatsapp_social_agent_enabled
+          : (settings.whatsapp_social_agent_enabled !== undefined ? settings.whatsapp_social_agent_enabled : true),
+      };
+      return { ok: true, settings: normalizeNotificationSettings(merged) };
     },
   },
   {
@@ -525,19 +534,38 @@ PAY_WRITE_ROUTES.push(
       });
       const ok = await writeKvJson(PAY_KV(env), key(clientId, 'notifications', brandId), settings);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The notification settings could not be saved.');
-      // Mirror the two order-notification switches onto the canonical brand record so
-      // checkoutworker (which only knows `brand_unique_code`) can read them at fulfillment.
+      // Mirror notification switches & routing onto the canonical brand record so
+      // checkoutworker (which only knows `brand_unique_code`) reads them at fulfillment.
+      const mirrorPatch = {
+        order_notification_email: settings.order_notification_email,
+        order_notification_telegram: settings.order_notification_telegram,
+        whatsapp_notifications_enabled: settings.whatsapp_notifications_enabled,
+        routing_strategy: settings.routing_strategy,
+        channel_priority: settings.channel_priority,
+        email_subject: settings.email_subject,
+        email_html_body: settings.email_html_body,
+        templates: settings.templates,
+        ...(body?.whatsapp_social_agent_enabled !== undefined
+          ? { whatsapp_social_agent_enabled: settings.whatsapp_social_agent_enabled }
+          : {}),
+        updated_at: new Date().toISOString(),
+      };
       const brandCode = String(owned.brand?.brand_unique_code || '').trim();
       if (brandCode) {
         const canonical = await readKvJson(env?.BRAND_KV, `brand:${brandCode}`, null);
         if (canonical && typeof canonical === 'object') {
-          await writeKvJson(env?.BRAND_KV, `brand:${brandCode}`, {
-            ...canonical,
-            order_notification_email: settings.order_notification_email,
-            order_notification_telegram: settings.order_notification_telegram,
-            updated_at: new Date().toISOString(),
-          });
+          await writeKvJson(env?.BRAND_KV, `brand:${brandCode}`, { ...canonical, ...mirrorPatch });
         }
+      }
+      if (body?.whatsapp_social_agent_enabled !== undefined || body?.whatsapp_notifications_enabled !== undefined) {
+        await writeKvJson(env?.BRAND_KV, `brand:${clientId}:${brandId}`, {
+          ...owned.brand,
+          whatsapp_notifications_enabled: settings.whatsapp_notifications_enabled,
+          ...(body?.whatsapp_social_agent_enabled !== undefined
+            ? { whatsapp_social_agent_enabled: settings.whatsapp_social_agent_enabled }
+            : {}),
+          updated_at: mirrorPatch.updated_at,
+        });
       }
       return { ok: true, settings };
     },
@@ -662,6 +690,8 @@ const BRAND_SETTING_KEYS = Object.freeze([
   'international_api',
   'auto_courier_on_full_cod',
   'auto_courier_on_advance',
+  'whatsapp_notifications_enabled',
+  'whatsapp_social_agent_enabled',
   'verify_phone',
   'verify_trx_id',
   'site_mode',

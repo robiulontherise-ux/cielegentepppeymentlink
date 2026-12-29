@@ -330,25 +330,45 @@ export function normalizeCourierBooking(row = {}) {
 
 
 export function normalizeNotificationSettings(row = {}) {
-  const routing = ['telegram_first', 'email_first', 'send_all'].includes(lower(row.routing_strategy, 24))
-    ? lower(row.routing_strategy, 24)
-    : 'telegram_first';
+  const validStrategies = ['whatsapp_first', 'telegram_first', 'email_first', 'send_all'];
+  const rawRouting = lower(row.routing_strategy, 24);
+  const routing = validStrategies.includes(rawRouting) ? rawRouting : 'telegram_first';
+  const defaultPriority = routing === 'whatsapp_first'
+    ? ['whatsapp', 'email', 'telegram']
+    : (routing === 'email_first' ? ['email', 'whatsapp', 'telegram'] : ['telegram', 'email', 'whatsapp']);
+  const priority = [];
+  if (Array.isArray(row.channel_priority)) {
+    for (const item of row.channel_priority) {
+      const ch = lower(item, 24);
+      if (['whatsapp', 'email', 'telegram'].includes(ch) && !priority.includes(ch)) priority.push(ch);
+    }
+  }
+  for (const ch of defaultPriority) {
+    if (!priority.includes(ch)) priority.push(ch);
+  }
   const templates = row.templates && typeof row.templates === 'object' ? row.templates : {};
+  const alertChatId = text(row.alert_telegram_chat_id || row.telegram_chat_id, 40);
   return {
     telegram_enabled: flag(row.telegram_enabled, true),
     telegram_bot_username: text(row.telegram_bot_username, 80),
-    telegram_chat_id: text(row.telegram_chat_id, 40),
+    telegram_chat_id: alertChatId,
+    alert_telegram_chat_id: alertChatId,
     email_notification_enabled: flag(row.email_notification_enabled, true),
     // Customer order notification switches (OFF unless the merchant turns them ON).
-    // When ON, checkoutworker emails / Telegrams the customer with the courier tracking
-    // (physical) or the digital access link, plus the Report an Issue + Live Audio Call.
+    // When ON, checkoutworker sends order updates per `routing_strategy` / `channel_priority`.
     order_notification_email: flag(row.order_notification_email, false),
     order_notification_telegram: flag(row.order_notification_telegram, false),
+    // Independent Baileys WhatsApp toggles sharing the brand's single session.
+    whatsapp_notifications_enabled: flag(row.whatsapp_notifications_enabled, false),
+    whatsapp_social_agent_enabled: row.whatsapp_social_agent_enabled === undefined
+      ? true
+      : flag(row.whatsapp_social_agent_enabled, true),
     email_subject: text(row.email_subject, 200),
     email_html_body: text(row.email_html_body, 40000),
     routing_strategy: routing,
+    channel_priority: priority,
     send_all_channels: routing === 'send_all',
-    // Legacy channels stay permanently off — a stale row can never re-enable them.
+    // Legacy WhatsApp Cloud API / SMS stay permanently off — a stale row can never re-enable them.
     whatsapp_enabled: false,
     fallback_to_sms: false,
     international_sms_enabled: false,

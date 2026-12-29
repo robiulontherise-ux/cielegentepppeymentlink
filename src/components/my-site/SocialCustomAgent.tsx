@@ -4,6 +4,7 @@ import {
   BookOpen, X, CheckCircle2, AlertTriangle, Link2, ShieldCheck, Bot,
 } from 'lucide-react';
 import { showToast, supabase } from './siteBridge';
+import { payApi } from '../../lib/sectionApi';
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -156,6 +157,8 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
   const [baileysStatus, setBaileysStatus] = useState<any>(null);
   const [baileysQr, setBaileysQr] = useState('');
   const [baileysBusy, setBaileysBusy] = useState(false);
+  const [waSocialAgentEnabled, setWaSocialAgentEnabled] = useState(true);
+  const [waSocialAgentSaving, setWaSocialAgentSaving] = useState(false);
 
   const brandId = sharedContext?.brandId || selectedBrandId;
   const selectedBrand = useMemo(
@@ -246,9 +249,38 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
     }
   }
 
+  async function loadWaSocialAgentFlag() {
+    if (!brandId) return;
+    try {
+      const settings = await payApi.getNotifications(brandId);
+      setWaSocialAgentEnabled(settings?.whatsapp_social_agent_enabled !== false);
+    } catch {
+      // Default ON if unreadable so existing brands stay unaffected.
+    }
+  }
+
+  async function toggleWaSocialAgent(next: boolean) {
+    if (!brandId || !canEdit) return;
+    setWaSocialAgentSaving(true);
+    try {
+      await guardShared('edit');
+      await payApi.saveBrandSettings(brandId, { whatsapp_social_agent_enabled: next });
+      setWaSocialAgentEnabled(next);
+      showToast(
+        next ? 'WhatsApp Social Agent auto-reply চালু হয়েছে।' : 'WhatsApp Social Agent auto-reply বন্ধ হয়েছে (Notifications আলাদাভাবে চলবে)।',
+        'success',
+      );
+    } catch (error: any) {
+      showToast(error?.message || 'Setting আপডেট করা যায়নি।', 'error');
+    } finally {
+      setWaSocialAgentSaving(false);
+    }
+  }
+
   useEffect(() => {
     if (channel !== 'baileys' || !brandId) return undefined;
     void loadBaileysStatus(true);
+    void loadWaSocialAgentFlag();
     const timer = window.setInterval(() => {
       const st = String(baileysStatus?.status || '');
       if (st === 'qr_pending' || st === 'connecting' || st === 'reconnecting') {
@@ -642,29 +674,68 @@ export default function SocialCustomAgent({ user, brands = [], sharedContext }: 
                     {baileysStatus?.phone ? ` · +${baileysStatus.phone}` : ''}
                   </span>
                 </div>
-                {baileysStatus?.enabled === false && (
-                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-100">
-                    Super Admin এখন WhatsApp Baileys bridge বন্ধ রেখেছেন। চালু হলে এখান থেকে QR স্ক্যান করে যুক্ত করতে পারবেন।
-                  </p>
-                )}
-                {baileysQr && (
-                  <div className="flex flex-col items-start gap-2">
-                    <img src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`} alt="WhatsApp pairing QR" className="w-48 h-48 bg-white p-2 rounded-lg" />
-                    <span className="text-[11px] text-amber-200">WhatsApp → Linked devices → Link a device দিয়ে স্ক্যান করুন।</span>
+
+                {/* Independent Social Agent auto-reply toggle (separate from Order Notifications). */}
+                <label className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5 cursor-pointer">
+                  <div>
+                    <span className="block text-xs font-bold text-white">WhatsApp Social Agent AI Auto-Reply</span>
+                    <span className="block text-[11px] text-slate-400">
+                      বন্ধ থাকলে ইনবাউন্ড WhatsApp মেসেজে AI ক্রেডিট খরচ হবে না; Order Notifications আলাদাভাবে কাজ করবে।
+                    </span>
                   </div>
+                  <span className="relative inline-flex items-center shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={waSocialAgentEnabled}
+                      disabled={waSocialAgentSaving || !canEdit}
+                      onChange={(e) => void toggleWaSocialAgent(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <span className="w-10 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500" />
+                  </span>
+                </label>
+
+                {baileysStatus?.status === 'connected' ? (
+                  <>
+                    <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/25 px-3 py-2.5 text-emerald-200 font-semibold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>
+                        ✅ WhatsApp connected for this brand{baileysStatus?.phone ? ` · +${baileysStatus.phone}` : ''} (shared with Notifications)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => void loadBaileysStatus(false)} disabled={baileysBusy} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-50">
+                        Refresh Status
+                      </button>
+                      <button type="button" onClick={disconnectChannel} disabled={baileysBusy} className="px-4 py-2 rounded-lg border border-rose-500/30 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50">
+                        Disconnect
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {baileysStatus?.enabled === false && (
+                      <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-100">
+                        Super Admin এখন WhatsApp Baileys bridge বন্ধ রেখেছেন। চালু হলে এখান থেকে QR স্ক্যান করে যুক্ত করতে পারবেন।
+                      </p>
+                    )}
+                    {baileysQr && (
+                      <div className="flex flex-col items-start gap-2">
+                        <img src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`} alt="WhatsApp pairing QR" className="w-48 h-48 bg-white p-2 rounded-lg" />
+                        <span className="text-[11px] text-amber-200">WhatsApp → Linked devices → Link a device দিয়ে স্ক্যান করুন।</span>
+                      </div>
+                    )}
+                    <p>Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন। Auth state encrypted Durable Object storage-এ থাকে; raw chat history রাখা হয় না।</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={connectBaileys} disabled={baileysBusy || !canEdit || baileysStatus?.enabled === false} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50">
+                        {baileysBusy ? 'Connecting…' : 'Connect / Show QR'}
+                      </button>
+                      <button type="button" onClick={() => void loadBaileysStatus(false)} disabled={baileysBusy} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-50">
+                        Refresh Status
+                      </button>
+                    </div>
+                  </>
                 )}
-                <p>Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন। Auth state encrypted Durable Object storage-এ থাকে; raw chat history রাখা হয় না।</p>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={connectBaileys} disabled={baileysBusy || !canEdit || baileysStatus?.enabled === false} className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50">
-                    {baileysBusy ? 'Connecting…' : 'Connect / Show QR'}
-                  </button>
-                  <button type="button" onClick={() => void loadBaileysStatus(false)} disabled={baileysBusy} className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-50">
-                    Refresh Status
-                  </button>
-                  <button type="button" onClick={disconnectChannel} disabled={baileysBusy} className="px-4 py-2 rounded-lg border border-rose-500/30 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50">
-                    Disconnect
-                  </button>
-                </div>
               </div>
             )}
 

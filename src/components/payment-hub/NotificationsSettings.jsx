@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Bot, CheckCircle2, Code, Eye, Mail, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
+import { Bot, CheckCircle2, Code, Eye, Mail, MessageCircle, RefreshCw, Save, Send, ShieldCheck, Zap } from 'lucide-react';
 import { showToast } from './uiBridge';
 import { payApi } from '../../lib/sectionApi';
+import { brandCodeOf } from '../../lib/customHostname';
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -10,12 +11,11 @@ import {
   isBrandProcessing,
 } from '../../lib/brandSelection';
 
-// Notifications has exactly TWO channels: Telegram and Email.
-// WhatsApp, Domestic SMS and Global SMS were removed. The legacy columns are always
-// written as `false` so an older row can never silently re-enable them.
+// Notifications has THREE channels: WhatsApp (shared brand Baileys session), Email, and Telegram.
+// Legacy WhatsApp Cloud API / Domestic SMS / Global SMS remain permanently OFF.
 //
 // Storage: `/api/pay/read|write/notifications` (KV `section:pay:{client}:notifications:{brand}`).
-// No Supabase, no Neon.
+// Mirrored to `BRAND_KV` `brand:{brand_unique_code}` so checkoutworker reads live flags & priority.
 
 const DEFAULT_EMAIL_HTML = `<!DOCTYPE html>
 <html>
@@ -54,16 +54,18 @@ export default function NotificationsSettings({ user, brands = [] }) {
   const [telegramChatId, setTelegramChatId] = useState('');
 
   const [emailEnabled, setEmailEnabled] = useState(true);
-  // Customer order notification switches (OFF by default). When ON, every new order
-  // auto-sends the customer an HTML email / Telegram copy with the courier tracking
-  // (physical) or the digital access link, plus Report an Issue + Live Audio Call.
+  // Customer order notification switches (OFF by default).
   const [orderNotifyEmail, setOrderNotifyEmail] = useState(false);
   const [orderNotifyTelegram, setOrderNotifyTelegram] = useState(false);
+  const [whatsappNotifyEnabled, setWhatsappNotifyEnabled] = useState(false);
+  const [baileysStatus, setBaileysStatus] = useState(null);
+  const [baileysQr, setBaileysQr] = useState('');
+  const [baileysBusy, setBaileysBusy] = useState(false);
   const [emailSubject, setEmailSubject] = useState('Payment receipt & order confirmation');
   const [emailHtmlBody, setEmailHtmlBody] = useState(DEFAULT_EMAIL_HTML);
   const [showEmailPreview, setShowEmailPreview] = useState(false);
 
-  const [routingStrategy, setRoutingStrategy] = useState('telegram_first');
+  const [routingStrategy, setRoutingStrategy] = useState('whatsapp_first');
   const [templatePaymentSuccess, setTemplatePaymentSuccess] = useState(
     'ধন্যবাদ {customer_name}! আপনার {amount} টাকার অগ্রিম পেমেন্ট সফল হয়েছে (বাকি {due_amount} টাকা সিওডি)। ট্র্যাকিং: {tracking_url}',
   );
@@ -74,13 +76,94 @@ export default function NotificationsSettings({ user, brands = [] }) {
     'ধন্যবাদ {customer_name}! আপনার {amount} টাকার পেমেন্ট সফল হয়েছে। ডেলিভারি লিংক: {download_url}',
   );
 
+  const selectedBrand = brands.find((b) => String(b.id) === String(selectedBrandId)) || null;
+  const selectedBrandCode = brandCodeOf(selectedBrand, selectedBrandId);
+
+  function baileysUrl() {
+    const params = new URLSearchParams();
+    if (selectedBrandId) params.set('brand_id', selectedBrandId);
+    if (selectedBrandCode) params.set('brand_code', selectedBrandCode);
+    return `/api/baileys?${params.toString()}`;
+  }
+
+  async function loadBaileysStatus(silent = true) {
+    if (!selectedBrandId) return;
+    try {
+      const response = await fetch(baileysUrl(), {
+        credentials: 'same-origin',
+        headers: { accept: 'application/json' },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        if (!silent) showToast(data?.message || data?.error || 'WhatsApp status could not be loaded.', 'error');
+        return;
+      }
+      setBaileysStatus(data);
+      if (typeof data?.qr === 'string') setBaileysQr(data.qr);
+      else if (data?.status === 'connected' || data?.status === 'disconnected') setBaileysQr('');
+    } catch (error) {
+      if (!silent) showToast(error?.message || 'WhatsApp status could not be loaded.', 'error');
+    }
+  }
+
+  async function connectBaileys() {
+    if (!selectedBrandId) return;
+    setBaileysBusy(true);
+    try {
+      const response = await fetch(baileysUrl(), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section' },
+        body: JSON.stringify({
+          action: 'connect',
+          brand_id: selectedBrandId,
+          brand_code: selectedBrandCode || undefined,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const msg = data?.error === 'baileys_disabled'
+          ? 'Super Admin has currently turned off the WhatsApp Baileys bridge.'
+          : (data?.message || data?.error || 'Unable to start WhatsApp pairing.');
+        throw new Error(msg);
+      }
+      setBaileysStatus({ ...data, enabled: true });
+      setBaileysQr(typeof data?.qr === 'string' ? data.qr : '');
+      showToast('WhatsApp QR pairing started.', 'success');
+    } catch (error) {
+      showToast(error?.message || 'Unable to start WhatsApp pairing.', 'error');
+    } finally {
+      setBaileysBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (brands.length > 0 && !selectedBrandId) setSelectedBrandId(String(brands[0].id));
   }, [brands, selectedBrandId]);
 
   useEffect(() => {
-    if (selectedBrandId) void loadSettings();
+    if (selectedBrandId) {
+      void loadSettings();
+      void loadBaileysStatus(true);
+    }
   }, [selectedBrandId]);
+
+  useEffect(() => {
+    if (!selectedBrandId) return undefined;
+    const st = String(baileysStatus?.status || '');
+    if (!['qr_pending', 'connecting', 'reconnecting'].includes(st)) return undefined;
+    const timer = window.setInterval(() => {
+      void loadBaileysStatus(true);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [selectedBrandId, selectedBrandCode, baileysStatus?.status]);
+
+  function priorityForStrategy(strategy) {
+    if (strategy === 'whatsapp_first') return ['whatsapp', 'email', 'telegram'];
+    if (strategy === 'email_first') return ['email', 'whatsapp', 'telegram'];
+    if (strategy === 'telegram_first') return ['telegram', 'email', 'whatsapp'];
+    return ['whatsapp', 'email', 'telegram'];
+  }
 
   async function loadSettings() {
     if (!selectedBrandId) return;
@@ -89,10 +172,11 @@ export default function NotificationsSettings({ user, brands = [] }) {
       const settings = await payApi.getNotifications(selectedBrandId);
       setTelegramEnabled(settings.telegram_enabled !== false);
       setTelegramBotUsername(settings.telegram_bot_username || '@SocialAgentBot');
-      setTelegramChatId(settings.telegram_chat_id || '');
+      setTelegramChatId(settings.alert_telegram_chat_id || settings.telegram_chat_id || '');
       setEmailEnabled(settings.email_notification_enabled !== false);
       setOrderNotifyEmail(settings.order_notification_email === true);
       setOrderNotifyTelegram(settings.order_notification_telegram === true);
+      setWhatsappNotifyEnabled(settings.whatsapp_notifications_enabled === true);
       setEmailSubject(settings.email_subject || 'Payment receipt & order confirmation');
       setEmailHtmlBody(settings.email_html_body || DEFAULT_EMAIL_HTML);
       setRoutingStrategy(settings.routing_strategy || 'telegram_first');
@@ -118,14 +202,17 @@ export default function NotificationsSettings({ user, brands = [] }) {
         telegram_enabled: telegramEnabled,
         telegram_bot_username: telegramBotUsername,
         telegram_chat_id: telegramChatId || '',
+        alert_telegram_chat_id: telegramChatId || '',
         email_notification_enabled: emailEnabled,
         order_notification_email: orderNotifyEmail,
         order_notification_telegram: orderNotifyTelegram,
+        whatsapp_notifications_enabled: whatsappNotifyEnabled,
         email_subject: emailSubject,
         email_html_body: emailHtmlBody,
         routing_strategy: routingStrategy,
+        channel_priority: priorityForStrategy(routingStrategy),
         send_all_channels: routingStrategy === 'send_all',
-        // Legacy channels are permanently off.
+        // Legacy Cloud API / SMS channels stay permanently off.
         whatsapp_enabled: false,
         fallback_to_sms: false,
         international_sms_enabled: false,
@@ -135,7 +222,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
           digital_delivery: templateDigitalDelivery,
         },
       });
-      showToast('Telegram & Email notification settings saved!', 'success');
+      showToast('Notification settings & priority saved!', 'success');
     } catch (error) {
       showToast(error?.message || 'Unable to save notification settings.', 'error');
     } finally {
@@ -143,7 +230,12 @@ export default function NotificationsSettings({ user, brands = [] }) {
     }
   }
 
-  const activeChannels = [telegramEnabled && 'Telegram', emailEnabled && 'Email'].filter(Boolean);
+  const isWhatsAppConnected = baileysStatus?.status === 'connected';
+  const activeChannels = [
+    whatsappNotifyEnabled && 'WhatsApp',
+    orderNotifyEmail && 'Email',
+    orderNotifyTelegram && 'Telegram',
+  ].filter(Boolean);
 
 
   return (
@@ -156,7 +248,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
           <div>
             <h2 className="text-2xl font-bold text-white tracking-tight">Notifications</h2>
             <p className="text-slate-400 text-sm mt-0.5">
-              Exactly two delivery channels: Telegram and Email. WhatsApp / Domestic SMS / Global SMS are removed.
+              Three delivery channels: WhatsApp (shared brand Baileys session), Email, and Telegram — with custom priority and fallback.
             </p>
           </div>
         </div>
@@ -242,23 +334,115 @@ export default function NotificationsSettings({ user, brands = [] }) {
       </div>
 
       <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400"><MessageCircle className="w-5 h-5" /></span>
+            <div>
+              <h3 className="text-base font-bold text-white">Shared Brand WhatsApp (Order Notifications)</h3>
+              <p className="text-xs text-slate-400">Uses this brand&apos;s single WhatsApp Baileys session (independent from Social Agent AI auto-replies).</p>
+            </div>
+          </div>
+          <label className="relative inline-flex items-center gap-2 cursor-pointer">
+            <span className="text-xs font-semibold text-slate-300">
+              {whatsappNotifyEnabled ? 'Notifications ON' : 'Notifications OFF'}
+            </span>
+            <span className="relative inline-flex items-center">
+              <input
+                type="checkbox"
+                checked={whatsappNotifyEnabled}
+                onChange={(event) => setWhatsappNotifyEnabled(event.target.checked)}
+                className="sr-only peer"
+              />
+              <span className="w-10 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
+            </span>
+          </label>
+        </div>
+
+        {isWhatsAppConnected ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-950/25 px-4 py-3 text-xs text-emerald-200">
+            <span className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              WhatsApp connected for this brand{baileysStatus?.phone ? ` · +${baileysStatus.phone}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => void loadBaileysStatus(false)}
+              disabled={baileysBusy}
+              className="px-3 py-1.5 rounded-lg border border-emerald-500/30 text-emerald-200 hover:bg-emerald-500/10 disabled:opacity-50"
+            >
+              Refresh Status
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-amber-500/20 bg-slate-950 p-4 space-y-3 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-slate-300">
+                Status: <strong className="uppercase text-amber-200">{baileysStatus?.status || 'disconnected'}</strong>
+              </span>
+              <span className="text-[11px] text-slate-400">Pair once — shared with Social Agent tab.</span>
+            </div>
+            {baileysStatus?.enabled === false && (
+              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-100">
+                Super Admin has currently turned off the WhatsApp Baileys bridge.
+              </p>
+            )}
+            {baileysQr && (
+              <div className="flex flex-col items-start gap-2">
+                <img
+                  src={baileysQr.startsWith('data:') ? baileysQr : `data:image/png;base64,${baileysQr}`}
+                  alt="WhatsApp pairing QR"
+                  className="w-44 h-44 bg-white p-2 rounded-lg"
+                />
+                <span className="text-[11px] text-amber-200">WhatsApp → Linked devices → Link a device দিয়ে স্ক্যান করুন।</span>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={connectBaileys}
+                disabled={baileysBusy || baileysStatus?.enabled === false}
+                className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-bold disabled:opacity-50"
+              >
+                {baileysBusy ? 'Connecting…' : 'Connect / Show QR'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadBaileysStatus(false)}
+                disabled={baileysBusy}
+                className="px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white disabled:opacity-50"
+              >
+                Refresh Status
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
         <h3 className="text-lg font-bold text-white flex items-center gap-2">
           <Mail className="w-5 h-5 text-emerald-400" />
           Customer order notification
         </h3>
         <p className="text-xs text-slate-400">
-          চালু করলে প্রতিটি নতুন অর্ডারে কাস্টমারকে ব্র্যান্ডের নাম + hostname দিয়ে HTML ইমেইল / Telegram যাবে — Invoice ID, অর্ডার সারাংশ, কুরিয়ার নাম + Tracking/Consignment ID (ফিজিক্যাল) বা ডিজিটাল অ্যাক্সেস লিংক, সাথে <strong className="text-white">Report an Issue</strong> ও <strong className="text-white">Live Audio Call</strong> বাটন।
+          চালু করলে প্রতিটি নতুন অর্ডারে কাস্টমারকে ব্র্যান্ডের নাম + hostname দিয়ে নির্বাচিত প্রায়োরিটি অনুযায়ী WhatsApp / HTML ইমেইল / Telegram যাবে — Invoice ID, অর্ডার সারাংশ, কুরিয়ার নাম + Tracking/Consignment ID (ফিজিক্যাল) বা ডিজিটাল অ্যাক্সেস লিংক, সাথে <strong className="text-white">Report an Issue</strong> ও <strong className="text-white">Live Audio Call</strong> বাটন।
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${whatsappNotifyEnabled ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+            <span className="text-sm font-bold text-white">Order · WhatsApp</span>
+            <span className="relative inline-flex items-center">
+              <input type="checkbox" checked={whatsappNotifyEnabled} onChange={(event) => setWhatsappNotifyEnabled(event.target.checked)} className="sr-only peer" />
+              <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
+            </span>
+          </label>
           <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyEmail ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
-            <span className="text-sm font-bold text-white">Order notification · Email</span>
+            <span className="text-sm font-bold text-white">Order · Email</span>
             <span className="relative inline-flex items-center">
               <input type="checkbox" checked={orderNotifyEmail} onChange={(event) => setOrderNotifyEmail(event.target.checked)} className="sr-only peer" />
               <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
             </span>
           </label>
           <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyTelegram ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
-            <span className="text-sm font-bold text-white">Order notification · Telegram</span>
+            <span className="text-sm font-bold text-white">Order · Telegram</span>
             <span className="relative inline-flex items-center">
               <input type="checkbox" checked={orderNotifyTelegram} onChange={(event) => setOrderNotifyTelegram(event.target.checked)} className="sr-only peer" />
               <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
@@ -270,9 +454,11 @@ export default function NotificationsSettings({ user, brands = [] }) {
       <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex items-center justify-between text-xs">
         <span className="text-slate-300 flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          Active channels: <strong className="text-white">{activeChannels.join(' + ') || 'none'}</strong>
+          Active order channels: <strong className="text-white">{activeChannels.join(' + ') || 'none'}</strong>
         </span>
-        <span className="text-[11px] text-emerald-400/90">First channel → fallback second channel</span>
+        <span className="text-[11px] text-emerald-400/90">
+          {routingStrategy === 'send_all' ? 'Send to all enabled channels' : `Fallback: ${priorityForStrategy(routingStrategy).join(' → ')}`}
+        </span>
       </div>
 
 
@@ -281,11 +467,12 @@ export default function NotificationsSettings({ user, brands = [] }) {
           <ShieldCheck className="w-5 h-5 text-emerald-400" />
           Dispatch order & fallback
         </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            { id: 'telegram_first', label: 'Telegram → Email', desc: 'Try Telegram first; fall back to Email.' },
-            { id: 'email_first', label: 'Email → Telegram', desc: 'Try Email first; fall back to Telegram.' },
-            { id: 'send_all', label: 'Both channels', desc: 'Send Telegram and Email one by one.' },
+            { id: 'whatsapp_first', label: 'WhatsApp → Email → TG', desc: 'Try WhatsApp first; fall back to Email, then Telegram.' },
+            { id: 'email_first', label: 'Email → WhatsApp → TG', desc: 'Try Email first; fall back to WhatsApp, then Telegram.' },
+            { id: 'telegram_first', label: 'Telegram → Email → WA', desc: 'Try Telegram first; fall back to Email, then WhatsApp.' },
+            { id: 'send_all', label: 'All enabled channels', desc: 'Send to every enabled channel with a customer contact.' },
           ].map((option) => (
             <label
               key={option.id}
@@ -387,7 +574,7 @@ export default function NotificationsSettings({ user, brands = [] }) {
         ))}
         <div className="flex items-center gap-2 text-[11px] text-emerald-300/80 bg-emerald-950/30 border border-emerald-500/20 rounded-xl p-3">
           <CheckCircle2 className="w-4 h-4" />
-          Only Telegram and Email are delivered. WhatsApp, Domestic SMS and Global SMS are not used anywhere in this page.
+          WhatsApp (shared brand Baileys session), Email, and Telegram follow your selected priority order. Domestic/Global SMS and legacy WhatsApp Cloud API remain OFF.
         </div>
       </div>
     </div>
