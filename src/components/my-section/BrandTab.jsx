@@ -41,6 +41,7 @@ export default function BrandTab({
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [pendingStep, setPendingStep] = useState(1);
   const [alertStatus, setAlertStatus] = useState(null);
   const [alertLoading, setAlertLoading] = useState(false);
@@ -302,21 +303,47 @@ export default function BrandTab({
     }
   }
 
-  function confirmDelete() {
-    if (!deleteTarget) return;
+  async function confirmDelete() {
+    if (!deleteTarget || isDeleting) return;
     const targetId = deleteTarget.id ? String(deleteTarget.id) : '';
     const targetRequestId = deleteTarget.request_id ? String(deleteTarget.request_id) : '';
-    setBrands((prev) => prev.filter((item) => {
-      if (targetId && item.id) return String(item.id) !== targetId;
-      if (targetRequestId && item.request_id) return String(item.request_id) !== targetRequestId;
-      return item !== deleteTarget;
-    }));
-    if (deleteTarget.id) {
-      onDeleteBrandCleanup?.(deleteTarget.id);
+    const endpoint = targetId
+      ? `/api/brands/${encodeURIComponent(targetId)}`
+      : targetRequestId
+        ? `/api/brands/requests/${encodeURIComponent(targetRequestId)}`
+        : '';
+    if (!endpoint) {
+      showToast('Unable to identify this Brand for deletion.', 'error');
+      return;
     }
-    setDeleteTarget(null);
-    setActiveDropdown(null);
-    showToast('Brand deleted successfully.', 'success');
+
+    setIsDeleting(true);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { 'x-requested-with': 'fetch' },
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result?.ok) {
+        throw new Error(result?.message || 'Unable to delete Brand.');
+      }
+      setBrands((prev) => prev.filter((item) => {
+        if (targetId && item.id) return String(item.id) !== targetId;
+        if (targetRequestId && item.request_id) return String(item.request_id) !== targetRequestId;
+        return item !== deleteTarget;
+      }));
+      if (targetId) {
+        onDeleteBrandCleanup?.(targetId);
+      }
+      setDeleteTarget(null);
+      setActiveDropdown(null);
+      showToast('Brand deleted successfully.', 'success');
+    } catch (error) {
+      showToast(error?.message || 'Unable to delete Brand.', 'error');
+    } finally {
+      setIsDeleting(false);
+    }
   }
 
   async function handleCopyApiKey(apiKey) {
@@ -899,11 +926,27 @@ export default function BrandTab({
               </p>
             </div>
             <div className="ms-modal-foot">
-              <button type="button" className="ms-btn ms-btn-slate" onClick={() => setDeleteTarget(null)}>
+              <button
+                type="button"
+                className="ms-btn ms-btn-slate"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+              >
                 Cancel
               </button>
-              <button type="button" className="ms-btn ms-btn-danger" onClick={confirmDelete}>
-                Delete Brand
+              <button
+                type="button"
+                className="ms-btn ms-btn-danger"
+                disabled={isDeleting}
+                onClick={confirmDelete}
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 size={15} className="ms-spin" /> Deleting...
+                  </>
+                ) : (
+                  'Delete Brand'
+                )}
               </button>
             </div>
           </div>

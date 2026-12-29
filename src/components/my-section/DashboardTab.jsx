@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Globe, Smartphone } from 'lucide-react';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 
 // Bangladesh MFS limits. These are the PLATFORM DEFAULTS (`platform:mfs-providers`,
 // first phase = 7 wallets ON). The live values always come from the Durable Object
@@ -111,7 +118,14 @@ function formatMoney(value) {
   return Number(value || 0).toLocaleString('en-US');
 }
 
-export default function DashboardTab({ devices = [], gatewayNumbers = [], brands = [], providerLimitsConfig = null }) {
+export default function DashboardTab({
+  devices = [],
+  gatewayNumbers = [],
+  brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
+  providerLimitsConfig = null,
+}) {
   const [platform, setPlatform] = useState(null);
   const [liveDevices, setLiveDevices] = useState([]);
   // Per-brand KV + DO service state: yearly Personal MFS total + permanent lock.
@@ -152,9 +166,18 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
     || brands.find((brand) => String(brand.id) === String(brandId))?.name
     || 'Unknown Brand';
 
+  const activeBrandId = String(selectedBrandId || '');
+  const visibleDevices = activeBrandId && devices.some((d) => d && typeof d === 'object' && d.brand_id)
+    ? devices.filter((d) => d && typeof d === 'object' && String(d.brand_id) === activeBrandId)
+    : devices;
+  const visibleBrandServices = activeBrandId
+    ? brandServices.filter((entry) => String(entry?.brand_id) === activeBrandId)
+    : brandServices;
+
   // 1) LIVE rows — ClientMfsObject already applied the provider ON/OFF + auto-failover.
   const liveRows = [];
   for (const device of liveDevices) {
+    if (activeBrandId && String(device?.brand_id || '') !== activeBrandId) continue;
     for (const number of Array.isArray(device?.numbers) ? device.numbers : []) {
       if (!number?.number) continue;
       if (number.provider_enabled === false || !isEnabled(number.provider)) continue;
@@ -186,6 +209,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
   // 2) Fallback rows — a saved gateway row whose device has not reported yet.
   const fallbackRows = gatewayNumbers
     .filter((gw) => gw.brand_id && isEnabled(gw.provider))
+    .filter((gw) => !activeBrandId || String(gw.brand_id) === activeBrandId)
     .filter((gw) => !liveKeys.has(`${gw.brand_id}|${gw.number}`))
     .map((gw, index) => {
       const lim = providerLimits(gw.provider, doc);
@@ -247,14 +271,37 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
   return (
     <div className="ms-container ms-narrow">
       <div className="ms-block">
-        <h2 className="ms-heading-lg">Device Status ({devices.length} Added)</h2>
-        {devices.length === 0 ? (
+        <label className="ms-field">
+          <span>Active Brand</span>
+          <select
+            aria-label="Select Brand"
+            className="ms-select-half"
+            value={activeBrandId}
+            onChange={(e) => setSelectedBrandId?.(e.target.value)}
+          >
+            <option value="">Select a brand</option>
+            {brands.map((b, idx) => (
+              <option
+                key={brandOptionKey(b, idx)}
+                value={brandOptionValue(b)}
+                disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+              >
+                {brandOptionLabel(b)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="ms-block">
+        <h2 className="ms-heading-lg">Device Status ({visibleDevices.length} Added)</h2>
+        {visibleDevices.length === 0 ? (
           <div className="ms-empty-box">
             No devices added yet. Go to Apps to connect your device.
           </div>
         ) : (
           <div className="ms-stack-sm">
-            {devices.map((dev, idx) => {
+            {visibleDevices.map((dev, idx) => {
               const deviceId = typeof dev === 'string' ? dev : dev.device_id || dev.name;
               const isConnected =
                 typeof dev === 'object' &&
@@ -284,7 +331,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
         )}
       </div>
 
-      {brandServices.length > 0 && (
+      {visibleBrandServices.length > 0 && (
         <div className="ms-block">
           <h2 className="ms-heading-lg">Yearly Personal MFS (৳4,00,000 Auto-Lock)</h2>
           <p className="ms-muted-xs">
@@ -294,7 +341,7 @@ export default function DashboardTab({ devices = [], gatewayNumbers = [], brands
             হিসাব সম্পূর্ণ আমাদের সুরক্ষিত স্টোরেজে থাকে।
           </p>
           <div className="ms-stack-sm">
-            {brandServices.map((entry) => {
+            {visibleBrandServices.map((entry) => {
               const p = entry.personal_mfs || {};
               const total = Number(p.yearly_personal_mfs_total) || 0;
               const limit = Number(p.yearly_limit) || PERSONAL_MFS_YEARLY_LIMIT;

@@ -329,6 +329,57 @@ async function updateBrand(request, env, clientId, brandId) {
   return json({ ok: true, brand: clientBrand(next) });
 }
 
+async function deleteLogoQuietly(env, logoKey) {
+  if (!env.BRAND_LOGOS || typeof logoKey !== 'string' || !logoKey.startsWith('brands/')) return;
+  await env.BRAND_LOGOS.delete(logoKey).catch(() => {});
+}
+
+async function deleteBrandRequest(env, clientId, requestId) {
+  if (!env.BRAND_KV || !isUuid(requestId)) return json({ message: 'Brand request not found.' }, 404);
+  const key = getBrandRequestKey(clientId, requestId);
+  const current = await env.BRAND_KV.get(key, 'json');
+  if (!current || current.client_id !== clientId) return json({ message: 'Brand request not found.' }, 404);
+  if (current.status === 'processing') {
+    return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
+  }
+  if (current.status !== 'failed' && current.id) {
+    return json({ message: 'This brand has finished creating. Delete the Brand instead.' }, 409);
+  }
+  // Intentional: KV-only delete (+ optional R2 logo cleanup). Never run destructive Neon SQL here.
+  await env.BRAND_KV.delete(key);
+  await deleteLogoQuietly(env, current.logo_key);
+  return json({ ok: true, deleted_request_id: requestId });
+}
+
+async function deleteBrand(env, clientId, brandId) {
+  if (!env.BRAND_KV || !isUuid(brandId)) return json({ message: 'Brand not found.' }, 404);
+  const key = getBrandKey(clientId, brandId);
+  const current = await env.BRAND_KV.get(key, 'json');
+  if (current && current.client_id === clientId) {
+    if (current.status === 'processing') {
+      return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
+    }
+    // Intentional: KV-only delete (+ optional R2 logo cleanup). Never delete Neon rows here.
+    await env.BRAND_KV.delete(key);
+    await deleteLogoQuietly(env, current.logo_key);
+    return json({ ok: true, deleted_id: brandId });
+  }
+  const requestKey = getBrandRequestKey(clientId, brandId);
+  const reqCurrent = await env.BRAND_KV.get(requestKey, 'json');
+  if (!reqCurrent || reqCurrent.client_id !== clientId) {
+    return json({ message: 'Brand not found.' }, 404);
+  }
+  if (reqCurrent.status === 'processing') {
+    return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
+  }
+  if (reqCurrent.status !== 'failed') {
+    return json({ message: 'Brand not found.' }, 404);
+  }
+  await env.BRAND_KV.delete(requestKey);
+  await deleteLogoQuietly(env, reqCurrent.logo_key);
+  return json({ ok: true, deleted_id: brandId });
+}
+
 async function getLogo(request, env, clientId, brandId) {
   if (!isUuid(brandId) || !env.BRAND_LOGOS) return json({ message: 'Logo not found.' }, 404);
   const record = await readBrand(env, clientId, brandId);
@@ -361,6 +412,14 @@ export async function handleBrandRoutes(request, env, auth) {
     try { return await createBrand(request, env, clientId); }
     catch (error) { console.error('brand create failed', error); return json({ message: 'Unable to create Brand.' }, 503); }
   }
+  const requestMatch = url.pathname.match(/^\/api\/brands\/requests\/([0-9a-f-]+)$/i);
+  if (requestMatch) {
+    if (request.method === 'DELETE') {
+      try { return await deleteBrandRequest(env, clientId, requestMatch[1]); }
+      catch (error) { console.error('brand request delete failed', error); return json({ message: 'Unable to delete Brand request.' }, 503); }
+    }
+    return json({ message: 'Method not allowed.' }, 405, { allow: 'DELETE' });
+  }
   const match = url.pathname.match(/^\/api\/brands\/([0-9a-f-]+)(?:\/(logo))?$/i);
   if (!match) return json({ message: 'Not found.' }, 404);
   const brandId = match[1];
@@ -372,5 +431,9 @@ export async function handleBrandRoutes(request, env, auth) {
     try { return await updateBrand(request, env, clientId, brandId); }
     catch (error) { console.error('brand update failed', error); return json({ message: 'Unable to update Brand.' }, 503); }
   }
-  return json({ message: 'Method not allowed.' }, 405, { allow: 'GET, POST, PUT' });
+  if (!match[2] && request.method === 'DELETE') {
+    try { return await deleteBrand(env, clientId, brandId); }
+    catch (error) { console.error('brand delete failed', error); return json({ message: 'Unable to delete Brand.' }, 503); }
+  }
+  return json({ message: 'Method not allowed.' }, 405, { allow: 'GET, POST, PUT, DELETE' });
 }

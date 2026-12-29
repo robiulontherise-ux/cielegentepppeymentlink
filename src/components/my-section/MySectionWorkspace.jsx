@@ -41,6 +41,8 @@ export default function MySectionWorkspace({
   user,
   brands = [],
   setBrands,
+  selectedBrandId = '',
+  setSelectedBrandId,
   refreshBrands,
   brandNotice = null,
   clearBrandNotice,
@@ -125,6 +127,8 @@ export default function MySectionWorkspace({
         devices={state.devices}
         gatewayNumbers={state.gatewayNumbers}
         brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
       />
     );
   } else if (activeSubSection === 'Brand') {
@@ -142,6 +146,9 @@ export default function MySectionWorkspace({
   } else if (activeSubSection === 'Service & Billing') {
     content = (
       <ServiceBillingTab
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
         walletBalance={state.walletBalance}
         onAddFund={handleAddFund}
         selectedFeatureIds={state.selectedFeatureIds}
@@ -157,6 +164,8 @@ export default function MySectionWorkspace({
     content = (
       <WebhookSettingsTab
         brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
         webhooks={state.webhooks}
         setWebhooks={setWebhooks}
         showToast={showToast}

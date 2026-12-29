@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Copy, Inbox, Plus, Trash2 } from 'lucide-react';
 import { copyToClipboard, generateSecureToken } from './shared';
 import {
@@ -9,14 +9,33 @@ import {
   isBrandProcessing,
 } from '../../lib/brandSelection';
 
-export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebhooks, showToast }) {
+export default function WebhookSettingsTab({
+  brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
+  webhooks = [],
+  setWebhooks,
+  showToast,
+}) {
   const [form, setForm] = useState({ brand_id: '', payload_url: '', webhook_secret: '' });
   const [saving, setSaving] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
+  const activeBrandId = String(selectedBrandId || '');
+
+  useEffect(() => {
+    const selectedBrand = brands.find((b) => String(b.id) === activeBrandId);
+    setForm((prev) => {
+      const nextSecret = selectedBrand?.webhook_secret || '';
+      if (prev.brand_id === activeBrandId && prev.webhook_secret === nextSecret) return prev;
+      return { ...prev, brand_id: activeBrandId, webhook_secret: nextSecret };
+    });
+  }, [activeBrandId, brands]);
+
   function handleSaveEndpoint() {
-    if (!form.brand_id) {
+    const targetBrandId = activeBrandId || form.brand_id;
+    if (!targetBrandId) {
       showToast('Please select a brand', 'error');
       return;
     }
@@ -30,15 +49,15 @@ export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebh
       return;
     }
 
-    const selectedBrand = brands.find((b) => String(b.id) === String(form.brand_id));
+    const selectedBrand = brands.find((b) => String(b.id) === String(targetBrandId));
     const secret = form.webhook_secret || selectedBrand?.webhook_secret || '';
 
     setSaving(true);
     setWebhooks((prev) => {
-      const existing = prev.find((w) => String(w.brand_id) === String(form.brand_id));
+      const existing = prev.find((w) => String(w.brand_id) === String(targetBrandId));
       if (existing) {
         return prev.map((w) =>
-          String(w.brand_id) === String(form.brand_id)
+          String(w.brand_id) === String(targetBrandId)
             ? { ...w, payload_url: cleanUrl, webhook_secret: secret, updated_at: new Date().toISOString() }
             : w,
         );
@@ -47,7 +66,7 @@ export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebh
         ...prev,
         {
           id: generateSecureToken('wh_', 8),
-          brand_id: form.brand_id,
+          brand_id: targetBrandId,
           brand_name: selectedBrand?.name || 'Brand',
           payload_url: cleanUrl,
           webhook_secret: secret,
@@ -96,13 +115,14 @@ export default function WebhookSettingsTab({ brands = [], webhooks = [], setWebh
           <label className="ms-field">
             <span>Brand</span>
             <select
-              value={form.brand_id}
+              value={activeBrandId}
               onChange={(e) => {
-                const selectedBrandId = e.target.value;
-                const selectedBrand = brands.find((b) => String(b.id) === String(selectedBrandId));
+                const nextBrandId = e.target.value;
+                const selectedBrand = brands.find((b) => String(b.id) === String(nextBrandId));
+                setSelectedBrandId?.(nextBrandId);
                 setForm({
                   ...form,
-                  brand_id: selectedBrandId,
+                  brand_id: nextBrandId,
                   webhook_secret: selectedBrand?.webhook_secret || '',
                 });
               }}

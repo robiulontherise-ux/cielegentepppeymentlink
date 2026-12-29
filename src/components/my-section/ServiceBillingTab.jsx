@@ -27,6 +27,13 @@ import {
   fetchBillingPricing,
   fetchBillingServices,
 } from './billingClient';
+import {
+  brandOptionKey,
+  brandOptionLabel,
+  brandOptionValue,
+  isBrandFailed,
+  isBrandProcessing,
+} from '../../lib/brandSelection';
 
 const FEATURE_ICONS = {
   'no-code-website': <Layers size={19} className="ms-text-indigo" />,
@@ -41,6 +48,9 @@ const FEATURE_ICONS = {
 };
 
 export default function ServiceBillingTab({
+  brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
   walletBalance = 0,
   onAddFund,
   selectedFeatureIds = [],
@@ -175,7 +185,12 @@ export default function ServiceBillingTab({
     }
   }
 
-  const expiringServices = serviceStates.filter((service) => service.warning === true);
+  const activeBrandId = String(selectedBrandId || '');
+  const selectedBrand = brands.find((b) => String(b.id) === activeBrandId) || null;
+  const scopedServiceStates = activeBrandId && serviceStates.some((s) => s?.brand_id)
+    ? serviceStates.filter((s) => !s?.brand_id || String(s.brand_id) === activeBrandId)
+    : serviceStates;
+  const expiringServices = scopedServiceStates.filter((service) => service.warning === true);
 
 
   const countryObj = SERVICE_BILLING_COUNTRIES.find((c) => c.code === selectedCountryCode);
@@ -241,6 +256,29 @@ export default function ServiceBillingTab({
             My Invoices
           </button>
         </div>
+      </div>
+
+      <div className="ms-block-sm">
+        <label className="ms-field">
+          <span>Active Brand</span>
+          <select
+            aria-label="Select Brand"
+            className="ms-select-half"
+            value={activeBrandId}
+            onChange={(e) => setSelectedBrandId?.(e.target.value)}
+          >
+            <option value="">Select a brand</option>
+            {brands.map((b, idx) => (
+              <option
+                key={brandOptionKey(b, idx)}
+                value={brandOptionValue(b)}
+                disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+              >
+                {brandOptionLabel(b)}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {expiringServices.length > 0 && (
@@ -443,7 +481,9 @@ export default function ServiceBillingTab({
         </div>
 
         <aside className="ms-summary-card">
-          <p className="ms-kicker">Selected services · 1 USD = ৳{USD_TO_BDT_RATE}</p>
+          <p className="ms-kicker">
+            {selectedBrand ? `${selectedBrand.name} · ` : ''}Selected services · 1 USD = ৳{USD_TO_BDT_RATE}
+          </p>
           <h3>
             {selectedFeatures.length} services{edTechEstimate ? ' + EdTech Media' : ''}
           </h3>

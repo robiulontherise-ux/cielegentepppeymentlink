@@ -15,6 +15,7 @@ import {
   detectBrandTransitions,
   hasProcessingBrands,
   isBrandSelectable,
+  pickReadyBrandId,
   readBrandsCache,
   writeBrandsCache,
 } from '../lib/brandSelection';
@@ -168,6 +169,7 @@ export default function Dashboard() {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(EMPTY_PROFILE);
   const [brands, setBrandsState] = useState([]);
+  const [selectedBrandId, setSelectedBrandId] = useState('');
   const [brandNotice, setBrandNotice] = useState(null);
   const brandsRef = useRef([]);
   const brandsFetchedForRef = useRef('');
@@ -316,6 +318,14 @@ export default function Dashboard() {
     () => (readyBrandIds.length ? [...readyBrandIds].sort().join(',') : '__empty__'),
     [readyBrandIds],
   );
+
+  // Keep the shared selectedBrandId synced to a ready brand (and fall back cleanly on delete).
+  useEffect(() => {
+    setSelectedBrandId((current) => {
+      const next = pickReadyBrandId(brands, current);
+      return next === current ? current : next;
+    });
+  }, [brands]);
 
   // Parallel non-blocking KV-backed platform role checks after user session loads.
   useEffect(() => {
@@ -732,6 +742,8 @@ export default function Dashboard() {
             user={user}
             brands={brands}
             setBrands={setBrands}
+            selectedBrandId={selectedBrandId}
+            setSelectedBrandId={setSelectedBrandId}
             refreshBrands={refreshBrands}
             brandNotice={brandNotice}
             clearBrandNotice={clearBrandNotice}
@@ -742,6 +754,7 @@ export default function Dashboard() {
             teleSalesGrant={roleAccess.teleSalesGrant}
             user={user}
             brands={brands}
+            selectedBrandId={selectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
@@ -750,6 +763,7 @@ export default function Dashboard() {
             activeSubSection={activeSubSection}
             user={user}
             brands={brands}
+            selectedBrandId={selectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
@@ -758,6 +772,7 @@ export default function Dashboard() {
             activeSubSection={activeSubSection}
             user={user}
             brands={brands}
+            selectedBrandId={selectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
