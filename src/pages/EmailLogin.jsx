@@ -484,7 +484,6 @@ export default function EmailLogin() {
           <Link to="/privacy" className="hover:text-white transition">Privacy Policy</Link>
           <Link to="/terms" className="hover:text-white transition">Terms of Service</Link>
           <Link to="/data-deletion" className="hover:text-white transition">Data Deletion</Link>
-          <a href="/assets/social-agent-meta-icon.png" download="social-agent-meta-icon.png" className="hover:text-emerald-300 transition">Download Logo (PNG)</a>
         </div>
       </footer>
     </main>

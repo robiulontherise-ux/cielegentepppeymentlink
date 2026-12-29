@@ -5,9 +5,10 @@
 body { min-width: 320px; min-height: 100vh; margin: 0; }
 button, input { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
-.auth-shell { position: relative; min-height: 100vh; overflow-x: clip; background: radial-gradient(circle at 82% 12%, rgba(44, 103, 211, .3), transparent 24%), linear-gradient(135deg, #061638 0%, #0a2558 48%, #0b3474 100%); }
+.auth-shell { position: relative; min-height: 100vh; overflow: clip; background: radial-gradient(circle at 82% 12%, rgba(44, 103, 211, .3), transparent 24%), linear-gradient(135deg, #061638 0%, #0a2558 48%, #0b3474 100%); }
 .auth-shell::before { content: ''; position: absolute; inset: 0; opacity: .15; pointer-events: none; background-image: linear-gradient(rgba(130, 181, 255, .12) 1px, transparent 1px), linear-gradient(90deg, rgba(130, 181, 255, .12) 1px, transparent 1px); background-size: 64px 64px; mask-image: linear-gradient(120deg, transparent 5%, #000 45%, transparent 100%); }
 .auth-shell::after { content: ''; position: absolute; width: 70vw; height: 70vw; max-width: 900px; max-height: 900px; right: -32vw; bottom: -48vw; border: 1px solid rgba(140, 194, 255, .14); border-radius: 50%; box-shadow: 0 0 0 70px rgba(140, 194, 255, .025), 0 0 0 140px rgba(140, 194, 255, .018); pointer-events: none; }
+.auth-shell > footer { position: relative; z-index: 1; }
 .auth-header { position: relative; z-index: 4; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 20px clamp(16px, 5vw, 64px); }
 .wordmark { padding: 0; border: 0; color: #eef6ff; background: transparent; font-family: Manrope, sans-serif; font-size: 16px; font-weight: 800; letter-spacing: -.03em; cursor: pointer; white-space: nowrap; }
 .auth-actions { position: relative; z-index: 5; display: flex; align-items: center; gap: 6px; flex-shrink: 0; }

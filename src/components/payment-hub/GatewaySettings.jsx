@@ -218,8 +218,12 @@ export default function GatewaySettings({ brands, isAdmin }) {
               className="mt-0.5 accent-amber-500"
             />
             <span>
-              বাধ্যতামূলক ডিসক্লেইমার: লিমিট অতিক্রম, কর বা MFS অ্যাকাউন্ট ব্লক হলে সম্পূর্ণ দায়
-              মার্চেন্টের — Social Agent কোনো দায় নেবে না। (কোনো Trade License আপলোড লাগবে না)
+              বাধ্যতামূলক সতর্কবার্তা: এখানে কোনো Personal Bangla QR আপলোড করবেন না। এই সেকশনটি শুধুমাত্র
+              Trade License-এর মাধ্যমে ব্যাংক বা MFS প্ল্যাটফর্ম থেকে ভেরিফায়েড Business Bangla QR-এর
+              জন্য (আমাদের এখানে Trade License আপলোড করার প্রয়োজন নেই)। আমাদের প্ল্যাটফর্ম থেকে এখানে
+              কোনো লিমিট রাখা হয়নি। তবুও যদি আপনি এখানে Personal Bangla QR ব্যবহার করে আনলিমিটেড
+              ট্রানজেকশন নেন এবং এর ফলে MFS লিমিট অতিক্রম, আপনার নাম্বার ব্লক বা টাকা আটকে যাওয়ার মতো
+              কোনো সমস্যা হয় — তার জন্য Social Agent কোনোভাবেই দায়ী থাকবে না।
             </span>
           </label>
         )}
@@ -275,7 +279,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
             )}
           </div>
         ) : (
-          <p className="text-xs font-bold text-emerald-300">Unlimited — no personal daily/monthly limit</p>
+          <p className="text-xs font-bold text-emerald-300">Unlimited — আমাদের প্ল্যাটফর্ম বা MFS থেকে কোনো লিমিট নেই (শুধুমাত্র Business QR আপলোড করুন)</p>
         )}
 
         <div className="flex flex-wrap items-center gap-3">
@@ -661,7 +665,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const internationalProviders = [
     { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Hosted card checkout", gateway: true, note: "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 international card/Wallet checkout-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF \u0989\u09AA\u09AF\u09C1\u0995\u09CD\u09A4\u0964" },
     { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Orders + capture checkout", gateway: true, note: "Single-merchant PayPal checkout-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF \u0989\u09AA\u09AF\u09C1\u0995\u09CD\u09A4\u0964" },
-    { id: "payoneer", name: "Payoneer", logoUrl: "/assets/international/payoneer.png", badge: "Approved Checkout", capability: "Payoneer Checkout", gateway: true, note: "\u09B6\u09C1\u09A7\u09C1\u09AE\u09BE\u09A4\u09CD\u09B0 Payoneer Checkout approval \u09A5\u09BE\u0995\u09BE merchant-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF\u0964" },
     { id: "cryptomus", name: "Cryptomus", logoUrl: "/assets/international/cryptomus.png", badge: "Crypto Gateway", capability: "Crypto invoice checkout", gateway: true, note: "Official Merchant UUID \u0993 Payment API Key \u09A6\u09BF\u09DF\u09C7 crypto invoice \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09C7; \u0986\u09B2\u09BE\u09A6\u09BE webhook secret \u09A8\u09C7\u0987\u0964" }
   ];
   const internationalFieldConfig = {
@@ -676,13 +679,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
       { label: "Client ID", key: "clientId", placeholder: "PayPal client ID", required: true },
       { label: "Client Secret", key: "clientSecret", type: "password", placeholder: "PayPal client secret", required: true },
       { label: "Webhook ID", key: "webhookId", placeholder: "PayPal webhook ID", required: true }
-    ],
-    payoneer: [
-      { label: "Environment", key: "environment", options: ["Sandbox", "Live"], required: true },
-      { label: "Checkout API Username", key: "checkoutUsername", placeholder: "Payoneer Checkout API username", required: true },
-      { label: "Payment API Token", key: "paymentApiToken", type: "password", placeholder: "Payoneer Checkout payment token", required: true },
-      { label: "Store Code / Division", key: "division", placeholder: "Payoneer store division code", required: true },
-      { label: "Notification URL", key: "notificationUrl", type: "url", placeholder: "https://api.socialagent.site/api/webhooks/payoneer", required: false }
     ],
     cryptomus: [
       { label: "Merchant UUID", key: "merchantId", placeholder: "Cryptomus merchant UUID", required: true },
@@ -723,7 +719,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
       {!isCreating ? <div className="space-y-4">
           <div className="bg-slate-900/50 border border-slate-800 rounded-lg p-4 text-sm text-blue-400">
             Showing wallets and merchant gateways for all brands.
-            <p className="mt-1 text-xs text-cyan-300">Reminder: add Payment Amount Type, Amount Format, Fee Amount, Charge Type, Show Fee Separately, and Currency to each gateway. Reference image: Telegram Saved Messages.</p>
           </div>
           
           <div className="bg-slate-900/40 border border-slate-800 rounded-xl flex flex-col h-[calc(100vh-250px)] min-h-[400px] w-full">
