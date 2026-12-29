@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, FileText, Server, AlertCircle, X, ShoppingCart, GraduationCap, Lock } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
-import { supabase, showToast } from "./siteBridge";
+import { supabase } from "./siteBridge";
 import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
 import {
   brandOptionKey,

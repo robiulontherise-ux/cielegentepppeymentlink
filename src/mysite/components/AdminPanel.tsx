@@ -151,7 +151,7 @@ function designerValidateCode(code: unknown): { code: string; message: string } 
   return null;
 }
 
-function designerRedAlert(blocks: DesignerBlock[], codeModeContent?: string): { code: string; message: string } | null {
+function checkDesignerRedAlert(blocks: DesignerBlock[], codeModeContent?: string): { code: string; message: string } | null {
   for (const block of blocks || []) {
     const linkChecks = [
       { value: block.body, field: `${block.type}.body` },
@@ -731,7 +731,7 @@ ${defaultHomeContent}`
     subdomain: (siteSettings as any)?.subdomain || '',
     domain: (siteSettings as any)?.domain || '',
   };
-  const designerRedAlert = designerRedAlert(designerBlocks, isLiveCode ? postContent : undefined);
+  const designerRedAlert = checkDesignerRedAlert(designerBlocks, isLiveCode ? postContent : undefined);
 
   const resetDesignerState = () => {
     setDesignerPrompt('');
