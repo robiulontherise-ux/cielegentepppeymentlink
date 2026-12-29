@@ -19,7 +19,13 @@ import { pickReadyBrandId } from '../../lib/brandSelection';
 import { REVOKED_MESSAGE, resolveTeleSalesRoute } from './telesalesViewModel';
 import './payment-hub.css';
 
-export default function PaymentHubWorkspace({ activeSubSection, user, brands = [] }) {
+export default function PaymentHubWorkspace({
+  activeSubSection = '',
+  roleView = '',
+  teleSalesGrant = null,
+  user,
+  brands = [],
+}) {
   const userEmail = user?.email || '';
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -110,7 +116,23 @@ export default function PaymentHubWorkspace({ activeSubSection, user, brands = [
   const confirmReady = !requireTypeText || confirmInput.trim().toLowerCase() === requireTypeText.toLowerCase();
 
   let content = null;
-  if (activeSubSection === 'Gateway Settings') {
+  if (roleView === 'admin') {
+    content = <SuperAdminPanel />;
+  } else if (roleView === 'influencer') {
+    content = <InfluencerDashboard />;
+  } else if (roleView === 'teacher') {
+    content = <TeacherAccessPanel brands={brands} />;
+  } else if (roleView === 'telesales') {
+    content = (
+      <TeleSalesSelfServiceDashboard
+        brands={brands}
+        user={user}
+        initialBrandId={teleSalesGrant?.brandId || ''}
+        initialAccess={teleSalesGrant?.access || null}
+        initialAccessVersion={teleSalesGrant?.accessVersion || 0}
+      />
+    );
+  } else if (activeSubSection === 'Gateway Settings') {
     content = <GatewaySettings brands={brands} isAdmin={false} />;
   } else if (activeSubSection === 'Payment Links') {
     content = <PaymentLinks brands={brands} />;
@@ -158,10 +180,6 @@ export default function PaymentHubWorkspace({ activeSubSection, user, brands = [
     }
   } else if (activeSubSection === 'Teacher Access') {
     content = <TeacherAccessPanel brands={brands} />;
-  } else if (activeSubSection === 'Influencer Dashboard') {
-    content = <InfluencerDashboard />;
-  } else if (activeSubSection === 'Platform Admin') {
-    content = <SuperAdminPanel />;
   } else if (activeSubSection === 'Digital Service') {
     content = <DigitalService brands={brands} user={user} />;
   } else if (activeSubSection === 'Full COD Service') {
@@ -180,8 +198,12 @@ export default function PaymentHubWorkspace({ activeSubSection, user, brands = [
     content = <AnalyticsTab />;
   }
 
+  const ariaLabel = roleView
+    ? ({ admin: 'Admin', influencer: 'Influencer', teacher: 'Teacher', telesales: 'TeleSales' }[roleView] || roleView)
+    : activeSubSection;
+
   return (
-    <section className="profile-content ph-scope" aria-label={activeSubSection}>
+    <section className="profile-content ph-scope" aria-label={ariaLabel}>
       {content}
 
       {confirmDialog && (

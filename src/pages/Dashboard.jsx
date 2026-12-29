@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './dashboard.css';
 import MySectionWorkspace from '../components/my-section/MySectionWorkspace';
 import PaymentHubWorkspace from '../components/payment-hub/PaymentHubWorkspace';
 import MySiteWorkspace from '../components/my-site/MySiteWorkspace';
 import {
+  fetchAccessMe,
+  fetchInfluencerDashboard,
+  fetchMyTeleSalesAccess,
+  fetchTeacherMe,
+} from '../components/payment-hub/accessClient';
+import { isOwnerLikeAccess } from '../components/payment-hub/telesalesViewModel';
+import {
   detectBrandTransitions,
   hasProcessingBrands,
+  isBrandSelectable,
   readBrandsCache,
   writeBrandsCache,
 } from '../lib/brandSelection';
@@ -27,8 +35,6 @@ const PAYMENT_SECTION_TABS = new Set([
   'Invoices',
   'Tele Sales Access',
   'Teacher Access',
-  'Influencer Dashboard',
-  'Platform Admin',
   'Digital Service',
   'Full COD Service',
   'Courier Service',
@@ -37,6 +43,52 @@ const PAYMENT_SECTION_TABS = new Set([
   'Transaction Analysis',
   'Analytics',
 ]);
+
+const ROLE_TAB_IDS = new Set(['admin', 'influencer', 'teacher', 'telesales']);
+
+const EMPTY_ROLE_ACCESS = {
+  checkedUser: '',
+  platformChecked: false,
+  teleSalesCheckedKey: '',
+  hasAdmin: false,
+  hasInfluencer: false,
+  hasTeacher: false,
+  hasTeleSales: false,
+  teleSalesGrant: null,
+};
+
+function isGrantedAdmin(result) {
+  if (!result?.ok || result.data?.revoked === true) return false;
+  const roleObj = result.data?.role;
+  const roleKey = String(roleObj?.role || '').trim().toLowerCase();
+  const status = String(roleObj?.status || '').trim().toLowerCase();
+  return status === 'active' && (roleKey === 'super_admin' || roleKey === 'sub_admin');
+}
+
+function isGrantedInfluencer(result) {
+  if (!result?.ok || result.data?.revoked === true || result.data?.ok === false) return false;
+  return Array.isArray(result.data?.coupons) || Boolean(result.data?.stats);
+}
+
+function isGrantedTeacher(result) {
+  if (!result?.ok || result.data?.revoked === true) return false;
+  return Boolean(result.data?.teacher);
+}
+
+function isGrantedTeleSales(result) {
+  if (!result?.ok || result.data?.revoked === true) return false;
+  const access = result.data?.access;
+  if (!access || typeof access !== 'object') return false;
+  if (String(access.status || '').trim().toLowerCase() !== 'active') return false;
+  if (isOwnerLikeAccess(access)) return false;
+  const pageAccess = String(access.page_access || '').trim().toLowerCase();
+  const hasPageAccess = pageAccess === 'view' || pageAccess === 'edit';
+  const hasFields = Array.isArray(access.allowed_fields) && access.allowed_fields.length > 0;
+  const hasActions = Array.isArray(access.allowed_actions) && access.allowed_actions.length > 0;
+  const hasCallLog = access.call_log === true
+    || (Array.isArray(access.capabilities) && access.capabilities.includes('call_log'));
+  return hasPageAccess || hasFields || hasActions || hasCallLog;
+}
 
 // My Site no longer exposes the Email Service / Marketplace placeholders.
 const MY_SITE_SECTION_TABS = new Set([
@@ -75,13 +127,22 @@ function readInitialDashboardTab() {
     const params = new URLSearchParams(window.location.search);
     const section = String(params.get('section') || '').toLowerCase();
     const sub = String(params.get('sub') || '').trim();
-    if (section === 'payment' && PAYMENT_SECTION_TABS.has(sub)) return { section: 'payment', sub };
-    if (section === 'site' && MY_SITE_SECTION_TABS.has(sub)) return { section: 'site', sub };
-    if (section === 'my' && (sub === 'Profile' || MY_SECTION_TABS.has(sub))) return { section: 'my', sub };
+    if (section === 'payment' && sub === 'Platform Admin') {
+      return { section: 'my', sub: 'Profile', pendingRoleTab: 'admin' };
+    }
+    if (section === 'payment' && sub === 'Influencer Dashboard') {
+      return { section: 'my', sub: 'Profile', pendingRoleTab: 'influencer' };
+    }
+    if (ROLE_TAB_IDS.has(section)) {
+      return { section: 'my', sub: 'Profile', pendingRoleTab: section };
+    }
+    if (section === 'payment' && PAYMENT_SECTION_TABS.has(sub)) return { section: 'payment', sub, pendingRoleTab: '' };
+    if (section === 'site' && MY_SITE_SECTION_TABS.has(sub)) return { section: 'site', sub, pendingRoleTab: '' };
+    if (section === 'my' && (sub === 'Profile' || MY_SECTION_TABS.has(sub))) return { section: 'my', sub, pendingRoleTab: '' };
   } catch {
     // ignore a malformed URL
   }
-  return { section: 'my', sub: 'Profile' };
+  return { section: 'my', sub: 'Profile', pendingRoleTab: '' };
 }
 
 async function requestJson(path, options = {}) {
@@ -117,9 +178,13 @@ export default function Dashboard() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [photoPreview, setPhotoPreview] = useState('');
-  const [activeSection, setActiveSection] = useState(() => readInitialDashboardTab().section);
-  const [activeSubSection, setActiveSubSection] = useState(() => readInitialDashboardTab().sub);
+  const initialTabRef = useRef(null);
+  if (initialTabRef.current === null) initialTabRef.current = readInitialDashboardTab();
+  const [activeSection, setActiveSection] = useState(() => initialTabRef.current.section);
+  const [activeSubSection, setActiveSubSection] = useState(() => initialTabRef.current.sub);
   const [sectionMenuOpen, setSectionMenuOpen] = useState(false);
+  const pendingRoleTabRef = useRef(initialTabRef.current.pendingRoleTab || '');
+  const [roleAccess, setRoleAccess] = useState(EMPTY_ROLE_ACCESS);
 
   const userEmail = user?.email || '';
 
@@ -234,6 +299,142 @@ export default function Dashboard() {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
   }, [photoPreview]);
 
+  // Memoize ready brand IDs (skip processing, failed, and null/empty IDs).
+  const readyBrandIds = useMemo(() => {
+    const seen = new Set();
+    const ids = [];
+    for (const brand of brands) {
+      if (!isBrandSelectable(brand)) continue;
+      const id = String(brand.id).trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    return ids;
+  }, [brands]);
+  const readyBrandIdsKey = useMemo(
+    () => (readyBrandIds.length ? [...readyBrandIds].sort().join(',') : '__empty__'),
+    [readyBrandIds],
+  );
+
+  // Parallel non-blocking KV-backed platform role checks after user session loads.
+  useEffect(() => {
+    const email = userEmail.trim().toLowerCase();
+    if (!email) {
+      setRoleAccess(EMPTY_ROLE_ACCESS);
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      const [meRes, infRes, teacherRes] = await Promise.allSettled([
+        fetchAccessMe(),
+        fetchInfluencerDashboard(),
+        fetchTeacherMe(),
+      ]);
+      if (cancelled) return;
+      const hasAdmin = meRes.status === 'fulfilled' && isGrantedAdmin(meRes.value);
+      const hasInfluencer = infRes.status === 'fulfilled' && isGrantedInfluencer(infRes.value);
+      const hasTeacher = teacherRes.status === 'fulfilled' && isGrantedTeacher(teacherRes.value);
+      setRoleAccess((prev) => ({
+        ...(prev.checkedUser === email ? prev : EMPTY_ROLE_ACCESS),
+        checkedUser: email,
+        platformChecked: true,
+        hasAdmin,
+        hasInfluencer,
+        hasTeacher,
+      }));
+    })();
+    return () => { cancelled = true; };
+  }, [userEmail]);
+
+  // Parallel non-blocking TeleSales checks across ready shared brands (re-runs safely when brands load).
+  useEffect(() => {
+    const email = userEmail.trim().toLowerCase();
+    if (!email) return undefined;
+    if (readyBrandIds.length === 0) {
+      setRoleAccess((prev) => ({
+        ...(prev.checkedUser === email ? prev : EMPTY_ROLE_ACCESS),
+        checkedUser: email,
+        teleSalesCheckedKey: '__empty__',
+        hasTeleSales: false,
+        teleSalesGrant: null,
+      }));
+      return undefined;
+    }
+    let cancelled = false;
+    (async () => {
+      const settled = await Promise.allSettled(
+        readyBrandIds.map(async (brandId) => ({
+          brandId,
+          result: await fetchMyTeleSalesAccess(brandId),
+        })),
+      );
+      if (cancelled) return;
+      let grant = null;
+      for (const entry of settled) {
+        if (entry.status !== 'fulfilled') continue;
+        const { brandId, result } = entry.value;
+        if (!isGrantedTeleSales(result)) continue;
+        grant = {
+          brandId,
+          access: result.data.access,
+          accessVersion: Number(result.data?.access_version || result.data?.access?.access_version || 0),
+        };
+        break;
+      }
+      setRoleAccess((prev) => ({
+        ...(prev.checkedUser === email ? prev : EMPTY_ROLE_ACCESS),
+        checkedUser: email,
+        teleSalesCheckedKey: readyBrandIdsKey,
+        hasTeleSales: Boolean(grant),
+        teleSalesGrant: grant,
+      }));
+    })();
+    return () => { cancelled = true; };
+  }, [userEmail, readyBrandIds, readyBrandIdsKey]);
+
+  // Resolve legacy role deep-link bookmarks cleanly and guard active role tabs if revoked.
+  useEffect(() => {
+    const email = userEmail.trim().toLowerCase();
+    if (!email || roleAccess.checkedUser !== email) return;
+
+    const grantedMap = {
+      admin: roleAccess.hasAdmin,
+      influencer: roleAccess.hasInfluencer,
+      teacher: roleAccess.hasTeacher,
+      telesales: roleAccess.hasTeleSales,
+    };
+
+    const pending = pendingRoleTabRef.current;
+    if (pending && ROLE_TAB_IDS.has(pending)) {
+      const ready = pending === 'telesales'
+        ? roleAccess.teleSalesCheckedKey === readyBrandIdsKey
+        : roleAccess.platformChecked;
+      if (ready) {
+        if (grantedMap[pending]) {
+          pendingRoleTabRef.current = '';
+          setActiveSection(pending);
+          setActiveSubSection('');
+          setSectionMenuOpen(false);
+        } else if (pending !== 'telesales' || (!pollingActive && readyBrandIdsKey !== '__empty__')) {
+          pendingRoleTabRef.current = '';
+          setActiveSection('my');
+          setActiveSubSection('Profile');
+        }
+      }
+    }
+
+    if (ROLE_TAB_IDS.has(activeSection)) {
+      const ready = activeSection === 'telesales'
+        ? roleAccess.teleSalesCheckedKey === readyBrandIdsKey
+        : roleAccess.platformChecked;
+      if (ready && !grantedMap[activeSection]) {
+        setActiveSection('my');
+        setActiveSubSection('Profile');
+      }
+    }
+  }, [activeSection, pollingActive, readyBrandIdsKey, roleAccess, userEmail]);
+
   const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || null;
   const detectedCountryName = (() => {
     if (!ipCountryIso) return '';
@@ -329,7 +530,7 @@ export default function Dashboard() {
       id: 'payment',
       label: 'Pay',
       fullLabel: 'Payment section',
-      items: ['Gateway Settings', 'Payment Links', 'Invoices', 'Tele Sales Access', 'Teacher Access', 'Influencer Dashboard', 'Platform Admin', 'Digital Service', 'Full COD Service', 'Courier Service', 'Notifications', 'Transactions', 'Transaction Analysis', 'Analytics'],
+      items: ['Gateway Settings', 'Payment Links', 'Invoices', 'Tele Sales Access', 'Teacher Access', 'Digital Service', 'Full COD Service', 'Courier Service', 'Notifications', 'Transactions', 'Transaction Analysis', 'Analytics'],
     },
     {
       id: 'site',
@@ -337,7 +538,18 @@ export default function Dashboard() {
       fullLabel: 'My site section',
       items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control'],
     },
+    ...(roleAccess.hasAdmin ? [{ id: 'admin', label: 'Admin', fullLabel: 'Admin', isRoleTab: true, items: [] }] : []),
+    ...(roleAccess.hasInfluencer ? [{ id: 'influencer', label: 'Inf', fullLabel: 'Influencer', isRoleTab: true, items: [] }] : []),
+    ...(roleAccess.hasTeacher ? [{ id: 'teacher', label: 'Teach', fullLabel: 'Teacher', isRoleTab: true, items: [] }] : []),
+    ...(roleAccess.hasTeleSales ? [{ id: 'telesales', label: 'Sales', fullLabel: 'TeleSales', isRoleTab: true, items: [] }] : []),
   ];
+  const isRoleTabGranted = (
+    (activeSection === 'admin' && roleAccess.hasAdmin)
+    || (activeSection === 'influencer' && roleAccess.hasInfluencer)
+    || (activeSection === 'teacher' && roleAccess.hasTeacher)
+    || (activeSection === 'telesales' && roleAccess.hasTeleSales)
+  );
+  const isActiveRoleTab = ROLE_TAB_IDS.has(activeSection) && isRoleTabGranted;
   const activeSectionData = sections.find((section) => section.id === activeSection) || sections[0];
 
   return (
@@ -358,9 +570,10 @@ export default function Dashboard() {
               aria-label={section.fullLabel}
               aria-current={activeSection === section.id ? 'page' : undefined}
               onClick={() => {
+                pendingRoleTabRef.current = '';
                 setActiveSection(section.id);
                 setActiveSubSection('');
-                setSectionMenuOpen(true);
+                setSectionMenuOpen(!section.isRoleTab);
               }}
             >
               <span className="profile-section-short-label">{section.label}</span>
@@ -373,23 +586,25 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <div className="profile-dashboard-body">
-        <aside className={`profile-sidebar ${sectionMenuOpen ? '' : 'profile-sidebar-collapsed'}`} aria-label={activeSectionData.fullLabel}>
-          {activeSectionData.items.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
-              aria-current={activeSubSection === item ? 'page' : undefined}
-              onClick={() => {
-                setActiveSubSection(item);
-                setSectionMenuOpen(false);
-              }}
-            >
-              <span>{item}</span>
-            </button>
-          ))}
-        </aside>
+      <div className={`profile-dashboard-body ${isActiveRoleTab ? 'profile-dashboard-body-no-sidebar' : ''}`}>
+        {!isActiveRoleTab && (
+          <aside className={`profile-sidebar ${sectionMenuOpen ? '' : 'profile-sidebar-collapsed'}`} aria-label={activeSectionData.fullLabel}>
+            {activeSectionData.items.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`profile-menu-button ${activeSubSection === item ? 'active' : ''}`}
+                aria-current={activeSubSection === item ? 'page' : undefined}
+                onClick={() => {
+                  setActiveSubSection(item);
+                  setSectionMenuOpen(false);
+                }}
+              >
+                <span>{item}</span>
+              </button>
+            ))}
+          </aside>
+        )}
 
         {activeSection === 'my' && activeSubSection === 'Profile' ? (
           <section className="profile-content" aria-labelledby="profile-page-title">
@@ -520,6 +735,15 @@ export default function Dashboard() {
             refreshBrands={refreshBrands}
             brandNotice={brandNotice}
             clearBrandNotice={clearBrandNotice}
+          />
+        ) : isActiveRoleTab ? (
+          <PaymentHubWorkspace
+            roleView={activeSection}
+            teleSalesGrant={roleAccess.teleSalesGrant}
+            user={user}
+            brands={brands}
+            setBrands={setBrands}
+            refreshBrands={refreshBrands}
           />
         ) : activeSection === 'payment' && PAYMENT_SECTION_TABS.has(activeSubSection) ? (
           <PaymentHubWorkspace
