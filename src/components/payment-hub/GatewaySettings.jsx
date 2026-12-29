@@ -193,7 +193,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
 
   const renderBanglaQrCard = (qrType, title, subtitle) => {
     const entry = banglaQr?.[qrType] || { enabled: false, qr_image_url: "", limit_source: "nagad", limits: {} };
-    const limits = entry.limits || {};
     const isPersonal = qrType === "personal_bangla_qr";
     const isBusiness = qrType === "business_bangla_qr";
     const disclaimerAccepted = entry.disclaimer_accepted === true;
@@ -238,23 +237,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
           </label>
         )}
 
-        {isPersonal ? (
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-slate-300">Active Limits (Read-Only · Admin Policy)</span>
-              <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                Source: {String(entry.limit_source || "nagad").toUpperCase()}
-              </span>
-            </div>
-            <p className="text-xs text-slate-200">
-              Daily: ৳{Number(limits.daily_amount_limit || 0).toLocaleString()} / {limits.daily_count_limit || "∞"} tx ·{" "}
-              Monthly: ৳{Number(limits.monthly_amount_limit || 0).toLocaleString()} / {limits.monthly_count_limit || "∞"} tx
-            </p>
-            <p className="text-[10px] text-slate-500">
-              Limits are managed centrally by Platform Admin policy and reset at Asia/Dhaka midnight.
-            </p>
-          </div>
-        ) : (
+        {!isPersonal && (
           <p className="text-xs font-bold text-emerald-300">Unlimited — আমাদের প্ল্যাটফর্ম বা MFS থেকে কোনো লিমিট নেই (শুধুমাত্র Business QR আপলোড করুন)</p>
         )}
 
@@ -641,46 +624,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
     const num = String(phone || "").trim();
     if (!brandId || !prov || !num) return null;
     return liveNumbers[`${brandId}|${prov}|${num}`] || null;
-  };
-  const renderReadOnlyLimitBox = (providerId, phone) => {
-    const activeProvider = providerId || selectedProvider || selectedProviders[0] || "";
-    const adminLimits = superAdminLimitsFor(activeProvider);
-    const live = liveForNumber(selectedBrandId, activeProvider, phone);
-    const dailyAmtLimit = live ? (Number(live.daily_amount_limit) || adminLimits.daily_amount_limit) : adminLimits.daily_amount_limit;
-    const dailyCountLimit = live ? (Number(live.daily_count_limit) || adminLimits.daily_count_limit) : adminLimits.daily_count_limit;
-    const monthlyAmtLimit = live ? (Number(live.monthly_amount_limit) || adminLimits.monthly_amount_limit) : adminLimits.monthly_amount_limit;
-    const monthlyCountLimit = live ? (Number(live.monthly_count_limit) || adminLimits.monthly_count_limit) : adminLimits.monthly_count_limit;
-    const dailyAmtUsed = live ? Number(live.daily_amount_used) || 0 : 0;
-    const dailyCountUsed = live ? Number(live.daily_count_used) || 0 : 0;
-    const monthlyAmtUsed = live ? Number(live.monthly_amount_used) || 0 : 0;
-    const monthlyCountUsed = live ? Number(live.monthly_count_used) || 0 : 0;
-    const maxPerc = Math.max(
-      pctOf(dailyAmtUsed, dailyAmtLimit),
-      pctOf(dailyCountUsed, dailyCountLimit),
-      pctOf(monthlyAmtUsed, monthlyAmtLimit),
-      pctOf(monthlyCountUsed, monthlyCountLimit),
-    );
-    const isFull = live?.limit_reached === true || maxPerc >= 100;
-    const isWarn = !isFull && maxPerc >= 80;
-    const toneClass = isFull
-      ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
-      : (isWarn ? "border-amber-500/40 bg-amber-500/10 text-amber-300" : "border-slate-800 bg-slate-950/70 text-slate-300");
-    return (
-      <div className={`rounded-lg border p-2.5 text-[11px] space-y-1 ${toneClass}`}>
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="font-semibold text-slate-200">Active Limits (Read-Only · Super Admin)</span>
-          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${isFull ? "bg-rose-500/20 text-rose-300" : (isWarn ? "bg-amber-400/20 text-amber-300" : "bg-emerald-500/15 text-emerald-300")}`}>
-            {isFull ? "100% LIMIT REACHED" : (isWarn ? `${maxPerc.toFixed(0)}% WARNING` : "ACTIVE")}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
-          <span>Daily: ৳{dailyAmtUsed.toLocaleString()} / {dailyAmtLimit ? `৳${dailyAmtLimit.toLocaleString()}` : "∞"}</span>
-          <span>Daily Tx: {dailyCountUsed} / {dailyCountLimit || "∞"}</span>
-          <span>Monthly: ৳{monthlyAmtUsed.toLocaleString()} / {monthlyAmtLimit ? `৳${monthlyAmtLimit.toLocaleString()}` : "∞"}</span>
-          <span>Monthly Tx: {monthlyCountUsed} / {monthlyCountLimit || "∞"}</span>
-        </div>
-      </div>
-    );
   };
   const merchantProviders = [
     {
@@ -1506,7 +1449,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
-                      {renderReadOnlyLimitBox(selectedProvider, accountNumber)}
                     </div>
 
                     <div className="p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl space-y-3">
@@ -1535,7 +1477,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
-                      {renderReadOnlyLimitBox(selectedProvider, secondaryAccountNumber)}
                     </div>
                   </div>
                   
@@ -1609,9 +1550,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
                               <option value="">Any Device / None</option>
                               {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                             </select>
-                          </div>
-                          <div className="md:col-span-2">
-                            {renderReadOnlyLimitBox(selectedProvider, item.number)}
                           </div>
                         </div>
                       </div>)}

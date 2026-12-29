@@ -137,6 +137,18 @@ export function courierReady(config) {
   return missingCourierCredentials(config).length === 0;
 }
 
+function formatBearerToken(token) {
+  const trimmed = String(token || '').trim();
+  if (!trimmed) return '';
+  return /^bearer\s+/i.test(trimmed) ? trimmed : `Bearer ${trimmed}`;
+}
+
+function toGrams(weightKg) {
+  const num = Number(weightKg);
+  if (!Number.isFinite(num) || num <= 0) return 500;
+  return Math.max(1, Math.round(num * 1000));
+}
+
 export function normalizeParcel(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   const text = (value, max = 200) => String(value === null || value === undefined ? '' : value).trim().slice(0, max);
@@ -151,6 +163,9 @@ export function normalizeParcel(raw) {
     recipient_address: text(input.recipient_address || input.address, 300),
     delivery_area: text(input.delivery_area || input.area, 120),
     delivery_area_id: text(input.delivery_area_id, 80),
+    recipient_city: text(input.recipient_city, 80),
+    recipient_zone: text(input.recipient_zone, 80),
+    recipient_area: text(input.recipient_area, 80),
     cod_amount: money(input.cod_amount),
     weight: money(input.weight) || 0.5,
     note: text(input.note, 200),
@@ -199,25 +214,29 @@ export function buildCourierRequest(config, parcel) {
   }
 
   if (value.provider === 'pathao') {
+    const pathaoBody = {
+      store_id: Number(value.store_id) || value.store_id,
+      merchant_order_id: item.order_id || `order-${currentTimestamp()}`,
+      recipient_name: item.recipient_name,
+      recipient_phone: item.recipient_phone,
+      recipient_address: item.recipient_address,
+      delivery_type: 48,
+      item_type: 2,
+      item_quantity: 1,
+      item_weight: item.weight,
+      amount_to_collect: item.cod_amount,
+      special_instruction: item.note,
+    };
+    if (item.recipient_city) pathaoBody.recipient_city = Number(item.recipient_city) || item.recipient_city;
+    if (item.recipient_zone) pathaoBody.recipient_zone = Number(item.recipient_zone) || item.recipient_zone;
+    if (item.recipient_area) pathaoBody.recipient_area = Number(item.recipient_area) || item.recipient_area;
     return {
       ok: true,
       provider: 'pathao',
       url: COURIER_ENDPOINTS.pathao,
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${value.access_token}` },
-      body: {
-        store_id: Number(value.store_id) || value.store_id,
-        merchant_order_id: item.order_id || `order-${currentTimestamp()}`,
-        recipient_name: item.recipient_name,
-        recipient_phone: item.recipient_phone,
-        recipient_address: item.recipient_address,
-        delivery_type: 48,
-        item_type: 2,
-        item_quantity: 1,
-        item_weight: item.weight,
-        amount_to_collect: item.cod_amount,
-        special_instruction: item.note,
-      },
+      headers: { 'content-type': 'application/json', authorization: formatBearerToken(value.access_token) },
+      body: pathaoBody,
     };
   }
 
@@ -283,7 +302,7 @@ export function buildCourierRequest(config, parcel) {
     provider: 'redx',
     url: COURIER_ENDPOINTS.redx,
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'api-access-token': value.access_token },
+    headers: { 'content-type': 'application/json', 'API-ACCESS-TOKEN': formatBearerToken(value.access_token) },
     body: {
       customer_name: item.recipient_name,
       customer_phone: item.recipient_phone,
@@ -292,7 +311,7 @@ export function buildCourierRequest(config, parcel) {
       customer_address: item.recipient_address,
       merchant_invoice_id: item.order_id || `order-${currentTimestamp()}`,
       cash_collection_amount: item.cod_amount,
-      parcel_weight: item.weight,
+      parcel_weight: toGrams(item.weight),
       value: item.cod_amount,
     },
   };

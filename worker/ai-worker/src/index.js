@@ -143,6 +143,7 @@ export async function resolveBrandContext(env, { brand = '', clientId = '', bran
     name: String(brandRecord.name || raw.brand_name || raw.site_name || '').trim(),
     hostname: String(brandRecord.hostname || '').trim(),
     serviceOn: brandRecord.registered === true && brandRecord.status !== 'off',
+    whatsappSocialAgentEnabled: raw.whatsapp_social_agent_enabled !== false && brandRecord.whatsapp_social_agent_enabled !== false,
   };
 }
 
@@ -167,6 +168,14 @@ export async function replyForBrand(env, context, { text = '', channel = 'web', 
     const wallet = await readCredits(env, context.code);
     await maybeAlert(env, context, wallet?.record || null, false);
     return { ok: false, status: 200, error: CREDIT_REASONS.DISABLED };
+  }
+  const normalizedChannel = normalizeChannel(channel);
+  const whatsappOptedOut =
+    context.whatsappSocialAgentEnabled === false
+    || context.brand?.whatsapp_social_agent_enabled === false
+    || context.brand?.raw?.whatsapp_social_agent_enabled === false;
+  if (normalizedChannel === 'whatsapp_baileys' && whatsappOptedOut) {
+    return { ok: false, status: 200, skipped: true, reason: 'whatsapp_social_agent_disabled', error: 'whatsapp_social_agent_disabled' };
   }
 
   const wallet = await readCredits(env, context.code);
@@ -560,12 +569,24 @@ async function handleSocialIngest(request, env) {
     brandId: body.brand_id || '',
   });
   if (!context) return jsonError(404, 'brand_not_found', 'This brand does not exist.');
+
+  const channel = normalizeChannel(body.channel);
+  if (channel === 'whatsapp_baileys' && context.whatsappSocialAgentEnabled === false) {
+    return jsonResponse({
+      ok: true,
+      service: SERVICE_NAME,
+      queued: 0,
+      skipped: true,
+      reason: 'whatsapp_social_agent_disabled',
+      channel,
+    }, 200);
+  }
+
   if (!selectQueue(env, { brand: context.code, sender_id: body.sender_id || body.conversation_id || '' }, 'text')
     && !selectQueue(env, { brand: context.code, sender_id: body.sender_id || body.conversation_id || '' }, 'voice')) {
     return jsonError(503, 'queue_unavailable', 'The AI queue is not configured.');
   }
 
-  const channel = normalizeChannel(body.channel);
   const rawMessages = Array.isArray(body.messages) ? body.messages.slice(0, 25) : [body];
   const jobs = [];
   for (const entry of rawMessages) {

@@ -20,7 +20,7 @@ import { parseCheckoutPath, parseQueryParams, readSignatureParams } from './rout
 import { guardCheckoutRequest, isAllowedRedirect } from './domain-guard.js';
 import { maybeAutoBookCourier } from './courier-auto.js';
 // `order-notify-queue` consumer (customer order email + Telegram; DLQ `notify-dlq`).
-import { handleOrderNotifyQueue } from './order-notify-queue.js';
+import { enqueueOrderNotification, handleOrderNotifyQueue } from './order-notify-queue.js';
 import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
 import { readBrandRecord, publicBrand, normalizeBrandCode } from '../../shared/brandStore.js';
 import { verifyJwt, extractToken } from './jwt.js';
@@ -445,15 +445,26 @@ async function handleInvoiceCreate(request, env) {
   let courier = null;
   if (invoice.status === 'confirmed') {
     courier = await maybeAutoBookCourier(env, invoice);
+    const updatedInvoice = {
+      ...invoice,
+      courier,
+      courier_status: courier?.status || 'pending_courier',
+      updated_at: new Date().toISOString(),
+    };
     try {
-      await saveInvoice(env, {
-        ...invoice,
-        courier,
-        courier_status: courier?.status || 'pending_courier',
-        updated_at: new Date().toISOString(),
-      });
+      await saveInvoice(env, updatedInvoice);
     } catch {
       // KV hiccup: the order itself is already stored.
+    }
+    try {
+      await enqueueOrderNotification(env, {
+        invoice: updatedInvoice,
+        brand,
+        courier,
+        digitalAccessUrl: updatedInvoice.drive_url || '',
+      });
+    } catch {
+      // Notification errors must never block Full COD order creation.
     }
   }
 

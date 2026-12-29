@@ -70,6 +70,85 @@ function brandOf(record, brandId) {
   };
 }
 
+export const LIVE_COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx']);
+
+function trimStr(value, max = 500) {
+  return String(value === null || value === undefined ? '' : value).trim().slice(0, max);
+}
+
+/**
+ * Maps a `section:pay` courier settings payload into the exact schema that
+ * `middle-worker/src/courier.js` reads from `BRAND_KV` key `courier:{brand_unique_code}`.
+ * Blank secret fields preserve values already stored in `existing`.
+ */
+export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
+  const safeExisting = existing && typeof existing === 'object' ? existing : {};
+  const cfg = settings.config && typeof settings.config === 'object' ? settings.config : {};
+  const rawProvider = trimStr(settings.provider || body?.provider || safeExisting.provider || '', 24).toLowerCase();
+  if (!LIVE_COURIER_PROVIDERS.includes(rawProvider)) return null;
+
+  const incomingAccessToken = trimStr(
+    body?.access_token ?? cfg.access_token ?? cfg.pathao_access_token ?? cfg.redx_access_token ?? '',
+    500,
+  );
+  const incomingApiKey = trimStr(body?.api_key ?? settings.api_key ?? '', 200);
+  const incomingSecretKey = trimStr(body?.secret_key ?? settings.secret_key ?? '', 200);
+  const incomingStoreId = trimStr(
+    body?.store_id ?? cfg.pathao_store_id ?? cfg.store_id ?? '',
+    80,
+  );
+  const incomingDeliveryAreaId = trimStr(
+    body?.delivery_area_id ?? cfg.delivery_area_id ?? cfg.redx_delivery_area_id ?? '',
+    80,
+  );
+
+  const next = {
+    provider: rawProvider,
+    api_key: trimStr(safeExisting.api_key, 200),
+    secret_key: trimStr(safeExisting.secret_key, 200),
+    store_id: trimStr(safeExisting.store_id, 80),
+    access_token: trimStr(safeExisting.access_token, 500),
+    delivery_area_id: trimStr(safeExisting.delivery_area_id, 80),
+    paperfly_key: trimStr(safeExisting.paperfly_key, 200),
+    merchant_username: trimStr(safeExisting.merchant_username, 120),
+    merchant_password: trimStr(safeExisting.merchant_password, 200),
+    updated_at: trimStr(settings.updated_at, 40) || new Date().toISOString(),
+  };
+
+  if (rawProvider === 'steadfast') {
+    if (incomingApiKey) next.api_key = incomingApiKey;
+    if (incomingSecretKey) next.secret_key = incomingSecretKey;
+  } else if (rawProvider === 'pathao') {
+    const token = incomingAccessToken || incomingApiKey;
+    if (token) next.access_token = token;
+    if (incomingStoreId) next.store_id = incomingStoreId;
+  } else if (rawProvider === 'redx') {
+    const token = incomingAccessToken || incomingApiKey;
+    if (token) next.access_token = token;
+    if (incomingDeliveryAreaId) next.delivery_area_id = incomingDeliveryAreaId;
+  }
+
+  return next;
+}
+
+function safeCourierSettingsView(settings) {
+  const safeView = courierSettingsView(settings);
+  if (safeView.config && typeof safeView.config === 'object') {
+    const hasAccessToken = Boolean(trimStr(
+      safeView.config.access_token || safeView.config.pathao_access_token || safeView.config.redx_access_token,
+    ));
+    const {
+      access_token: _omit,
+      pathao_access_token: _omitP,
+      redx_access_token: _omitR,
+      ...publicConfig
+    } = safeView.config;
+    safeView.config = publicConfig;
+    safeView.has_access_token = hasAccessToken;
+  }
+  return safeView;
+}
+
 // Every gateway the checkout can actually offer for this brand (BRAND_KV canonical
 // record + the authworker brand record), never a browser-supplied list.
 export function gatewayList(record = {}) {
@@ -172,7 +251,7 @@ export const PAY_READ_ROUTES = [
       const denied = await requireBrand(env, auth, brandId);
       if (denied) return denied;
       const settings = await readSettings(PAY_KV(env), key(clientId, 'courier_settings', brandId), {});
-      return { ok: true, settings: courierSettingsView(settings) };
+      return { ok: true, settings: safeCourierSettingsView(settings) };
     },
   },
   {
@@ -369,12 +448,23 @@ PAY_WRITE_ROUTES.push(
     path: '/courier-settings',
     handler: async ({ env, auth, clientId, body }) => {
       const brandId = String(body?.brand_id || '').trim();
-      const denied = await requireBrand(env, auth, brandId);
-      if (denied) return denied;
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
       const current = await readSettings(PAY_KV(env), key(clientId, 'courier_settings', brandId), {});
+      const incomingConfig = body?.config && typeof body.config === 'object' ? body.config : {};
+      const currentConfig = current?.config && typeof current.config === 'object' ? current.config : {};
+      const mergedConfig = { ...currentConfig, ...incomingConfig };
+      // Preserve stored access_token when the client leaves the field blank.
+      const accessToken = trimStr(
+        body?.access_token ?? incomingConfig.access_token ?? incomingConfig.pathao_access_token ?? incomingConfig.redx_access_token ?? '',
+        500,
+      ) || trimStr(currentConfig.access_token, 500);
+      if (accessToken) mergedConfig.access_token = accessToken;
+
       const settings = normalizeCourierSettings({
         ...current,
         ...body,
+        config: mergedConfig,
         // An empty key field keeps the stored credential (never overwrite with "").
         api_key: String(body?.api_key || '').trim() || current.api_key || '',
         secret_key: String(body?.secret_key || '').trim() || current.secret_key || '',
@@ -382,7 +472,19 @@ PAY_WRITE_ROUTES.push(
       });
       const ok = await writeKvJson(PAY_KV(env), key(clientId, 'courier_settings', brandId), settings);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The courier settings could not be saved.');
-      return { ok: true, settings: courierSettingsView(settings) };
+
+      // Sync active live provider config to BRAND_KV `courier:{brand_unique_code}` so
+      // middle-worker auto-booking and 1-click "Send to Courier" read the exact same config.
+      const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+      if (brandCode && env?.BRAND_KV) {
+        const existingMiddle = await readKvJson(env.BRAND_KV, `courier:${brandCode}`, {});
+        const middleConfig = toMiddleCourierConfig(settings, existingMiddle, body);
+        if (middleConfig) {
+          await writeKvJson(env.BRAND_KV, `courier:${brandCode}`, middleConfig);
+        }
+      }
+
+      return { ok: true, settings: safeCourierSettingsView(settings) };
     },
   },
   {

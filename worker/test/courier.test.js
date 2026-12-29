@@ -69,7 +69,8 @@ test('steadfast, pathao and redx requests use the real endpoints and payloads', 
 
   const redx = buildCourierRequest({ provider: 'redx', access_token: 'tok', delivery_area_id: '1' }, PARCEL);
   assert.equal(redx.url, 'https://openapi.redx.com.bd/v1.0.0-beta/parcel');
-  assert.equal(redx.headers['api-access-token'], 'tok');
+  assert.equal(redx.headers['API-ACCESS-TOKEN'], 'Bearer tok');
+  assert.equal(redx.body.parcel_weight, 800);
   assert.equal(redx.body.merchant_invoice_id, 'INV-1001');
   assert.equal(redx.body.cash_collection_amount, 1450);
 });

@@ -31,25 +31,23 @@ export default function CourierService({ brands = [], user, sharedContext }) {
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [activeTab, setActiveTab] = useState("parcels");
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions.includes("edit"));
+  const LIVE_PROVIDERS = ["steadfast", "pathao", "redx"];
   const [courierProvider, setCourierProvider] = useState("steadfast");
+  const [legacySavedProvider, setLegacySavedProvider] = useState("");
   const [steadfastApiKey, setSteadfastApiKey] = useState("");
   const [steadfastSecretKey, setSteadfastSecretKey] = useState("");
-  const [pathaoClientId, setPathaoClientId] = useState("");
-  const [pathaoClientSecret, setPathaoClientSecret] = useState("");
+  const [pathaoAccessToken, setPathaoAccessToken] = useState("");
   const [pathaoStoreId, setPathaoStoreId] = useState("");
-  const [dhlApiKey, setDhlApiKey] = useState("");
-  const [dhlApiSecret, setDhlApiSecret] = useState("");
-  const [dhlAccountNumber, setDhlAccountNumber] = useState("");
-  const [fedexApiKey, setFedexApiKey] = useState("");
-  const [fedexSecretKey, setFedexSecretKey] = useState("");
-  const [fedexAccountNumber, setFedexAccountNumber] = useState("");
-  const [aramexUsername, setAramexUsername] = useState("");
-  const [aramexPassword, setAramexPassword] = useState("");
-  const [aramexAccountNumber, setAramexAccountNumber] = useState("");
+  const [pathaoRecipientCity, setPathaoRecipientCity] = useState("");
+  const [pathaoRecipientZone, setPathaoRecipientZone] = useState("");
+  const [pathaoRecipientArea, setPathaoRecipientArea] = useState("");
+  const [redxAccessToken, setRedxAccessToken] = useState("");
+  const [redxDeliveryAreaId, setRedxDeliveryAreaId] = useState("");
+  const [redxPickupInfo, setRedxPickupInfo] = useState("");
+  const [hasStoredAccessToken, setHasStoredAccessToken] = useState(false);
+  const [hasStoredApiKey, setHasStoredApiKey] = useState(false);
+  const [hasStoredSecretKey, setHasStoredSecretKey] = useState(false);
   const [customCourierEndpoint, setCustomCourierEndpoint] = useState("");
-  const [customCourierApiKey, setCustomCourierApiKey] = useState("");
-  const [customCourierSecretKey, setCustomCourierSecretKey] = useState("");
-  const [customCourierProviderName, setCustomCourierProviderName] = useState("Custom Courier");
   const [autoCourierOnAdvance, setAutoCourierOnAdvance] = useState(true);
   const [autoCourierOnFullCod, setAutoCourierOnFullCod] = useState(false);
   const [savingKeys, setSavingKeys] = useState(false);
@@ -113,28 +111,30 @@ export default function CourierService({ brands = [], user, sharedContext }) {
       }
       const settings = await payApi.getCourierSettings(brandId);
       if (settings) {
-        const provider = settings.provider || "steadfast";
+        const provider = String(settings.provider || "steadfast").toLowerCase();
         const config = settings.config || {};
-        setCourierProvider(["steadfast", "pathao", "redx", "dhl", "fedex", "aramex", "custom"].includes(provider) ? provider : "custom");
-        setCustomCourierProviderName(provider);
+        if (LIVE_PROVIDERS.includes(provider)) {
+          setCourierProvider(provider);
+          setLegacySavedProvider("");
+        } else {
+          setLegacySavedProvider(provider);
+          setCourierProvider("steadfast");
+        }
         setCustomCourierEndpoint(settings.api_endpoint || "");
-        // The stored key is never returned; leaving the field blank keeps it.
-        setCustomCourierApiKey("");
-        setCustomCourierSecretKey("");
+        // Stored secrets are never returned; leaving a field blank keeps the saved value.
         setSteadfastApiKey("");
         setSteadfastSecretKey("");
-        setPathaoClientId("");
-        setPathaoClientSecret("");
-        setDhlApiKey("");
-        setDhlApiSecret("");
-        setFedexApiKey("");
-        setFedexSecretKey("");
-        setAramexPassword("");
-        setPathaoStoreId(config.pathao_store_id || "");
-        setDhlAccountNumber(config.dhl_account || "");
-        setFedexAccountNumber(config.fedex_account || "");
-        setAramexUsername(config.aramex_user || "");
-        setAramexAccountNumber(config.aramex_account || "");
+        setPathaoAccessToken("");
+        setRedxAccessToken("");
+        setHasStoredApiKey(Boolean(settings.has_api_key));
+        setHasStoredSecretKey(Boolean(settings.has_secret_key));
+        setHasStoredAccessToken(Boolean(settings.has_access_token));
+        setPathaoStoreId(config.pathao_store_id || config.store_id || "");
+        setPathaoRecipientCity(config.pathao_recipient_city || "");
+        setPathaoRecipientZone(config.pathao_recipient_zone || "");
+        setPathaoRecipientArea(config.pathao_recipient_area || "");
+        setRedxDeliveryAreaId(config.delivery_area_id || config.redx_delivery_area_id || "");
+        setRedxPickupInfo(config.redx_pickup_info || "");
         if (typeof settings.auto_courier_on_full_cod === "boolean") setAutoCourierOnFullCod(settings.auto_courier_on_full_cod);
         if (typeof settings.auto_courier_on_advance === "boolean") setAutoCourierOnAdvance(settings.auto_courier_on_advance);
       }
@@ -203,24 +203,50 @@ export default function CourierService({ brands = [], user, sharedContext }) {
           auto_courier_cod: autoCourierOnFullCod,
         });
       }
+      if (!LIVE_PROVIDERS.includes(courierProvider)) {
+        throw new Error("Please select Steadfast, Pathao, or RedX. Other providers are coming soon.");
+      }
+      const resolvedAccessToken = courierProvider === "pathao"
+        ? pathaoAccessToken.trim()
+        : (courierProvider === "redx" ? redxAccessToken.trim() : "");
+      const resolvedEndpoint = courierProvider === "steadfast"
+        ? (customCourierEndpoint.trim() || "https://portal.packzy.com/api/v1/create_order")
+        : (courierProvider === "pathao"
+          ? "https://api-hermes.pathao.com/aladdin/api/v1/orders"
+          : "https://openapi.redx.com.bd/v1.0.0-beta/parcel");
+
       await payApi.saveCourierSettings({
         brand_id: brandId,
-        provider: customCourierProviderName || courierProvider,
-        api_endpoint: customCourierEndpoint || (courierProvider === "steadfast" ? "https://portal.steadfast.com.bd/api/v1/create_order" : ""),
-        api_key: customCourierApiKey || (courierProvider === "steadfast" ? steadfastApiKey : courierProvider === "pathao" ? pathaoClientId : courierProvider === "dhl" ? dhlApiKey : fedexApiKey),
-        secret_key: customCourierSecretKey || (courierProvider === "steadfast" ? steadfastSecretKey : courierProvider === "pathao" ? pathaoClientSecret : courierProvider === "dhl" ? dhlApiSecret : fedexSecretKey),
+        provider: courierProvider,
+        api_endpoint: resolvedEndpoint,
+        api_key: courierProvider === "steadfast" ? steadfastApiKey.trim() : "",
+        secret_key: courierProvider === "steadfast" ? steadfastSecretKey.trim() : "",
+        access_token: resolvedAccessToken,
+        store_id: courierProvider === "pathao" ? pathaoStoreId.trim() : "",
+        delivery_area_id: courierProvider === "redx" ? redxDeliveryAreaId.trim() : "",
         auto_courier_on_full_cod: autoCourierOnFullCod,
         auto_courier_on_advance: autoCourierOnAdvance,
         config: {
           provider: courierProvider,
-          custom_endpoint: customCourierEndpoint,
-          pathao_store_id: pathaoStoreId,
-          dhl_account: dhlAccountNumber,
-          fedex_account: fedexAccountNumber,
-          aramex_user: aramexUsername,
-          aramex_account: aramexAccountNumber
+          pathao_store_id: pathaoStoreId.trim(),
+          pathao_recipient_city: pathaoRecipientCity.trim(),
+          pathao_recipient_zone: pathaoRecipientZone.trim(),
+          pathao_recipient_area: pathaoRecipientArea.trim(),
+          delivery_area_id: redxDeliveryAreaId.trim(),
+          redx_pickup_info: redxPickupInfo.trim(),
         }
       });
+      setLegacySavedProvider("");
+      if (courierProvider === "steadfast") {
+        if (steadfastApiKey.trim()) setHasStoredApiKey(true);
+        if (steadfastSecretKey.trim()) setHasStoredSecretKey(true);
+        setSteadfastApiKey("");
+        setSteadfastSecretKey("");
+      } else if (resolvedAccessToken) {
+        setHasStoredAccessToken(true);
+        setPathaoAccessToken("");
+        setRedxAccessToken("");
+      }
       if (currentBrand) {
         currentBrand.auto_courier_on_full_cod = autoCourierOnFullCod;
       }
@@ -329,7 +355,7 @@ export default function CourierService({ brands = [], user, sharedContext }) {
             Courier Service & Fulfillment
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            Book delivery parcels via Steadfast and Pathao Courier, track live consignment status, and auto-settle COD advance volumes.
+            Book delivery parcels via Steadfast, Pathao, or RedX Courier and manage consignment tracking for your orders.
           </p>
         </div>
 
@@ -393,8 +419,8 @@ export default function CourierService({ brands = [], user, sharedContext }) {
           <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-2xl flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
             <div className="text-xs text-slate-300 leading-relaxed">
-              <span className="font-bold text-white block mb-0.5">Automated Volume Settlement System:</span>
-              When parcels reach <strong>"Delivered"</strong> status via courier webhook (or after 7-10 days dropship timer), your pending advance volume is automatically settled into main available balance.
+              <span className="font-bold text-white block mb-0.5">Parcel Tracking &amp; Status:</span>
+              Track booked parcels directly using the courier tracking link below. Automated courier delivery webhook sync is coming soon — confirm final delivery status inside your courier portal before manual settlement.
             </div>
           </div>
 
@@ -529,233 +555,164 @@ export default function CourierService({ brands = [], user, sharedContext }) {
     onChange={(e) => setCourierProvider(e.target.value)}
     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none cursor-pointer"
   >
-                <optgroup label="🇧🇩 Domestic Couriers (Bangladesh)">
+                <optgroup label="🇧🇩 Live Couriers (Bangladesh)">
                   <option value="steadfast">Steadfast Courier (Recommended)</option>
                   <option value="pathao">Pathao Courier</option>
                   <option value="redx">RedX Courier</option>
                 </optgroup>
-                <optgroup label="🌐 International Couriers">
-                  <option value="dhl">DHL Express Worldwide</option>
-                  <option value="fedex">FedEx International</option>
-                  <option value="aramex">Aramex Global Delivery</option>
-                </optgroup>
-                <optgroup label="⚙️ Custom / Any Courier (3-Field)">
-                  <option value="custom">Custom / Global Courier API (3-Field)</option>
+                <optgroup label="⏳ Coming Soon (Not Yet Active)">
+                  <option value="paperfly" disabled>Paperfly Courier — Coming Soon</option>
+                  <option value="ecourier" disabled>eCourier — Coming Soon</option>
+                  <option value="dhl" disabled>DHL Express Worldwide — Coming Soon</option>
+                  <option value="fedex" disabled>FedEx International — Coming Soon</option>
+                  <option value="aramex" disabled>Aramex Global Delivery — Coming Soon</option>
+                  <option value="custom" disabled>Custom / Global Courier API — Coming Soon</option>
                 </optgroup>
               </select>
+              {legacySavedProvider && (
+                <p className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  Previously saved provider <strong className="uppercase">{legacySavedProvider}</strong> is not yet active for live auto-booking (your existing saved record is untouched). Select Steadfast, Pathao, or RedX below to enable live booking.
+                </p>
+              )}
             </div>
-
-            {courierProvider === "custom" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">1. Booking API Endpoint URL</label>
-                  <input
-    type="text"
-    value={customCourierEndpoint}
-    onChange={(e) => setCustomCourierEndpoint(e.target.value)}
-    placeholder="https://api.yourcourier.com/v1/orders"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">2. API Key / Client ID</label>
-                  <input
-    type="text"
-    value={customCourierApiKey}
-    onChange={(e) => setCustomCourierApiKey(e.target.value)}
-    placeholder="API Key / Token"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">3. Secret Key / Store ID</label>
-                  <input
-    type="password"
-    value={customCourierSecretKey}
-    onChange={(e) => setCustomCourierSecretKey(e.target.value)}
-    placeholder="Secret Key or Store Identifier"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-              </div>}
 
             {courierProvider === "steadfast" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">1. Steadfast API Endpoint</label>
                   <input
     type="text"
-    value={customCourierEndpoint || "https://portal.steadfast.com.bd/api/v1/create_order"}
+    value={customCourierEndpoint || "https://portal.packzy.com/api/v1/create_order"}
     onChange={(e) => setCustomCourierEndpoint(e.target.value)}
-    placeholder="https://portal.steadfast.com.bd/api/v1/create_order"
+    placeholder="https://portal.packzy.com/api/v1/create_order"
     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">2. Steadfast API Key</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    2. Steadfast API Key {hasStoredApiKey && <span className="text-[10px] text-emerald-400 font-normal">(Saved)</span>}
+                  </label>
                   <input
     type="password"
     value={steadfastApiKey}
-    onChange={(e) => {
-      setSteadfastApiKey(e.target.value);
-      setCustomCourierApiKey(e.target.value);
-    }}
-    placeholder="Enter Steadfast API Key"
+    onChange={(e) => setSteadfastApiKey(e.target.value)}
+    placeholder={hasStoredApiKey ? "Leave blank to keep saved key" : "Enter Steadfast API Key"}
     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">3. Steadfast Secret Key</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    3. Steadfast Secret Key {hasStoredSecretKey && <span className="text-[10px] text-emerald-400 font-normal">(Saved)</span>}
+                  </label>
                   <input
     type="password"
     value={steadfastSecretKey}
-    onChange={(e) => {
-      setSteadfastSecretKey(e.target.value);
-      setCustomCourierSecretKey(e.target.value);
-    }}
-    placeholder="Enter Steadfast Secret Key"
+    onChange={(e) => setSteadfastSecretKey(e.target.value)}
+    placeholder={hasStoredSecretKey ? "Leave blank to keep saved secret" : "Enter Steadfast Secret Key"}
     className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
   />
                 </div>
               </div>}
 
-            {courierProvider === "pathao" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Pathao Client ID</label>
-                  <input
-    type="text"
-    value={pathaoClientId}
-    onChange={(e) => setPathaoClientId(e.target.value)}
-    placeholder="Client ID"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
+            {courierProvider === "pathao" && <div className="space-y-4 pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Pathao Access Token {hasStoredAccessToken && <span className="text-[10px] text-emerald-400 font-normal">(Saved)</span>}
+                    </label>
+                    <input
+      type="password"
+      value={pathaoAccessToken}
+      onChange={(e) => setPathaoAccessToken(e.target.value)}
+      placeholder={hasStoredAccessToken ? "Leave blank to keep saved token" : "Bearer access token from Pathao Merchant"}
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">Pathao Store ID</label>
+                    <input
+      type="text"
+      value={pathaoStoreId}
+      onChange={(e) => setPathaoStoreId(e.target.value)}
+      placeholder="e.g. 12345"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Pathao Client Secret</label>
-                  <input
-    type="password"
-    value={pathaoClientSecret}
-    onChange={(e) => setPathaoClientSecret(e.target.value)}
-    placeholder="Client Secret"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Recipient City ID <span className="font-normal text-slate-500">(Optional)</span></label>
+                    <input
+      type="text"
+      value={pathaoRecipientCity}
+      onChange={(e) => setPathaoRecipientCity(e.target.value)}
+      placeholder="e.g. 1 (Dhaka)"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Recipient Zone ID <span className="font-normal text-slate-500">(Optional)</span></label>
+                    <input
+      type="text"
+      value={pathaoRecipientZone}
+      onChange={(e) => setPathaoRecipientZone(e.target.value)}
+      placeholder="Optional zone ID"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Recipient Area ID <span className="font-normal text-slate-500">(Optional)</span></label>
+                    <input
+      type="text"
+      value={pathaoRecipientArea}
+      onChange={(e) => setPathaoRecipientArea(e.target.value)}
+      placeholder="Optional area ID"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Pathao Store ID</label>
-                  <input
-    type="text"
-    value={pathaoStoreId}
-    onChange={(e) => setPathaoStoreId(e.target.value)}
-    placeholder="Store ID"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
+                <p className="text-[11px] text-slate-500">
+                  Uses Pathao Aladdin API (<span className="font-mono">https://api-hermes.pathao.com/aladdin/api/v1/orders</span>). Copy a valid Access Token and Store ID from your Pathao Merchant Developer panel.
+                </p>
               </div>}
 
-            {
-    /* DHL Express Worldwide Credentials */
-  }
-            {courierProvider === "dhl" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">DHL API Key</label>
-                  <input
-    type="password"
-    value={dhlApiKey}
-    onChange={(e) => setDhlApiKey(e.target.value)}
-    placeholder="DHL Client Key"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
+            {courierProvider === "redx" && <div className="space-y-4 pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      RedX Access Token {hasStoredAccessToken && <span className="text-[10px] text-emerald-400 font-normal">(Saved)</span>}
+                    </label>
+                    <input
+      type="password"
+      value={redxAccessToken}
+      onChange={(e) => setRedxAccessToken(e.target.value)}
+      placeholder={hasStoredAccessToken ? "Leave blank to keep saved token" : "RedX API access token"}
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">Delivery Area ID</label>
+                    <input
+      type="text"
+      value={redxDeliveryAreaId}
+      onChange={(e) => setRedxDeliveryAreaId(e.target.value)}
+      placeholder="e.g. 1"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Pickup / Store Note <span className="font-normal text-slate-500">(Optional)</span></label>
+                    <input
+      type="text"
+      value={redxPickupInfo}
+      onChange={(e) => setRedxPickupInfo(e.target.value)}
+      placeholder="Optional pickup store label"
+      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none"
+    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">DHL API Secret</label>
-                  <input
-    type="password"
-    value={dhlApiSecret}
-    onChange={(e) => setDhlApiSecret(e.target.value)}
-    placeholder="DHL Client Secret"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">DHL Account Number</label>
-                  <input
-    type="text"
-    value={dhlAccountNumber}
-    onChange={(e) => setDhlAccountNumber(e.target.value)}
-    placeholder="e.g. 123456789"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-              </div>}
-
-            {
-    /* FedEx International Credentials */
-  }
-            {courierProvider === "fedex" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">FedEx API Key</label>
-                  <input
-    type="password"
-    value={fedexApiKey}
-    onChange={(e) => setFedexApiKey(e.target.value)}
-    placeholder="FedEx API Key"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">FedEx Secret Key</label>
-                  <input
-    type="password"
-    value={fedexSecretKey}
-    onChange={(e) => setFedexSecretKey(e.target.value)}
-    placeholder="FedEx Secret"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">FedEx Account Number</label>
-                  <input
-    type="text"
-    value={fedexAccountNumber}
-    onChange={(e) => setFedexAccountNumber(e.target.value)}
-    placeholder="FedEx Account No"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-              </div>}
-
-            {
-    /* Aramex Global Credentials */
-  }
-            {courierProvider === "aramex" && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Aramex Username / Email</label>
-                  <input
-    type="text"
-    value={aramexUsername}
-    onChange={(e) => setAramexUsername(e.target.value)}
-    placeholder="Username"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Aramex Password</label>
-                  <input
-    type="password"
-    value={aramexPassword}
-    onChange={(e) => setAramexPassword(e.target.value)}
-    placeholder="Password"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">Aramex Account Number</label>
-                  <input
-    type="text"
-    value={aramexAccountNumber}
-    onChange={(e) => setAramexAccountNumber(e.target.value)}
-    placeholder="Account Number"
-    className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
-  />
-                </div>
+                <p className="text-[11px] text-slate-500">
+                  Uses RedX OpenAPI (<span className="font-mono">https://openapi.redx.com.bd/v1.0.0-beta/parcel</span>). Sends <span className="font-mono">API-ACCESS-TOKEN: Bearer ...</span> automatically and converts parcel weight to grams (default 500 g).
+                </p>
               </div>}
 
             {
