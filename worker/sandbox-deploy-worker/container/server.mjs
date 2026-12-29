@@ -32,6 +32,8 @@ const PROTECTED_PREFIXES = [
 
 let activeChild = null;
 let cancelRequested = false;
+let lastEditedFiles = new Set();
+let repoHadLockfile = false;
 
 function tokenValid(headerVal) {
   if (!CONTROL_TOKEN || typeof headerVal !== 'string') return false;
@@ -172,6 +174,25 @@ function gitAuthHeader(ghToken) {
   return `http.https://github.com/.extraheader=AUTHORIZATION: basic ${basic}`;
 }
 
+async function fileExists(fullPath) {
+  return fs.access(fullPath).then(() => true, () => false);
+}
+
+async function restoreUnintendedManifests() {
+  const toRestore = [];
+  if (!lastEditedFiles.has('package.json')) toRestore.push('package.json');
+  if (!lastEditedFiles.has('package-lock.json')) {
+    if (repoHadLockfile) {
+      toRestore.push('package-lock.json');
+    } else {
+      await fs.rm(path.join(REPO_DIR, 'package-lock.json'), { force: true }).catch(() => {});
+    }
+  }
+  if (toRestore.length > 0) {
+    await runCommand('git', ['checkout', '--', ...toRestore]);
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.url === '/health') {
     sendJson(res, 200, { ok: true });
@@ -204,6 +225,8 @@ const server = http.createServer(async (req, res) => {
 
   if (op === '/clone') {
     cancelRequested = false;
+    lastEditedFiles = new Set();
+    repoHadLockfile = false;
     const ghToken = String(body.ghToken || '');
     const repoUrl = String(body.repoUrl || '');
     const baseBranch = String(body.baseBranch || 'main');
@@ -222,6 +245,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 500, { ok: false, error: clone.output || 'git clone failed', logs: clone.logs });
       return;
     }
+    repoHadLockfile = await fileExists(path.join(REPO_DIR, 'package-lock.json'));
     const listing = await listRepoFiles(REPO_DIR);
     sendJson(res, 200, { ok: true, ...listing, logs: [`[clone] Ready (${listing.fileTree.length} editable files).`] });
     return;
@@ -258,6 +282,7 @@ const server = http.createServer(async (req, res) => {
       await fs.mkdir(path.dirname(full), { recursive: true });
       await fs.writeFile(full, String(edit?.content ?? ''), 'utf8');
       changedFiles.push(rel);
+      lastEditedFiles.add(rel);
     }
     sendJson(res, 200, { ok: true, changedFiles, logs: [`[patch] Applied ${changedFiles.length} file edit(s).`] });
     return;
@@ -283,15 +308,53 @@ const server = http.createServer(async (req, res) => {
     const pkgRaw = await fs.readFile(path.join(REPO_DIR, 'package.json'), 'utf8').catch(() => '{}');
     const pkg = JSON.parse(pkgRaw || '{}');
     if (pkg.scripts?.build) {
-      const install = await runCommand('npm', ['ci', '--no-audit', '--no-fund']);
-      if (install.code !== 0) {
-        const fallback = await runCommand('npm', ['install', '--no-audit', '--no-fund']);
-        logs.push(...fallback.logs);
-        if (fallback.code !== 0) {
-          sendJson(res, 422, { ok: false, output: fallback.output, logs });
+      const installEnv = { NODE_ENV: 'development' };
+      const hasLock = await fileExists(path.join(REPO_DIR, 'package-lock.json'));
+      if (hasLock) {
+        const install = await runCommand('npm', ['ci', '--include=dev', '--no-audit', '--no-fund'], { env: installEnv });
+        logs.push(`[npm] ci --include=dev exited ${install.code}`, ...install.logs.slice(-15));
+        if (install.code !== 0) {
+          const fallback = await runCommand('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { env: installEnv });
+          logs.push(`[npm] install --include=dev fallback exited ${fallback.code}`, ...fallback.logs.slice(-15));
+          if (fallback.code !== 0) {
+            await restoreUnintendedManifests();
+            sendJson(res, 422, { ok: false, output: fallback.output, logs });
+            return;
+          }
+        }
+      } else {
+        const install = await runCommand('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { env: installEnv });
+        logs.push(`[npm] install --include=dev exited ${install.code}`, ...install.logs.slice(-15));
+        if (install.code !== 0) {
+          await restoreUnintendedManifests();
+          sendJson(res, 422, { ok: false, output: install.output, logs });
           return;
         }
       }
+
+      const allDeps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+      const needsVite = Boolean(allDeps.vite) || /\bvite\b/.test(String(pkg.scripts?.build || ''));
+      const needsPluginReact = Boolean(allDeps['@vitejs/plugin-react']);
+      const missingTools = [];
+      if (needsVite && !(await fileExists(path.join(REPO_DIR, 'node_modules', '.bin', 'vite')))) {
+        missingTools.push('node_modules/.bin/vite');
+      }
+      if (needsPluginReact && !(await fileExists(path.join(REPO_DIR, 'node_modules', '@vitejs', 'plugin-react', 'package.json')))) {
+        missingTools.push('@vitejs/plugin-react');
+      }
+      if (missingTools.length > 0) {
+        logs.push(`[npm] Missing build tool(s): ${missingTools.join(', ')}; reinstalling with --include=dev.`);
+        const repair = await runCommand('npm', ['install', '--include=dev', '--no-audit', '--no-fund'], { env: installEnv });
+        logs.push(`[npm] repair install exited ${repair.code}`, ...repair.logs.slice(-15));
+        if (repair.code !== 0) {
+          await restoreUnintendedManifests();
+          sendJson(res, 422, { ok: false, output: repair.output, logs });
+          return;
+        }
+      }
+
+      await restoreUnintendedManifests();
+
       const build = await runCommand('npm', ['run', 'build']);
       logs.push(...build.logs);
       if (build.code !== 0) {
@@ -386,8 +449,25 @@ const server = http.createServer(async (req, res) => {
           return;
         }
       }
-      await runCommand('git', ['add', '-A'], { extraSecrets });
-      const status = await runCommand('git', ['status', '--porcelain'], { extraSecrets });
+      await restoreUnintendedManifests();
+      const intended = new Set(lastEditedFiles);
+      if (Array.isArray(body.changedFiles)) {
+        for (const rel of body.changedFiles) {
+          const norm = normalizeRelPath(rel);
+          if (norm && !isProtected(norm)) intended.add(norm);
+        }
+      }
+      const filesToStage = [...intended].filter((rel) => rel && !isProtected(rel));
+      if (filesToStage.length === 0) {
+        sendJson(res, 200, { ok: true, commitSha: '', logs: ['[git] No intended changes to commit.'] });
+        return;
+      }
+      const add = await runCommand('git', ['add', '--', ...filesToStage], { extraSecrets });
+      if (add.code !== 0) {
+        sendJson(res, 500, { ok: false, error: add.output, logs: add.logs });
+        return;
+      }
+      const status = await runCommand('git', ['diff', '--cached', '--name-only'], { extraSecrets });
       if (!status.output.trim()) {
         sendJson(res, 200, { ok: true, commitSha: '', logs: ['[git] No changes to commit.'] });
         return;

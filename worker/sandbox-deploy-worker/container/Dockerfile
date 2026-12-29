@@ -11,7 +11,6 @@ COPY server.mjs ./server.mjs
 RUN mkdir -p /workspace && chown -R node:node /app /workspace
 
 USER node
-ENV NODE_ENV=production
 ENV PORT=8090
 ENV SANDBOX_WORKSPACE=/workspace
 
