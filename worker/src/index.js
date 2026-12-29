@@ -1007,23 +1007,23 @@ export class AuthVerifyObject extends DurableObject {
 
   // Atomic read-and-delete: a replayed start token / verify challenge sees null.
   async kvTake(key) {
-    return this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transaction(async (txn) => {
       const storageKey = String(key);
-      const value = this.ctx.storage.get(storageKey);
+      const value = await txn.get(storageKey);
       if (value === undefined || value === null) return null;
-      this.ctx.storage.delete(storageKey);
+      await txn.delete(storageKey);
       return value;
     });
   }
 
   // Fixed-window counter used for the 2/cookie and 10/IP Telegram limits.
   async consumeRateLimit(key, max, windowMs) {
-    return this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transaction(async (txn) => {
       const storageKey = String(key);
       const limit = Number(max) > 0 ? Number(max) : 1;
       const window = Number(windowMs) > 0 ? Number(windowMs) : 60_000;
       const now = Date.now();
-      const current = this.ctx.storage.get(storageKey);
+      const current = await txn.get(storageKey);
       let count = 0;
       let resetAt = now + window;
       if (current && typeof current === 'object' && Number(current.resetAt) > now) {
@@ -1032,7 +1032,7 @@ export class AuthVerifyObject extends DurableObject {
       }
       const allowed = count < limit;
       const nextCount = allowed ? count + 1 : count;
-      this.ctx.storage.put(storageKey, { count: nextCount, resetAt });
+      await txn.put(storageKey, { count: nextCount, resetAt });
       return {
         allowed,
         count: nextCount,
@@ -1048,14 +1048,21 @@ export class BrandAllocatorObject extends DurableObject {
     super(ctx, env);
   }
   async allocateBrand() {
-    return this.ctx.storage.transactionSync(() => {
-      const serial = Number(this.ctx.storage.get('brandSerialCounter') || 0) + 1;
-      const nextCode = Number(this.ctx.storage.get('brandCodeCounter') || 0) + 1;
+    return this.ctx.storage.transaction(async (txn) => {
+      const rawSerial = Number(await txn.get('brandSerialCounter'));
+      const prevSerial = Number.isFinite(rawSerial) && rawSerial >= 0 ? Math.floor(rawSerial) : 0;
+      const rawCode = Number(await txn.get('brandCodeCounter'));
+      const prevCode = Number.isFinite(rawCode) && rawCode >= 0 ? Math.floor(rawCode) : 0;
+      const serial = prevSerial + 1;
+      const nextCode = prevCode + 1;
+      if (!Number.isSafeInteger(serial) || serial < 1 || !Number.isSafeInteger(nextCode) || nextCode < 1) {
+        throw new Error('Invalid Brand allocation counter.');
+      }
       if (nextCode > 999999) throw new Error('The six-digit Brand code space is exhausted.');
       const brandCode = String(nextCode).padStart(6, '0');
       const brandUniqueCode = `${serial}-${brandCode}`;
-      this.ctx.storage.put('brandSerialCounter', serial);
-      this.ctx.storage.put('brandCodeCounter', nextCode);
+      await txn.put('brandSerialCounter', serial);
+      await txn.put('brandCodeCounter', nextCode);
       return { serial, brand_code: brandCode, brand_unique_code: brandUniqueCode };
     });
   }

@@ -51,9 +51,11 @@ function publicLogoUrl(key, env) {
   return `${base}/${encodedKey}`;
 }
 
-function getQueue(env, serial) {
-  const suffix = String((serial - 1) % 10).padStart(2, '0');
-  return env[`BRAND_QUEUE_${suffix}`];
+export function getQueue(env, serial) {
+  const n = Number(serial);
+  if (!Number.isInteger(n) || n < 1) return null;
+  const suffix = String((n - 1) % 10).padStart(2, '0');
+  return env?.[`BRAND_QUEUE_${suffix}`] || null;
 }
 
 function normalizeRedirectLinks(body) {
@@ -239,7 +241,18 @@ async function createBrand(request, env, clientId) {
 
   const allocator = env.BRAND_ALLOCATOR.get(env.BRAND_ALLOCATOR.idFromName('brand-allocator'));
   const allocation = await allocator.allocateBrand();
-  const logo = await saveLogo(body.logo_url, env, allocation.brand_unique_code);
+  const serial = Number(allocation?.serial);
+  const brandCode = typeof allocation?.brand_code === 'string' ? allocation.brand_code : '';
+  const brandUniqueCode = typeof allocation?.brand_unique_code === 'string' ? allocation.brand_unique_code : '';
+  if (
+    !Number.isInteger(serial)
+    || serial < 1
+    || !/^\d{6}$/.test(brandCode)
+    || brandUniqueCode !== `${serial}-${brandCode}`
+  ) {
+    return json({ message: 'Unable to allocate a valid Brand identifier.' }, 503);
+  }
+  const logo = await saveLogo(body.logo_url, env, brandUniqueCode);
   if (logo.error) return json({ message: logo.error }, 400);
   const requestId = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -251,9 +264,9 @@ async function createBrand(request, env, clientId) {
     client_id: clientId,
     api_key: `pk_live_${randomToken(32)}`,
     webhook_secret: `whsec_${randomToken(32)}`,
-    serial: allocation.serial,
-    brand_code: allocation.brand_code,
-    brand_unique_code: allocation.brand_unique_code,
+    serial,
+    brand_code: brandCode,
+    brand_unique_code: brandUniqueCode,
     version: 1,
     status: 'processing',
     created_at: now,
@@ -264,7 +277,7 @@ async function createBrand(request, env, clientId) {
   delete record.previousKey;
   const key = getBrandRequestKey(clientId, requestId);
   await env.BRAND_KV.put(key, JSON.stringify(record));
-  const queue = getQueue(env, allocation.serial);
+  const queue = getQueue(env, serial);
   if (!queue) {
     const failed = { ...record, status: 'failed', error: 'Brand queue is not configured.' };
     await env.BRAND_KV.put(key, JSON.stringify(failed));
