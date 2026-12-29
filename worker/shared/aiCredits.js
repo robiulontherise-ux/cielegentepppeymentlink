@@ -109,6 +109,27 @@ export function consumeCredit(raw, now = new Date().toISOString()) {
   return { ok: true, reason: CREDIT_REASONS.OK, record: next };
 }
 
+// Atomic multi-credit consume for priced AI actions (Prompt 6 Designer:
+// 35 credits full generation, 12 credits single-block edit). Refuses when the
+// balance cannot cover the full cost — never a partial charge, never negative.
+export function consumeCredits(raw, amount, now = new Date().toISOString()) {
+  const cost = Math.trunc(Number(amount));
+  const record = normalizeCreditRecord(raw, raw?.brand_unique_code, now);
+  if (!Number.isFinite(cost) || cost <= 0) {
+    return { ok: false, error: 'invalid_credit_amount', reason: CREDIT_REASONS.INSUFFICIENT, charged: 0, record };
+  }
+  if (record.credits < cost) {
+    return { ok: false, error: CREDIT_REASONS.INSUFFICIENT, reason: CREDIT_REASONS.INSUFFICIENT, charged: 0, record };
+  }
+  const next = {
+    ...record,
+    credits: record.credits - cost,
+    lifetime_used: record.lifetime_used + cost,
+    updated_at: now,
+  };
+  return { ok: true, reason: CREDIT_REASONS.OK, charged: cost, record: next };
+}
+
 // ৳200 -> +3,000 credits. Any other amount is rejected (`invalid_amount`), so a
 // forged/replayed top-up body can never mint an arbitrary balance.
 export function applyTopup(raw, { amountBdt = TOPUP_BDT_AMOUNT, credits = TOPUP_CREDITS, now = new Date().toISOString() } = {}) {
@@ -208,6 +229,7 @@ export default {
   creditState,
   canReply,
   consumeCredit,
+  consumeCredits,
   applyTopup,
   alertDecision,
   markAlertSent,

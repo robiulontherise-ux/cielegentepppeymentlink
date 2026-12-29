@@ -9,6 +9,7 @@
 
 import { createSectionWorker } from '../../shared/sectionRuntime.js';
 import { SITE_WRITE_ROUTES, SITE_BUILDER_WRITE_ROUTES } from '../../shared/sectionSite.js';
+import { DESIGNER_READ_ROUTES, DESIGNER_WRITE_ROUTES } from '../../shared/sectionDesigner.js';
 import { runMetaAdsAutoRules } from '../../shared/metaAds.js';
 
 const worker = createSectionWorker({
@@ -16,7 +17,7 @@ const worker = createSectionWorker({
   section: 'site',
   mode: 'write',
   mount: '/api/site/write',
-  routes: [...SITE_WRITE_ROUTES, ...SITE_BUILDER_WRITE_ROUTES],
+  routes: [...SITE_WRITE_ROUTES, ...SITE_BUILDER_WRITE_ROUTES, ...DESIGNER_READ_ROUTES, ...DESIGNER_WRITE_ROUTES],
 });
 
 export default {

@@ -8,6 +8,7 @@ import WebCustomAgent from './WebCustomAgent';
 import SocialCustomAgent from './SocialCustomAgent';
 import MetaAdsControl from './MetaAdsControl';
 import WebChatHistory from './WebChatHistory';
+import DesignerStudio from './DesignerStudio';
 import { setSiteSectionUser } from './siteBridge';
 import '../payment-hub/payment-hub.css';
 import './my-site.css';
@@ -85,6 +86,8 @@ export default function MySiteWorkspace({ activeSubSection, user }) {
     content = <WebChatHistory user={user} brands={brands} />;
   } else if (activeSubSection === 'Meta Ads Control') {
     content = <MetaAdsControl user={user} brands={brands} />;
+  } else if (activeSubSection === 'AI Post & Page Designer') {
+    content = <DesignerStudio user={user} brands={brands} />;
   }
 
   return (

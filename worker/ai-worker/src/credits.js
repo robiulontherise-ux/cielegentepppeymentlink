@@ -47,6 +47,15 @@ export async function consumeReplyCredit(env, brandCode) {
   return { ok: data.ok === true, error: data.error || '', view: data.view || null, record: data.record || null };
 }
 
+// Atomic multi-credit charge for priced AI actions (Prompt 6 Designer:
+// 35 full generation / 12 single-block). Returns `{ ok, charged, view, error }`.
+export async function consumeDesignerCredits(env, brandCode, amount) {
+  const stub = creditStub(env, brandCode);
+  const data = await callStub(stub, '/consume-n', { body: { brand_unique_code: brandCode, amount }, brandCode });
+  if (!data) return { ok: false, error: 'credits_unavailable', charged: 0, view: null };
+  return { ok: data.ok === true, error: data.error || '', charged: Number(data.charged) || 0, view: data.view || null, record: data.record || null };
+}
+
 export async function topupCredits(env, brandCode, { amountBdt, credits } = {}) {
   const stub = creditStub(env, brandCode);
   const data = await callStub(stub, '/topup', {
@@ -100,6 +109,7 @@ export default {
   creditStub,
   readCredits,
   consumeReplyCredit,
+  consumeDesignerCredits,
   topupCredits,
   markCreditAlert,
   notifyCreditAlert,

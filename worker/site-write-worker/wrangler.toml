@@ -35,6 +35,14 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 binding = "AUTH_WORKER"
 service = "authworker"
 
+# Prompt 6 Designer: durable Workflow on socialagent-ai-worker (4 steps,
+# DeepSeek 20 RPM). Triggered by POST /designer/generate; the Workflow owns
+# credit deduction (35 full / 12 single-block) via AI_CREDITS_DO.
+[[services]]
+binding = "DESIGNER_WORKFLOW"
+service = "socialagent-ai-worker"
+entrypoint = "DesignerWorkflow"
+
 # Secrets (Dashboard -> Settings -> Variables and Secrets, never in this file):
 #   JWT_Secret  optional. When present the Worker verifies the session itself; when absent
 #               it delegates to authworker (`/api/auth/me` for owners, `/api/auth/nc/me`

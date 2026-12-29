@@ -7,6 +7,7 @@
 import {
   applyTopup,
   consumeCredit,
+  consumeCredits,
   creditView,
   markAlertSent,
   normalizeCreditRecord,
@@ -30,6 +31,7 @@ export async function writeStoredCredits(storage, record) {
  *
  *   GET  /state      -> current wallet (creates the 3,000 free credits on first read)
  *   POST /consume    -> atomic -1 (refuses at 0: `insufficient_credits`)
+ *   POST /consume-n  -> atomic -N for priced actions (Prompt 6 Designer: 35/12)
  *   POST /topup      -> +3,000 for ৳200 (any other amount is `invalid_amount`)
  *   POST /alert      -> records that the once-only alert was sent
  */
@@ -55,6 +57,18 @@ export async function handleCreditOp(storage, op, payload = {}, brandCode = '', 
     }
     await writeStoredCredits(storage, result.record);
     return { status: 200, body: { ok: true, record: result.record, view: creditView(result.record) } };
+  }
+
+  if (action === 'consume-n') {
+    const result = consumeCredits(current, payload.amount ?? payload.credits_cost, now);
+    if (!result.ok) {
+      return {
+        status: 200,
+        body: { ok: false, error: result.error || CREDIT_REASONS.INSUFFICIENT, charged: 0, record: current, view: creditView(current) },
+      };
+    }
+    await writeStoredCredits(storage, result.record);
+    return { status: 200, body: { ok: true, charged: result.charged, record: result.record, view: creditView(result.record) } };
   }
 
   if (action === 'topup') {

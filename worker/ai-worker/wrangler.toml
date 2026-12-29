@@ -20,6 +20,8 @@ routes = [
 AI_PRIMARY_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 AI_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast"
 AI_WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo"
+# Prompt 6 Designer coding model (Workers Paid, 20 RPM — separate quota).
+DESIGNER_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
 AI_TEXT_QUEUE_COUNT = "6"
 AI_VOICE_QUEUE_COUNT = "10"
 AI_DLQ_NAME = "social-agent-ai-dlq"
@@ -64,6 +66,14 @@ new_sqlite_classes = ["AiCreditObject"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["SocialChatShardObject"]
+
+# Prompt 6 — durable Cloudflare Workflow AI Post & Page Designer (4 steps).
+# Triggered by site-write-worker's POST /designer/generate (DESIGNER_WORKFLOW
+# service binding); credits are charged through AI_CREDITS_DO above.
+[[workflows]]
+binding = "DESIGNER_WORKFLOW"
+name = "post-page-designer"
+class_name = "DesignerWorkflow"
 
 # Paylink signature check (the `?s=1` product link is signed server-side).
 [[services]]

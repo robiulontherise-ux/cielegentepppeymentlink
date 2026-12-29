@@ -985,6 +985,12 @@ export function normalizePostRow(row = {}) {
     og_image: safeUrl(row.og_image),
     format_type: lower(row.format_type, 16) || 'standard',
     digital_settings: sanitizeConfig(digital) || {},
+    // Prompt 6 Designer structured blocks ride along on the post row (and in
+    // digital_settings for older readers). Sanitized by designerCore before
+    // they reach here; absent on ordinary Website Builder posts.
+    design_blocks: Array.isArray(row.design_blocks) ? row.design_blocks.slice(0, 24) : [],
+    design_seo: row.design_seo && typeof row.design_seo === 'object' ? row.design_seo : null,
+    shape: row.shape && typeof row.shape === 'object' ? row.shape : { shape: 'none', radius_pct: 0 },
     created_at: text(row.created_at, 40),
     updated_at: text(row.updated_at, 40),
   };
@@ -1293,4 +1299,3 @@ export default {
   trackingGatewayView,
   normalizeAgentConfig,
 };
-

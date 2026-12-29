@@ -458,6 +458,99 @@ function stockBadge(post) {
   return '';
 }
 
+// Review/rating display — the SAME style as the existing post cards
+// (authenticity + stock badges, then price). Designer posts carry the
+// rating fields; older posts simply omit it.
+function ratingBadge(post) {
+  const rating = Number(post && post.rating);
+  if (!Number.isFinite(rating) || rating <= 0) return '';
+  const count = Number(post && post.rating_count);
+  const stars = '★★★★★'.slice(0, Math.max(0, Math.min(5, Math.round(rating))));
+  const label = rating.toFixed(1) + (Number.isFinite(count) && count > 0 ? ' (' + escHtml(count) + ')' : '');
+  return '<span class="rating-badge" title="Customer rating"><span aria-hidden="true">' + stars + '</span> ' + escHtml(label) + '</span>';
+}
+
+// Prompt 6 — shared SAFE block renderer. The Designer Studio preview and the
+// published No-Code storefront render the exact same HTML from
+// the post design_blocks. Every value is escaped, every href goes through
+// safeUrl, and custom_safe_code is inserted ONLY after the server-side
+// validator has approved it (script/handlers/global CSS never reach here).
+// Showcase blocks render catalog links from the post index data the caller
+// passes in catalogBySlug — prices/ratings are never invented here.
+function designerShapeStyle(post) {
+  const shape = post && post.shape && typeof post.shape === 'object' ? post.shape : null;
+  if (!shape) return '';
+  if (shape.shape === 'circle') return 'border-radius:50%;clip-path:circle(50% at 50% 50%);object-fit:cover;';
+  const pct = Number(shape.radius_pct);
+  if (shape.shape === 'round' && Number.isFinite(pct) && pct > 0) {
+    return 'border-radius:' + Math.min(50, pct) + '%;object-fit:cover;';
+  }
+  return '';
+}
+
+function designerBlockHtml(block, catalogBySlug) {
+  if (!block || typeof block !== 'object') return '';
+  const type = String(block.type || 'post_body');
+  const heading = block.heading ? '<h2>' + escHtml(block.heading) + '</h2>' : '';
+  const sub = block.subheading ? '<p class="muted">' + escHtml(block.subheading) + '</p>' : '';
+  const body = block.body ? '<div style="white-space:pre-wrap">' + escHtml(block.body) + '</div>' : '';
+  const cta = block.cta_url
+    ? '<div class="row" style="margin-top:12px"><a class="btn-primary" href="' + escHtml(safeUrl(block.cta_url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(block.cta_label || 'Learn more') + '</a></div>'
+    : '';
+  const img = block.image_url
+    ? '<img src="' + escHtml(safeUrl(block.image_url)) + '" alt="' + escHtml(block.image_alt || block.heading || '') + '" loading="lazy" style="max-width:100%;' + designerShapeStyle({ shape: block.shape }) + '" />'
+    : '';
+  if (type === 'hero') return '<section class="p6-hero">' + img + heading + sub + body + cta + '</section>';
+  if (type === 'feature_grid') {
+    const cols = Math.min(4, Math.max(1, Number(block.columns) || 3));
+    const items = (Array.isArray(block.items) ? block.items : []).map((item) => '<div class="p6-feature">' + escHtml(item) + '</div>').join('');
+    return '<section class="p6-section">' + heading + sub + '<div class="p6-grid" style="--p6-cols:' + cols + '">' + items + '</div>' + body + '</section>';
+  }
+  if (type === 'testimonial') {
+    const stars = '★★★★★'.slice(0, Math.max(0, Math.min(5, Math.round(Number(block.rating) || 0))));
+    const who = block.author ? '<div class="muted">' + escHtml(block.author) + (block.role ? ' — ' + escHtml(block.role) : '') + '</div>' : '';
+    return '<section class="p6-section"><blockquote>' + escHtml(block.body || '') + '</blockquote>' + (stars ? '<div class="rating-badge">' + stars + '</div>' : '') + who + '</section>';
+  }
+  if (type === 'pricing') {
+    const price = Number(block.price) > 0 ? '<p class="price">' + escHtml(block.price) + ' ' + escHtml(block.currency || 'BDT') + '</p>' : '';
+    return '<section class="p6-section">' + heading + price + body + cta + '</section>';
+  }
+  if (type === 'faq') {
+    const faqs = (Array.isArray(block.faqs) ? block.faqs : []).map((faq) => '<details><summary>' + escHtml(faq.q || '') + '</summary><p>' + escHtml(faq.a || '') + '</p></details>').join('');
+    return '<section class="p6-section">' + heading + faqs + '</section>';
+  }
+  if (type === 'cta') return '<section class="p6-cta">' + heading + sub + body + cta + '</section>';
+  if (type === 'product_showcase' || type === 'course_showcase') {
+    const cols = Math.min(4, Math.max(1, Number(block.columns) || 3));
+    const slugs = Array.isArray(block.item_slugs) ? block.item_slugs : [];
+    const cards = slugs.map((slug) => {
+      const item = catalogBySlug && catalogBySlug[slug] ? catalogBySlug[slug] : null;
+      if (!item) return '';
+      return '<a class="card" href="' + escHtml(postHref(item)) + '"><div class="card-body"><h3>' + escHtml(item.title || slug) + '</h3>'
+        + ratingBadge(item)
+        + (Number(item.price) > 0 ? '<div class="price">' + escHtml(item.price) + '</div>' : '') + '</div></a>';
+    }).join('');
+    return '<section class="p6-section">' + heading + sub + '<div class="p6-grid" style="--p6-cols:' + cols + '">' + cards + '</div></section>';
+  }
+  if (type === 'custom_safe_code') {
+    // Server-validated sandboxed markup. Rendered inside an isolated
+    // container class; the validator already rejected script/handlers/
+    // global CSS/non-social iframes before this record was published.
+    return '<section class="p6-safe">' + String(block.code || '') + '</section>';
+  }
+  return '<section class="p6-section">' + img + heading + sub + body + cta + '</section>';
+}
+
+function renderDesignBlocks(post, catalogBySlug) {
+  const blocks = post && Array.isArray(post.design_blocks) ? post.design_blocks : [];
+  if (!blocks.length) return '';
+  const rank = { top: 0, middle: 1, bottom: 2 };
+  const ordered = blocks.map((block, index) => ({ block: block, index: index }))
+    .sort((a, b) => ((rank[a.block && a.block.placement] !== undefined ? rank[a.block.placement] : 1) - (rank[b.block && b.block.placement] !== undefined ? rank[b.block.placement] : 1)) || a.index - b.index)
+    .map((entry) => entry.block);
+  return ordered.map((block) => designerBlockHtml(block, catalogBySlug || {})).join('');
+}
+
 function postHref(post) {
   return '/category/' + encodeURIComponent((post && post.category) || 'general')
     + '/' + encodeURIComponent((post && post.slug) || '');
@@ -475,6 +568,7 @@ function renderCards(posts) {
       + '<div class="card-body"><h3>' + escHtml(post.title) + '</h3>'
       + authenticityBadge(post)
       + stockBadge(post)
+      + ratingBadge(post)
       + (Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '<div class="muted">Free</div>')
       + '<span class="btn-primary" style="margin-top:auto">View Details</span></div></a>';
   }).join('') + '</div>';
@@ -604,6 +698,16 @@ function renderLayout(options) {
     + '.stock-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px}'
     + '.stock-badge.low{background:rgba(245,158,11,.12);color:#fbbf24;border:1px solid rgba(245,158,11,.3)}'
     + '.stock-badge.out{background:rgba(239,68,68,.14);color:#f87171;border:1px solid rgba(239,68,68,.35)}'
+    // Review/rating badge — same pill style as the badges above.
+    + '.rating-badge{align-self:flex-start;display:inline-block;font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.12);color:#34d399;border:1px solid rgba(16,185,129,.3)}'
+    // Prompt 6 Designer safe blocks — fully scoped under .post-box, no global selectors.
+    + '.post-box .p6-hero,.post-box .p6-section,.post-box .p6-cta{margin:0 0 22px}'
+    + '.post-box .p6-hero h2,.post-box .p6-section h2,.post-box .p6-cta h2{margin:0 0 8px;font-size:1.35rem}'
+    + '.post-box .p6-grid{display:grid;grid-template-columns:repeat(var(--p6-cols,3),minmax(0,1fr));gap:14px;margin-top:12px}'
+    + '.post-box .p6-feature{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);padding:14px;font-size:.92rem}'
+    + '.post-box .p6-safe{margin:0 0 22px;overflow:hidden}'
+    + '.post-box .p6-safe *{max-width:100%}'
+    + '@media (max-width:640px){.post-box .p6-grid{grid-template-columns:repeat(1,minmax(0,1fr))}}'
     // Desktop/mobile responsive grid driven by the mobile_cols / desktop_cols settings.
     + '@media (max-width:640px){.wrap{padding:0 14px}.grid{grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:14px}.card-body{padding:13px}main{padding:22px 0}}'
     + '@media (min-width:641px){.grid{grid-template-columns:repeat(var(--cols-desktop,3),minmax(0,1fr))}}'
@@ -2057,6 +2161,21 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + encodeURIComponent(post.course_id) + '">Buy / Access Course</a></div>'
         : '';
       const thumb = postThumb(post);
+      // Prompt 6 showcase blocks reference real catalog rows by slug. Resolve
+      // them from the public posts index so cards show real title/price/rating
+      // (never invented values). Falls back to an empty map on any failure.
+      let catalogBySlug = {};
+      if (Array.isArray(post.design_blocks) && post.design_blocks.length) {
+        try {
+          const catalogRes = await fetchMiddleData(env, '/api/nc/v1/posts', ctx);
+          const catalogPosts = catalogRes && Array.isArray(catalogRes.posts) ? catalogRes.posts : [];
+          for (const item of catalogPosts) {
+            if (item && item.slug) catalogBySlug[String(item.slug)] = item;
+          }
+        } catch (e) {
+          catalogBySlug = {};
+        }
+      }
       return htmlResponse(renderLayout({
         title: (post.seoTitle || post.title) + ' — ' + design.siteName,
         design: design,
@@ -2071,8 +2190,11 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + '<h1>' + escHtml(post.title) + '</h1>'
           + authenticityBadge(post)
           + stockBadge(post)
+          + ratingBadge(post)
           + (Number(post.price) > 0 ? '<p class="price">' + escHtml(post.price) + '</p>' : '')
-          + '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>'
+          + (Array.isArray(post.design_blocks) && post.design_blocks.length
+            ? renderDesignBlocks(post, catalogBySlug)
+            : '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>')
           + accessHtml
           + buttonsHtml
           + '</article>',
@@ -2451,4 +2573,3 @@ const RUNTIME_SOURCE_ALL = [
   RUNTIME_SOURCE_MAIN_B,
   RUNTIME_SOURCE_AGENT,
 ].join('');
-

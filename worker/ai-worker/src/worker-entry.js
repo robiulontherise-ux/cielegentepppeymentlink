@@ -6,5 +6,6 @@ import worker, { handleQueue, handleRequest } from './index.js';
 
 export { AiCreditObject } from './credit-object.js';
 export { SocialChatShardObject } from './social-chat-shard-object.js';
+export { DesignerWorkflow } from './designer-workflow.js';
 export { handleQueue, handleRequest };
 export default worker;
