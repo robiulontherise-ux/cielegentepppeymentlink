@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   BellRing,
@@ -35,6 +36,8 @@ export default function BrandTab({
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [activeDropdown, setActiveDropdown] = useState(null);
+  const dropdownRef = useRef(null);
+  const triggerRefs = useRef(new Map());
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -57,6 +60,54 @@ export default function BrandTab({
     const timer = window.setTimeout(() => setPendingStep(2), 1200);
     return () => window.clearTimeout(timer);
   }, [hasBrandOperation]);
+
+  useEffect(() => {
+    if (!activeDropdown) return undefined;
+    const handlePointerDown = (event) => {
+      const target = event.target;
+      if (dropdownRef.current?.contains(target)) return;
+      const triggerEl = triggerRefs.current.get(activeDropdown.key);
+      if (triggerEl?.contains(target)) return;
+      setActiveDropdown(null);
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setActiveDropdown(null);
+    };
+    const handleViewportChange = () => setActiveDropdown(null);
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('resize', handleViewportChange);
+    };
+  }, [activeDropdown]);
+
+  function getBrandRowKey(brand, index = 0) {
+    return String(brand?.id || brand?.request_id || `brand-${index}`);
+  }
+
+  function toggleDropdown(event, brand, rowKey) {
+    if (activeDropdown?.key === rowKey) {
+      setActiveDropdown(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 196;
+    const menuHeight = 96;
+    const pad = 8;
+    const left = Math.min(
+      Math.max(pad, rect.right - menuWidth),
+      Math.max(pad, window.innerWidth - menuWidth - pad),
+    );
+    const openUp = rect.bottom + 6 + menuHeight > window.innerHeight - pad && rect.top - menuHeight - 6 >= pad;
+    const top = openUp ? rect.top - menuHeight - 6 : rect.bottom + 6;
+    setActiveDropdown({ key: rowKey, brand, top, left });
+  }
 
   // Service-alert Telegram status (tier 1 of the alert priority).
   const loadAlertStatus = useCallback(async (quiet = true) => {
@@ -133,8 +184,12 @@ export default function BrandTab({
   }
 
   function openEdit(brand) {
-    setEditingId(brand.id);
     setActiveDropdown(null);
+    if (!brand?.id) {
+      showToast('This failed brand was not saved yet. Delete it and try adding it again.', 'error');
+      return;
+    }
+    setEditingId(brand.id);
     const links = brand.redirect_links || {};
     setBrandForm({
       ...EMPTY_BRAND_FORM,
@@ -249,8 +304,16 @@ export default function BrandTab({
 
   function confirmDelete() {
     if (!deleteTarget) return;
-    setBrands((prev) => prev.filter((item) => String(item.id) !== String(deleteTarget.id)));
-    onDeleteBrandCleanup?.(deleteTarget.id);
+    const targetId = deleteTarget.id ? String(deleteTarget.id) : '';
+    const targetRequestId = deleteTarget.request_id ? String(deleteTarget.request_id) : '';
+    setBrands((prev) => prev.filter((item) => {
+      if (targetId && item.id) return String(item.id) !== targetId;
+      if (targetRequestId && item.request_id) return String(item.request_id) !== targetRequestId;
+      return item !== deleteTarget;
+    }));
+    if (deleteTarget.id) {
+      onDeleteBrandCleanup?.(deleteTarget.id);
+    }
     setDeleteTarget(null);
     setActiveDropdown(null);
     showToast('Brand deleted successfully.', 'success');
@@ -287,18 +350,6 @@ export default function BrandTab({
         <p>
           Brand তৈরি করার পর Service &amp; Billing থেকে সার্ভিস কিনুন; কেনা সার্ভিসটি এই Brand-এর জন্য চালু হবে। চাইলে একাধিক Brand তৈরি করতে পারবেন।
         </p>
-        <details className="ms-terms-details">
-          <summary className="ms-terms-summary">শর্তাবলি (Terms &amp; Conditions)</summary>
-          <div className="ms-terms-body">
-            <ul>
-              <li>প্রথম ২টি Brand-এ Service &amp; Billing-এ দেখানো স্বাভাবিক subscription plan প্রযোজ্য।</li>
-              <li>৩য় ও পরবর্তী প্রতিটি Brand তৈরি করার সময় একবার US$100 অতিরিক্ত fee দিতে হবে; এটি monthly fee নয়।</li>
-              <li>
-                প্রতি Brand-এর monthly billing period-এ payment volume US$1,000-এর নিচে থাকলে স্বাভাবিক base plan প্রযোজ্য। US$1,000 হলে 2 গুণ, US$2,000 হলে 3 গুণ, US$3,000 হলে 4 গুণ হবে; এরপর প্রতি অতিরিক্ত US$1,000-এ multiplier আরও 1 গুণ করে বাড়বে।
-              </li>
-            </ul>
-          </div>
-        </details>
       </div>
 
       <div className="ms-note-amber" role="note">
@@ -403,8 +454,10 @@ export default function BrandTab({
                   </td>
                 </tr>
               ) : (
-                brands.map((brand, index) => (
-                  <tr key={brand.id || brand.request_id || `brand-${index}`} className={brand.status === 'processing' ? 'ms-opacity-dim' : ''}>
+                brands.map((brand, index) => {
+                  const rowKey = getBrandRowKey(brand, index);
+                  return (
+                  <tr key={rowKey} className={brand.status === 'processing' ? 'ms-opacity-dim' : ''}>
                     <td className="ms-muted-text">{index + 1}</td>
                     <td>
                       <div className="ms-brand-cell">
@@ -415,10 +468,18 @@ export default function BrandTab({
                             {brand.name ? brand.name.charAt(0).toUpperCase() : 'B'}
                           </div>
                         )}
+                        <div className="ms-brand-meta">
                           <strong>{brand.name}</strong>
                           <small className="ms-muted-text">
                             SN {brand.serial || '—'} · Unique Code {brand.brand_unique_code || '—'} · v{brand.version || 1}
                           </small>
+                          {brand.status === 'failed' && brand.error && (
+                            <small className="ms-brand-row-error" role="alert">
+                              <AlertCircle size={13} />
+                              <span>{brand.error}</span>
+                            </small>
+                          )}
+                        </div>
                       </div>
                     </td>
                     <td>
@@ -436,6 +497,7 @@ export default function BrandTab({
                     </td>
                     <td>
                       <span
+                        title={brand.status === 'failed' && brand.error ? brand.error : undefined}
                         className={`ms-status-pill ${
                           brand.status === 'processing'
                             ? 'processing'
@@ -455,33 +517,23 @@ export default function BrandTab({
                     <td className="ms-align-right ms-action-cell">
                       <button
                         type="button"
-                          disabled={brand.status === 'processing' || !brand.id}
+                        ref={(el) => {
+                          if (el) triggerRefs.current.set(rowKey, el);
+                          else triggerRefs.current.delete(rowKey);
+                        }}
+                        disabled={brand.status === 'processing'}
                         className="ms-icon-btn"
                         aria-label={`Actions for ${brand.name}`}
-                        onClick={() => setActiveDropdown(activeDropdown === brand.id ? null : brand.id)}
+                        aria-expanded={activeDropdown?.key === rowKey}
+                        aria-haspopup="menu"
+                        onClick={(event) => toggleDropdown(event, brand, rowKey)}
                       >
                         <MoreVertical size={18} />
                       </button>
-                      {activeDropdown === brand.id && (
-                        <div className="ms-dropdown-menu">
-                          <button type="button" onClick={() => openEdit(brand)}>
-                            <Edit size={15} /> Edit Brand Settings
-                          </button>
-                          <button
-                            type="button"
-                            className="danger"
-                            onClick={() => {
-                              setDeleteTarget(brand);
-                              setActiveDropdown(null);
-                            }}
-                          >
-                            <Trash2 size={15} /> Delete Brand
-                          </button>
-                        </div>
-                      )}
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -856,6 +908,36 @@ export default function BrandTab({
             </div>
           </div>
         </div>
+      )}
+      {activeDropdown && typeof document !== 'undefined' && createPortal(
+        <div
+          ref={dropdownRef}
+          className="ms-dropdown-menu"
+          role="menu"
+          style={{ top: `${activeDropdown.top}px`, left: `${activeDropdown.left}px` }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={activeDropdown.brand.status === 'processing'}
+            onClick={() => openEdit(activeDropdown.brand)}
+          >
+            <Edit size={15} /> Edit Brand Settings
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="danger"
+            disabled={activeDropdown.brand.status === 'processing'}
+            onClick={() => {
+              setDeleteTarget(activeDropdown.brand);
+              setActiveDropdown(null);
+            }}
+          >
+            <Trash2 size={15} /> Delete Brand
+          </button>
+        </div>,
+        document.body,
       )}
     </div>
   );

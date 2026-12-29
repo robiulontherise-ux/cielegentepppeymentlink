@@ -145,6 +145,51 @@ export async function persistCreate(env, event, DatabaseClient = Client) {
   if (key !== requestKey && key !== canonicalKey) await env.BRAND_KV.delete(key);
 }
 
+function sanitizeErrorText(value, max = 240) {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-db-url]')
+    .replace(/(password|pwd|pass|secret|token|authorization|apikey|api_key)\s*[:=]\s*(['"]?)[^\s"',;]+\2/gi, '$1=[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')
+    .replace(/whsec_[A-Za-z0-9]+/gi, 'whsec_[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function summarizeBrandError(error) {
+  const code = sanitizeErrorText(error?.code, 32);
+  const rawMessage = String(error?.message || '');
+  const lower = rawMessage.toLowerCase();
+
+  if (lower.includes('hyperdrive binding is unavailable')) {
+    return 'Hyperdrive binding unavailable';
+  }
+  if (/^[A-Z0-9]{5}$/.test(code)) {
+    const column = typeof error?.column === 'string' && /^[a-zA-Z0-9_]+$/.test(error.column) ? error.column : '';
+    const constraint = typeof error?.constraint === 'string' && /^[a-zA-Z0-9_]+$/.test(error.constraint) ? error.constraint : '';
+    if (column) return `Database error (code ${code}, column ${column})`;
+    if (constraint) return `Database error (code ${code}, constraint ${constraint})`;
+    return `Database error (code ${code})`;
+  }
+  if (
+    lower.includes('hyperdrive')
+    || lower.includes('econnrefused')
+    || lower.includes('econnreset')
+    || lower.includes('etimedout')
+    || lower.includes('enotfound')
+    || lower.includes('timeout')
+    || lower.includes('connection terminated')
+    || lower.includes('connection refused')
+    || lower.includes('password authentication failed')
+    || lower.includes('ssl')
+    || (code && /^E[A-Z]+$/.test(code))
+  ) {
+    return code ? `Hyperdrive connection failed (${code})` : 'Hyperdrive connection failed';
+  }
+  return 'Unable to save this Brand to the database.';
+}
+
 export default {
   async queue(batch, env) {
     for (const message of batch.messages) {
@@ -159,8 +204,16 @@ export default {
         await persistCreate(env, event);
         message.ack();
       } catch (error) {
-        console.error('brand create consumer failed', error);
-        await markFailed(env, recordKey, record, 'Unable to save this Brand to the database.');
+        const sanitizedError = {
+          code: sanitizeErrorText(error?.code, 64) || null,
+          detail: sanitizeErrorText(error?.detail, 240) || null,
+          column: sanitizeErrorText(error?.column, 80) || null,
+          constraint: sanitizeErrorText(error?.constraint, 120) || null,
+          message: sanitizeErrorText(error?.message, 240) || 'Unknown error',
+        };
+        const summary = summarizeBrandError(error);
+        console.error('brand create consumer failed', sanitizedError);
+        await markFailed(env, recordKey, record, summary);
         if (Number(message.attempts || 1) >= MAX_ATTEMPTS) {
           message.ack();
         } else {
