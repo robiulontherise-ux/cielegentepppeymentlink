@@ -204,13 +204,13 @@ export default function DashboardTab({
       });
     }
   }
-  const liveKeys = new Set(liveRows.map((row) => `${row.brand_id}|${row.number}`));
+  const liveKeys = new Set(liveRows.map((row) => `${row.brand_id}|${String(row.provider || '').toLowerCase()}|${row.number}`));
 
   // 2) Fallback rows — a saved gateway row whose device has not reported yet.
   const fallbackRows = gatewayNumbers
     .filter((gw) => gw.brand_id && isEnabled(gw.provider))
     .filter((gw) => !activeBrandId || String(gw.brand_id) === activeBrandId)
-    .filter((gw) => !liveKeys.has(`${gw.brand_id}|${gw.number}`))
+    .filter((gw) => !liveKeys.has(`${gw.brand_id}|${String(gw.provider || '').toLowerCase()}|${gw.number}`))
     .map((gw, index) => {
       const lim = providerLimits(gw.provider, doc);
       return {
@@ -336,7 +336,7 @@ export default function DashboardTab({
           <h2 className="ms-heading-lg">Yearly Personal MFS (৳4,00,000 Auto-Lock)</h2>
           <p className="ms-muted-xs">
             Personal MFS + Personal Bangla QR মিলিয়ে এই বছরের মোট (Business Bangla QR ও লোকাল
-            গেটওয়ে এতে গুনবে না)। ৳3,00,000 হলে হলুদ ওয়ার্নিং + একবার Telegram alert;
+            গেটওয়ে এতে গুনবে না)। ৳3,00,000 হলে হলুদ ওয়ার্নিং + Telegram/Email alert;
             ৳4,00,000 হলে শুধু Personal MFS স্থায়ীভাবে বন্ধ হবে — Business Bangla QR চালু থাকবে।
             হিসাব সম্পূর্ণ আমাদের সুরক্ষিত স্টোরেজে থাকে।
           </p>
@@ -375,11 +375,11 @@ export default function DashboardTab({
                   <div style={{ minWidth: 220, flex: 1 }}>
                     <div className="ms-progress-track">
                       <div
-                        className={`ms-progress-fill ${disabled || warning ? 'danger' : 'ok'}`}
+                        className={`ms-progress-fill ${disabled ? 'danger' : (warning ? 'warn' : 'ok')}`}
                         style={{ width: `${percent}%` }}
                       />
                     </div>
-                    <span className={`ms-progress-label ${disabled || warning ? 'danger' : ''}`}>
+                    <span className={`ms-progress-label ${disabled ? 'danger' : (warning ? 'warn' : '')}`}>
                       {percent.toFixed(1)}%
                     </span>
                   </div>
@@ -437,15 +437,17 @@ export default function DashboardTab({
                     </thead>
                     <tbody>
                       {gateways.map((row) => {
-                        const maxPerc = Math.max(
-                          percentOf(row.daily_amount_used, row.daily_amount_limit),
-                          percentOf(row.daily_count_used, row.daily_count_limit),
-                          percentOf(row.monthly_amount_used, row.monthly_amount_limit),
-                          percentOf(row.monthly_count_used, row.monthly_count_limit),
-                        );
-                        const isNear = maxPerc >= 80;
+                        const dAmtPct = percentOf(row.daily_amount_used, row.daily_amount_limit);
+                        const dCntPct = percentOf(row.daily_count_used, row.daily_count_limit);
+                        const mAmtPct = percentOf(row.monthly_amount_used, row.monthly_amount_limit);
+                        const mCntPct = percentOf(row.monthly_count_used, row.monthly_count_limit);
+                        const maxPerc = Math.max(dAmtPct, dCntPct, mAmtPct, mCntPct);
+                        const isFull = row.limit_reached === true || maxPerc >= 100;
+                        const isWarn = !isFull && maxPerc >= 80;
+                        const tone = isFull ? 'danger' : (isWarn ? 'warn' : 'ok');
+                        const metricTone = (pct) => (pct >= 100 ? 'danger' : (pct >= 80 ? 'warn' : ''));
                         return (
-                          <tr key={row.key} className={isNear && !row.limit_reached ? 'ms-row-alert' : ''}>
+                          <tr key={row.key} className={isFull ? 'ms-row-alert' : (isWarn ? 'ms-row-warn' : '')}>
                             <td>
                               <div className="ms-provider-cell">
                                 <span title={PROVIDER_NOTES[String(row.provider || '').toLowerCase()] || ''}>
@@ -457,9 +459,11 @@ export default function DashboardTab({
                             <td>
                               <div className="ms-number-stack">
                                 <div className="ms-number-line">
-                                  <span className={row.limit_reached ? 'ms-strike' : 'ms-text-white'}>{row.number}</span>
-                                  {row.limit_reached ? (
+                                  <span className={isFull ? 'ms-strike' : 'ms-text-white'}>{row.number}</span>
+                                  {isFull ? (
                                     <span className="ms-badge-red">LIMIT REACHED</span>
+                                  ) : isWarn ? (
+                                    <span className="ms-badge-amber">⚠️ {maxPerc.toFixed(0)}% WARN</span>
                                   ) : row.active ? (
                                     <span className="ms-badge-emerald">✅ ACTIVE</span>
                                   ) : (
@@ -471,19 +475,19 @@ export default function DashboardTab({
                                 </span>
                               </div>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percentOf(row.daily_amount_used, row.daily_amount_limit) >= 80 ? 'danger' : ''}`}>
+                            <td className={`ms-align-right ms-num-cell ${metricTone(dAmtPct)}`}>
                               {formatMoney(row.daily_amount_used)}{' '}
                               <span className="ms-limit-sub">/ {formatMoney(row.daily_amount_limit)}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percentOf(row.daily_count_used, row.daily_count_limit) >= 80 ? 'danger' : ''}`}>
+                            <td className={`ms-align-right ms-num-cell ${metricTone(dCntPct)}`}>
                               {row.daily_count_used}{' '}
                               <span className="ms-limit-sub">/ {row.daily_count_limit}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percentOf(row.monthly_amount_used, row.monthly_amount_limit) >= 80 ? 'danger' : ''}`}>
+                            <td className={`ms-align-right ms-num-cell ${metricTone(mAmtPct)}`}>
                               {formatMoney(row.monthly_amount_used)}{' '}
                               <span className="ms-limit-sub">/ {formatMoney(row.monthly_amount_limit)}</span>
                             </td>
-                            <td className={`ms-align-right ms-num-cell ${percentOf(row.monthly_count_used, row.monthly_count_limit) >= 80 ? 'danger' : ''}`}>
+                            <td className={`ms-align-right ms-num-cell ${metricTone(mCntPct)}`}>
                               {row.monthly_count_used}{' '}
                               <span className="ms-limit-sub">/ {row.monthly_count_limit}</span>
                             </td>
@@ -491,11 +495,11 @@ export default function DashboardTab({
                               <div className="ms-progress-wrap">
                                 <div className="ms-progress-track">
                                   <div
-                                    className={`ms-progress-fill ${isNear ? 'danger' : 'ok'}`}
+                                    className={`ms-progress-fill ${tone}`}
                                     style={{ width: `${maxPerc}%` }}
                                   />
                                 </div>
-                                <span className={`ms-progress-label ${isNear ? 'danger' : ''}`}>
+                                <span className={`ms-progress-label ${tone === 'ok' ? '' : tone}`}>
                                   {maxPerc.toFixed(1)}%
                                 </span>
                               </div>

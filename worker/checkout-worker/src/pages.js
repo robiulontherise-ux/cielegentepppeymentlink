@@ -342,10 +342,36 @@ export function renderLoginRequiredPage({ paylink, brand, loginUrl }) {
   return pageShell({ title: 'Login required — Social Agent', body, data });
 }
 
-function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase }) {
+function exhaustedPersonalProviders(mfs) {
+  const hidden = new Set();
+  if (!mfs || typeof mfs !== 'object') return hidden;
+  const personalDisabled = mfs?.personal_mfs?.permanently_disabled === true
+    || mfs?.personal_mfs?.personal_disabled === true;
+  if (personalDisabled) return hidden; // handled as full personal_mfs group below
+  const providerRows = Array.isArray(mfs?.providers) ? mfs.providers : [];
+  for (const row of providerRows) {
+    const id = String(row?.provider || '').trim().toLowerCase();
+    if (!id) continue;
+    if (row.provider_enabled === false || row.limit_reached === true) {
+      hidden.add(id);
+    }
+  }
+  return hidden;
+}
+
+function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs = null }) {
   const groups = ['personal_mfs', 'local_merchant', 'international'];
+  const personalDisabled = mfs?.personal_mfs?.permanently_disabled === true
+    || mfs?.personal_mfs?.personal_disabled === true;
+  const hiddenPersonal = exhaustedPersonalProviders(mfs);
   return groups.map((category) => {
-    const items = (gateways || []).filter((item) => item.category === category);
+    let items = (gateways || []).filter((item) => item.category === category);
+    if (category === 'personal_mfs') {
+      if (personalDisabled) items = [];
+      else if (hiddenPersonal.size > 0) {
+        items = items.filter((item) => !hiddenPersonal.has(String(item?.id || '').trim().toLowerCase()));
+      }
+    }
     if (!items.length) return '';
     const offline = category === 'personal_mfs' && personalMfsOnline !== true;
     const pill = category === 'personal_mfs'
@@ -356,7 +382,7 @@ function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase }) {
       const img = logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />` : '';
       return `<button class="gw" type="button" data-gw="${escapeHtml(item.id)}" data-category="${escapeHtml(category)}" data-offline="${offline ? '1' : '0'}"${offline ? ' disabled' : ''}>${img}<span>${escapeHtml(item.name)}</span></button>`;
     }).join('');
-    return `<div class="gw-group">
+    return `<div class="gw-group" data-gw-group="${escapeHtml(category)}">
           <h3>${escapeHtml(GATEWAY_CATEGORY_LABELS[category] || category)} ${pill}</h3>
           <div class="gw-grid">${buttons}</div>
         </div>`;
@@ -442,7 +468,9 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
       client_id: clientId,
       brand_id: brandId,
       numbers: mfsNumbers,
+      providers: Array.isArray(mfs?.providers) ? mfs.providers : [],
       limit_reached: mfs?.limit_reached === true,
+      permanently_disabled: mfs?.personal_mfs?.permanently_disabled === true || mfs?.personal_mfs?.personal_disabled === true,
       status_url: statusUrl,
       verify_phone: typeof invoice.verify_phone === 'boolean' ? invoice.verify_phone : brand.verifyPhone === true,
       verify_trx_id: typeof invoice.verify_trx_id === 'boolean' ? invoice.verify_trx_id : brand.verifyTrxId === true,
@@ -518,7 +546,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
       ${reportFormHtml}
       <section id="sa-gateways"${initial === 'gateways' ? '' : ' hidden'}>
         <h2>Choose a payment method</h2>
-        ${renderGatewayGroups(gateways, { personalMfsOnline, assetsBase })}
+        ${renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs })}
         <div id="sa-mfs-warning" class="report-panel" hidden></div>
         <div id="sa-mfs-modes" class="report-panel" hidden>
           <p><strong>How should this payment be verified?</strong></p>
@@ -635,6 +663,28 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
           modesBox.setAttribute('data-provider', provider || '');
           modesBox.hidden = false;
         }
+        function syncProviderVisibility(status) {
+          var personalDisabled = !!(status && status.personal_mfs && (status.personal_mfs.permanently_disabled === true || status.personal_mfs.personal_disabled === true));
+          var hidden = {};
+          if (status && Array.isArray(status.providers)) {
+            for (var p = 0; p < status.providers.length; p += 1) {
+              var entry = status.providers[p];
+              var pid = String(entry && entry.provider || '').toLowerCase();
+              if (!pid) continue;
+              if (entry.provider_enabled === false || entry.limit_reached === true) hidden[pid] = true;
+            }
+          }
+          var buttons = document.querySelectorAll('[data-gw][data-category="personal_mfs"]');
+          var visibleCount = 0;
+          for (var i = 0; i < buttons.length; i += 1) {
+            var id = String(buttons[i].getAttribute('data-gw') || '').toLowerCase();
+            var shouldHide = personalDisabled || hidden[id] === true;
+            buttons[i].hidden = shouldHide;
+            if (!shouldHide) visibleCount += 1;
+          }
+          var group = document.querySelector('[data-gw-group="personal_mfs"]');
+          if (group && buttons.length) group.hidden = visibleCount === 0;
+        }
         function refreshStatus() {
           if (mfs.fetched || !data.personal_mfs.status_url) return Promise.resolve();
           mfs.fetched = true;
@@ -642,6 +692,10 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
             .then(function (response) { return response.json(); })
             .then(function (status) {
               mfs.online = status && status.online === true;
+              if (status && Array.isArray(status.providers)) data.personal_mfs.providers = status.providers;
+              if (status && status.personal_mfs) {
+                data.personal_mfs.permanently_disabled = status.personal_mfs.permanently_disabled === true || status.personal_mfs.personal_disabled === true;
+              }
               if (status && Array.isArray(status.devices)) {
                 var numbers = [];
                 for (var i = 0; i < status.devices.length; i += 1) {
@@ -664,6 +718,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
                 });
                 if (numbers.length) data.personal_mfs.numbers = numbers.slice(0, 4);
               }
+              syncProviderVisibility(status);
             })
             .catch(function () { /* keep the embedded status */ });
         }
@@ -676,8 +731,13 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
               markOffline('Personal MFS is offline right now. Choose another payment method.');
               return;
             }
-            // Both numbers of this provider are full -> limit_reached.
+            if (data.personal_mfs.permanently_disabled) {
+              warn('Personal MFS has reached its yearly limit. Please choose another payment method.');
+              return;
+            }
+            // All numbers of this provider are full -> hide ONLY this provider.
             if (numbersFor(provider).length && !numberFor(provider)) {
+              button.hidden = true;
               warn('This wallet has reached its daily/monthly limit. Please choose another payment method.');
               return;
             }

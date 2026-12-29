@@ -229,15 +229,21 @@ test('an SMS that arrives before the invoice still pays it (24-hour buffer)', ()
 });
 
 test('daily and monthly limits reset automatically when the date / month changes', () => {
+  const providers = {
+    providers: {
+      bkash: { enabled: true, daily_count_limit: 5, monthly_count_limit: 2, daily_amount_limit: 0, monthly_amount_limit: 0 },
+    },
+  };
   let state = registerDevice(createClientMfsState(), {
     brandId: BRAND,
     deviceId: 'device-1',
-    numbers: [{ number: '01700000001', provider: 'bkash', daily_limit: 5, monthly_limit: 2 }],
+    numbers: [{ number: '01700000001', provider: 'bkash', daily_limit: 99, monthly_limit: 99 }],
   }, NOW).state;
 
   const first = consumeSms(state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'bkash', sender_phone: '01700000001', amount: 10, trx_id: 'TXN3000' },
   }, NOW);
   assert.equal(first.matched, false);
@@ -247,6 +253,7 @@ test('daily and monthly limits reset automatically when the date / month changes
   const second = consumeSms(state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'bkash', sender_phone: '01700000001', amount: 10, trx_id: 'TXN3001' },
   }, NOW + 60_000);
   assert.equal(second.reason, 'no_matching_invoice');
@@ -255,16 +262,18 @@ test('daily and monthly limits reset automatically when the date / month changes
   const monthlyBlocked = consumeSms(state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'bkash', sender_phone: '01700000001', amount: 10, trx_id: 'TXN3002' },
   }, NOW + 120_000);
   assert.equal(monthlyBlocked.matched, false);
   assert.equal(monthlyBlocked.reason, 'monthly_limit_exceeded');
 
-  // Next UTC month: both counters reset.
+  // Next Asia/Dhaka month: both counters reset.
   const nextMonth = Date.parse('2027-01-02T00:00:00.000Z');
   const monthlyReset = consumeSms(monthlyBlocked.state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'bkash', sender_phone: '01700000001', amount: 10, trx_id: 'TXN3003' },
   }, nextMonth);
   assert.equal(monthlyReset.reason, 'no_matching_invoice');
@@ -273,16 +282,22 @@ test('daily and monthly limits reset automatically when the date / month changes
   assert.equal(resetNumber.monthly_used, 1);
 });
 
-test('the daily counter resets on the next UTC day', () => {
+test('the daily counter resets on the next Asia/Dhaka day', () => {
+  const providers = {
+    providers: {
+      nagad: { enabled: true, daily_count_limit: 1, monthly_count_limit: 100, daily_amount_limit: 0, monthly_amount_limit: 0 },
+    },
+  };
   let state = registerDevice(createClientMfsState(), {
     brandId: BRAND,
     deviceId: 'device-1',
-    numbers: [{ number: '01700000002', provider: 'nagad', daily_limit: 1, monthly_limit: 100 }],
+    numbers: [{ number: '01700000002', provider: 'nagad', daily_limit: 99, monthly_limit: 999 }],
   }, NOW).state;
 
   const first = consumeSms(state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'nagad', sender_phone: '01700000002', amount: 10, trx_id: 'TXN4000' },
   }, NOW);
   assert.equal(first.reason, 'no_matching_invoice');
@@ -291,6 +306,7 @@ test('the daily counter resets on the next UTC day', () => {
   const blocked = consumeSms(state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'nagad', sender_phone: '01700000002', amount: 10, trx_id: 'TXN4001' },
   }, NOW + 60_000);
   assert.equal(blocked.reason, 'daily_limit_exceeded');
@@ -299,6 +315,7 @@ test('the daily counter resets on the next UTC day', () => {
   const afterReset = consumeSms(blocked.state, {
     brandId: BRAND,
     deviceId: 'device-1',
+    providers,
     sms: { provider: 'nagad', sender_phone: '01700000002', amount: 10, trx_id: 'TXN4002' },
   }, nextDay);
   assert.equal(afterReset.reason, 'no_matching_invoice');

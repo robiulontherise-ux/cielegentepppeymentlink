@@ -22,9 +22,23 @@ import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
 const MAX_DEVICES_PER_BRAND = 2;
 const MAX_NUMBERS_PER_DEVICE = 2;
 
-const toLimit = (value) => {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : 0;
+const SUPER_ADMIN_LIMIT_FALLBACKS = {
+  bkash: { daily_amount_limit: 50000, daily_count_limit: 100, monthly_amount_limit: 300000, monthly_count_limit: 250 },
+  nagad: { daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 250 },
+  upay: { daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 1000 },
+  rocket: { daily_amount_limit: 50000, daily_count_limit: 50, monthly_amount_limit: 300000, monthly_count_limit: 100 },
+  cellfin: { daily_amount_limit: 30000, daily_count_limit: 20, monthly_amount_limit: 100000, monthly_count_limit: 50 },
+  tap: { daily_amount_limit: 50000, daily_count_limit: 1000, monthly_amount_limit: 300000, monthly_count_limit: 6000 },
+  mcash: { daily_amount_limit: 50000, daily_count_limit: 25, monthly_amount_limit: 200000, monthly_count_limit: 50 },
+  pathao_pay: { daily_amount_limit: 25000, daily_count_limit: 50, monthly_amount_limit: 200000, monthly_count_limit: 300 },
+  ok_wallet: { daily_amount_limit: 30000, daily_count_limit: 50, monthly_amount_limit: 200000, monthly_count_limit: 300 },
+  islamic_wallet: { daily_amount_limit: 25000, daily_count_limit: 20, monthly_amount_limit: 100000, monthly_count_limit: 100 },
+};
+
+const pctOf = (used, limit) => {
+  const max = Number(limit) || 0;
+  if (max <= 0) return 0;
+  return Math.min((Number(used) || 0) / max * 100, 100);
 };
 
 export default function GatewaySettings({ brands, isAdmin }) {
@@ -57,14 +71,9 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [liveNumbers, setLiveNumbers] = useState({});
   const [banglaQr, setBanglaQr] = useState(null);
   const [banglaQrBusy, setBanglaQrBusy] = useState("");
-  const [banglaQrDraft, setBanglaQrDraft] = useState({});
   // Per-brand KV + DO state: `yearly_personal_mfs_total / 400000` + permanent lock.
   const [brandServices, setBrandServices] = useState([]);
   const [additionalNumbers, setAdditionalNumbers] = useState([]);
-  const [dailyLimit, setDailyLimit] = useState("50000");
-  const [monthlyLimit, setMonthlyLimit] = useState("300000");
-  const [secondaryDailyLimit, setSecondaryDailyLimit] = useState("");
-  const [secondaryMonthlyLimit, setSecondaryMonthlyLimit] = useState("");
   const [minAmount, setMinAmount] = useState("1");
   const [maxAmount, setMaxAmount] = useState("100000");
   const [currency, setCurrency] = useState("BDT");
@@ -102,7 +111,8 @@ export default function GatewaySettings({ brands, isAdmin }) {
         for (const device of Array.isArray(data.devices) ? data.devices : []) {
           for (const number of Array.isArray(device?.numbers) ? device.numbers : []) {
             if (!number?.number) continue;
-            live[`${device.brand_id}|${number.number}`] = { ...number, brand_id: device.brand_id };
+            const prov = String(number.provider || "").trim().toLowerCase();
+            live[`${device.brand_id}|${prov}|${number.number}`] = { ...number, brand_id: device.brand_id };
           }
         }
         setLiveNumbers(live);
@@ -229,54 +239,20 @@ export default function GatewaySettings({ brands, isAdmin }) {
         )}
 
         {isPersonal ? (
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="text-[11px] text-slate-400">Limit Source
-              <select
-                value={entry.limit_source || "nagad"}
-                onChange={(event) => void saveBanglaQr(qrType, { limit_source: event.target.value })}
-                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-              >
-                <option value="nagad">Nagad (৳50,000 / 50 daily · ৳300,000 / 250 monthly)</option>
-                <option value="cellfin">CellFin (৳30,000 / 20 daily · ৳100,000 / 50 monthly)</option>
-                <option value="custom">Custom Limit</option>
-              </select>
-            </label>
-            <div className="text-[11px] text-slate-400">
-              Active limits
-              <p className="mt-1 text-slate-200">
-                {limits.daily_amount_limit || 0} ৳ / {limits.daily_count_limit || 0} daily ·{" "}
-                {limits.monthly_amount_limit || 0} ৳ / {limits.monthly_count_limit || 0} monthly
-              </p>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-300">Active Limits (Read-Only · Admin Policy)</span>
+              <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                Source: {String(entry.limit_source || "nagad").toUpperCase()}
+              </span>
             </div>
-            {entry.limit_source === "custom" && (
-              <div className="sm:col-span-2 grid gap-2 sm:grid-cols-4">
-                {[
-                  ["daily_amount_limit", "Daily Amount"],
-                  ["daily_count_limit", "Daily Count"],
-                  ["monthly_amount_limit", "Monthly Amount"],
-                  ["monthly_count_limit", "Monthly Count"],
-                ].map(([field, label]) => (
-                  <label key={field} className="text-[11px] text-slate-400">
-                    {label}
-                    <input
-                      type="number"
-                      min="0"
-                      value={banglaQrDraft[field] ?? limits[field] ?? 0}
-                      onChange={(event) => setBanglaQrDraft((current) => ({ ...current, [field]: event.target.value }))}
-                      className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                    />
-                  </label>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => void saveBanglaQr(qrType, { limit_source: "custom", custom_limits: banglaQrDraft })}
-                  disabled={busyKey}
-                  className="sm:col-span-4 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-                >
-                  Save custom limits
-                </button>
-              </div>
-            )}
+            <p className="text-xs text-slate-200">
+              Daily: ৳{Number(limits.daily_amount_limit || 0).toLocaleString()} / {limits.daily_count_limit || "∞"} tx ·{" "}
+              Monthly: ৳{Number(limits.monthly_amount_limit || 0).toLocaleString()} / {limits.monthly_count_limit || "∞"} tx
+            </p>
+            <p className="text-[10px] text-slate-500">
+              Limits are managed centrally by Platform Admin policy and reset at Asia/Dhaka midnight.
+            </p>
           </div>
         ) : (
           <p className="text-xs font-bold text-emerald-300">Unlimited — আমাদের প্ল্যাটফর্ম বা MFS থেকে কোনো লিমিট নেই (শুধুমাত্র Business QR আপলোড করুন)</p>
@@ -511,23 +487,17 @@ export default function GatewaySettings({ brands, isAdmin }) {
           .slice(0, MAX_NUMBERS_PER_DEVICE)
           .map((item) => ({
             number: item.number.trim(),
-            device_name: item.device_name || null,
-            daily_limit: toLimit(item.daily_limit),
-            monthly_limit: toLimit(item.monthly_limit)
+            device_name: item.device_name || null
           }));
         const enrichedAdditionalNumbers = [
           ...sanitizedAdditionalNumbers,
           ...deviceName ? [{
             _meta_type: "primary",
-            device_name: deviceName,
-            daily_limit: toLimit(dailyLimit),
-            monthly_limit: toLimit(monthlyLimit)
+            device_name: deviceName
           }] : [],
           ...deviceName2 ? [{
             _meta_type: "secondary",
-            device_name: deviceName2,
-            daily_limit: toLimit(secondaryDailyLimit),
-            monthly_limit: toLimit(secondaryMonthlyLimit)
+            device_name: deviceName2
           }] : []
         ];
         const payloadWithColumns = {
@@ -537,10 +507,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
           additional_numbers: enrichedAdditionalNumbers,
           min_amount: parseFloat(minAmount) || 1,
           max_amount: parseFloat(maxAmount) || 1e5,
-          daily_limit: toLimit(dailyLimit),
-          monthly_limit: toLimit(monthlyLimit),
-          number_2_daily_limit: secondaryAccountNumber ? toLimit(secondaryDailyLimit) : 0,
-          number_2_monthly_limit: secondaryAccountNumber ? toLimit(secondaryMonthlyLimit) : 0,
           provider,
           device_name: deviceName || null,
           device_name_2: deviceName2 || null
@@ -647,7 +613,75 @@ export default function GatewaySettings({ brands, isAdmin }) {
     ? mfsConfig.providers.filter((row) => row?.enabled === true).map((row) => String(row.provider || "").toLowerCase())
     : ["bkash", "nagad", "upay", "rocket"];
   const mfsProviders = allMfsProviders.filter((provider) => enabledMfsIds.includes(provider.id));
-  const liveFor = (gw) => liveNumbers[`${gw.brand_id}|${gw.number}`] || null;
+  const superAdminLimitsFor = (providerId) => {
+    const id = String(providerId || "").trim().toLowerCase();
+    const list = Array.isArray(mfsConfig?.providers) ? mfsConfig.providers : [];
+    const entry = list.find((row) => String(row?.provider || "").trim().toLowerCase() === id);
+    if (entry) {
+      return {
+        daily_amount_limit: Number(entry.daily_amount_limit) || 0,
+        daily_count_limit: Number(entry.daily_count_limit) || 0,
+        monthly_amount_limit: Number(entry.monthly_amount_limit) || 0,
+        monthly_count_limit: Number(entry.monthly_count_limit) || 0,
+      };
+    }
+    return SUPER_ADMIN_LIMIT_FALLBACKS[id] || {
+      daily_amount_limit: 50000,
+      daily_count_limit: 100,
+      monthly_amount_limit: 300000,
+      monthly_count_limit: 250,
+    };
+  };
+  const liveFor = (gw) => {
+    const prov = String(gw.provider || "").trim().toLowerCase();
+    return liveNumbers[`${gw.brand_id}|${prov}|${gw.number}`] || null;
+  };
+  const liveForNumber = (brandId, providerId, phone) => {
+    const prov = String(providerId || "").trim().toLowerCase();
+    const num = String(phone || "").trim();
+    if (!brandId || !prov || !num) return null;
+    return liveNumbers[`${brandId}|${prov}|${num}`] || null;
+  };
+  const renderReadOnlyLimitBox = (providerId, phone) => {
+    const activeProvider = providerId || selectedProvider || selectedProviders[0] || "";
+    const adminLimits = superAdminLimitsFor(activeProvider);
+    const live = liveForNumber(selectedBrandId, activeProvider, phone);
+    const dailyAmtLimit = live ? (Number(live.daily_amount_limit) || adminLimits.daily_amount_limit) : adminLimits.daily_amount_limit;
+    const dailyCountLimit = live ? (Number(live.daily_count_limit) || adminLimits.daily_count_limit) : adminLimits.daily_count_limit;
+    const monthlyAmtLimit = live ? (Number(live.monthly_amount_limit) || adminLimits.monthly_amount_limit) : adminLimits.monthly_amount_limit;
+    const monthlyCountLimit = live ? (Number(live.monthly_count_limit) || adminLimits.monthly_count_limit) : adminLimits.monthly_count_limit;
+    const dailyAmtUsed = live ? Number(live.daily_amount_used) || 0 : 0;
+    const dailyCountUsed = live ? Number(live.daily_count_used) || 0 : 0;
+    const monthlyAmtUsed = live ? Number(live.monthly_amount_used) || 0 : 0;
+    const monthlyCountUsed = live ? Number(live.monthly_count_used) || 0 : 0;
+    const maxPerc = Math.max(
+      pctOf(dailyAmtUsed, dailyAmtLimit),
+      pctOf(dailyCountUsed, dailyCountLimit),
+      pctOf(monthlyAmtUsed, monthlyAmtLimit),
+      pctOf(monthlyCountUsed, monthlyCountLimit),
+    );
+    const isFull = live?.limit_reached === true || maxPerc >= 100;
+    const isWarn = !isFull && maxPerc >= 80;
+    const toneClass = isFull
+      ? "border-rose-500/40 bg-rose-500/10 text-rose-300"
+      : (isWarn ? "border-amber-500/40 bg-amber-500/10 text-amber-300" : "border-slate-800 bg-slate-950/70 text-slate-300");
+    return (
+      <div className={`rounded-lg border p-2.5 text-[11px] space-y-1 ${toneClass}`}>
+        <div className="flex flex-wrap items-center justify-between gap-1">
+          <span className="font-semibold text-slate-200">Active Limits (Read-Only · Super Admin)</span>
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${isFull ? "bg-rose-500/20 text-rose-300" : (isWarn ? "bg-amber-400/20 text-amber-300" : "bg-emerald-500/15 text-emerald-300")}`}>
+            {isFull ? "100% LIMIT REACHED" : (isWarn ? `${maxPerc.toFixed(0)}% WARNING` : "ACTIVE")}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+          <span>Daily: ৳{dailyAmtUsed.toLocaleString()} / {dailyAmtLimit ? `৳${dailyAmtLimit.toLocaleString()}` : "∞"}</span>
+          <span>Daily Tx: {dailyCountUsed} / {dailyCountLimit || "∞"}</span>
+          <span>Monthly: ৳{monthlyAmtUsed.toLocaleString()} / {monthlyAmtLimit ? `৳${monthlyAmtLimit.toLocaleString()}` : "∞"}</span>
+          <span>Monthly Tx: {monthlyCountUsed} / {monthlyCountLimit || "∞"}</span>
+        </div>
+      </div>
+    );
+  };
   const merchantProviders = [
     {
       id: "bkash",
@@ -702,10 +736,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName("");
       setDeviceName2("");
       setAdditionalNumbers([]);
-      setDailyLimit("50000");
-      setMonthlyLimit("300000");
-      setSecondaryDailyLimit("");
-      setSecondaryMonthlyLimit("");
       setSelectedProvider(null);
       setSelectedMerchantProvider(null);
       setSelectedInternationalProvider(null);
@@ -799,28 +829,46 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           <td className="px-6 py-4 text-xs text-slate-400">
                             {(() => {
                               const live = liveFor(gw);
+                              const adminLimits = superAdminLimitsFor(gw.provider);
                               const dailyAmt = live ? Number(live.daily_amount_used) || 0 : 0;
-                              const dailyAmtLimit = live ? Number(live.daily_amount_limit) || 0 : (Number(gw.daily_limit) || 0);
+                              const dailyAmtLimit = live ? (Number(live.daily_amount_limit) || adminLimits.daily_amount_limit) : adminLimits.daily_amount_limit;
                               const dailyCount = live ? Number(live.daily_count_used) || 0 : 0;
-                              const dailyCountLimit = live ? Number(live.daily_count_limit) || 0 : (Number(gw.daily_limit) || 0);
+                              const dailyCountLimit = live ? (Number(live.daily_count_limit) || adminLimits.daily_count_limit) : adminLimits.daily_count_limit;
                               const monthlyAmt = live ? Number(live.monthly_amount_used) || 0 : 0;
-                              const monthlyAmtLimit = live ? Number(live.monthly_amount_limit) || 0 : (Number(gw.monthly_limit) || 0);
+                              const monthlyAmtLimit = live ? (Number(live.monthly_amount_limit) || adminLimits.monthly_amount_limit) : adminLimits.monthly_amount_limit;
                               const monthlyCount = live ? Number(live.monthly_count_used) || 0 : 0;
-                              const monthlyCountLimit = live ? Number(live.monthly_count_limit) || 0 : (Number(gw.monthly_limit) || 0);
+                              const monthlyCountLimit = live ? (Number(live.monthly_count_limit) || adminLimits.monthly_count_limit) : adminLimits.monthly_count_limit;
+                              const maxPerc = Math.max(
+                                pctOf(dailyAmt, dailyAmtLimit),
+                                pctOf(dailyCount, dailyCountLimit),
+                                pctOf(monthlyAmt, monthlyAmtLimit),
+                                pctOf(monthlyCount, monthlyCountLimit),
+                              );
+                              const isFull = live?.limit_reached === true || maxPerc >= 100;
+                              const isWarn = !isFull && maxPerc >= 80;
+                              const barClass = isFull ? "bg-rose-500" : (isWarn ? "bg-amber-400" : "bg-emerald-500");
+                              const statusClass = isFull ? "text-rose-400 font-semibold" : (isWarn ? "text-amber-400 font-semibold" : "text-emerald-400");
                               return (
-                                <div className="space-y-0.5">
-                                  <div>Daily: ৳{dailyAmt.toLocaleString()} / {dailyAmtLimit.toLocaleString()}</div>
+                                <div className="space-y-1 min-w-[170px]">
+                                  <div>Daily: ৳{dailyAmt.toLocaleString()} / {dailyAmtLimit ? `৳${dailyAmtLimit.toLocaleString()}` : "∞"}</div>
                                   <div>Daily Count: {dailyCount} / {dailyCountLimit || "∞"}</div>
-                                  <div>Monthly: ৳{monthlyAmt.toLocaleString()} / {monthlyAmtLimit.toLocaleString()}</div>
+                                  <div>Monthly: ৳{monthlyAmt.toLocaleString()} / {monthlyAmtLimit ? `৳${monthlyAmtLimit.toLocaleString()}` : "∞"}</div>
                                   <div>Monthly Count: {monthlyCount} / {monthlyCountLimit || "∞"}</div>
                                   {live ? (
-                                    <div className={live.limit_reached ? "text-red-400" : "text-emerald-400"}>
-                                      {live.limit_reached
-                                        ? `LIMIT REACHED (${live.limit_reason || "limit"})`
-                                        : `${live.active ? "ACTIVE" : "STANDBY"}: ${live.slot === 2 ? "2nd" : "1st"} number`}
-                                    </div>
+                                    <>
+                                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                                        <div className={`h-full ${barClass}`} style={{ width: `${maxPerc}%` }} />
+                                      </div>
+                                      <div className={statusClass}>
+                                        {isFull
+                                          ? `LIMIT REACHED (${live.limit_reason || "100%"})`
+                                          : isWarn
+                                            ? `WARNING ${maxPerc.toFixed(0)}% · ${live.active ? "ACTIVE" : "STANDBY"}`
+                                            : `${live.active ? "ACTIVE" : "STANDBY"}: ${live.slot === 2 ? "2nd" : "1st"} number`}
+                                      </div>
+                                    </>
                                   ) : (
-                                    <div className="text-slate-500">Not reported yet</div>
+                                    <div className="text-slate-500">Not reported yet (Admin policy)</div>
                                   )}
                                   <div>Min: {gw.min_amount || "1.00"} · Max: {gw.max_amount || "100000.00"}</div>
                                 </div>
@@ -866,17 +914,11 @@ export default function GatewaySettings({ brands, isAdmin }) {
         (item) => typeof item === "object" && item !== null
           ? {
             number: item.number || "",
-            device_name: item.device_name || "",
-            daily_limit: item.daily_limit ? String(item.daily_limit) : "",
-            monthly_limit: item.monthly_limit ? String(item.monthly_limit) : ""
+            device_name: item.device_name || ""
           }
-          : { number: String(item || ""), device_name: "", daily_limit: "", monthly_limit: "" }
+          : { number: String(item || ""), device_name: "" }
       );
       setAdditionalNumbers(parsedAdd);
-      setDailyLimit(gw.daily_limit ? String(gw.daily_limit) : "50000");
-      setMonthlyLimit(gw.monthly_limit ? String(gw.monthly_limit) : "300000");
-      setSecondaryDailyLimit(gw.number_2_daily_limit ? String(gw.number_2_daily_limit) : "");
-      setSecondaryMonthlyLimit(gw.number_2_monthly_limit ? String(gw.number_2_monthly_limit) : "");
       if (d1) setAvailableDevices((prev) => Array.from(/* @__PURE__ */ new Set([...prev, d1])));
       if (d2) setAvailableDevices((prev) => Array.from(/* @__PURE__ */ new Set([...prev, d2])));
       parsedAdd.forEach((pa) => {
@@ -969,10 +1011,6 @@ export default function GatewaySettings({ brands, isAdmin }) {
       setDeviceName("");
       setDeviceName2("");
       setAdditionalNumbers([]);
-      setDailyLimit("50000");
-      setMonthlyLimit("300000");
-      setSecondaryDailyLimit("");
-      setSecondaryMonthlyLimit("");
     }}
     className={`flex flex-col items-center justify-center p-6 bg-[#0f1523] border border-slate-800/80 rounded-xl hover:border-slate-600 transition-colors gap-5 h-36`}
   >
@@ -1005,7 +1043,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           ৳{total.toLocaleString('en-US')} / ৳{limit.toLocaleString('en-US')} · Business Bangla QR ও লোকাল গেটওয়ে এতে গুনবে না
                         </p>
                         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div className={`h-full ${disabled || warning ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${percent}%` }} />
+                          <div className={`h-full ${disabled ? 'bg-rose-500' : (warning ? 'bg-amber-400' : 'bg-emerald-500')}`} style={{ width: `${percent}%` }} />
                         </div>
                         {disabled ? (
                           <p className="mt-2 text-[11px] text-rose-300">
@@ -1468,30 +1506,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
-                          <input
-    type="number"
-    min="0"
-    value={dailyLimit}
-    onChange={(e) => setDailyLimit(e.target.value)}
-    placeholder="e.g. 50000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
-                        </div>
-                        <div>
-                          <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
-                          <input
-    type="number"
-    min="0"
-    value={monthlyLimit}
-    onChange={(e) => setMonthlyLimit(e.target.value)}
-    placeholder="e.g. 300000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
-                        </div>
-                      </div>
+                      {renderReadOnlyLimitBox(selectedProvider, accountNumber)}
                     </div>
 
                     <div className="p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl space-y-3">
@@ -1520,30 +1535,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
                           {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                         </select>
                       </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
-                          <input
-    type="number"
-    min="0"
-    value={secondaryDailyLimit}
-    onChange={(e) => setSecondaryDailyLimit(e.target.value)}
-    placeholder="e.g. 50000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
-                        </div>
-                        <div>
-                          <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
-                          <input
-    type="number"
-    min="0"
-    value={secondaryMonthlyLimit}
-    onChange={(e) => setSecondaryMonthlyLimit(e.target.value)}
-    placeholder="e.g. 300000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
-                        </div>
-                      </div>
+                      {renderReadOnlyLimitBox(selectedProvider, secondaryAccountNumber)}
                     </div>
                   </div>
                   
@@ -1562,7 +1554,7 @@ export default function GatewaySettings({ brands, isAdmin }) {
         showToast(`Maximum ${MAX_NUMBERS_PER_DEVICE} numbers per device.`, "error");
         return;
       }
-      setAdditionalNumbers([...additionalNumbers, { number: "", device_name: "", daily_limit: "", monthly_limit: "" }]);
+      setAdditionalNumbers([...additionalNumbers, { number: "", device_name: "" }]);
     }}
     disabled={additionalNumbers.length >= MAX_NUMBERS_PER_DEVICE}
     className="text-xs font-semibold px-3 py-1.5 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1618,35 +1610,8 @@ export default function GatewaySettings({ brands, isAdmin }) {
                               {availableDevices.map((dev) => <option key={dev} value={dev}>{dev}</option>)}
                             </select>
                           </div>
-                          <div>
-                            <label className="block text-xs text-slate-400 mb-1">Daily Limit (BDT)</label>
-                            <input
-    type="number"
-    min="0"
-    value={item.daily_limit || ""}
-    onChange={(e) => {
-      const newArr = [...additionalNumbers];
-      newArr[idx] = { ...newArr[idx], daily_limit: e.target.value };
-      setAdditionalNumbers(newArr);
-    }}
-    placeholder="e.g. 50000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
-                          </div>
-                          <div>
-                            <label className="block text-xs text-slate-400 mb-1">Monthly Limit (BDT)</label>
-                            <input
-    type="number"
-    min="0"
-    value={item.monthly_limit || ""}
-    onChange={(e) => {
-      const newArr = [...additionalNumbers];
-      newArr[idx] = { ...newArr[idx], monthly_limit: e.target.value };
-      setAdditionalNumbers(newArr);
-    }}
-    placeholder="e.g. 300000"
-    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-  />
+                          <div className="md:col-span-2">
+                            {renderReadOnlyLimitBox(selectedProvider, item.number)}
                           </div>
                         </div>
                       </div>)}

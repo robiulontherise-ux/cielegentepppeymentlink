@@ -2,7 +2,7 @@
 //
 // Replaces the old per-brand BrandMfsObject. It owns every brand of that client:
 //   - max 2 Android devices per brand, max 2 MFS numbers per device
-//   - per-number daily_limit / monthly_limit with automatic UTC date/month reset
+//   - per-number Super Admin limits with automatic Asia/Dhaka (UTC+6) date/month reset
 //   - heartbeat per (brand_id, device_id): ONLINE while < 90s old
 //   - verify_phone (10-minute live window) and verify_trx_id (24-hour TrxID window)
 //
@@ -39,7 +39,7 @@ import { markInvoicePaid, readInvoice } from './invoice.js';
 import { runFulfillment } from './fulfillment.js';
 import { pushInvoiceLive } from './live-sync.js';
 import { readMfsProviders } from '../../shared/mfsProviders.js';
-import { resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
+import { normalizeAlertEmail, normalizeChatId, sendTelegramAlert } from '../../shared/alertTarget.js';
 
 const STATE_KEY = 'client_mfs';
 const SECRET_KEY = 'hmac_secret';
@@ -192,7 +192,13 @@ export class ClientMfsObject extends DurableObject {
   // Worker that already authenticated the dashboard JWT — exactly like handleSmsTrusted.
   async registerDeviceTrusted({ clientId = '', brandId = '', deviceId = '', numbers = [] } = {}) {
     const state = await this.loadState();
-    const result = registerDeviceInState(state, { brandId, deviceId, numbers }, Date.now());
+    const providers = await this.providerConfig();
+    const sanitizedNumbers = (Array.isArray(numbers) ? numbers : []).map((entry) => (
+      entry && typeof entry === 'object'
+        ? { number: entry.number, provider: entry.provider }
+        : entry
+    ));
+    const result = registerDeviceInState(state, { brandId, deviceId, numbers: sanitizedNumbers }, Date.now());
     if (!result.ok) {
       return { ok: false, error: result.error, max_devices: MAX_DEVICES_PER_BRAND };
     }
@@ -203,6 +209,7 @@ export class ClientMfsObject extends DurableObject {
       error: '',
       device_id: result.device_id,
       numbers: result.numbers,
+      provider_config: providers,
       max_devices: MAX_DEVICES_PER_BRAND,
     };
   }
@@ -232,11 +239,17 @@ export class ClientMfsObject extends DurableObject {
     if (!(await verifyMfsSignature(secret, text, signature))) return { ok: false, error: 'invalid_signature' };
 
     const state = await this.loadState();
-    const result = registerDeviceInState(state, { brandId, deviceId, numbers }, now);
+    const providers = await this.providerConfig({ now });
+    const sanitizedNumbers = (Array.isArray(numbers) ? numbers : []).map((entry) => (
+      entry && typeof entry === 'object'
+        ? { number: entry.number, provider: entry.provider }
+        : entry
+    ));
+    const result = registerDeviceInState(state, { brandId, deviceId, numbers: sanitizedNumbers }, now);
     if (!result.ok) return { ok: false, error: result.error };
     await this.saveState(result.state);
     await this.rememberClient(clientId);
-    return { ok: true, device_id: result.device_id, numbers: result.numbers };
+    return { ok: true, device_id: result.device_id, numbers: result.numbers, provider_config: providers };
   }
 
   async heartbeat({ clientId = '', brandId = '', deviceId = '', signature = '', timestamp = 0, token = '' }) {
@@ -293,6 +306,9 @@ export class ClientMfsObject extends DurableObject {
     const result = consumeSms(state, { brandId, deviceId, sms, providers }, now);
     await this.saveState(result.state);
     await this.rememberClient(clientId);
+    if (Array.isArray(result.alerts) && result.alerts.length > 0) {
+      await this.sendLimitAlerts({ clientId, brandId, alerts: result.alerts }).catch(() => ({ ok: false }));
+    }
     if (!result.matched) return { ok: true, matched: false, reason: result.reason };
 
     const paid = await this.settleMatch(result, { brand_id: brandId, sender_phone: sms.sender_phone, client_id: clientId });
@@ -308,6 +324,9 @@ export class ClientMfsObject extends DurableObject {
     const result = consumeSms(state, { brandId, deviceId, sms, providers }, now);
     await this.saveState(result.state);
     await this.rememberClient(clientId);
+    if (Array.isArray(result.alerts) && result.alerts.length > 0) {
+      await this.sendLimitAlerts({ clientId, brandId, alerts: result.alerts }).catch(() => ({ ok: false }));
+    }
     if (!result.matched) return { ok: true, matched: false, reason: result.reason };
     const paid = await this.settleMatch(result, { brand_id: brandId, sender_phone: sms.sender_phone, client_id: clientId });
     return { ok: true, matched: true, ...paid };
@@ -369,10 +388,22 @@ export class ClientMfsObject extends DurableObject {
     if (!result.ok) return { ok: false, error: result.error || 'invalid_payment' };
     await this.saveState(result.state);
     await this.rememberClient(clientId);
-    // Exactly ONE Telegram alert at ৳3,00,000 ("connect a local merchant gateway first").
+    // Alert on yearly ৳3,00,000 warning and newly crossed ৳4,00,000 lock.
     if (result.warning) {
-      await this.sendPersonalMfsWarning({ clientId, brandId, total: result.personal_mfs.yearly_personal_mfs_total })
-        .catch(() => ({ ok: false }));
+      await this.sendPersonalMfsWarning({
+        clientId,
+        brandId,
+        total: result.personal_mfs.yearly_personal_mfs_total,
+        disabled: false,
+      }).catch(() => ({ ok: false }));
+    }
+    if (result.newly_disabled) {
+      await this.sendPersonalMfsWarning({
+        clientId,
+        brandId,
+        total: result.personal_mfs.yearly_personal_mfs_total,
+        disabled: true,
+      }).catch(() => ({ ok: false }));
     }
     return {
       ok: true,
@@ -383,26 +414,136 @@ export class ClientMfsObject extends DurableObject {
     };
   }
 
-  // Reads the client's own contact record (`client:{client_id}:contact`) and sends the
-  // warning through the Alert Bot. Never throws: a failed alert must never roll back a
-  // confirmed payment.
-  async sendPersonalMfsWarning({ clientId = '', brandId = '', total = 0 } = {}) {
+  async readClientContact(clientId = '') {
     const kv = this.env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
     const id = String(clientId || '').trim();
-    if (!kv || !id || typeof kv.get !== 'function') return { ok: false, error: 'not_configured' };
-    let contact = {};
+    if (!kv || !id || typeof kv.get !== 'function') return {};
     try {
       const raw = await kv.get(`client:${id}:contact`);
-      contact = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
+      return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {};
     } catch {
-      contact = {};
+      return {};
     }
-    const target = resolveAlertTarget(contact, this.env);
-    if (target.channel !== 'telegram' || !target.chat_id) return { ok: false, error: 'no_telegram_target' };
-    const text = `⚠️ ${brandId || 'আপনার ব্র্যান্ড'}: এই বছরের Personal MFS মোট ৳${Number(total || 0).toLocaleString('en-US')} `
-      + 'ছাড়িয়েছে (সীমা ৳৪,০০,০০০)। ৳৪,০০,০০০ হলে Personal MFS স্থায়ীভাবে বন্ধ হয়ে যাবে — '
-      + 'আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন। Business Bangla QR চালু থাকবে।';
-    return sendTelegramAlert(this.env, { chatId: target.chat_id, text });
+  }
+
+  // Non-OTP email sender reusing the existing Cloudflare EMAIL binding.
+  // Never uses the OTP sender (`auth@socialagent.site`). Never throws.
+  async sendMfsLimitEmail({ to = '', subject = '', text = '', html = '' } = {}) {
+    const recipient = normalizeAlertEmail(to);
+    if (!recipient || !this.env?.EMAIL || typeof this.env.EMAIL.send !== 'function') {
+      return { ok: false, error: recipient ? 'email_binding_missing' : 'no_email_target' };
+    }
+    const sender = String(this.env?.MFS_ALERT_EMAIL_FROM || 'payments@socialagent.site').trim()
+      || 'payments@socialagent.site';
+    try {
+      await this.env.EMAIL.send({
+        from: { email: sender, name: 'Social Agent Payments' },
+        to: recipient,
+        subject: String(subject || 'Personal MFS Limit Alert').slice(0, 180),
+        text: String(text || '').slice(0, 3800),
+        html: String(html || '').slice(0, 8000),
+      });
+      return { ok: true, to: recipient };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error).slice(0, 160) };
+    }
+  }
+
+  escapeAlertHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // Sends to connected Brand Telegram (alert_telegram_chat_id -> telegram_chat_id)
+  // AND to contact.email when present. Never throws or blocks payment verification.
+  async dispatchLimitAlertChannels({ clientId = '', subject = '', text = '', html = '' } = {}) {
+    const contact = await this.readClientContact(clientId);
+    const chatId = normalizeChatId(contact?.alert_telegram_chat_id) || normalizeChatId(contact?.telegram_chat_id);
+    const email = normalizeAlertEmail(contact?.email);
+    const results = { telegram: { ok: false, skipped: true }, email: { ok: false, skipped: true } };
+
+    if (chatId) {
+      try {
+        results.telegram = await sendTelegramAlert(this.env, { chatId, text });
+      } catch (error) {
+        results.telegram = { ok: false, error: String(error?.message || error).slice(0, 160) };
+      }
+    }
+    if (email) {
+      const safeHtml = html || `<p>${this.escapeAlertHtml(text).replace(/\n/g, '<br/>')}</p>`;
+      results.email = await this.sendMfsLimitEmail({ to: email, subject, text, html: safeHtml });
+    }
+    return results;
+  }
+
+  formatLimitAlertMessage(alert = {}) {
+    const providerLabel = String(alert.provider || 'MFS').toUpperCase();
+    const phone = String(alert.phone || '').trim();
+    const periodLabel = alert.period === 'monthly' ? 'মাসিক (monthly)' : 'দৈনিক (daily)';
+    const pct = Number(alert.maxPercent) || (alert.threshold === 100 ? 100 : 80);
+    const brandLabel = String(alert.brandId || 'আপনার ব্র্যান্ড').trim();
+    const backupPhone = String(alert.backupPhone || '').trim();
+    const hasBackup = alert.hasBackup === true && Boolean(backupPhone);
+
+    let subject;
+    let text;
+    if (alert.threshold === 100 && hasBackup) {
+      subject = `[Auto-Switch] ${providerLabel} (${phone}) reached 100% — switched to ${backupPhone}`;
+      text = `🔄 ${brandLabel}: ${providerLabel} (${phone}) তার ${periodLabel} লিমিটের 100% পূর্ণ করেছে। `
+        + `সিস্টেম স্বয়ংক্রিয়ভাবে ${providerLabel}-কে ব্যাকআপ নাম্বার (${backupPhone})-এ সুইচ করেছে। `
+        + `অন্যান্য পেমেন্ট মেথড স্বাভাবিকভাবে চালু আছে।`;
+    } else if (alert.threshold === 100 && !hasBackup) {
+      subject = `[Auto-Hidden] ${providerLabel} (${phone}) reached 100% — no backup available`;
+      text = `🛑 ${brandLabel}: ${providerLabel} (${phone}) তার ${periodLabel} লিমিটের 100% পূর্ণ করেছে এবং কোনো ব্যাকআপ ${providerLabel} নাম্বার নেই। `
+        + `তাই চেকআউট থেকে শুধুমাত্র ${providerLabel} স্বয়ংক্রিয়ভাবে লুকানো হয়েছে (অন্যান্য পেমেন্ট মেথড চালু আছে)।`;
+    } else if (hasBackup) {
+      subject = `[Warning ${pct}%] ${providerLabel} (${phone}) ${alert.period} limit — keep backup ${backupPhone} online`;
+      text = `⚠️ ${brandLabel}: ${providerLabel} (${phone}) তার ${periodLabel} লিমিটের ${pct}% পূর্ণ করেছে। `
+        + `100% হলে অটো-সুইচের জন্য আপনার ব্যাকআপ ${providerLabel} নাম্বার (${backupPhone}) অনলাইনে রাখুন।`;
+    } else {
+      subject = `[Warning ${pct}%] ${providerLabel} (${phone}) ${alert.period} limit — add a backup number`;
+      text = `⚠️ ${brandLabel}: ${providerLabel} (${phone}) তার ${periodLabel} লিমিটের ${pct}% পূর্ণ করেছে, কিন্তু কোনো ব্যাকআপ ${providerLabel} নাম্বার সেট করা নেই। `
+        + `দ্রুত একটি ব্যাকআপ নাম্বার যোগ করুন — নাহলে 100% হলে চেকআউট থেকে ${providerLabel} স্বয়ংক্রিয়ভাবে লুকানো হবে।`;
+    }
+    return {
+      subject,
+      text,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#0f172a"><p>${this.escapeAlertHtml(text)}</p></div>`,
+    };
+  }
+
+  async sendLimitAlerts({ clientId = '', brandId = '', alerts = [] } = {}) {
+    const out = [];
+    for (const alert of Array.isArray(alerts) ? alerts : []) {
+      const msg = this.formatLimitAlertMessage({ ...alert, brandId: alert.brandId || brandId });
+      out.push(await this.dispatchLimitAlertChannels({ clientId, ...msg }));
+    }
+    return out;
+  }
+
+  // Yearly Personal MFS ৳3,00,000 warning / ৳4,00,000 permanent lock alert.
+  // Never throws: a failed alert must never roll back a confirmed payment.
+  async sendPersonalMfsWarning({ clientId = '', brandId = '', total = 0, disabled = false } = {}) {
+    const formattedTotal = Number(total || 0).toLocaleString('en-US');
+    const brandLabel = brandId || 'আপনার ব্র্যান্ড';
+    const subject = disabled
+      ? `[Locked] ${brandLabel}: Personal MFS reached yearly ৳4,00,000 cap`
+      : `[Warning] ${brandLabel}: Personal MFS reached ৳${formattedTotal} / ৳4,00,000`;
+    const text = disabled
+      ? `🛑 ${brandLabel}: এই বছরের Personal MFS মোট ৳${formattedTotal} (সীমা ৳৪,০০,০০০) পূর্ণ হয়েছে। `
+        + 'Personal MFS স্থায়ীভাবে বন্ধ করা হয়েছে — লোকাল মার্চেন্ট গেটওয়ে ও Business Bangla QR চালু আছে।'
+      : `⚠️ ${brandLabel}: এই বছরের Personal MFS মোট ৳${formattedTotal} `
+        + 'ছাড়িয়েছে (সীমা ৳৪,০০,০০০)। ৳৪,০০,০০০ হলে Personal MFS স্থায়ীভাবে বন্ধ হয়ে যাবে — '
+        + 'আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন। Business Bangla QR চালু থাকবে।';
+    return this.dispatchLimitAlertChannels({
+      clientId,
+      subject,
+      text,
+      html: `<div style="font-family:sans-serif;line-height:1.5;color:#0f172a"><p>${this.escapeAlertHtml(text)}</p></div>`,
+    });
   }
 
   // Marks the invoice paid in BRAND_KV (which also syncs BrandInvoiceObject and

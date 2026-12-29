@@ -337,7 +337,8 @@
   vertical-align: middle;
 }
 .ms-table tbody tr:hover { background: rgba(30, 41, 59, 0.35); }
-.ms-table tbody tr.ms-row-alert { background: rgba(239, 68, 68, 0.09); }
+.ms-table tbody tr.ms-row-warn { background: rgba(245, 158, 11, 0.09); }
+.ms-table tbody tr.ms-row-alert { background: rgba(239, 68, 68, 0.11); }
 .ms-table-empty { text-align: center; color: #94a3b8; padding: 2.5rem 1rem; }
 .ms-align-right { text-align: right; }
 .ms-align-center { text-align: center; }
@@ -348,9 +349,11 @@
 .ms-number-stack { display: flex; flex-direction: column; gap: 0.4rem; }
 .ms-number-line { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
 .ms-badge-emerald { font-size: 0.64rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 999px; background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+.ms-badge-amber { font-size: 0.64rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 999px; background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
 .ms-badge-red { font-size: 0.64rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 999px; background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
 .ms-badge-slate { font-size: 0.64rem; font-weight: 700; padding: 0.12rem 0.45rem; border-radius: 999px; background: #1e293b; color: #94a3b8; border: 1px solid #334155; }
 .ms-num-cell { font-weight: 600; color: #e2e8f0; white-space: nowrap; }
+.ms-num-cell.warn { color: #fbbf24; }
 .ms-num-cell.danger { color: #f87171; }
 .ms-limit-sub { font-size: 0.7rem; color: #64748b; font-weight: 400; }
 
@@ -358,8 +361,10 @@
 .ms-progress-track { width: 100%; height: 0.38rem; border-radius: 999px; background: #1e293b; overflow: hidden; }
 .ms-progress-fill { height: 100%; border-radius: 999px; }
 .ms-progress-fill.ok { background: #10b981; }
+.ms-progress-fill.warn { background: #f59e0b; }
 .ms-progress-fill.danger { background: #ef4444; }
 .ms-progress-label { font-size: 0.7rem; font-weight: 700; color: #94a3b8; }
+.ms-progress-label.warn { color: #fbbf24; }
 .ms-progress-label.danger { color: #f87171; }
 
 .ms-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }

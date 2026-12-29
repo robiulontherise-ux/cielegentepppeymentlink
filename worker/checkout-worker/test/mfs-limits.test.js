@@ -13,14 +13,18 @@ import {
   consumeSms,
   createClientMfsState,
   dayKey,
+  findBackupNumberForProvider,
   monthKey,
   numberLimitStatus,
   publicBrandStatus,
+  recordPersonalMfsPayment,
   registerDevice,
+  resolveNumberLimits,
   selectProviderNumber,
   timezoneDayKey,
   timezoneMonthKey,
 } from '../src/client-mfs-core.js';
+import { renderStep2Page } from '../src/pages.js';
 import {
   BIG4_PROVIDER_IDS,
   DEFAULT_MFS_PROVIDER_CONFIG,
@@ -245,4 +249,211 @@ test('publicBrandStatus exposes live used/limit (amount + count) and the active 
   assert.equal(numbers[0].daily_used, 1);
   assert.equal(numbers[0].monthly_used, 1);
   assert.equal(numbers[0].daily_limit, 100);
+});
+
+test('Super Admin limits override client-submitted values and registerDevice strips submitted limits', () => {
+  const providers = providersDoc({
+    bkash: {
+      enabled: true,
+      daily_amount_limit: 5000,
+      daily_count_limit: 2,
+      monthly_amount_limit: 20000,
+      monthly_count_limit: 10,
+    },
+  });
+  const reg = registerDevice(createClientMfsState(), {
+    brandId: BRAND,
+    deviceId: 'device-1',
+    numbers: [{
+      number: '01711111111',
+      provider: 'bkash',
+      daily_limit: 999,
+      monthly_limit: 9999,
+      daily_amount_limit: 999999,
+      monthly_amount_limit: 9999999,
+      daily_count_limit: 500,
+      monthly_count_limit: 5000,
+    }],
+  }, NOW);
+  assert.equal(reg.ok, true);
+  const stored = reg.state.brands[BRAND].devices['device-1'].numbers['01711111111'];
+  assert.equal(stored.daily_limit, 0);
+  assert.equal(stored.monthly_limit, 0);
+  assert.equal(stored.daily_amount_limit, 0);
+  assert.equal(stored.monthly_amount_limit, 0);
+  assert.equal(stored.daily_count_limit, 0);
+  assert.equal(stored.monthly_count_limit, 0);
+
+  // Even if tampered legacy storage contains non-zero limits, Super Admin wins.
+  const tampered = { ...stored, daily_amount_limit: 999999, daily_count_limit: 999 };
+  const resolved = resolveNumberLimits(tampered, providers);
+  assert.deepEqual(resolved, {
+    daily_amount_limit: 5000,
+    daily_count_limit: 2,
+    monthly_amount_limit: 20000,
+    monthly_count_limit: 10,
+  });
+});
+
+test('80% warning and 100% alert fire once per Dhaka day/month and detect same-provider backups across devices', () => {
+  const providers = providersDoc({
+    bkash: { enabled: true, daily_amount_limit: 1000, daily_count_limit: 100, monthly_amount_limit: 10000, monthly_count_limit: 500 },
+  });
+  let state = registerDevice(createClientMfsState(), {
+    brandId: BRAND,
+    deviceId: 'device-1',
+    numbers: [{ number: '01722222221', provider: 'bkash' }],
+  }, NOW).state;
+  // Backup for bkash on device-2.
+  state = registerDevice(state, {
+    brandId: BRAND,
+    deviceId: 'device-2',
+    numbers: [{ number: '01722222222', provider: 'bkash' }],
+  }, NOW).state;
+
+  assert.deepEqual(findBackupNumberForProvider(state.brands[BRAND], 'bkash', '01722222221', { now: NOW, providers }), {
+    hasBackup: true,
+    backupPhone: '01722222222',
+  });
+
+  // 800/1000 = 80% -> emits ONE 80% daily warning with backupPhone.
+  const r80 = pay(state, '01722222221', 800, 'TXN-W80-1', NOW, providers);
+  assert.equal(r80.alerts.length, 1);
+  assert.equal(r80.alerts[0].threshold, 80);
+  assert.equal(r80.alerts[0].period, 'daily');
+  assert.equal(r80.alerts[0].hasBackup, true);
+  assert.equal(r80.alerts[0].backupPhone, '01722222222');
+  state = r80.state;
+
+  // 850/1000 -> deduped (NO second 80% warning on same Dhaka day).
+  const r85 = pay(state, '01722222221', 50, 'TXN-W80-2', NOW + 1000, providers);
+  assert.equal(r85.alerts.length, 0);
+  state = r85.state;
+
+  // 1000/1000 -> emits ONE 100% daily alert with auto-switch backupPhone.
+  const r100 = pay(state, '01722222221', 150, 'TXN-W100-1', NOW + 2000, providers);
+  assert.equal(r100.alerts.length, 1);
+  assert.equal(r100.alerts[0].threshold, 100);
+  assert.equal(r100.alerts[0].period, 'daily');
+  assert.equal(r100.alerts[0].hasBackup, true);
+  assert.equal(r100.alerts[0].backupPhone, '01722222222');
+  state = r100.state;
+
+  // Subsequent blocked SMS emits NO duplicate alert.
+  const blocked = pay(state, '01722222221', 50, 'TXN-W100-2', NOW + 3000, providers);
+  assert.equal(blocked.reason, 'daily_amount_limit_exceeded');
+  assert.equal(blocked.alerts.length, 0);
+  state = blocked.state;
+
+  // Backup reaches 80% with NO other available bkash number -> hasBackup: false.
+  const backup80 = consumeSms(state, {
+    brandId: BRAND,
+    deviceId: 'device-2',
+    providers,
+    sms: { provider: 'bkash', sender_phone: '01722222222', amount: 800, trx_id: 'TXN-B80-1' },
+  }, NOW + 4000);
+  assert.equal(backup80.alerts.length, 1);
+  assert.equal(backup80.alerts[0].threshold, 80);
+  assert.equal(backup80.alerts[0].hasBackup, false);
+  assert.equal(backup80.alerts[0].backupPhone, '');
+
+  // Next Dhaka day resets dedupe keys so 80% can fire again on the new day.
+  const nextDhakaDay = NOW + 24 * 60 * 60 * 1000;
+  const resetWarn = pay(backup80.state, '01722222221', 800, 'TXN-NEXTDAY-80', nextDhakaDay, providers);
+  assert.equal(resetWarn.alerts.length, 1);
+  assert.equal(resetWarn.alerts[0].threshold, 80);
+  assert.equal(resetWarn.alerts[0].hasBackup, true);
+});
+
+test('exhausting bkash on a shared phone hides ONLY bkash while nagad on the same phone stays active', () => {
+  const providers = providersDoc({
+    bkash: { enabled: true, daily_count_limit: 1, monthly_count_limit: 100 },
+    nagad: { enabled: true, daily_count_limit: 5, monthly_count_limit: 100 },
+  });
+  let state = registerDevice(createClientMfsState(), {
+    brandId: BRAND,
+    deviceId: 'device-1',
+    numbers: [
+      { number: '01733333333', provider: 'bkash' },
+      { number: '01733333333', provider: 'nagad' },
+    ],
+  }, NOW).state;
+
+  // Fill bkash to 100% on shared phone.
+  const b1 = consumeSms(state, {
+    brandId: BRAND,
+    deviceId: 'device-1',
+    providers,
+    sms: { provider: 'bkash', sender_phone: '01733333333', amount: 200, trx_id: 'TXN-BK-1' },
+  }, NOW);
+  assert.equal(b1.alerts.length, 1);
+  assert.equal(b1.alerts[0].threshold, 100);
+  assert.equal(b1.alerts[0].hasBackup, false, 'nagad on same phone does NOT count as bkash backup');
+  state = b1.state;
+
+  const bkashSel = selectProviderNumber(state.brands[BRAND], 'bkash', { now: NOW, providers });
+  const nagadSel = selectProviderNumber(state.brands[BRAND], 'nagad', { now: NOW, providers });
+  assert.equal(bkashSel.limit_reached, true);
+  assert.equal(bkashSel.active_number, '');
+  assert.equal(nagadSel.limit_reached, false);
+  assert.equal(nagadSel.active_number, '01733333333');
+
+  // nagad still accepts payments on the exact same phone number.
+  const n1 = consumeSms(state, {
+    brandId: BRAND,
+    deviceId: 'device-1',
+    providers,
+    sms: { provider: 'nagad', sender_phone: '01733333333', amount: 200, trx_id: 'TXN-NG-1' },
+  }, NOW + 1000);
+  assert.equal(n1.reason, 'no_matching_invoice');
+
+  // Checkout SSR hides ONLY bkash and keeps nagad visible.
+  const status = publicBrandStatus(n1.state, { brandId: BRAND, now: NOW, providers });
+  const html = renderStep2Page({
+    invoice: {
+      public: {
+        invoice_no: 'PL-HIDE-1',
+        brand_unique_code: BRAND,
+        payable_amount: 200,
+        currency: 'BDT',
+        status: 'pending',
+      },
+    },
+    brand: {
+      clientId: 'client-1',
+      public: {
+        active_gateways: [
+          { id: 'bkash', name: 'bKash', category: 'personal_mfs' },
+          { id: 'nagad', name: 'Nagad', category: 'personal_mfs' },
+        ],
+      },
+    },
+    mfs: { ...status, online: true },
+    initialStep: 'gateways',
+    assetsBase: 'https://socialagent.site',
+  });
+  assert.equal(html.includes('data-gw="bkash"'), false, 'exhausted bkash must be hidden from checkout');
+  assert.equal(html.includes('data-gw="nagad"'), true, 'nagad must remain visible on checkout');
+});
+
+test('yearly 300k warning and 400k newly_disabled transitions fire exactly once', () => {
+  let state = createClientMfsState();
+  const s1 = recordPersonalMfsPayment(state, {
+    brandId: BRAND, invoiceNo: 'Y-1', amount: 300000, methodGroup: 'personal', now: NOW,
+  });
+  assert.equal(s1.warning, true);
+  assert.equal(s1.newly_disabled, false);
+
+  const s2 = recordPersonalMfsPayment(s1.state, {
+    brandId: BRAND, invoiceNo: 'Y-2', amount: 100000, methodGroup: 'personal', now: NOW,
+  });
+  assert.equal(s2.warning, false);
+  assert.equal(s2.disabled, true);
+  assert.equal(s2.newly_disabled, true);
+
+  const s3 = recordPersonalMfsPayment(s2.state, {
+    brandId: BRAND, invoiceNo: 'Y-3', amount: 500, methodGroup: 'personal', now: NOW,
+  });
+  assert.equal(s3.disabled, true);
+  assert.equal(s3.newly_disabled, false);
 });

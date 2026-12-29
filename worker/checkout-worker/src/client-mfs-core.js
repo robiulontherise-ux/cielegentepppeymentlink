@@ -5,7 +5,7 @@
 // for every brand of that client:
 //   - Android forwarder devices (max 2 per brand) and their heartbeats (90s ONLINE)
 //   - Personal MFS numbers per device (max 2 per device) with daily/monthly limits
-//     that reset automatically when the UTC date / month changes
+//     that reset automatically when the Asia/Dhaka (UTC+6) date / month changes
 //   - pending invoices with either `verify_phone` (10-minute live window) or
 //     `verify_trx_id` (24-hour TrxID window)
 //   - the 24-hour unmatched SMS buffer used to match payments that arrive BEFORE
@@ -146,11 +146,11 @@ function providerEntry(providers, providerId) {
   return entry && typeof entry === 'object' ? entry : null;
 }
 
-// An explicit per-number limit always wins; otherwise the platform provider limit
-// applies. 0 means "unlimited" (exactly like the pre-provider behaviour).
+// Super Admin `platform:mfs-providers` limits are AUTHORITATIVE. Client-submitted or
+// legacy per-number stored limits are ignored. 0 means "unlimited".
 export function resolveNumberLimits(numberState, providers = null) {
   const entry = providerEntry(providers, numberState?.provider);
-  const pick = (key) => limitValue(numberState?.[key]) || limitValue(entry?.[key]);
+  const pick = (key) => limitValue(entry?.[key]);
   return {
     daily_amount_limit: pick('daily_amount_limit'),
     daily_count_limit: pick('daily_count_limit'),
@@ -171,38 +171,54 @@ export function createClientMfsState() {
   return { brands: {}, qr_locks: {} };
 }
 
+function numberStorageKey(numberStates, provider, number) {
+  const normProvider = normalizeProvider(provider);
+  const normPhone = normalizePhone(number);
+  if (!normPhone) return '';
+  if (numberStates && typeof numberStates === 'object') {
+    for (const [key, entry] of Object.entries(numberStates)) {
+      if (!entry || entry.number !== normPhone) continue;
+      if (normalizeProvider(entry.provider) === normProvider) return key;
+    }
+    if (!numberStates[normPhone]) return normPhone;
+  }
+  return normProvider ? `${normProvider}:${normPhone}` : normPhone;
+}
+
 function sanitizeNumberState(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const number = normalizePhone(raw.number);
   if (!number) return null;
-  // Legacy `daily_limit` / `monthly_limit` were transaction COUNT limits, and legacy
-  // `daily_used` / `monthly_used` were the matching counters. They are kept in sync so
-  // older dashboard builds (and the Android app) keep working unchanged.
-  const dailyCountLimit = limitValue(raw.daily_count_limit ?? raw.daily_limit);
-  const monthlyCountLimit = limitValue(raw.monthly_count_limit ?? raw.monthly_limit);
+  // Client-submitted / stored limit fields are ignored at enforcement time; Super Admin
+  // `platform:mfs-providers` is always authoritative. Counters and dedupe keys persist.
   const dailyCountUsed = usedValue(raw.daily_count_used ?? raw.daily_used);
   const monthlyCountUsed = usedValue(raw.monthly_count_used ?? raw.monthly_used);
   return {
     number,
     provider: normalizeProvider(raw.provider),
     slot: Math.min(Math.max(Math.trunc(Number(raw.slot)) || 1, 1), MAX_NUMBERS_PER_DEVICE),
-    // Amount limits/counters (BDT)
-    daily_amount_limit: limitValue(raw.daily_amount_limit),
-    monthly_amount_limit: limitValue(raw.monthly_amount_limit),
+    // Limit fields stay zeroed so clients cannot override Super Admin config.
+    daily_amount_limit: 0,
+    monthly_amount_limit: 0,
     daily_amount_used: amountValue(raw.daily_amount_used),
     monthly_amount_used: amountValue(raw.monthly_amount_used),
     // Count limits/counters (transactions)
-    daily_count_limit: dailyCountLimit,
-    monthly_count_limit: monthlyCountLimit,
+    daily_count_limit: 0,
+    monthly_count_limit: 0,
     daily_count_used: dailyCountUsed,
     monthly_count_used: monthlyCountUsed,
     // Legacy mirrors (read by older dashboards + the Android app)
-    daily_limit: dailyCountLimit,
-    monthly_limit: monthlyCountLimit,
+    daily_limit: 0,
+    monthly_limit: 0,
     daily_used: dailyCountUsed,
     monthly_used: monthlyCountUsed,
     day_key: typeof raw.day_key === 'string' ? raw.day_key : '',
     month_key: typeof raw.month_key === 'string' ? raw.month_key : '',
+    // Compact per-(provider, phone) alert dedupe keys (Asia/Dhaka day / month)
+    warn80_day_key: typeof raw.warn80_day_key === 'string' ? raw.warn80_day_key.slice(0, 10) : '',
+    warn80_month_key: typeof raw.warn80_month_key === 'string' ? raw.warn80_month_key.slice(0, 7) : '',
+    limit100_day_key: typeof raw.limit100_day_key === 'string' ? raw.limit100_day_key.slice(0, 10) : '',
+    limit100_month_key: typeof raw.limit100_month_key === 'string' ? raw.limit100_month_key.slice(0, 7) : '',
     updated_at: Number(raw.updated_at) || 0,
   };
 }
@@ -213,7 +229,9 @@ function sanitizeDeviceState(raw) {
   if (raw.numbers && typeof raw.numbers === 'object') {
     for (const entry of Object.values(raw.numbers)) {
       const safe = sanitizeNumberState(entry);
-      if (safe) numbers[safe.number] = safe;
+      if (!safe) continue;
+      const key = numberStorageKey(numbers, safe.provider, safe.number);
+      if (key) numbers[key] = safe;
     }
   }
   return {
@@ -354,12 +372,13 @@ export function recordPersonalMfsPayment(state, {
   const total = Math.round((base.yearly_total + value) * 100) / 100;
   const warning = !base.warning_alerted_at && total >= PERSONAL_MFS_WARNING_LIMIT;
   const disabled = base.permanently_disabled === true || total >= PERSONAL_MFS_YEARLY_LIMIT;
+  const newlyDisabled = disabled && base.permanently_disabled !== true;
   const nextLedger = {
     ...base,
     yearly_total: total,
     warning_alerted_at: warning ? now : base.warning_alerted_at,
     permanently_disabled: disabled,
-    disabled_at: disabled && !base.permanently_disabled ? new Date(now).toISOString() : base.disabled_at,
+    disabled_at: newlyDisabled ? new Date(now).toISOString() : base.disabled_at,
     counted_invoices: [...base.counted_invoices, invoice].slice(-MAX_COUNTED_PERSONAL_INVOICES),
   };
   const nextBrand = { ...currentBrand, personal_mfs: nextLedger };
@@ -371,6 +390,7 @@ export function recordPersonalMfsPayment(state, {
     personal_mfs: personalMfsView(nextBrand, now),
     warning,
     disabled,
+    newly_disabled: newlyDisabled,
   };
 }
 
@@ -458,16 +478,21 @@ export function normalizeNumberConfigs(rawNumbers) {
   for (const entry of Array.isArray(rawNumbers) ? rawNumbers : []) {
     if (!entry || typeof entry !== 'object') continue;
     const number = normalizePhone(entry.number);
-    if (!number || seen.has(number)) continue;
-    seen.add(number);
+    const provider = normalizeProvider(entry.provider);
+    const dedupeKey = `${provider}:${number}`;
+    if (!number || seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    // Client-submitted daily/monthly limits are stripped/ignored; Super Admin
+    // `platform:mfs-providers` is the single authoritative source of truth.
     out.push({
       number,
-      provider: normalizeProvider(entry.provider),
-      // Count limits keep the legacy `daily_limit` / `monthly_limit` names working.
-      daily_count_limit: limitValue(entry.daily_count_limit ?? entry.daily_limit),
-      monthly_count_limit: limitValue(entry.monthly_count_limit ?? entry.monthly_limit),
-      daily_amount_limit: limitValue(entry.daily_amount_limit),
-      monthly_amount_limit: limitValue(entry.monthly_amount_limit),
+      provider,
+      daily_count_limit: 0,
+      monthly_count_limit: 0,
+      daily_amount_limit: 0,
+      monthly_amount_limit: 0,
+      daily_limit: 0,
+      monthly_limit: 0,
     });
     if (out.length >= MAX_NUMBERS_PER_DEVICE) break;
   }
@@ -502,24 +527,25 @@ export function registerDevice(state, { brandId, deviceId, numbers = [] }, now =
 
   const numberStates = { ...(currentBrand.devices[device]?.numbers || {}) };
   for (const config of configs) {
-    const previous = numberStates[config.number] || null;
+    const key = numberStorageKey(numberStates, config.provider, config.number);
+    const previous = numberStates[key] || null;
     // Slot 1 / 2 per provider across the brand (the auto-failover order).
     let providerSlots = 0;
     for (const [deviceKey, otherDevice] of Object.entries(currentBrand.devices)) {
-      for (const [otherNumber, otherState] of Object.entries(otherDevice?.numbers || {})) {
+      for (const [otherKey, otherState] of Object.entries(otherDevice?.numbers || {})) {
         if (otherState.provider !== config.provider) continue;
-        if (deviceKey === device && otherNumber === config.number) continue;
+        if (deviceKey === device && otherKey === key) continue;
         providerSlots += 1;
       }
     }
     if (!previous) {
-      for (const [otherNumber, otherState] of Object.entries(numberStates)) {
+      for (const [otherKey, otherState] of Object.entries(numberStates)) {
         if (otherState.provider !== config.provider) continue;
-        if (otherNumber === config.number) continue;
+        if (otherKey === key) continue;
         providerSlots += 1;
       }
     }
-    numberStates[config.number] = {
+    numberStates[key] = {
       ...(previous || {
         daily_used: 0,
         monthly_used: 0,
@@ -529,6 +555,10 @@ export function registerDevice(state, { brandId, deviceId, numbers = [] }, now =
         monthly_amount_used: 0,
         day_key: dayKey(now),
         month_key: monthKey(now),
+        warn80_day_key: '',
+        warn80_month_key: '',
+        limit100_day_key: '',
+        limit100_month_key: '',
       }),
       ...config,
       slot: previous?.slot || Math.min(providerSlots + 1, MAX_NUMBERS_PER_DEVICE),
@@ -591,7 +621,8 @@ export function removeDevice(state, { brandId, deviceId }, now = Date.now()) {
 }
 
 
-// Resets the Asia/Dhaka daily + monthly counters (count AND amount) when the key rolls.
+// Resets the Asia/Dhaka daily + monthly counters (count AND amount) and alert dedupe
+// keys when the day/month key rolls.
 export function resetNumberCounters(numberState, now = Date.now()) {
   const next = { ...numberState };
   const today = dayKey(now);
@@ -601,12 +632,16 @@ export function resetNumberCounters(numberState, now = Date.now()) {
     next.daily_used = 0;
     next.daily_count_used = 0;
     next.daily_amount_used = 0;
+    next.warn80_day_key = '';
+    next.limit100_day_key = '';
   }
   if (next.month_key !== month) {
     next.month_key = month;
     next.monthly_used = 0;
     next.monthly_count_used = 0;
     next.monthly_amount_used = 0;
+    next.warn80_month_key = '';
+    next.limit100_month_key = '';
   }
   return next;
 }
@@ -832,34 +867,58 @@ function matchBufferedSms(state, { brandId, invoiceNo, now }) {
 }
 
 
-function applyNumberLimit(brand, { deviceId, sms, now, providers = null }) {
+function usagePercent(used, limit) {
+  const max = Number(limit) || 0;
+  if (max <= 0) return 0;
+  return Math.min(Math.round(((Number(used) || 0) / max) * 1000) / 10, 100);
+}
+
+// Finds another available number for the SAME provider across ALL devices of the brand.
+export function findBackupNumberForProvider(brand, providerId, excludePhone = '', { now = Date.now(), providers = null } = {}) {
+  const provider = normalizeProvider(providerId);
+  const excluded = normalizePhone(excludePhone);
+  if (!brand || !provider || isPersonalMfsDisabled(brand) || !isProviderEnabledFor(providers, provider)) {
+    return { hasBackup: false, backupPhone: '' };
+  }
+  const candidates = providerNumbers(brand, provider, now)
+    .filter((row) => row.number !== excluded)
+    .map((row) => numberLimitStatus(row, providers, now));
+  const available = candidates.find((row) => !row.limit_reached) || null;
+  return { hasBackup: Boolean(available), backupPhone: available?.number || '' };
+}
+
+function applyNumberLimit(brand, { brandId = '', deviceId, sms, now, providers = null }) {
   const devices = { ...brand.devices };
   const ids = deviceId && devices[deviceId] ? [deviceId] : Object.keys(devices);
   for (const id of ids) {
     const device = devices[id];
-    const numberState = device?.numbers?.[sms.sender_phone];
-    if (!numberState) continue;
-    if (numberState.provider && sms.provider && numberState.provider !== sms.provider) continue;
+    const entries = Object.entries(device?.numbers || {});
+    const match = entries.find(([, entry]) => (
+      entry?.number === sms.sender_phone
+      && (!entry.provider || !sms.provider || entry.provider === sms.provider)
+    ));
+    if (!match) continue;
+    const [entryKey, numberState] = match;
     // A provider switched OFF in Super Admin can never receive a new payment.
     if (!isProviderEnabledFor(providers, numberState.provider)) {
-      return { blocked: true, reason: 'provider_disabled', brand };
+      return { blocked: true, reason: 'provider_disabled', brand, alerts: [] };
     }
     const safe = resetNumberCounters(numberState, now);
     const status = numberLimitStatus(safe, providers, now);
-    const withNumber = (value) => ({
+    const withNumber = (value, alerts = []) => ({
       blocked: false,
       reason: '',
-      brand: { ...brand, devices: { ...devices, [id]: { ...device, numbers: { ...device.numbers, [sms.sender_phone]: value } } } },
+      alerts,
+      brand: { ...brand, devices: { ...devices, [id]: { ...device, numbers: { ...device.numbers, [entryKey]: value } } } },
     });
-    // Any of the four limits (count / amount × day / month) blocks this number. The
-    // checkout already switched the customer to the 2nd number at this point.
+    // Any of the four limits (count / amount × day / month) blocks this (provider, phone).
     if (status.limit_reached) {
-      const blocked = withNumber(safe);
+      const blocked = withNumber(safe, []);
       return { ...blocked, blocked: true, reason: status.reason };
     }
     const dailyCount = status.used.daily_count_used + 1;
     const monthlyCount = status.used.monthly_count_used + 1;
-    return withNumber({
+    const updated = {
       ...safe,
       daily_used: dailyCount,
       daily_count_used: dailyCount,
@@ -868,12 +927,81 @@ function applyNumberLimit(brand, { deviceId, sms, now, providers = null }) {
       daily_amount_used: Math.round((status.used.daily_amount_used + sms.amount) * 100) / 100,
       monthly_amount_used: Math.round((status.used.monthly_amount_used + sms.amount) * 100) / 100,
       updated_at: now,
-    });
+    };
+    const afterStatus = numberLimitStatus(updated, providers, now);
+    const today = dayKey(now);
+    const month = monthKey(now);
+    const provider = updated.provider || sms.provider;
+    const tempBrand = { ...brand, devices: { ...devices, [id]: { ...device, numbers: { ...device.numbers, [entryKey]: updated } } } };
+    const backup = findBackupNumberForProvider(tempBrand, provider, updated.number, { now, providers });
+    const alerts = [];
+
+    const dailyPct = Math.max(
+      usagePercent(afterStatus.used.daily_amount_used, afterStatus.limits.daily_amount_limit),
+      usagePercent(afterStatus.used.daily_count_used, afterStatus.limits.daily_count_limit),
+    );
+    const monthlyPct = Math.max(
+      usagePercent(afterStatus.used.monthly_amount_used, afterStatus.limits.monthly_amount_limit),
+      usagePercent(afterStatus.used.monthly_count_used, afterStatus.limits.monthly_count_limit),
+    );
+
+    if (afterStatus.limit_reached) {
+      const dailyFull = afterStatus.reasons.some((r) => r.startsWith('daily_'));
+      const monthlyFull = afterStatus.reasons.some((r) => r.startsWith('monthly_'));
+      const needDailyAlert = dailyFull && updated.limit100_day_key !== today;
+      const needMonthlyAlert = monthlyFull && updated.limit100_month_key !== month;
+      if (dailyFull) updated.limit100_day_key = today;
+      if (monthlyFull) updated.limit100_month_key = month;
+      if (needDailyAlert || needMonthlyAlert) {
+        alerts.push({
+          threshold: 100,
+          period: needMonthlyAlert && !needDailyAlert ? 'monthly' : 'daily',
+          provider,
+          phone: updated.number,
+          brandId,
+          maxPercent: 100,
+          hasBackup: backup.hasBackup,
+          backupPhone: backup.backupPhone,
+          reason: afterStatus.reason,
+        });
+      }
+    } else {
+      if (dailyPct >= 80 && dailyPct < 100 && updated.warn80_day_key !== today) {
+        updated.warn80_day_key = today;
+        alerts.push({
+          threshold: 80,
+          period: 'daily',
+          provider,
+          phone: updated.number,
+          brandId,
+          maxPercent: dailyPct,
+          hasBackup: backup.hasBackup,
+          backupPhone: backup.backupPhone,
+          reason: 'daily_warning_80',
+        });
+      }
+      if (monthlyPct >= 80 && monthlyPct < 100 && updated.warn80_month_key !== month) {
+        updated.warn80_month_key = month;
+        alerts.push({
+          threshold: 80,
+          period: 'monthly',
+          provider,
+          phone: updated.number,
+          brandId,
+          maxPercent: monthlyPct,
+          hasBackup: backup.hasBackup,
+          backupPhone: backup.backupPhone,
+          reason: 'monthly_warning_80',
+        });
+      }
+    }
+
+    return withNumber(updated, alerts);
   }
-  return { blocked: false, reason: '', brand };
+  return { blocked: false, reason: '', brand, alerts: [] };
 }
 
-function matchedResult(state, brandId, brand, { invoice, sms, verifyMode }) {
+function matchedResult(state, brandId, brand, { invoice, sms, verifyMode, alerts = [] }) {
   const nextBrand = {
     ...brand,
     pending: removePending(brand, invoice.invoice_no),
@@ -887,6 +1015,7 @@ function matchedResult(state, brandId, brand, { invoice, sms, verifyMode }) {
     amount: sms.amount,
     trx_id: sms.trx_id,
     verify_mode: verifyMode,
+    alerts,
     state: withBrand(state, brandId, nextBrand),
   };
 }
@@ -897,11 +1026,11 @@ function matchedResult(state, brandId, brand, { invoice, sms, verifyMode }) {
 //   3. otherwise buffer the SMS for 24 hours (it can match a later invoice)
 export function consumeSms(state, { brandId, deviceId, sms, providers = null }, now = Date.now()) {
   const { brandId: brand, state: current, brand: currentBrand } = ensureBrand(state, brandId);
-  if (!brand) return { matched: false, reason: 'invalid_brand', state: current };
+  if (!brand) return { matched: false, reason: 'invalid_brand', state: current, alerts: [] };
   const trxId = normalizeTrxId(sms?.trx_id ?? sms?.trxId);
   const amount = normalizeAmountValue(sms?.amount);
-  if (!trxId) return { matched: false, reason: 'invalid_trx_id', state: current };
-  if (amount === null) return { matched: false, reason: 'invalid_amount', state: current };
+  if (!trxId) return { matched: false, reason: 'invalid_trx_id', state: current, alerts: [] };
+  if (amount === null) return { matched: false, reason: 'invalid_amount', state: current, alerts: [] };
 
   const parsed = {
     provider: normalizeProvider(sms?.provider),
@@ -911,14 +1040,15 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
     received_at: now,
   };
   if (currentBrand.used_trx.includes(trxId)) {
-    return { matched: false, reason: 'duplicate_trx', state: current };
+    return { matched: false, reason: 'duplicate_trx', state: current, alerts: [] };
   }
 
-  const limited = applyNumberLimit(currentBrand, { deviceId: normalizeId(deviceId), sms: parsed, now, providers });
+  const limited = applyNumberLimit(currentBrand, { brandId: brand, deviceId: normalizeId(deviceId), sms: parsed, now, providers });
   if (limited.blocked) {
-    return { matched: false, reason: limited.reason, state: withBrand(current, brand, limited.brand) };
+    return { matched: false, reason: limited.reason, state: withBrand(current, brand, limited.brand), alerts: [] };
   }
   const workingBrand = limited.brand;
+  const alerts = limited.alerts || [];
   // ৳4,00,000 reached -> only `method_group: 'personal'` is permanently disabled. A
   // business_qr invoice (Unlimited) can still be matched by the same SMS forwarder.
   const personalDisabled = isPersonalMfsDisabled(workingBrand);
@@ -933,7 +1063,7 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
       && item.sender_phone === parsed.sender_phone)
     .sort((a, b) => a.created_at - b.created_at)[0];
   if (phoneMatch) {
-    return matchedResult(current, brand, workingBrand, { invoice: phoneMatch, sms: parsed, verifyMode: 'verify_phone' });
+    return matchedResult(current, brand, workingBrand, { invoice: phoneMatch, sms: parsed, verifyMode: 'verify_phone', alerts });
   }
 
   const trxMatch = workingBrand.pending
@@ -943,7 +1073,7 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
       && item.payable_amount <= parsed.amount)
     .sort((a, b) => a.created_at - b.created_at)[0];
   if (trxMatch) {
-    return matchedResult(current, brand, workingBrand, { invoice: trxMatch, sms: parsed, verifyMode: 'verify_trx_id' });
+    return matchedResult(current, brand, workingBrand, { invoice: trxMatch, sms: parsed, verifyMode: 'verify_trx_id', alerts });
   }
 
   const buffer = [...workingBrand.sms_buffer, parsed]
@@ -952,6 +1082,7 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
   return {
     matched: false,
     reason: 'no_matching_invoice',
+    alerts,
     state: withBrand(current, brand, { ...workingBrand, sms_buffer: buffer }),
   };
 }
