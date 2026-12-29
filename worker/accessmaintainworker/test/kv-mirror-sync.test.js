@@ -73,7 +73,11 @@ test('all 5 roles read strictly from KV on /api/access/me (zero Neon query)', as
     assert.equal(json.revoked, false);
   }
 
-  // TeleSales member with NO platform role gets role: null from KV-only /api/access/me (no Neon fallback).
+  // TeleSales member with a cached `status: 'none'` sentinel gets role: null with zero Neon query.
+  await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put(
+    `role:access:${emailHash('telesales@example.com')}`,
+    JSON.stringify({ email: 'telesales@example.com', role: null, status: 'none', permissions: [], access_version: 1 }),
+  );
   const tsRes = await handleRequest(request('/api/access/me', { token: authToken('telesales@example.com') }), env);
   assert.equal(tsRes.status, 200);
   const tsJson = await tsRes.json();
@@ -81,37 +85,164 @@ test('all 5 roles read strictly from KV on /api/access/me (zero Neon query)', as
   assert.equal(tsJson.role, null);
 });
 
-test('missing KV mirror for self-reads fails closed with zero Neon role/TeleSales fallback', async () => {
-  // Allow only brand-owner lookup to return empty (non-owner), while throwing on ANY
-  // role/TeleSales/Teacher Neon lookup to prove zero Neon fallback for self-reads.
-  const noRoleFallbackDb = fakeDb(async (sql) => {
-    const text = sql.toLowerCase();
-    if (text.includes('from public.brands b')) return { rows: [], rowCount: 0 };
-    throw new Error(`Unexpected Neon role/access query during KV-only self-read: ${sql}`);
-  });
-  const env = baseEnv(noRoleFallbackDb);
+test('cold-miss for existing Neon super_admin backfills KV once; 2nd call hits KV ONLY', async () => {
+  const email = 'founder@example.com';
+  const db = accessDb({ role: roleRow('super_admin', [], 'active', email) });
+  const env = baseEnv(db);
+  const key = `role:access:${emailHash(email)}`;
+  assert.equal(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.has(key), false);
 
-  // Missing TeleSales mirror -> 403 permission_denied without hitting tele_sales_action_access.
+  // 1st call: cold miss -> reads Neon once, backfills KV with access_version: 1, returns super_admin.
+  const first = await handleRequest(request('/api/access/me', { token: authToken(email) }), env);
+  assert.equal(first.status, 200);
+  const firstJson = await first.json();
+  assert.equal(firstJson.role.role, 'super_admin');
+  assert.equal(firstJson.access_version, 1);
+  assert.equal(firstJson.revoked, false);
+  assert.equal(firstJson.source, 'neon_backfill');
+  assert.ok(db.queries.length >= 1, 'Expected cold miss to read Neon once');
+  const stored = JSON.parse(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.get(key));
+  assert.equal(stored.role, 'super_admin');
+  assert.equal(stored.status, 'active');
+  assert.equal(stored.access_version, 1);
+
+  // 2nd call: strictly KV-only (throws if ANY Neon query runs).
+  const secondEnv = baseEnv(strictNoDb(), { SOCIAL_AGENT_WEBSITE_SERVICE_KV: env.SOCIAL_AGENT_WEBSITE_SERVICE_KV });
+  const second = await handleRequest(request('/api/access/me', { token: authToken(email) }), secondEnv);
+  assert.equal(second.status, 200);
+  const secondJson = await second.json();
+  assert.equal(secondJson.role.role, 'super_admin');
+  assert.equal(secondJson.access_version, 1);
+  assert.equal(secondJson.revoked, false);
+  assert.equal(secondJson.source, 'kv');
+});
+
+test('cold-miss backfills status: none sentinel and pre-existing active telesales/teacher/influencer once', async () => {
+  // 1) User with NO role in Neon -> backfills `status: 'none'`, 2nd call hits KV only.
+  const noneEmail = 'plain@example.com';
+  const noneEnv = baseEnv(accessDb({ role: null }));
+  const n1 = await handleRequest(request('/api/access/me', { token: authToken(noneEmail) }), noneEnv);
+  assert.equal(n1.status, 200);
+  assert.equal((await n1.json()).role, null);
+  const sentinel = JSON.parse(noneEnv.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.get(`role:access:${emailHash(noneEmail)}`));
+  assert.equal(sentinel.status, 'none');
+  const n2Env = baseEnv(strictNoDb(), { SOCIAL_AGENT_WEBSITE_SERVICE_KV: noneEnv.SOCIAL_AGENT_WEBSITE_SERVICE_KV });
+  const n2 = await handleRequest(request('/api/access/me', { token: authToken(noneEmail) }), n2Env);
+  assert.equal(n2.status, 200);
+  const n2Json = await n2.json();
+  assert.equal(n2Json.source, 'kv');
+  assert.equal(n2Json.role, null);
+
+  // 2) Cold-miss TeleSales active row -> backfills KV once, 2nd call hits KV only.
+  const tsEmail = 'legacy-ts@example.com';
+  const tsGrant = {
+    id: 'ts-legacy',
+    brand_id: BRAND_ID,
+    member_email: tsEmail,
+    page_access: 'view',
+    allowed_fields: ['invoice_number', 'amount'],
+    allowed_actions: ['verify_manual'],
+    capabilities: ['verify_manual'],
+    call_log: false,
+    status: 'active',
+    granted_by_email: 'owner@example.com',
+    updated_at: '',
+  };
+  const tsEnv = baseEnv(accessDb({ owner: OWNER, telesales: tsGrant }));
+  const ts1 = await handleRequest(
+    request(`/api/access/telesales/access?brand_id=${BRAND_ID}`, { token: authToken(tsEmail) }),
+    tsEnv,
+  );
+  assert.equal(ts1.status, 200);
+  assert.equal((await ts1.json()).access.member_email, tsEmail);
+  const ts2Env = baseEnv(strictNoDb(), { SOCIAL_AGENT_WEBSITE_SERVICE_KV: tsEnv.SOCIAL_AGENT_WEBSITE_SERVICE_KV });
+  const ts2 = await handleRequest(
+    request(`/api/access/telesales/access?brand_id=${BRAND_ID}`, { token: authToken(tsEmail) }),
+    ts2Env,
+  );
+  assert.equal(ts2.status, 200);
+  assert.equal((await ts2.json()).access.member_email, tsEmail);
+
+  // 3) Cold-miss Teacher active row -> backfills KV once, 2nd call hits KV only.
+  const teacherEmail = 'legacy-teacher@example.com';
+  const brandKv = listKv();
+  const teacherEnv = baseEnv(accessDb({
+    teachers: [{
+      id: 'tm-legacy',
+      brand_id: BRAND_ID,
+      teacher_email: teacherEmail,
+      brand_name: 'Acme',
+      brand_unique_code: 'acme',
+      teacher_scope: [{ course_id: '*', subjects: [] }],
+      teacher_features: ['live_class_join'],
+      status: 'active',
+      granted_by_email: 'owner@example.com',
+    }],
+  }), { BRAND_KV: brandKv });
+  const t1 = await handleRequest(request('/api/access/teacher/me', { token: authToken(teacherEmail) }), teacherEnv);
+  assert.equal(t1.status, 200);
+  assert.equal((await t1.json()).teacher.email, teacherEmail);
+  const t2Env = baseEnv(strictNoDb(), { BRAND_KV: brandKv, SOCIAL_AGENT_WEBSITE_SERVICE_KV: teacherEnv.SOCIAL_AGENT_WEBSITE_SERVICE_KV });
+  const t2 = await handleRequest(request('/api/access/teacher/me', { token: authToken(teacherEmail) }), t2Env);
+  assert.equal(t2.status, 200);
+  assert.equal((await t2.json()).teacher.email, teacherEmail);
+
+  // 4) Cold-miss Influencer active row -> backfills role mirror once.
+  const infEmail = 'legacy-inf@example.com';
+  const infDb = accessDb({ role: roleRow('influencer', [], 'active', infEmail) });
+  const infEnv = baseEnv(infDb);
+  const i1 = await handleRequest(request('/api/access/influencer/me', { token: authToken(infEmail) }), infEnv);
+  assert.equal(i1.status, 200);
+  const infMirror = JSON.parse(infEnv.SOCIAL_AGENT_WEBSITE_SERVICE_KV.store.get(`role:access:${emailHash(infEmail)}`));
+  assert.equal(infMirror.role, 'influencer');
+  assert.equal(infMirror.status, 'active');
+  assert.equal(infMirror.access_version, 1);
+});
+
+test('revoked tombstones in KV block immediately with ZERO Neon read (never trigger cold-miss backfill)', async () => {
+  const env = baseEnv(strictNoDb());
+  await seedRoleMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'rev-admin@example.com', {
+    role: 'super_admin',
+    status: 'revoked',
+    access_version: 2,
+  });
+  await seedRoleMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'rev-inf@example.com', {
+    role: 'influencer',
+    status: 'revoked',
+    access_version: 3,
+  });
+  await seedTeacherMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, 'rev-teacher@example.com', {
+    status: 'revoked',
+    access_version: 4,
+  });
+  await seedTelesalesMirror(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV, BRAND_ID, 'rev-ts@example.com', {
+    status: 'revoked',
+    access_version: 5,
+  });
+
+  const me = await handleRequest(request('/api/access/me', { token: authToken('rev-admin@example.com') }), env);
+  assert.equal(me.status, 200);
+  const meJson = await me.json();
+  assert.equal(meJson.role, null);
+  assert.equal(meJson.revoked, true);
+  assert.equal(meJson.source, 'kv');
+
+  const inf = await handleRequest(request('/api/access/influencer/me', { token: authToken('rev-inf@example.com') }), env);
+  assert.equal(inf.status, 403);
+  assert.equal((await inf.json()).revoked, true);
+
+  const teacher = await handleRequest(request('/api/access/teacher/me', { token: authToken('rev-teacher@example.com') }), env);
+  assert.equal(teacher.status, 403);
+  assert.equal((await teacher.json()).revoked, true);
+
   const ts = await handleRequest(
-    request(`/api/access/telesales/access?brand_id=${BRAND_ID}`, { token: authToken('member@example.com') }),
+    request(`/api/access/telesales/access?brand_id=${BRAND_ID}`, { token: authToken('rev-ts@example.com') }),
     env,
   );
   assert.equal(ts.status, 403);
-  assert.equal((await ts.json()).error, 'permission_denied');
-
-  // Missing Teacher mirror -> 403 without hitting Neon.
-  const teacher = await handleRequest(
-    request('/api/access/teacher/me', { token: authToken('teacher@example.com') }),
-    env,
-  );
-  assert.equal(teacher.status, 403);
-
-  // Missing Influencer mirror -> 403 without hitting Neon.
-  const inf = await handleRequest(
-    request('/api/access/influencer/me', { token: authToken('inf@example.com') }),
-    env,
-  );
-  assert.equal(inf.status, 403);
+  const tsJson = await ts.json();
+  assert.equal(tsJson.revoked, true);
+  assert.equal(tsJson.access_version, 5);
 });
 
 test('role grant -> update -> revoke writes monotonic access_version and revoked tombstone', async () => {
