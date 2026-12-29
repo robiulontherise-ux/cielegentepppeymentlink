@@ -10,12 +10,15 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from '../../lib/brandSelection';
 import type { SharedDashboardPageContext } from './types';
 
 interface MetaAdsControlProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
@@ -40,8 +43,26 @@ function money(value: any) {
   return numeric.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
-export default function MetaAdsControl({ user, brands = [], sharedContext }: MetaAdsControlProps) {
-  const [selectedBrandId, setSelectedBrandId] = useState('');
+export default function MetaAdsControl({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: MetaAdsControlProps) {
+  const [localBrandId, setLocalBrandId] = useState('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next: string | ((prev: string) => string)) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [state, setState] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState('');
@@ -68,10 +89,13 @@ export default function MetaAdsControl({ user, brands = [], sharedContext }: Met
   const log = Array.isArray(state?.log) ? state.log : [];
 
   useEffect(() => {
-    if (brands.length > 0 && !selectedBrandId) {
-      setSelectedBrandId(sharedContext?.brandId || brands[0].id);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext!.brandId));
+      return;
     }
-  }, [brands, sharedContext?.brandId, selectedBrandId]);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, isSharedLocked, sharedContext?.brandId, selectedBrandId]);
 
   function applyConfig(next: any) {
     setState(next);

@@ -16,16 +16,35 @@ import type { SharedDashboardPageContext } from "./types";
 interface WebsiteBuilderHubProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
 const DEFAULT_EMPTY_BRANDS: any[] = [];
 
-export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAULT_EMPTY_BRANDS, sharedContext }: WebsiteBuilderHubProps) {
+export default function WebsiteBuilderHub({
+  user,
+  brands: suppliedBrands = DEFAULT_EMPTY_BRANDS,
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: WebsiteBuilderHubProps) {
   const isSharedMode = Boolean(sharedContext);
   const [activeView, setActiveView] = useState('hub'); // 'hub', 'brand_selection', 'no_code', 'upload'
   const [brands, setBrands] = useState<any[]>(isSharedMode ? [sharedContext!.brand] : suppliedBrands);
-  const [selectedBrand, setSelectedBrand] = useState('');
+  const [localBrandId, setLocalBrandId] = useState('');
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrand = isSharedMode
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrand = (next: string | ((prev: string) => string)) => {
+    if (isSharedMode) return;
+    const resolved = typeof next === 'function' ? next(selectedBrand) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [isLoading, setIsLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [showHostingModal, setShowHostingModal] = useState(false);
@@ -89,16 +108,17 @@ export default function WebsiteBuilderHub({ user, brands: suppliedBrands = DEFAU
     if (isSharedMode) {
       const nextBrands = suppliedBrands.length > 0 ? suppliedBrands : [sharedContext!.brand];
       setBrands((previous) => previous.length === nextBrands.length && previous[0]?.id === nextBrands[0]?.id ? previous : nextBrands);
-      setSelectedBrand((previous) => previous === sharedContext!.brandId ? previous : sharedContext!.brandId);
+      setLocalBrandId(String(sharedContext!.brandId));
       setIsLoading(false);
       return;
     }
     // Consume shared brands state lifted to Dashboard.jsx (no redundant /api/brands fetch).
     const nextBrands = Array.isArray(suppliedBrands) ? suppliedBrands : [];
     setBrands(nextBrands);
-    setSelectedBrand((previous) => pickReadyBrandId(nextBrands, previous));
+    const nextBrandId = pickReadyBrandId(nextBrands, selectedBrand);
+    if (nextBrandId !== selectedBrand) setSelectedBrand(nextBrandId);
     setIsLoading(false);
-  }, [activeView, isSharedMode, suppliedBrands, sharedContext?.brandId]);
+  }, [activeView, isSharedMode, suppliedBrands, sharedContext?.brandId, selectedBrand]);
 
   const handleConfirmCreate = async () => {
     if (isSharedMode) {

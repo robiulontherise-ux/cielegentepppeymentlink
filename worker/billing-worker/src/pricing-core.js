@@ -43,6 +43,16 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   site_capi: 'service',
   cname_edge_cache: 'service',
   social_capi: 'brand',
+  // Unified pricingCatalog.js plan & add-on IDs.
+  social_bot_base: 'brand',
+  order_mode_full_cod: 'brand',
+  order_mode_payment_link: 'brand',
+  extra_channel: 'brand',
+  extra_ai_credits_3k: 'brand',
+  site_payment: 'brand',
+  web_ai_agent_widget: 'service',
+  ai_ad_guard: 'brand',
+  digital_social_base: 'brand',
 });
 
 // PDF rule (enforced server-side, never in the browser):
@@ -108,22 +118,42 @@ export function activeServiceIds(services, now = Date.now()) {
 export const PRICING_KV_KEY = 'platform:pricing';
 export const TOPUP_KV_KEY = 'platform:edtech-topup';
 
-// Fallback catalogue used only when `platform:pricing` is missing. Mirrors the
-// dashboard's No-Code tier-3 list so the UI never shows an empty page.
+// Unified two-category BDT catalogue mirrored from `src/lib/pricingCatalog.js`.
+export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, category: 'ecommerce', available: true, visible: true },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, category: 'ecommerce', available: true, visible: true },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, category: 'ecommerce', available: true, visible: true },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, category: 'ecommerce', available: true, visible: true },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, category: 'ecommerce', available: true, visible: true },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, category: 'ecommerce', available: true, visible: true },
+  { id: 'site_payment', name: 'Site Payment', price: 499, category: 'ecommerce', available: true, visible: true },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, category: 'ecommerce', available: true, visible: true },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, category: 'ecommerce', available: true, visible: true },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, category: 'ecommerce', available: true, visible: true },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, category: 'ecommerce', available: true, visible: true },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, category: 'edtech', available: true, visible: true },
+]);
+
+// Legacy service keys retained strictly for backward-compatibility with existing
+// active subscriptions and legacy `platform:pricing` KV entries.
+export const LEGACY_PLATFORM_SERVICES = Object.freeze([
+  { id: 'no-code-website', name: 'No-Code Website Builder', price: 625, available: true, visible: true },
+  { id: 'custom-domain', name: 'Custom Domain (2x Speed)', price: 0, available: true, visible: true },
+  { id: 'capi', name: 'Server-Side Tracking (CAPI)', price: 250, available: true, visible: true },
+  { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 250, available: true, visible: true },
+  { id: 'local-gateway', name: 'Local Payment Gateway', price: 250, available: true, visible: true },
+  { id: 'international-gateway', name: 'International Gateway', price: 375, available: true, visible: true },
+  { id: 'notifications', name: 'Notification (Telegram + Email)', price: 250, available: true, visible: true },
+  { id: 'courier', name: 'Courier Auto-Book', price: 250, available: true, visible: true },
+  { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 250, available: true, visible: true },
+  { id: 'business-email', name: 'Business Email (Custom Domain)', price: 125, available: true, visible: true },
+]);
+
+// Fallback catalogue used only when `platform:pricing` is missing. Includes every
+// unified `pricingCatalog.js` ID plus legacy keys so checkout validation stays in sync.
 export const DEFAULT_PLATFORM_PRICING = Object.freeze({
-  currency: 'USD',
-  services: [
-    { id: 'no-code-website', name: 'No-Code Website Builder', price: 5, available: true },
-    { id: 'custom-domain', name: 'Custom Domain (2x Speed)', price: 0, available: true },
-    { id: 'capi', name: 'Server-Side Tracking (CAPI)', price: 2, available: true },
-    { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, available: true },
-    { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, available: true },
-    { id: 'international-gateway', name: 'International Gateway', price: 3, available: true },
-    { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, available: true },
-    { id: 'courier', name: 'Courier Auto-Book', price: 2, available: true },
-    { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, available: true },
-    { id: 'business-email', name: 'Business Email (Custom Domain)', price: 1, available: true },
-  ],
+  currency: 'BDT',
+  services: [...UNIFIED_PLATFORM_SERVICES, ...LEGACY_PLATFORM_SERVICES],
 });
 
 export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
@@ -557,10 +587,15 @@ export function listBillingInvoices(state, { status = '', limit = 100 } = {}) {
 }
 
 // Dashboard view: which services are ON/OFF and when each one expires.
+// Preserves any already-active or expired legacy subscription even if absent from
+// the current `platform:pricing` override list.
 export function publicServiceList(state, pricing, now = Date.now()) {
   const current = sanitizeBillingState(state);
   const catalogue = normalizePricing(pricing);
-  return catalogue.services.filter((service) => service.visible !== false).map((service) => {
+  const hiddenIds = new Set(
+    catalogue.services.filter((service) => service.visible === false).map((service) => service.id),
+  );
+  const rows = catalogue.services.filter((service) => service.visible !== false).map((service) => {
     const entry = current.services[service.id] || null;
     const expiresAt = entry?.expires_at || '';
     const expiresMs = Date.parse(expiresAt);
@@ -578,6 +613,27 @@ export function publicServiceList(state, pricing, now = Date.now()) {
       invoice_no: entry?.invoice_no || '',
     };
   });
+  const seen = new Set(rows.map((row) => row.service_id));
+  for (const [serviceId, entry] of Object.entries(current.services)) {
+    if (seen.has(serviceId) || hiddenIds.has(serviceId) || !entry) continue;
+    const expiresAt = entry.expires_at || '';
+    const expiresMs = Date.parse(expiresAt);
+    const active = entry.status === 'on' && Number.isFinite(expiresMs) && expiresMs > now;
+    const daysLeft = active ? Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000)) : 0;
+    const fallback = DEFAULT_PLATFORM_PRICING.services.find((item) => item.id === serviceId);
+    rows.push({
+      service_id: serviceId,
+      name: fallback?.name || serviceId,
+      price: fallback ? fallback.price : 0,
+      status: active ? 'on' : 'off',
+      expires_at: active ? expiresAt : '',
+      days_left: daysLeft,
+      warning: !active || daysLeft <= 3,
+      invoice_no: entry.invoice_no || '',
+      legacy: true,
+    });
+  }
+  return rows;
 }
 
 // ---------- signed links (invoice page / top-up page) ----------

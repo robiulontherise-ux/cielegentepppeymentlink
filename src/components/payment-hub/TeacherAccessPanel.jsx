@@ -7,6 +7,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from "../../lib/brandSelection";
 import {
   createTeacherJoinLink,
@@ -38,13 +39,25 @@ function parseList(text) {
 // Teacher access is EMAIL ONLY and brand scoped: a teacher can only open their own
 // live classes and syllabus. The Worker refuses every invoice / payment / order
 // route for a teacher with `403 teacher_payment_denied`.
-export default function TeacherAccessPanel({ brands = [] }) {
+export default function TeacherAccessPanel({
+  brands = [],
+  selectedBrandId: sharedBrandId = "",
+  setSelectedBrandId: setSharedBrandId,
+}) {
   const [selfPanel, setSelfPanel] = useState(null);
   const [reports, setReports] = useState([]);
   const [reportForms, setReportForms] = useState({});
   const [reviewing, setReviewing] = useState("");
   const [joinBusy, setJoinBusy] = useState("");
-  const [brandId, setBrandId] = useState("");
+  const [localBrandId, setLocalBrandId] = useState("");
+  const hasSharedBrandSetter = typeof setSharedBrandId === "function";
+  const brandId = hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId;
+  const setBrandId = (next) => {
+    const resolved = typeof next === "function" ? next(brandId) : next;
+    const value = resolved ? String(resolved) : "";
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [teacherEmail, setTeacherEmail] = useState("");
   const [allCourses, setAllCourses] = useState(false);
   const [scopeText, setScopeText] = useState("");
@@ -122,7 +135,8 @@ export default function TeacherAccessPanel({ brands = [] }) {
   }
 
   useEffect(() => {
-    if (!brandId && brands.length) setBrandId(String(brands[0].id));
+    const nextBrandId = pickReadyBrandId(brands, brandId);
+    if (nextBrandId !== brandId) setBrandId(nextBrandId);
   }, [brands, brandId]);
 
   const load = useCallback(async () => {

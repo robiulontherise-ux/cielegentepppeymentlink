@@ -111,17 +111,19 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
               <label className="block">
                 <div className="mb-1 flex justify-between text-xs text-slate-300">
                   <span>মাসে কতজন স্টুডেন্ট দেখবে</span>
-                  <span className="font-mono font-semibold text-white">{students} জন</span>
+                  <span className="font-mono font-semibold text-white">{students.toLocaleString()} জন</span>
                 </div>
                 <input
-                  type="range"
+                  type="number"
                   min={0}
-                  max={1000}
-                  step={10}
+                  step={50}
                   value={students}
-                  onChange={(e) => setStudents(Number(e.target.value))}
-                  className="w-full accent-indigo-500"
+                  onChange={(e) => setStudents(Math.max(0, Number(e.target.value) || 0))}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-1.5 font-mono text-sm text-white outline-none focus:border-indigo-400"
                 />
+                <p className="mt-1 text-[10px] leading-snug text-emerald-300/90">
+                  স্টুডেন্ট সংখ্যায় কোনো লিমিট নেই — বিল হবে শুধু মোট ওয়াচ মিনিট অনুযায়ী।
+                </p>
               </label>
               <label className="block">
                 <div className="mb-1 flex justify-between text-xs text-slate-300">
@@ -210,17 +212,33 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
               <label className="block">
                 <div className="mb-1 flex justify-between text-xs text-slate-300">
                   <span>একসাথে উপস্থিত</span>
-                  <span className="font-mono font-semibold text-white">{liveParticipants} জন</span>
+                  <span className="font-mono font-semibold text-white">{liveParticipants.toLocaleString()} জন</span>
                 </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={liveMode === 'broadcast' ? 1000 : 200}
-                  step={5}
-                  value={liveParticipants}
-                  onChange={(e) => setLiveParticipants(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
+                {liveMode === 'broadcast' ? (
+                  <>
+                    <input
+                      type="number"
+                      min={0}
+                      step={50}
+                      value={liveParticipants}
+                      onChange={(e) => setLiveParticipants(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-1.5 font-mono text-sm text-white outline-none focus:border-emerald-400"
+                    />
+                    <p className="mt-1 text-[10px] leading-snug text-emerald-300/90">
+                      স্টুডেন্ট সংখ্যায় কোনো লিমিট নেই — বিল হবে শুধু মোট ওয়াচ মিনিট অনুযায়ী।
+                    </p>
+                  </>
+                ) : (
+                  <input
+                    type="range"
+                    min={5}
+                    max={200}
+                    step={5}
+                    value={Math.min(liveParticipants, 200)}
+                    onChange={(e) => setLiveParticipants(Number(e.target.value))}
+                    className="w-full accent-emerald-500"
+                  />
+                )}
               </label>
             </div>
 

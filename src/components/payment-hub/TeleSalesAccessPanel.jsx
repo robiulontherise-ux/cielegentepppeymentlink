@@ -65,8 +65,20 @@ function invoiceKey(invoice) {
   return invoice.invoice_number || invoice.id || "";
 }
 
-export default function TeleSalesAccessPanel({ brands = [] }) {
-  const [brandId, setBrandId] = useState("");
+export default function TeleSalesAccessPanel({
+  brands = [],
+  selectedBrandId: sharedBrandId = "",
+  setSelectedBrandId: setSharedBrandId,
+}) {
+  const [localBrandId, setLocalBrandId] = useState("");
+  const hasSharedBrandSetter = typeof setSharedBrandId === "function";
+  const brandId = hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId;
+  const setBrandId = (next) => {
+    const resolved = typeof next === "function" ? next(brandId) : next;
+    const value = resolved ? String(resolved) : "";
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [fullInvoice, setFullInvoice] = useState(false);
   const [memberEmail, setMemberEmail] = useState("");
   const [pageAccess, setPageAccess] = useState("none");
@@ -86,8 +98,9 @@ export default function TeleSalesAccessPanel({ brands = [] }) {
   const [runningAction, setRunningAction] = useState("");
 
   useEffect(() => {
-    setBrandId((prev) => pickReadyBrandId(brands, prev));
-  }, [brands]);
+    const nextBrandId = pickReadyBrandId(brands, brandId);
+    if (nextBrandId !== brandId) setBrandId(nextBrandId);
+  }, [brands, brandId]);
 
   const canCallLog = true;
   const visibleActions = useMemo(

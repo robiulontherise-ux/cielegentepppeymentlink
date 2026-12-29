@@ -8,6 +8,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from '../../lib/brandSelection';
 
 // Digital Service (Payment Hub) now exposes ONLY Telegram:
@@ -17,8 +18,26 @@ import {
 //
 // Storage: `/api/pay/read|write/digital-telegram` (KV, no Supabase/Neon).
 
-export default function DigitalServiceTelegram({ brands = [], user, sharedContext }) {
-  const [selectedBrandId, setSelectedBrandId] = useState('');
+export default function DigitalServiceTelegram({
+  brands = [],
+  user,
+  sharedContext,
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+}) {
+  const [localBrandId, setLocalBrandId] = useState('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [telegramActive, setTelegramActive] = useState(false);
@@ -27,12 +46,13 @@ export default function DigitalServiceTelegram({ brands = [], user, sharedContex
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions?.includes('edit'));
 
   useEffect(() => {
-    if (sharedContext?.brandId) {
-      setSelectedBrandId(sharedContext.brandId);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext.brandId));
       return;
     }
-    if (brands.length > 0 && !selectedBrandId) setSelectedBrandId(brands[0].id);
-  }, [brands, selectedBrandId, sharedContext?.brandId]);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, selectedBrandId, isSharedLocked, sharedContext?.brandId]);
 
   useEffect(() => {
     if (selectedBrandId) void loadSettings();

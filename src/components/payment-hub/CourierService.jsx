@@ -5,6 +5,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from "../../lib/brandSelection";
 import {
   Truck,
@@ -27,8 +28,26 @@ import { payApi } from "../../lib/sectionApi";
 import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
 // Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
 // no Neon. Provider credentials never come back to the browser (has_api_key only).
-export default function CourierService({ brands = [], user, sharedContext }) {
-  const [selectedBrandId, setSelectedBrandId] = useState("");
+export default function CourierService({
+  brands = [],
+  user,
+  sharedContext,
+  selectedBrandId: sharedBrandId = "",
+  setSelectedBrandId: setSharedBrandId,
+}) {
+  const [localBrandId, setLocalBrandId] = useState("");
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === "function";
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId);
+  const setSelectedBrandId = (next) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === "function" ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : "";
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [activeTab, setActiveTab] = useState("parcels");
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions.includes("edit"));
   const LIVE_PROVIDERS = ["steadfast", "pathao", "redx"];
@@ -61,14 +80,15 @@ export default function CourierService({ brands = [], user, sharedContext }) {
   const [parcels, setParcels] = useState([]);
   const [loadingParcels, setLoadingParcels] = useState(false);
   useEffect(() => {
-    if (sharedContext) {
-      setSelectedBrandId(sharedContext.brandId);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext.brandId));
       return;
     }
-    if (brands && brands.length > 0 && !selectedBrandId) {
-      setSelectedBrandId(brands[0].id);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) {
+      setSelectedBrandId(nextBrandId);
     }
-  }, [brands, sharedContext?.brandId]);
+  }, [brands, selectedBrandId, isSharedLocked, sharedContext?.brandId]);
   useEffect(() => {
     if (!selectedBrandId) return;
     const currentBrand = brands.find((b) => b.id === selectedBrandId);

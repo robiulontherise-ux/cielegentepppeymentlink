@@ -16,12 +16,32 @@ import type { SharedDashboardPageContext } from "./types";
 interface ServerSideTrackingSettingsProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
-export default function ServerSideTrackingSettings({ user, brands = [], sharedContext }: ServerSideTrackingSettingsProps) {
+export default function ServerSideTrackingSettings({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: ServerSideTrackingSettingsProps) {
   const [brandList, setBrandList] = useState<any[]>(brands);
-  const [selectedBrandId, setSelectedBrandId] = useState<string>('');
+  const [localBrandId, setLocalBrandId] = useState<string>('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next: string | ((prev: string) => string)) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [activeDomain, setActiveDomain] = useState<string>('');
   
   // Meta CAPI
@@ -141,15 +161,16 @@ export default function ServerSideTrackingSettings({ user, brands = [], sharedCo
 
   // Sync brand list directly from shared Dashboard state (zero redundant /api/brands fetch).
   useEffect(() => {
-    if (sharedContext) {
-      setBrandList([sharedContext.brand]);
-      setSelectedBrandId(sharedContext.brandId);
+    if (isSharedLocked) {
+      setBrandList([sharedContext!.brand]);
+      setLocalBrandId(String(sharedContext!.brandId));
       return;
     }
     const nextList = Array.isArray(brands) ? brands : [];
     setBrandList(nextList);
-    setSelectedBrandId((prev) => pickReadyBrandId(nextList, prev));
-  }, [brands, sharedContext]);
+    const nextBrandId = pickReadyBrandId(nextList, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, isSharedLocked, sharedContext, selectedBrandId]);
 
   // Load tracking data from Supabase server_side_tracking table
   useEffect(() => {

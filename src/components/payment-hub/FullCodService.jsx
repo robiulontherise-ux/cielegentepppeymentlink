@@ -5,6 +5,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from "../../lib/brandSelection";
 import {
   FileText,
@@ -20,8 +21,26 @@ import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import { payApi } from "../../lib/sectionApi";
-export default function FullCodService({ brands = [], user, sharedContext }) {
-  const [selectedBrandId, setSelectedBrandId] = useState("");
+export default function FullCodService({
+  brands = [],
+  user,
+  sharedContext,
+  selectedBrandId: sharedBrandId = "",
+  setSelectedBrandId: setSharedBrandId,
+}) {
+  const [localBrandId, setLocalBrandId] = useState("");
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === "function";
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId);
+  const setSelectedBrandId = (next) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === "function" ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : "";
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [fullCodActive, setFullCodActive] = useState(false);
   const [expiresAt, setExpiresAt] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -30,14 +49,15 @@ export default function FullCodService({ brands = [], user, sharedContext }) {
   const [errorMessage, setErrorMessage] = useState("");
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions.includes("edit"));
   useEffect(() => {
-    if (sharedContext) {
-      setSelectedBrandId(sharedContext.brandId);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext.brandId));
       return;
     }
-    if (brands && brands.length > 0 && !selectedBrandId) {
-      setSelectedBrandId(brands[0].id);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) {
+      setSelectedBrandId(nextBrandId);
     }
-  }, [brands, selectedBrandId, sharedContext?.brandId]);
+  }, [brands, selectedBrandId, isSharedLocked, sharedContext?.brandId]);
   useEffect(() => {
     if (!selectedBrandId) return;
     void loadBrandDetails();

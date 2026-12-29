@@ -9,6 +9,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from "../../lib/brandSelection";
 import { payApi } from "../../lib/sectionApi";
 import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
@@ -41,7 +42,12 @@ const pctOf = (used, limit) => {
   return Math.min((Number(used) || 0) / max * 100, 100);
 };
 
-export default function GatewaySettings({ brands, isAdmin }) {
+export default function GatewaySettings({
+  brands = [],
+  isAdmin,
+  selectedBrandId: sharedBrandId = "",
+  setSelectedBrandId: setSharedBrandId,
+}) {
   const [gateways, setGateways] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -60,7 +66,15 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [nagadPublicKey, setNagadPublicKey] = useState("");
   const [nagadPrivateKey, setNagadPrivateKey] = useState("");
   const [merchantActive, setMerchantActive] = useState(true);
-  const [selectedBrandId, setSelectedBrandId] = useState("");
+  const [localBrandId, setLocalBrandId] = useState("");
+  const hasSharedBrandSetter = typeof setSharedBrandId === "function";
+  const selectedBrandId = hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId;
+  const setSelectedBrandId = (next) => {
+    const resolved = typeof next === "function" ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : "";
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [accountNumber, setAccountNumber] = useState("");
   const [secondaryAccountNumber, setSecondaryAccountNumber] = useState("");
   const [deviceName, setDeviceName] = useState("");
@@ -79,15 +93,12 @@ export default function GatewaySettings({ brands, isAdmin }) {
   const [currency, setCurrency] = useState("BDT");
   const [isSaving, setIsSaving] = useState(false);
   useEffect(() => {
-    if (brands.length > 0) {
-      if (!selectedBrandId || !brands.find((b) => b.id === selectedBrandId)) {
-        setSelectedBrandId(brands[0].id);
-      }
-    } else {
-      if (selectedBrandId) setSelectedBrandId("");
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) {
+      setSelectedBrandId(nextBrandId);
     }
     fetchGateways();
-  }, [brands]);
+  }, [brands, selectedBrandId]);
   const fetchGateways = async () => {
     // Devices come from authworker `/api/app/bootstrap` (Neon sms_forwarder_settings +
     // ClientMfsObject heartbeat) — the Supabase `sms_forwarder_settings` call is retired.

@@ -48,7 +48,7 @@ export default function PaymentHubWorkspace({
   useEffect(() => {
     if (activeSubSection !== 'Tele Sales Access') return undefined;
     let cancelled = false;
-    const readyBrandId = pickReadyBrandId(brands);
+    const readyBrandId = pickReadyBrandId(brands, selectedBrandId);
     setTelesalesRoute((prev) => (prev.status === 'ready' && prev.brandId === readyBrandId ? prev : {
       status: 'loading',
       view: 'loading',
@@ -75,7 +75,7 @@ export default function PaymentHubWorkspace({
       });
     })();
     return () => { cancelled = true; };
-  }, [activeSubSection, brands, userEmail]);
+  }, [activeSubSection, brands, selectedBrandId, userEmail]);
 
   // Listen for toast notifications dispatched by any Payment Hub tab
   useEffect(() => {
@@ -127,7 +127,13 @@ export default function PaymentHubWorkspace({
   } else if (roleView === 'influencer') {
     content = <InfluencerDashboard />;
   } else if (roleView === 'teacher') {
-    content = <TeacherAccessPanel brands={brands} />;
+    content = (
+      <TeacherAccessPanel
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (roleView === 'telesales') {
     content = (
       <TeleSalesSelfServiceDashboard
@@ -139,7 +145,14 @@ export default function PaymentHubWorkspace({
       />
     );
   } else if (activeSubSection === 'Gateway Settings') {
-    content = <GatewaySettings brands={brands} isAdmin={false} />;
+    content = (
+      <GatewaySettings
+        brands={brands}
+        isAdmin={false}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Payment Links') {
     content = <PaymentLinks brands={brands} />;
   } else if (activeSubSection === 'Invoices') {
@@ -159,7 +172,14 @@ export default function PaymentHubWorkspace({
         </div>
       );
     } else if (telesalesRoute.view === 'manager') {
-      content = <TeleSalesAccessPanel brands={brands} userId={user?.id || userEmail || 'local-owner'} />;
+      content = (
+        <TeleSalesAccessPanel
+          brands={brands}
+          userId={user?.id || userEmail || 'local-owner'}
+          selectedBrandId={selectedBrandId}
+          setSelectedBrandId={setSelectedBrandId}
+        />
+      );
     } else if (telesalesRoute.view === 'telesales') {
       content = (
         <TeleSalesSelfServiceDashboard
@@ -191,15 +211,49 @@ export default function PaymentHubWorkspace({
       );
     }
   } else if (activeSubSection === 'Teacher Access') {
-    content = <TeacherAccessPanel brands={brands} />;
+    content = (
+      <TeacherAccessPanel
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Digital Service') {
-    content = <DigitalService brands={brands} user={user} />;
+    content = (
+      <DigitalService
+        brands={brands}
+        user={user}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Full COD Service') {
-    content = <FullCodService brands={brands} user={user} />;
+    content = (
+      <FullCodService
+        brands={brands}
+        user={user}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Courier Service') {
-    content = <CourierService brands={brands} user={user} />;
+    content = (
+      <CourierService
+        brands={brands}
+        user={user}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Notifications' || activeSubSection === 'SMS + WhatsApp Service') {
-    content = <NotificationsSettings user={user} brands={brands} />;
+    content = (
+      <NotificationsSettings
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Transactions') {
     content = (
       <TransactionsTab

@@ -16,6 +16,8 @@ export default function MySiteWorkspace({
   activeSubSection,
   user,
   brands = [],
+  selectedBrandId = '',
+  setSelectedBrandId,
   setBrands,
   refreshBrands,
 }) {
@@ -62,21 +64,76 @@ export default function MySiteWorkspace({
 
   let content = null;
   if (activeSubSection === 'Website Builder') {
-    content = <WebsiteBuilderHub user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
+    content = (
+      <WebsiteBuilderHub
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+        setBrands={setBrands}
+        refreshBrands={refreshBrands}
+      />
+    );
   } else if (activeSubSection === 'Custom Domain Buy') {
     content = <CustomDomainBuy user={user} brands={brands} />;
   } else if (activeSubSection === 'Integrate Custom Domain') {
-    content = <IntegrateCustomDomain user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
+    content = (
+      <IntegrateCustomDomain
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+        setBrands={setBrands}
+        refreshBrands={refreshBrands}
+      />
+    );
   } else if (activeSubSection === 'Server Side Tracking') {
-    content = <ServerSideTrackingSettings user={user} brands={brands} setBrands={setBrands} refreshBrands={refreshBrands} />;
+    content = (
+      <ServerSideTrackingSettings
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+        setBrands={setBrands}
+        refreshBrands={refreshBrands}
+      />
+    );
   } else if (activeSubSection === 'Web Custom Agent') {
-    content = <WebCustomAgent user={user} brands={brands} />;
+    content = (
+      <WebCustomAgent
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Social Custom Agent') {
-    content = <SocialCustomAgent user={user} brands={brands} />;
+    content = (
+      <SocialCustomAgent
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Web Chat History') {
-    content = <WebChatHistory user={user} brands={brands} />;
+    content = (
+      <WebChatHistory
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   } else if (activeSubSection === 'Meta Ads Control') {
-    content = <MetaAdsControl user={user} brands={brands} />;
+    content = (
+      <MetaAdsControl
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+      />
+    );
   }
 
   return (

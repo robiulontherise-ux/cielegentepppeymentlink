@@ -1,24 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Bell,
+  AlertTriangle,
+  Bot,
+  CheckCircle2,
+  CreditCard,
   Globe,
   Layers,
-  Mail,
   ReceiptText,
+  RefreshCw,
   ShieldCheck,
-  Smartphone,
+  Sparkles,
   TrendingUp,
-  Truck,
   Zap,
 } from 'lucide-react';
-import {
-  BILLING_FEATURE_COPY,
-  PRICING_CATALOG,
-  SERVICE_BILLING_COUNTRIES,
-  SERVICE_BILLING_LANGUAGES,
-} from './shared';
 import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
-import { USD_TO_BDT_RATE, formatBdt, usdToBdt } from '../../lib/pricingCatalog.js';
+import {
+  PLATFORM_SERVICES,
+  SOCIAL_AGENT_PLANS,
+  USD_TO_BDT_RATE,
+  formatBdt,
+  usdToBdt,
+} from '../../lib/pricingCatalog.js';
 import {
   billingUrl,
   cancelBillingInvoice,
@@ -35,47 +37,100 @@ import {
   isBrandProcessing,
 } from '../../lib/brandSelection';
 
-const FEATURE_ICONS = {
-  'no-code-website': <Layers size={19} className="ms-text-indigo" />,
-  'custom-domain': <Globe size={19} className="ms-text-blue" />,
-  capi: <TrendingUp size={19} className="ms-text-cyan" />,
-  'personal-mfs': <Smartphone size={19} className="ms-text-emerald" />,
-  'local-gateway': <ShieldCheck size={19} className="ms-text-emerald" />,
-  'international-gateway': <Globe size={19} className="ms-text-purple" />,
-  notifications: <Bell size={19} className="ms-text-amber" />,
-  courier: <Truck size={19} className="ms-text-blue" />,
-  'business-email': <Mail size={19} className="ms-text-indigo" />,
+const SERVICE_ICONS = {
+  social_bot_base: <Bot size={18} className="ms-text-indigo" />,
+  digital_social_base: <Sparkles size={18} className="ms-text-indigo" />,
+  order_mode_full_cod: <ShieldCheck size={18} className="ms-text-emerald" />,
+  order_mode_payment_link: <CreditCard size={18} className="ms-text-emerald" />,
+  social_capi: <TrendingUp size={18} className="ms-text-cyan" />,
+  extra_channel: <Layers size={18} className="ms-text-blue" />,
+  extra_ai_credits_3k: <Zap size={18} className="ms-text-amber" />,
+  ai_ad_guard: <ShieldCheck size={18} className="ms-text-amber" />,
+  site_payment: <CreditCard size={18} className="ms-text-emerald" />,
+  web_ai_agent_widget: <Bot size={18} className="ms-text-purple" />,
+  cname_edge_cache: <Globe size={18} className="ms-text-blue" />,
+  site_capi: <TrendingUp size={18} className="ms-text-cyan" />,
 };
+
+const CATEGORY_ADDONS = {
+  ecommerce: {
+    baseId: 'social_bot_base',
+    orderModeIds: ['order_mode_full_cod', 'order_mode_payment_link'],
+    socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    siteAddonIds: ['site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+  },
+  digital: {
+    baseId: 'digital_social_base',
+    orderModeIds: [],
+    socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    siteAddonIds: ['site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+  },
+};
+
+const SERVICE_COPY = {
+  social_bot_base: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
+  digital_social_base: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
+  order_mode_full_cod: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
+  order_mode_payment_link: 'Advance / delivery charge + Full COD এবং Buyer Protection',
+  social_capi: 'Paid purchase event server-side পাঠায় (CNAME লাগে না)',
+  extra_channel: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
+  extra_ai_credits_3k: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
+  ai_ad_guard: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
+  site_payment: 'Payment Link বা API, Personal MFS ও local gateway flow',
+  web_ai_agent_widget: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
+  cname_edge_cache: 'Custom domain caching ও দ্রুত page load',
+  site_capi: 'Website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+};
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return '—';
+  return new Date(parsed).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function priceInBdt(amount, currency) {
+  const num = Number(amount) || 0;
+  return String(currency || 'BDT').toUpperCase() === 'USD' ? usdToBdt(num) : Math.ceil(num);
+}
+
+function formatServerPrice(amount, currency) {
+  const num = Number(amount) || 0;
+  if (num <= 0) return 'FREE';
+  if (String(currency || 'BDT').toUpperCase() === 'USD') {
+    return `$${num.toFixed(2)} (${formatBdt(usdToBdt(num))})`;
+  }
+  return formatBdt(num);
+}
 
 export default function ServiceBillingTab({
   brands = [],
   selectedBrandId = '',
   setSelectedBrandId,
-  walletBalance = 0,
-  onAddFund,
-  selectedFeatureIds = [],
-  setSelectedFeatureIds,
-  pricingMode = 'nocode',
-  setPricingMode,
-  isYearly = false,
-  setIsYearly,
   showToast,
 }) {
-  const [showAddFund, setShowAddFund] = useState(false);
-  const [fundAmount, setFundAmount] = useState('');
-  const [selectedCountryCode, setSelectedCountryCode] = useState('BD');
-  const [language, setLanguage] = useState('en');
-  // EdTech media (Stream + RealtimeKit) estimate added to the plan total.
+  const [category, setCategory] = useState('ecommerce');
+  const [orderModeId, setOrderModeId] = useState('order_mode_full_cod');
+  const [selectedAddonIds, setSelectedAddonIds] = useState([]);
   const [edTechEstimate, setEdTechEstimate] = useState(null);
-  // My Invoices tab: real billingworker invoices + per-service expiry warnings.
+
   const [billingView, setBillingView] = useState('plans');
   const [invoices, setInvoices] = useState([]);
   const [serviceStates, setServiceStates] = useState([]);
+  const [serverPricingMap, setServerPricingMap] = useState({});
+  const [serverCurrency, setServerCurrency] = useState('BDT');
+  const [billingSource, setBillingSource] = useState('');
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState('');
   const [cancellingInvoice, setCancellingInvoice] = useState('');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
-  // Global coupon box (`platform:billing-settings`). OFF = the input is never rendered.
+  const [renewingServiceId, setRenewingServiceId] = useState('');
+
+  // Global coupon box (`platform:billing-settings`). OFF = input is never rendered.
   const [showCouponBox, setShowCouponBox] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [couponInfo, setCouponInfo] = useState('');
@@ -91,12 +146,13 @@ export default function ServiceBillingTab({
       if (invoiceResult.ok && invoiceResult.data?.ok) {
         setInvoices(Array.isArray(invoiceResult.data.invoices) ? invoiceResult.data.invoices : []);
       } else if (invoiceResult.status === 401) {
-        setBillingError('Sign in again to see your invoices.');
+        setBillingError('Sign in again to view your billing status and invoices.');
       } else {
         setBillingError(invoiceResult.data?.message || 'Invoices are unavailable right now.');
       }
       if (serviceResult.ok && serviceResult.data?.ok) {
         setServiceStates(Array.isArray(serviceResult.data.services) ? serviceResult.data.services : []);
+        if (serviceResult.data.currency) setServerCurrency(String(serviceResult.data.currency).toUpperCase());
       }
     } catch {
       setBillingError('The billing service is unreachable right now.');
@@ -109,19 +165,163 @@ export default function ServiceBillingTab({
     loadBilling();
   }, [loadBilling]);
 
-  // The coupon input only appears when the Super Admin left `show_coupon_box` ON.
   useEffect(() => {
     let alive = true;
     fetchBillingPricing()
       .then((result) => {
         if (!alive) return;
-        setShowCouponBox(result?.data?.show_coupon_box === true);
+        const data = result?.data || {};
+        setShowCouponBox(data.show_coupon_box === true);
+        if (data.currency) setServerCurrency(String(data.currency).toUpperCase());
+        if (data.source) setBillingSource(String(data.source));
+        if (Array.isArray(data.services)) {
+          const map = {};
+          for (const svc of data.services) {
+            const id = String(svc?.id || '').trim().toLowerCase();
+            if (id) map[id] = svc;
+          }
+          setServerPricingMap(map);
+        }
       })
       .catch(() => {
         if (alive) setShowCouponBox(false);
       });
     return () => { alive = false; };
   }, []);
+
+  const resolvedCatalog = useMemo(() => {
+    const map = {};
+    for (const def of PLATFORM_SERVICES) {
+      const override = serverPricingMap[def.id];
+      const hasOverride = Boolean(override && typeof override === 'object');
+      const price = hasOverride ? Number(override.price ?? def.price) : def.price;
+      const available = hasOverride ? override.available !== false && override.visible !== false : def.visible !== false;
+      map[def.id] = {
+        id: def.id,
+        name: (hasOverride && override.name) || def.name,
+        price: Number.isFinite(price) && price >= 0 ? price : def.price,
+        available,
+        days: hasOverride && Number(override.days) ? Number(override.days) : 30,
+        currency: hasOverride ? serverCurrency : 'BDT',
+        fromServer: hasOverride,
+        description: SERVICE_COPY[def.id] || '',
+      };
+    }
+    return map;
+  }, [serverPricingMap, serverCurrency]);
+
+  const activeCategoryConfig = CATEGORY_ADDONS[category] || CATEGORY_ADDONS.ecommerce;
+  const activePlanMeta = SOCIAL_AGENT_PLANS[category] || SOCIAL_AGENT_PLANS.ecommerce;
+
+  const selectedServiceItems = useMemo(() => {
+    const ids = [activeCategoryConfig.baseId];
+    if (activeCategoryConfig.orderModeIds.includes(orderModeId)) {
+      ids.push(orderModeId);
+    }
+    for (const id of selectedAddonIds) {
+      if (
+        (activeCategoryConfig.socialAddonIds.includes(id) || activeCategoryConfig.siteAddonIds.includes(id))
+        && !ids.includes(id)
+      ) {
+        ids.push(id);
+      }
+    }
+    return ids
+      .map((id) => resolvedCatalog[id])
+      .filter((item) => item && item.available);
+  }, [activeCategoryConfig, orderModeId, selectedAddonIds, resolvedCatalog]);
+
+  const planTotalBdt = useMemo(
+    () => selectedServiceItems.reduce((sum, item) => sum + priceInBdt(item.price, item.currency), 0),
+    [selectedServiceItems],
+  );
+  const mediaMonthlyBdt = edTechEstimate ? usdToBdt(edTechEstimate.totalClientUsd) : 0;
+  const combinedBdt = planTotalBdt + mediaMonthlyBdt;
+
+  const activeBrandId = String(selectedBrandId || '');
+  const selectedBrand = brands.find((b) => String(b.id) === activeBrandId) || null;
+  const scopedServiceStates = useMemo(() => {
+    if (activeBrandId && serviceStates.some((s) => s?.brand_id)) {
+      return serviceStates.filter((s) => !s?.brand_id || String(s.brand_id) === activeBrandId);
+    }
+    return serviceStates;
+  }, [activeBrandId, serviceStates]);
+
+  // Show real active or previously purchased/expiring subscriptions from GET /api/services.
+  const myServices = useMemo(
+    () => scopedServiceStates.filter((svc) => svc?.status === 'on' || Boolean(svc?.invoice_no) || svc?.warning === true),
+    [scopedServiceStates],
+  );
+  const expiringServices = useMemo(
+    () => myServices.filter((svc) => svc.warning === true),
+    [myServices],
+  );
+
+  function toggleAddon(serviceId) {
+    const item = resolvedCatalog[serviceId];
+    if (!item || !item.available) return;
+    setSelectedAddonIds((current) => {
+      if (current.includes(serviceId)) {
+        return current.filter((id) => id !== serviceId);
+      }
+      // Helpful client-side sync: adding Site CAPI also reminds/selects CNAME Edge Cache.
+      if (serviceId === 'site_capi' && !current.includes('cname_edge_cache')) {
+        const cnameItem = resolvedCatalog.cname_edge_cache;
+        const cnameActive = myServices.some(
+          (svc) => (svc.service_id === 'cname_edge_cache' || svc.service_id === 'custom-domain') && svc.status === 'on',
+        );
+        if (!cnameActive && cnameItem?.available) {
+          showToast('Site CAPI requires CNAME Edge Cache — both have been selected.', 'success');
+          return [...current, 'cname_edge_cache', 'site_capi'];
+        }
+      }
+      return [...current, serviceId];
+    });
+  }
+
+  async function submitInvoice(serviceIds, { renewId = '' } = {}) {
+    if (renewId) setRenewingServiceId(renewId);
+    else setCreatingInvoice(true);
+    try {
+      const result = await createServiceInvoice(serviceIds, showCouponBox ? couponCode : '');
+      if (!result.ok || !result.data?.ok) {
+        throw new Error(result.data?.message || 'Unable to create the invoice.');
+      }
+      const applied = result.data?.coupon;
+      if (applied?.code) {
+        setCouponInfo(
+          `Coupon ${applied.code}: -৳${Number(applied.discount_amount || 0).toFixed(2)} · payable ৳${Number(applied.net_paid_amount ?? result.data?.invoice?.amount ?? 0).toFixed(2)}`,
+        );
+      } else {
+        setCouponInfo('');
+      }
+      const payUrl = billingUrl(result.data.pay_url);
+      showToast(
+        renewId
+          ? `Renewal invoice created for ${renewId}. Opening payment page…`
+          : edTechEstimate
+            ? `Invoice created (${formatBdt(planTotalBdt)} plan; EdTech media quote ${formatBdt(mediaMonthlyBdt)}/mo separate). Opening payment page…`
+            : 'Invoice created. Opening the payment page…',
+        'success',
+      );
+      setBillingView('invoices');
+      await loadBilling();
+      window.open(payUrl, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      showToast(error?.message || 'Unable to create the invoice.', 'error');
+    } finally {
+      setCreatingInvoice(false);
+      setRenewingServiceId('');
+    }
+  }
+
+  function handleRequestPlan() {
+    if (!selectedServiceItems.length) {
+      showToast('Please select at least one available service first.', 'error');
+      return;
+    }
+    void submitInvoice(selectedServiceItems.map((item) => item.id));
+  }
 
   async function handleCancelInvoice(invoiceNo) {
     setCancellingInvoice(invoiceNo);
@@ -139,94 +339,35 @@ export default function ServiceBillingTab({
     }
   }
 
-  async function handleRequestPlan() {
-    if (!selectedFeatures.length && !edTechEstimate) {
-      showToast('Please select at least one service first.', 'error');
-      return;
-    }
-    // EdTech media minutes are bought as a top-up from the EdTech panel, so an
-    // estimate alone only produces a quote — it never creates a service invoice.
-    if (!selectedFeatures.length) {
-      showToast(
-        `EdTech media quote prepared: ${formatBdt(combinedBdt)} ($${combinedUsd.toFixed(2)}). Buy the minutes from the EdTech top-up panel.`,
-        'success',
-      );
-      return;
-    }
-    setCreatingInvoice(true);
-    try {
-      const result = await createServiceInvoice(
-        selectedFeatures.map((feature) => feature.id),
-        showCouponBox ? couponCode : '',
-      );
-      if (!result.ok || !result.data?.ok) {
-        throw new Error(result.data?.message || 'Unable to create the invoice.');
-      }
-      const applied = result.data?.coupon;
-      if (applied?.code) {
-        setCouponInfo(`Coupon ${applied.code}: -৳${Number(applied.discount_amount || 0).toFixed(2)} · payable ৳${Number(applied.net_paid_amount ?? result.data?.invoice?.amount ?? 0).toFixed(2)}`);
-      } else {
-        setCouponInfo('');
-      }
-      const payUrl = billingUrl(result.data.pay_url);
-      showToast(
-        edTechEstimate
-          ? `Invoice created (${formatBdt(combinedBdt)} incl. EdTech media). Opening the payment page…`
-          : 'Invoice created. Opening the payment page…',
-        'success',
-      );
-      setBillingView('invoices');
-      await loadBilling();
-      window.open(payUrl, '_blank', 'noopener,noreferrer');
-    } catch (error) {
-      showToast(error?.message || 'Unable to create the invoice.', 'error');
-    } finally {
-      setCreatingInvoice(false);
-    }
-  }
-
-  const activeBrandId = String(selectedBrandId || '');
-  const selectedBrand = brands.find((b) => String(b.id) === activeBrandId) || null;
-  const scopedServiceStates = activeBrandId && serviceStates.some((s) => s?.brand_id)
-    ? serviceStates.filter((s) => !s?.brand_id || String(s.brand_id) === activeBrandId)
-    : serviceStates;
-  const expiringServices = scopedServiceStates.filter((service) => service.warning === true);
-
-
-  const countryObj = SERVICE_BILLING_COUNTRIES.find((c) => c.code === selectedCountryCode);
-  const pricingTier = countryObj?.tier === 'tier1' ? 'tier1' : 'tier3';
-  const buildFeatures = PRICING_CATALOG[pricingMode]?.[pricingTier] || PRICING_CATALOG.nocode.tier3;
-  const selectedFeatures = buildFeatures.filter(
-    (feature) => feature.available && selectedFeatureIds.includes(feature.id),
-  );
-  const monthlyTotal = selectedFeatures.reduce((total, feature) => total + feature.price, 0);
-  const planTotal = isYearly ? Math.round(monthlyTotal * 12 * 0.9) : monthlyTotal;
-  const mediaMonthlyUsd = edTechEstimate ? edTechEstimate.totalClientUsd : 0;
-  const mediaPlanUsd = isYearly ? mediaMonthlyUsd * 12 * 0.9 : mediaMonthlyUsd;
-  const combinedUsd = planTotal + mediaPlanUsd;
-  const combinedBdt = usdToBdt(combinedUsd);
-  const copyMap = BILLING_FEATURE_COPY[language] || BILLING_FEATURE_COPY.en;
-
-  function handleAddFundSubmit() {
-    const amount = Number(fundAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      showToast('Please enter a valid amount.', 'error');
-      return;
-    }
-    onAddFund?.(amount);
-    setFundAmount('');
-    setShowAddFund(false);
-    showToast(`৳${amount.toLocaleString()} added to wallet preview.`, 'success');
-  }
-
-  function handleToggleFeature(feature) {
-    if (!feature.available) return;
-    setSelectedFeatureIds((current) =>
-      current.includes(feature.id)
-        ? current.filter((id) => id !== feature.id)
-        : [...current, feature.id],
+  function renderServiceCard(serviceId) {
+    const item = resolvedCatalog[serviceId];
+    if (!item) return null;
+    const selected = item.available && selectedAddonIds.includes(serviceId);
+    const displayPrice = formatServerPrice(item.price, item.currency);
+    return (
+      <button
+        key={serviceId}
+        type="button"
+        disabled={!item.available}
+        className={`ms-feature-card ${selected ? 'selected' : ''} ${!item.available ? 'disabled' : ''}`}
+        onClick={() => toggleAddon(serviceId)}
+      >
+        <div className="ms-fc-top">
+          <div className="ms-fc-title-row">
+            <span className="ms-fc-icon">{SERVICE_ICONS[serviceId] || <Zap size={18} />}</span>
+            <strong>{item.name}</strong>
+          </div>
+          <span className={`ms-fc-check ${selected ? 'selected' : ''}`}>✓</span>
+        </div>
+        <p className="ms-fc-desc">{item.description}</p>
+        <p className="ms-fc-price">
+          {item.available ? (item.price === 0 ? 'FREE' : `${displayPrice} / ${item.days}d`) : 'Unavailable'}
+        </p>
+      </button>
     );
   }
+
+  const baseItem = resolvedCatalog[activeCategoryConfig.baseId];
 
   return (
     <div className="ms-container ms-wide">
@@ -300,217 +441,260 @@ export default function ServiceBillingTab({
               ? `${service.name} expires in ${service.days_left} day(s)`
               : `${service.name} has expired`
           )).join(' · ')}
-          {' '}— renew from the Plans tab to keep it ON.
+          {' '}— click Renew below to keep it active.
         </div>
       )}
 
       {billingView === 'plans' ? (
-      <>
-      <div className="ms-billing-top-card">
-        <div className="ms-block-sm">
-          <h3 className="ms-subheading">Wallet Balance</h3>
-          <div className="ms-wallet-box">
-            <div className="ms-wallet-glow" aria-hidden="true" />
-            <div className="ms-wallet-inner">
+        <>
+          {/* Real Active Plans / Services from GET /api/services */}
+          <div className="ms-billing-top-card">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
               <div>
-                <p className="ms-muted-sm">Available Funds</p>
-                <div className="ms-wallet-amount">
-                  {walletBalance > 0 ? `৳${walletBalance.toLocaleString()}.00` : '৳০.০০'}
-                </div>
-                <p className="ms-wallet-note">
-                  Funds are automatically deducted for your monthly volume fees and plan renewals. Add funds to prevent service interruption.
+                <h3 className="ms-subheading" style={{ marginBottom: 2 }}>My Active Plans &amp; Services</h3>
+                <p className="ms-muted-sm">
+                  Live subscription status synced directly from the billing service (30-day cycle per service).
                 </p>
               </div>
-              <div className="ms-wallet-actions">
-                {showAddFund ? (
-                  <div className="ms-inline-input">
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Amount (৳)"
-                      className="ms-fund-input"
-                      value={fundAmount}
-                      onChange={(e) => setFundAmount(e.target.value)}
-                    />
-                    <button type="button" className="ms-btn ms-btn-emerald" onClick={handleAddFundSubmit}>
-                      Pay Now
-                    </button>
-                  </div>
-                ) : (
-                  <button type="button" className="ms-btn ms-btn-slate-lg" onClick={() => setShowAddFund(true)}>
-                    + Add Fund
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <h3 className="ms-subheading">Current Plan</h3>
-        <div className="ms-plan-row">
-          <div>
-            <p className="ms-plan-title">
-              Free Trial <span className="ms-active-tag">Active</span>
-            </p>
-            <p className="ms-muted-sm">Expires in 2 days</p>
-          </div>
-          <button
-            type="button"
-            className="ms-btn ms-btn-slate"
-            onClick={() => showToast('Plan management will connect once billing sync is active.', 'success')}
-          >
-            Manage
-          </button>
-        </div>
-
-        <h3 className="ms-subheading ms-mt-md">Monthly Volume &amp; Fees</h3>
-        <div className="ms-fees-box">
-          <div className="ms-fee-line">
-            <span>Monthly Volume Processed</span>
-            <strong>৳০.০০</strong>
-          </div>
-          <div className="ms-fee-line">
-            <span>Volume Fee (Percentage based)</span>
-            <span>৳০.০০</span>
-          </div>
-          <div className="ms-fee-line">
-            <span>Plan Renewal Fee</span>
-            <span>৳০.০০</span>
-          </div>
-          <div className="ms-fee-total">
-            <span>Total Next Bill</span>
-            <strong>৳০.০০</strong>
-          </div>
-        </div>
-      </div>
-
-      <div className="ms-builder-intro">
-        <div className="ms-builder-head">
-          <p className="ms-kicker">Flexible service selection</p>
-          <h3>Build Your Own Plan</h3>
-          <p className="ms-muted-md">
-            Select individual services instead of paying for features you do not need. Each card explains the use case and gives a practical example.
-          </p>
-        </div>
-
-        <div className="ms-mode-pills">
-          <button
-            type="button"
-            className={`ms-mode-btn indigo ${pricingMode === 'nocode' ? 'active' : ''}`}
-            onClick={() => setPricingMode('nocode')}
-          >
-            No-Code Website
-          </button>
-          <button
-            type="button"
-            className={`ms-mode-btn amber ${pricingMode === 'custom' ? 'active' : ''}`}
-            onClick={() => setPricingMode('custom')}
-          >
-            Custom Website
-          </button>
-        </div>
-
-        <div className="ms-locale-controls">
-          <select
-            aria-label="Country"
-            value={selectedCountryCode}
-            onChange={(e) => setSelectedCountryCode(e.target.value)}
-          >
-            <option value="">Select country</option>
-            {SERVICE_BILLING_COUNTRIES.map((country) => (
-              <option key={country.code} value={country.code}>
-                {country.name}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Language" value={language} onChange={(e) => setLanguage(e.target.value)}>
-            {SERVICE_BILLING_LANGUAGES.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="ms-cycle-toggle">
-          <button type="button" className={!isYearly ? 'active' : ''} onClick={() => setIsYearly(false)}>
-            Monthly
-          </button>
-          <button type="button" className={isYearly ? 'active' : ''} onClick={() => setIsYearly(true)}>
-            Yearly
-          </button>
-          <span className={`ms-cycle-slider ${isYearly ? 'yearly' : ''}`} aria-hidden="true" />
-          <span className="ms-save-badge">Save 10%</span>
-        </div>
-      </div>
-
-      <div className="ms-builder-layout">
-        <div className="ms-feature-grid">
-          {buildFeatures.map((feature) => {
-            const selected = feature.available && selectedFeatureIds.includes(feature.id);
-            const [desc, example] = copyMap[feature.id] || ['', ''];
-            return (
-              <button
-                key={feature.id}
-                type="button"
-                disabled={!feature.available}
-                className={`ms-feature-card ${selected ? 'selected' : ''} ${!feature.available ? 'disabled' : ''}`}
-                onClick={() => handleToggleFeature(feature)}
-              >
-                <div className="ms-fc-top">
-                  <div className="ms-fc-title-row">
-                    <span className="ms-fc-icon">{FEATURE_ICONS[feature.id] || <Zap size={19} />}</span>
-                    <strong>{feature.name}</strong>
-                  </div>
-                  <span className={`ms-fc-check ${selected ? 'selected' : ''}`}>✓</span>
-                </div>
-                <p className="ms-fc-desc">{desc}</p>
-                <p className="ms-fc-example">
-                  <strong>Example:</strong> {example}
-                </p>
-                <p className="ms-fc-price">
-                  {feature.available
-                    ? feature.price === 0
-                      ? 'FREE'
-                      : `$${feature.price}/mo (${formatBdt(usdToBdt(feature.price))})`
-                    : 'N/A'}
-                </p>
+              <button type="button" className="ms-btn ms-btn-slate" onClick={loadBilling} disabled={billingLoading}>
+                <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+                {billingLoading ? 'Refreshing…' : 'Refresh'}
               </button>
-            );
-          })}
-        </div>
+            </div>
 
-        <aside className="ms-summary-card">
-          <p className="ms-kicker">
-            {selectedBrand ? `${selectedBrand.name} · ` : ''}Selected services · 1 USD = ৳{USD_TO_BDT_RATE}
-          </p>
-          <h3>
-            {selectedFeatures.length} services{edTechEstimate ? ' + EdTech Media' : ''}
-          </h3>
-          <div className="ms-summary-total">
-            <strong>{formatBdt(combinedBdt)}</strong>
-            <span>/{isYearly ? 'year' : 'month'}</span>
-          </div>
-          <p className="ms-muted-sm">USD Total: ${combinedUsd.toFixed(2)} (decimal BDT rounds up +1)</p>
-          <div className="ms-summary-list">
-            {selectedFeatures.length > 0 || edTechEstimate ? (
-              <>
-                {selectedFeatures.map((feature) => {
-                  const featureUsd = isYearly ? Math.round(feature.price * 12 * 0.9) : feature.price;
+            {billingError && (
+              <p role="alert" style={{ marginBottom: 10, color: '#fca5a5', fontSize: 13 }}>{billingError}</p>
+            )}
+
+            {billingLoading && myServices.length === 0 ? (
+              <p className="ms-muted-sm">Loading active services…</p>
+            ) : myServices.length === 0 ? (
+              <div
+                style={{
+                  border: '1px dashed rgba(148,163,184,0.3)',
+                  borderRadius: 12,
+                  padding: '16px 18px',
+                  background: 'rgba(15,23,42,0.45)',
+                }}
+              >
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#e2e8f0' }}>
+                  No active services yet
+                </p>
+                <p className="ms-muted-sm" style={{ marginTop: 4 }}>
+                  Pick either <strong>F &amp; E-Commerce</strong> or <strong>Digital &amp; Course (EdTech)</strong> below and click “Request this plan” to activate services for your account.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: 10 }}>
+                {myServices.map((svc) => {
+                  const isActive = svc.status === 'on';
+                  const isWarn = svc.warning === true;
+                  const badgeColor = !isActive ? '#f87171' : (isWarn ? '#fbbf24' : '#34d399');
+                  const badgeLabel = !isActive ? 'Expired / Off' : (isWarn ? `Expiring (${svc.days_left}d)` : `Active (${svc.days_left}d left)`);
                   return (
-                    <div key={feature.id} className="ms-summary-line">
-                      <span>{feature.name}</span>
-                      <span>
-                        {formatBdt(usdToBdt(featureUsd))} (${featureUsd})
-                      </span>
+                    <div
+                      key={svc.service_id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                        border: `1px solid ${isWarn ? 'rgba(245,158,11,0.45)' : 'rgba(148,163,184,0.2)'}`,
+                        borderRadius: 12,
+                        padding: '12px 14px',
+                        background: 'rgba(15,23,42,0.55)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {isActive && !isWarn ? (
+                            <CheckCircle2 size={15} style={{ color: '#34d399' }} />
+                          ) : (
+                            <AlertTriangle size={15} style={{ color: badgeColor }} />
+                          )}
+                          <strong style={{ fontSize: 14, color: '#f8fafc' }}>{svc.name || svc.service_id}</strong>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: badgeColor,
+                              border: `1px solid ${badgeColor}`,
+                              borderRadius: 999,
+                              padding: '1px 8px',
+                            }}
+                          >
+                            {badgeLabel}
+                          </span>
+                        </div>
+                        <p className="ms-muted-sm" style={{ marginTop: 4 }}>
+                          {isActive ? `Expires: ${formatDate(svc.expires_at)}` : 'Expired — renew to restore access'}
+                          {svc.invoice_no ? ` · Invoice ${svc.invoice_no}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="ms-btn ms-btn-emerald"
+                        disabled={renewingServiceId === svc.service_id}
+                        onClick={() => void submitInvoice([svc.service_id], { renewId: svc.service_id })}
+                      >
+                        {renewingServiceId === svc.service_id ? 'Creating…' : 'Renew'}
+                      </button>
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+
+          {/* Unified two-category catalog matching EmailLogin.jsx */}
+          <div className="ms-builder-intro">
+            <div className="ms-builder-head">
+              <p className="ms-kicker">
+                Unified pricing catalog · 30-day cycle · 1 USD = ৳{USD_TO_BDT_RATE}
+                {billingSource === 'kv' ? ' · Server synced' : ''}
+              </p>
+              <h3>Choose Your Plan</h3>
+              <p className="ms-muted-md">
+                {activePlanMeta.audience}
+              </p>
+            </div>
+
+            <div className="ms-mode-pills" role="tablist" aria-label="Service categories">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === 'ecommerce'}
+                className={`ms-mode-btn indigo ${category === 'ecommerce' ? 'active' : ''}`}
+                onClick={() => {
+                  setCategory('ecommerce');
+                  setOrderModeId('order_mode_full_cod');
+                }}
+              >
+                {SOCIAL_AGENT_PLANS.ecommerce.label}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={category === 'digital'}
+                className={`ms-mode-btn amber ${category === 'digital' ? 'active' : ''}`}
+                onClick={() => {
+                  setCategory('digital');
+                  setOrderModeId('');
+                }}
+              >
+                {SOCIAL_AGENT_PLANS.digital.label}
+              </button>
+            </div>
+          </div>
+
+          <div className="ms-builder-layout">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              {/* Base Plan */}
+              {baseItem && (
+                <div>
+                  <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Base Plan (Included)</h4>
+                  <div
+                    className="ms-feature-card selected"
+                    style={{ cursor: 'default', width: '100%' }}
+                  >
+                    <div className="ms-fc-top">
+                      <div className="ms-fc-title-row">
+                        <span className="ms-fc-icon">{SERVICE_ICONS[baseItem.id] || <Bot size={18} />}</span>
+                        <strong>{baseItem.name}</strong>
+                      </div>
+                      <span className="ms-fc-check selected">✓</span>
+                    </div>
+                    <p className="ms-fc-desc">{baseItem.description}</p>
+                    <p className="ms-fc-price">
+                      {baseItem.available ? `${formatServerPrice(baseItem.price, baseItem.currency)} / ${baseItem.days}d` : 'Unavailable'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Order Mode (F & E-Commerce) */}
+              {activeCategoryConfig.orderModeIds.length > 0 && (
+                <div>
+                  <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Order Mode (Select 1)</h4>
+                  <div className="ms-feature-grid">
+                    {activeCategoryConfig.orderModeIds.map((id) => {
+                      const item = resolvedCatalog[id];
+                      if (!item) return null;
+                      const selected = orderModeId === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          disabled={!item.available}
+                          className={`ms-feature-card ${selected ? 'selected' : ''} ${!item.available ? 'disabled' : ''}`}
+                          onClick={() => setOrderModeId(id)}
+                        >
+                          <div className="ms-fc-top">
+                            <div className="ms-fc-title-row">
+                              <span className="ms-fc-icon">{SERVICE_ICONS[id] || <ShieldCheck size={18} />}</span>
+                              <strong>{item.name}</strong>
+                            </div>
+                            <span className={`ms-fc-check ${selected ? 'selected' : ''}`}>✓</span>
+                          </div>
+                          <p className="ms-fc-desc">{item.description}</p>
+                          <p className="ms-fc-price">
+                            {item.price === 0 ? 'FREE (+৳০)' : `+ ${formatServerPrice(item.price, item.currency)} / ${item.days}d`}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Social Section Add-ons */}
+              <div>
+                <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Social Section Add-ons</h4>
+                <div className="ms-feature-grid">
+                  {activeCategoryConfig.socialAddonIds.map((id) => renderServiceCard(id))}
+                </div>
+              </div>
+
+              {/* Site Section Add-ons */}
+              <div>
+                <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Site Section Add-ons</h4>
+                <div className="ms-feature-grid">
+                  {activeCategoryConfig.siteAddonIds.map((id) => renderServiceCard(id))}
+                </div>
+              </div>
+            </div>
+
+            <aside className="ms-summary-card">
+              <p className="ms-kicker">
+                {selectedBrand ? `${selectedBrand.name} · ` : ''}
+                {activePlanMeta.label} · 30-day cycle
+              </p>
+              <h3>
+                {selectedServiceItems.length} service{selectedServiceItems.length === 1 ? '' : 's'}
+                {edTechEstimate ? ' + EdTech Media Quote' : ''}
+              </h3>
+              <div className="ms-summary-total">
+                <strong>{formatBdt(combinedBdt)}</strong>
+                <span>/30 days</span>
+              </div>
+              <p className="ms-muted-sm">
+                Plan invoice total: {formatBdt(planTotalBdt)}
+                {edTechEstimate ? ` · EdTech media estimate: ${formatBdt(mediaMonthlyBdt)}/mo` : ''}
+              </p>
+
+              <div className="ms-summary-list">
+                {selectedServiceItems.map((item) => (
+                  <div key={item.id} className="ms-summary-line">
+                    <span>{item.name}</span>
+                    <span>{item.price === 0 ? 'FREE' : formatServerPrice(item.price, item.currency)}</span>
+                  </div>
+                ))}
                 {edTechEstimate && (
                   <div className="ms-summary-line">
-                    <span>EdTech Video &amp; Live Media</span>
+                    <span>EdTech Video &amp; Live Quote</span>
                     <span>
-                      {formatBdt(usdToBdt(mediaPlanUsd))} (${mediaPlanUsd.toFixed(2)})
+                      {formatBdt(mediaMonthlyBdt)}
                       <button
                         type="button"
                         className="ml-2 text-xs text-rose-400 hover:underline"
@@ -521,54 +705,52 @@ export default function ServiceBillingTab({
                     </span>
                   </div>
                 )}
-              </>
-            ) : (
-              <p className="ms-muted-sm">Select a service to start building your plan.</p>
-            )}
-          </div>
-          {showCouponBox && (
-            <div className="ms-summary-line" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-              <label htmlFor="sa-coupon" className="ms-muted-sm">Influencer coupon code (optional)</label>
-              <input
-                id="sa-coupon"
-                type="text"
-                value={couponCode}
-                onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
-                placeholder="SAVE10"
-                autoComplete="off"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
-              />
-              {couponInfo && <span className="text-xs text-emerald-400">{couponInfo}</span>}
-              <span className="text-[11px] text-slate-500">
-                The discount is calculated on the server — the browser total is never trusted.
-              </span>
-            </div>
-          )}
-          <button
-            type="button"
-            className="ms-btn ms-btn-indigo-full"
-            onClick={handleRequestPlan}
-            disabled={creatingInvoice}
-          >
-            {creatingInvoice ? 'Creating invoice…' : 'Request this plan'}
-          </button>
-          <p className="ms-summary-disclaimer">
-            1 USD = ৳{USD_TO_BDT_RATE} (rounded up to whole BDT). Video &amp; Live usage charges apply based on verified consumption.
-          </p>
-        </aside>
-      </div>
+              </div>
 
-      <EdTechMediaPricing
-        variant="billing"
-        onSelectEstimate={(estimate) => {
-          setEdTechEstimate(estimate);
-          showToast(
-            `EdTech Media added: ${formatBdt(estimate.totalClientBdt)}/mo ($${estimate.totalClientUsd.toFixed(2)})`,
-            'success',
-          );
-        }}
-      />
-      </>
+              {showCouponBox && (
+                <div className="ms-summary-line" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                  <label htmlFor="sa-coupon" className="ms-muted-sm">Influencer coupon code (optional)</label>
+                  <input
+                    id="sa-coupon"
+                    type="text"
+                    value={couponCode}
+                    onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
+                    placeholder="SAVE10"
+                    autoComplete="off"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                  />
+                  {couponInfo && <span className="text-xs text-emerald-400">{couponInfo}</span>}
+                  <span className="text-[11px] text-slate-500">
+                    Discount is validated server-side when generating the invoice.
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="ms-btn ms-btn-indigo-full"
+                onClick={handleRequestPlan}
+                disabled={creatingInvoice || !selectedServiceItems.length}
+              >
+                {creatingInvoice ? 'Creating invoice…' : 'Request this plan'}
+              </button>
+              <p className="ms-summary-disclaimer">
+                Prices are validated server-side from <code>platform:pricing</code>. Final invoice amount always matches server pricing.
+              </p>
+            </aside>
+          </div>
+
+          <EdTechMediaPricing
+            variant="billing"
+            onSelectEstimate={(estimate) => {
+              setEdTechEstimate(estimate);
+              showToast(
+                `EdTech Media estimate added: ${formatBdt(estimate.totalClientBdt)}/mo ($${estimate.totalClientUsd.toFixed(2)})`,
+                'success',
+              );
+            }}
+          />
+        </>
       ) : (
         <div className="ms-billing-top-card" style={{ padding: 18 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>

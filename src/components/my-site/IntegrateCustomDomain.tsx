@@ -36,12 +36,32 @@ import type { SharedDashboardPageContext } from "./types";
 interface IntegrateCustomDomainProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
-export default function IntegrateCustomDomain({ user, brands = [], sharedContext }: IntegrateCustomDomainProps) {
+export default function IntegrateCustomDomain({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: IntegrateCustomDomainProps) {
   const [brandList, setBrandList] = useState<any[]>(brands);
-  const [selectedBrandId, setSelectedBrandId] = useState<string>('');
+  const [localBrandId, setLocalBrandId] = useState<string>('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next: string | ((prev: string) => string)) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [currentSubdomain, setCurrentSubdomain] = useState<string>('');
   const [customDomain, setCustomDomain] = useState<string>('');
   const [originUrl, setOriginUrl] = useState<string>('');
@@ -111,8 +131,13 @@ export default function IntegrateCustomDomain({ user, brands = [], sharedContext
   useEffect(() => {
     const nextList = Array.isArray(brands) ? brands : [];
     setBrandList(nextList);
-    setSelectedBrandId((prev) => pickReadyBrandId(nextList, prev));
-  }, [brands]);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext!.brandId));
+      return;
+    }
+    const nextBrandId = pickReadyBrandId(nextList, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, isSharedLocked, sharedContext?.brandId, selectedBrandId]);
 
   useEffect(() => {
     if (selectedBrandId) {

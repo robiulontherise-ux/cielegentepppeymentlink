@@ -26,12 +26,15 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
 interface WebCustomAgentProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
@@ -67,8 +70,26 @@ async function writeApi(path: string, body: any = {}) {
   return data;
 }
 
-export default function WebCustomAgent({ user, brands = [], sharedContext }: WebCustomAgentProps) {
-  const [selectedBrandId, setSelectedBrandId] = useState('');
+export default function WebCustomAgent({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: WebCustomAgentProps) {
+  const [localBrandId, setLocalBrandId] = useState('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next: string | ((prev: string) => string)) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [mode, setMode] = useState<'nocode' | 'custom'>('nocode');
   const [enabled, setEnabled] = useState(true);
   const [agentName, setAgentName] = useState('Maya - Sales Executive');
@@ -104,10 +125,13 @@ export default function WebCustomAgent({ user, brands = [], sharedContext }: Web
     : '');
 
   useEffect(() => {
-    if (brands && brands.length > 0 && !selectedBrandId) {
-      setSelectedBrandId(sharedContext?.brandId || brands[0].id);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext!.brandId));
+      return;
     }
-  }, [brands, selectedBrandId, sharedContext?.brandId]);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, selectedBrandId, isSharedLocked, sharedContext?.brandId]);
 
   useEffect(() => {
     const loadConfig = async () => {

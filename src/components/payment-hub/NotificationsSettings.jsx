@@ -9,6 +9,7 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from '../../lib/brandSelection';
 
 // Notifications has THREE channels: WhatsApp (shared brand Baileys session), Email, and Telegram.
@@ -44,8 +45,21 @@ const DEFAULT_EMAIL_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
-export default function NotificationsSettings({ user, brands = [] }) {
-  const [selectedBrandId, setSelectedBrandId] = useState('');
+export default function NotificationsSettings({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+}) {
+  const [localBrandId, setLocalBrandId] = useState('');
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId;
+  const setSelectedBrandId = (next) => {
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId(value);
+  };
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -138,7 +152,8 @@ export default function NotificationsSettings({ user, brands = [] }) {
   }
 
   useEffect(() => {
-    if (brands.length > 0 && !selectedBrandId) setSelectedBrandId(String(brands[0].id));
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
   }, [brands, selectedBrandId]);
 
   useEffect(() => {

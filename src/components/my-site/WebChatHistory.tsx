@@ -7,12 +7,15 @@ import {
   brandOptionValue,
   isBrandFailed,
   isBrandProcessing,
+  pickReadyBrandId,
 } from '../../lib/brandSelection';
 import type { SharedDashboardPageContext } from './types';
 
 interface WebChatHistoryProps {
   user: any;
   brands?: any[];
+  selectedBrandId?: string;
+  setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
 }
 
@@ -47,8 +50,26 @@ interface ChatMessage {
   created_at?: number | string;
 }
 
-export default function WebChatHistory({ user, brands = [], sharedContext }: WebChatHistoryProps) {
-  const [selectedBrandId, setSelectedBrandId] = useState('');
+export default function WebChatHistory({
+  user,
+  brands = [],
+  selectedBrandId: sharedBrandId = '',
+  setSelectedBrandId: setSharedBrandId,
+  sharedContext,
+}: WebChatHistoryProps) {
+  const [localBrandId, setLocalBrandId] = useState('');
+  const isSharedLocked = Boolean(sharedContext?.brandId);
+  const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
+  const selectedBrandId = isSharedLocked
+    ? String(sharedContext!.brandId)
+    : (hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId);
+  const setSelectedBrandId = (next: string | ((prev: string) => string)) => {
+    if (isSharedLocked) return;
+    const resolved = typeof next === 'function' ? next(selectedBrandId) : next;
+    const value = resolved ? String(resolved) : '';
+    setLocalBrandId(value);
+    if (hasSharedBrandSetter) setSharedBrandId!(value);
+  };
   const [sessions, setSessions] = useState<GuestSession[]>([]);
   const [selectedSession, setSelectedSession] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -58,10 +79,13 @@ export default function WebChatHistory({ user, brands = [], sharedContext }: Web
   const brandId = sharedContext?.brandId || selectedBrandId;
 
   useEffect(() => {
-    if (brands && brands.length > 0 && !selectedBrandId) {
-      setSelectedBrandId(sharedContext?.brandId || brands[0].id);
+    if (isSharedLocked) {
+      setLocalBrandId(String(sharedContext!.brandId));
+      return;
     }
-  }, [brands, selectedBrandId, sharedContext?.brandId]);
+    const nextBrandId = pickReadyBrandId(brands, selectedBrandId);
+    if (nextBrandId !== selectedBrandId) setSelectedBrandId(nextBrandId);
+  }, [brands, selectedBrandId, isSharedLocked, sharedContext?.brandId]);
 
   const loadSessions = useCallback(async () => {
     if (!brandId) return;
