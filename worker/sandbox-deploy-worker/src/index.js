@@ -30,7 +30,13 @@ import {
   validateDeployTargets,
   validateJobInput,
 } from './guards.js';
-import { generateScopedEdits } from './aiClient.js';
+import {
+  FALLBACK_AI_MODEL,
+  extractImportedRelativePaths,
+  generateEditPlan,
+  generateFixTarget,
+  generateSingleFileEdit,
+} from './aiClient.js';
 
 const RUNNER_NAME = 'singleton-sandbox-runner';
 const CONTAINER_PORT = 8090;
@@ -360,6 +366,9 @@ export class SandboxRunnerObject extends DurableObject {
         commitSha: '',
         deployedWorkers: [],
         deployedFrontend: false,
+        planSteps: [],
+        completedStepIds: [],
+        changedFiles: [],
         logs: [{ ts: now, line: `[start] Job ${jobId} created (${secretless.deployMode}, branch=${targetBranch}, skipCi=${secretless.skipCi}).` }],
       };
 
@@ -423,6 +432,21 @@ export class SandboxRunnerObject extends DurableObject {
       if (typeof body.commitSha === 'string') active.commitSha = body.commitSha.slice(0, 64);
       if (Array.isArray(body.deployedWorkers)) active.deployedWorkers = body.deployedWorkers;
       if (typeof body.deployedFrontend === 'boolean') active.deployedFrontend = body.deployedFrontend;
+      if (Array.isArray(body.planSteps)) {
+        active.planSteps = body.planSteps.slice(0, 8).map((s, idx) => ({
+          id: Number(s?.id) || idx + 1,
+          path: sanitizeLogLine(s?.path || ''),
+          mode: s?.mode === 'write' ? 'write' : 'patch',
+          goal: sanitizeLogLine(s?.goal || '').slice(0, 240),
+          status: ['pending', 'running', 'completed', 'failed'].includes(s?.status) ? s.status : 'pending',
+        }));
+      }
+      if (Array.isArray(body.completedStepIds)) {
+        active.completedStepIds = [...new Set(body.completedStepIds.map((n) => Math.trunc(Number(n))).filter((n) => n > 0))];
+      }
+      if (Array.isArray(body.changedFiles)) {
+        active.changedFiles = [...new Set(body.changedFiles.map((p) => sanitizeLogLine(p)).filter(Boolean))].slice(0, 40);
+      }
       active.updatedAt = new Date().toISOString();
       if (['succeeded', 'failed', 'cancelled', 'timed_out'].includes(active.status)) {
         active.finishedAt = active.updatedAt;
@@ -553,76 +577,269 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
 
       const fileTree = Array.isArray(cloned?.fileTree) ? cloned.fileTree : [];
       const workerDirsWithWrangler = Array.isArray(cloned?.workerDirs) ? cloned.workerDirs : [];
+      const safeFileTree = fileTree.filter((p) => !isProtectedPath(p));
+      const secretsToRedact = [this.env.GH_TOKEN, this.env.DEFAULT_CF_TOKEN];
+      const primaryModel = this.env.AI_MODEL || DEFAULT_AI_MODEL;
 
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        const outcome = await step.do(`attempt-${attempt}`, async () => {
+      const callRunnerStatus = async () => {
+        const res = await runner.fetch(new Request('https://sandbox-runner/status', { method: 'GET' }));
+        return res.json().catch(() => null);
+      };
+
+      const executeSingleFileStep = async (planStep, { stepLabel, errorLog = '', attempt = 1 }) => {
+        if (isProtectedPath(planStep.path)) {
+          return { ok: false, fatal: true, error: `Blocked protected path: ${planStep.path}` };
+        }
+        const readRes = await callRunner('/internal/exec', {
+          jobId: job.id,
+          op: '/read-files',
+          payload: { paths: [planStep.path] },
+        });
+        const targetFile = readRes.ok && Array.isArray(readRes.data?.files)
+          ? readRes.data.files.find((f) => f.path === planStep.path)
+          : null;
+        const fileContent = targetFile ? String(targetFile.content || '') : '';
+
+        // Load compact context snippets of directly imported local files (if any).
+        let relatedFiles = [];
+        const importPaths = extractImportedRelativePaths(fileContent, planStep.path, safeFileTree, 3);
+        if (importPaths.length > 0) {
+          const ctxRes = await callRunner('/internal/exec', {
+            jobId: job.id,
+            op: '/read-files',
+            payload: { paths: importPaths },
+          });
+          if (ctxRes.ok && Array.isArray(ctxRes.data?.files)) {
+            relatedFiles = ctxRes.data.files.map((f) => ({
+              path: f.path,
+              content: String(f.content || '').slice(0, 1800),
+            }));
+          }
+        }
+
+        const generated = await generateSingleFileEdit({
+          ai: this.env.AI,
+          model: primaryModel,
+          fallbackModel: FALLBACK_AI_MODEL,
+          prompt: job.prompt,
+          step: planStep,
+          fileTree: safeFileTree,
+          fileContent,
+          relatedFiles,
+          errorLog,
+          attempt,
+          secretsToRedact,
+        });
+        if (!generated.ok) {
+          const fatal = generated.error === 'protected_path_blocked' || generated.error === 'secret_in_wrangler_toml';
+          return { ok: false, fatal, error: generated.message || generated.error || 'Single-file AI edit failed.' };
+        }
+
+        const payloadEdit = generated.mode === 'patch'
+          ? { path: generated.path, mode: 'patch', replacements: generated.replacements }
+          : { path: generated.path, mode: 'write', content: generated.content };
+
+        let applyRes = await callRunner('/internal/exec', {
+          jobId: job.id,
+          op: '/apply-edits',
+          payload: { edits: [payloadEdit] },
+        });
+
+        // If a snippet failed to match cleanly, do one bounded write/repair retry for this file.
+        if (!applyRes.ok && generated.mode === 'patch' && /patch_target_/i.test(String(applyRes.data?.error || ''))) {
+          await callRunner('/internal/update', {
+            jobId: job.id,
+            logs: [`${stepLabel} Patch mismatch on ${planStep.path}; retrying with corrected edit...`],
+          });
+          const retryGen = await generateSingleFileEdit({
+            ai: this.env.AI,
+            model: primaryModel,
+            fallbackModel: FALLBACK_AI_MODEL,
+            prompt: job.prompt,
+            step: { ...planStep, mode: 'write' },
+            fileTree: safeFileTree,
+            fileContent,
+            relatedFiles,
+            errorLog: `${errorLog}\n${applyRes.data?.error || ''}`.trim(),
+            attempt: attempt + 1,
+            secretsToRedact,
+          });
+          if (!retryGen.ok) {
+            const fatal = retryGen.error === 'protected_path_blocked' || retryGen.error === 'secret_in_wrangler_toml';
+            return { ok: false, fatal, error: retryGen.message || retryGen.error || 'Single-file retry edit failed.' };
+          }
+          const retryEdit = retryGen.mode === 'patch'
+            ? { path: retryGen.path, mode: 'patch', replacements: retryGen.replacements }
+            : { path: retryGen.path, mode: 'write', content: retryGen.content };
+          applyRes = await callRunner('/internal/exec', {
+            jobId: job.id,
+            op: '/apply-edits',
+            payload: { edits: [retryEdit] },
+          });
+        }
+
+        if (!applyRes.ok) {
+          return { ok: false, error: applyRes.data?.error || `Failed to apply edit to ${planStep.path}.` };
+        }
+
+        const changedNow = Array.isArray(applyRes.data?.changedFiles)
+          ? applyRes.data.changedFiles
+          : [generated.path];
+
+        const targets = validateDeployTargets({
+          changedFiles: changedNow,
+          workerDirsWithWrangler,
+          pagesProject: job.pagesProject,
+        });
+        if (!targets.ok) {
+          return { ok: false, fatal: true, error: targets.message || targets.error };
+        }
+
+        return {
+          ok: true,
+          path: generated.path,
+          mode: generated.mode,
+          changedFiles: changedNow,
+          usedFallback: Boolean(generated.usedFallback),
+          modelUsed: generated.modelUsed || primaryModel,
+        };
+      };
+
+      // Step 1: Compact durable planner step (max 8 ordered file steps).
+      const planResult = await step.do('plan-edits', async () => {
+        const up = await callRunner('/internal/update', {
+          jobId: job.id,
+          status: 'running',
+          step: 'planning',
+          attempt: 1,
+          logs: ['[plan] Generating compact step-by-step edit plan...'],
+        });
+        if (up.data?.cancelled) return { cancelled: true };
+
+        const plan = await generateEditPlan({
+          ai: this.env.AI,
+          model: primaryModel,
+          fallbackModel: FALLBACK_AI_MODEL,
+          prompt: job.prompt,
+          fileTree: safeFileTree,
+          secretsToRedact,
+        });
+        if (!plan.ok) {
+          return { ok: false, fatal: plan.error === 'protected_path_blocked', error: plan.message || plan.error || 'Failed to create edit plan.' };
+        }
+
+        const planSteps = plan.steps.map((s) => ({ ...s, status: 'pending' }));
+        await callRunner('/internal/update', {
+          jobId: job.id,
+          step: 'planned',
+          planSteps,
+          completedStepIds: [],
+          logs: [
+            `[plan] ${planSteps.length} file step(s)${plan.usedFallback ? ` (fallback: ${plan.modelUsed})` : ''}`,
+            ...planSteps.map((s, i) => `[plan ${i + 1}/${planSteps.length}] ${s.mode} ${s.path} — ${s.goal}`),
+          ],
+        });
+        return { ok: true, summary: plan.summary, steps: planSteps };
+      });
+      if (planResult?.cancelled) return { ok: false, cancelled: true };
+      if (!planResult?.ok) throw new Error(planResult?.error || 'Could not plan edits.');
+
+      const planSteps = Array.isArray(planResult.steps) ? planResult.steps : [];
+      const changedFilesSet = new Set();
+      const completedStepIds = new Set();
+
+      // Hydrate any already-completed steps persisted in runner state on retry.
+      const initialStatus = await callRunnerStatus();
+      if (initialStatus?.activeJob?.id === job.id) {
+        for (const id of initialStatus.activeJob.completedStepIds || []) completedStepIds.add(Number(id));
+        for (const p of initialStatus.activeJob.changedFiles || []) changedFilesSet.add(p);
+      }
+
+      // Step 2: Per-file durable execution loop (one step.do per planned file).
+      for (let i = 0; i < planSteps.length; i += 1) {
+        const planStep = planSteps[i];
+        if (completedStepIds.has(planStep.id)) continue;
+
+        const stepLabel = `[step ${i + 1}/${planSteps.length}]`;
+        const stepOutcome = await step.do(`edit-step-${planStep.id}`, async () => {
+          const runningPlan = planSteps.map((s) => ({
+            ...s,
+            status: completedStepIds.has(s.id) ? 'completed' : (s.id === planStep.id ? 'running' : s.status),
+          }));
           const checkCancel = await callRunner('/internal/update', {
             jobId: job.id,
             status: 'running',
-            step: attempt === 1 ? 'generating_edits' : 'auto_fixing',
-            attempt,
-            logs: [`[ai] Attempt ${attempt}/${maxAttempts}: generating scoped edits...`],
+            step: `editing_step_${planStep.id}`,
+            attempt: 1,
+            planSteps: runningPlan,
+            logs: [`${stepLabel} Editing ${planStep.path}...`],
           });
           if (checkCancel.data?.cancelled) return { cancelled: true };
 
-          // Read top candidate files matching prompt terms (skipping protected paths).
-          const candidatePaths = fileTree
-            .filter((p) => !isProtectedPath(p))
-            .slice(0, 12);
-          const readRes = await callRunner('/internal/exec', {
-            jobId: job.id,
-            op: '/read-files',
-            payload: { paths: candidatePaths },
-          });
-          const files = readRes.ok && Array.isArray(readRes.data?.files) ? readRes.data.files : [];
+          const result = await executeSingleFileStep(planStep, { stepLabel, attempt: 1 });
+          if (!result.ok) {
+            const failedPlan = planSteps.map((s) => ({
+              ...s,
+              status: completedStepIds.has(s.id) ? 'completed' : (s.id === planStep.id ? 'failed' : s.status),
+            }));
+            await callRunner('/internal/update', {
+              jobId: job.id,
+              planSteps: failedPlan,
+              error: result.error,
+              logs: [`${stepLabel} Failed on ${planStep.path}: ${result.error}`],
+            });
+            return result;
+          }
 
-          const plan = await generateScopedEdits({
-            ai: this.env.AI,
-            model: this.env.AI_MODEL || DEFAULT_AI_MODEL,
-            prompt: job.prompt,
-            fileTree: fileTree.filter((p) => !isProtectedPath(p)),
-            files,
-            errorLog: lastError,
+          const nextCompleted = [...completedStepIds, planStep.id];
+          const nextChanged = [...new Set([...changedFilesSet, ...(result.changedFiles || [])])];
+          const donePlan = planSteps.map((s) => ({
+            ...s,
+            status: nextCompleted.includes(s.id) ? 'completed' : s.status,
+          }));
+          await callRunner('/internal/update', {
+            jobId: job.id,
+            planSteps: donePlan,
+            completedStepIds: nextCompleted,
+            changedFiles: nextChanged,
+            logs: [`${stepLabel} Applied ${result.mode} to ${planStep.path}${result.usedFallback ? ` (fallback: ${result.modelUsed})` : ''}.`],
+          });
+          return { ...result, completedIds: nextCompleted, changedFiles: nextChanged };
+        });
+
+        if (stepOutcome?.cancelled) return { ok: false, cancelled: true };
+        if (!stepOutcome?.ok) throw new Error(stepOutcome?.error || `Step ${i + 1} failed.`);
+        completedStepIds.add(planStep.id);
+        for (const p of stepOutcome.changedFiles || []) changedFilesSet.add(p);
+      }
+
+      // Step 3: Bounded Build / Deploy / Targeted Auto-Fix loop (max 3 attempts).
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const currentChangedFiles = [...changedFilesSet];
+        const outcome = await step.do(`verify-deploy-attempt-${attempt}`, async () => {
+          const checkCancel = await callRunner('/internal/update', {
+            jobId: job.id,
+            status: 'running',
+            step: 'checking_and_building',
             attempt,
-            secretsToRedact: [this.env.GH_TOKEN, this.env.DEFAULT_CF_TOKEN],
+            changedFiles: currentChangedFiles,
+            logs: [`[check] Attempt ${attempt}/${maxAttempts}: running syntax checks, tests, and build for ${currentChangedFiles.length} file(s)...`],
           });
-          if (!plan.ok) {
-            return { ok: false, error: plan.message || plan.error || 'AI edit generation failed.' };
-          }
-
-          const patchRes = await callRunner('/internal/exec', {
-            jobId: job.id,
-            op: '/apply-edits',
-            payload: { edits: plan.edits },
-          });
-          if (!patchRes.ok) {
-            return { ok: false, error: patchRes.data?.error || 'Failed to apply edits.' };
-          }
-
-          const changedFiles = Array.isArray(patchRes.data?.changedFiles)
-            ? patchRes.data.changedFiles
-            : plan.edits.map((e) => e.path);
+          if (checkCancel.data?.cancelled) return { cancelled: true };
 
           const targets = validateDeployTargets({
-            changedFiles,
+            changedFiles: currentChangedFiles,
             workerDirsWithWrangler,
             pagesProject: job.pagesProject,
           });
           if (!targets.ok) {
-            return { ok: false, error: targets.message || targets.error, fatal: true };
+            return { ok: false, fatal: true, error: targets.message || targets.error };
           }
-
-          await callRunner('/internal/update', {
-            jobId: job.id,
-            step: 'checking_and_building',
-            attempt,
-            logs: [`[check] Running syntax checks, tests, and build for ${changedFiles.length} file(s)...`],
-          });
 
           const verifyRes = await callRunner('/internal/exec', {
             jobId: job.id,
             op: '/verify',
-            payload: { changedFiles },
+            payload: { changedFiles: currentChangedFiles },
           });
           if (!verifyRes.ok) {
             return { ok: false, error: verifyRes.data?.output || verifyRes.data?.error || 'Checks/build failed.' };
@@ -664,10 +881,11 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
           lastError = '';
           break;
         }
-        lastError = sanitizeLogLine(outcome?.error || 'Attempt failed.');
+
+        lastError = sanitizeLogLine(outcome?.error || 'Attempt failed.', secretsToRedact);
         await callRunner('/internal/update', {
           jobId: job.id,
-          step: canRetryAttempt(attempt, maxAttempts) && !outcome?.fatal ? 'retrying' : 'failed',
+          step: canRetryAttempt(attempt, maxAttempts) && !outcome?.fatal ? 'auto_fixing' : 'failed',
           attempt,
           error: lastError,
           logs: [`[attempt-${attempt}] Failed: ${lastError}`],
@@ -675,6 +893,48 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
         if (outcome?.fatal || !canRetryAttempt(attempt, maxAttempts)) {
           throw new Error(lastError || 'Job failed after maximum attempts.');
         }
+
+        // Targeted single-file fix step preserving already-working edits.
+        const fixOutcome = await step.do(`fix-attempt-${attempt}`, async () => {
+          const checkCancel = await callRunner('/internal/update', {
+            jobId: job.id,
+            status: 'running',
+            step: 'auto_fixing',
+            attempt: attempt + 1,
+            logs: [`[fix ${attempt}/${maxAttempts - 1}] Selecting target file from error trace...`],
+          });
+          if (checkCancel.data?.cancelled) return { cancelled: true };
+
+          const targetPlan = await generateFixTarget({
+            ai: this.env.AI,
+            model: primaryModel,
+            fallbackModel: FALLBACK_AI_MODEL,
+            prompt: job.prompt,
+            changedFiles: currentChangedFiles,
+            fileTree: safeFileTree,
+            errorLog: lastError,
+            secretsToRedact,
+          });
+          if (!targetPlan.ok || !targetPlan.steps?.length) {
+            return { ok: false, fatal: targetPlan.error === 'protected_path_blocked', error: targetPlan.message || targetPlan.error || 'Could not select fix target.' };
+          }
+          const fixStep = targetPlan.steps[0];
+          await callRunner('/internal/update', {
+            jobId: job.id,
+            logs: [`[fix ${attempt}/${maxAttempts - 1}] Repairing ${fixStep.path} (${fixStep.goal})...`],
+          });
+          return executeSingleFileStep(fixStep, {
+            stepLabel: `[fix ${attempt}/${maxAttempts - 1}]`,
+            errorLog: lastError,
+            attempt: attempt + 1,
+          });
+        });
+
+        if (fixOutcome?.cancelled) return { ok: false, cancelled: true };
+        if (!fixOutcome?.ok) {
+          throw new Error(fixOutcome?.error || 'Auto-fix step failed.');
+        }
+        for (const p of fixOutcome.changedFiles || []) changedFilesSet.add(p);
       }
 
       // Final Git Sync ONLY after build/tests AND direct deploy succeed.
@@ -684,11 +944,13 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
         skipCi: job.skipCi,
       });
 
+      const finalChangedFiles = [...changedFilesSet];
       const synced = await step.do('final-git-sync', async () => {
         await callRunner('/internal/update', {
           jobId: job.id,
           step: 'git_sync',
-          logs: [`[git] Committing & pushing to ${job.targetBranch}: "${commitMessage}"`],
+          changedFiles: finalChangedFiles,
+          logs: [`[git] Committing & pushing ${finalChangedFiles.length} file(s) to ${job.targetBranch}: "${commitMessage}"`],
         });
         const res = await callRunner('/internal/exec', {
           jobId: job.id,
@@ -696,6 +958,7 @@ export class SandboxDeployWorkflow extends WorkflowEntrypoint {
           payload: {
             targetBranch: job.targetBranch,
             commitMessage,
+            changedFiles: finalChangedFiles,
           },
         });
         if (!res.ok) throw new Error(res.data?.error || 'Git push failed.');

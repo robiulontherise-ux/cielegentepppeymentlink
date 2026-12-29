@@ -17,7 +17,19 @@ import {
   validatePagesProject,
   validateRepoUrl,
 } from '../src/guards.js';
-import { parseAiEditPlan, runAiWithBackoff } from '../src/aiClient.js';
+import {
+  AI_MAX_TOKENS,
+  FALLBACK_AI_MODEL,
+  MAX_PLAN_STEPS,
+  applyFileReplacements,
+  extractImportedRelativePaths,
+  generateEditPlan,
+  generateSingleFileEdit,
+  parseAiEditPlan,
+  parseEditPlanSteps,
+  parseSingleFileEdit,
+  runAiWithBackoff,
+} from '../src/aiClient.js';
 
 function fakeBinding(handler) {
   return { fetch: async (req) => handler(req) };
@@ -259,4 +271,236 @@ test('runAiWithBackoff retries 429 responses and parseAiEditPlan blocks protecte
   }));
   assert.equal(blockedPlan.ok, false);
   assert.equal(blockedPlan.error, 'protected_path_blocked');
+});
+
+test('parseEditPlanSteps strips <think> blocks, markdown fences, and supports common AI shapes', () => {
+  const withThink = {
+    response: [
+      '<think>Let me analyze the files carefully. First update Dashboard.jsx.</think>',
+      '```json',
+      JSON.stringify({
+        summary: 'Update header copy',
+        steps: [
+          { id: 10, path: 'src/pages/Dashboard.jsx', mode: 'patch', goal: 'Update heading' },
+          { id: 20, path: 'src/pages/dashboard.css', mode: 'unknown', goal: 'Adjust spacing' },
+        ],
+      }),
+      '```',
+    ].join('\n'),
+  };
+  const parsed = parseEditPlanSteps(withThink);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.summary, 'Update header copy');
+  assert.equal(parsed.steps.length, 2);
+  assert.deepEqual(parsed.steps[0], {
+    id: 1,
+    path: 'src/pages/Dashboard.jsx',
+    mode: 'patch',
+    goal: 'Update heading',
+  });
+  assert.equal(parsed.steps[1].id, 2);
+  assert.equal(parsed.steps[1].mode, 'patch');
+
+  const choiceShape = {
+    choices: [{
+      message: {
+        content: `<think>reasoning</think>{"summary":"ok","steps":[{"id":1,"path":"src/new.js","mode":"write","goal":"create file"}]}`,
+      },
+    }],
+  };
+  const parsedChoice = parseEditPlanSteps(choiceShape);
+  assert.equal(parsedChoice.ok, true);
+  assert.equal(parsedChoice.steps[0].mode, 'write');
+
+  // Unclosed <think> tag fails as empty so fallback triggers cleanly.
+  const unclosed = parseEditPlanSteps('<think>never finished reasoning');
+  assert.equal(unclosed.ok, false);
+  assert.equal(unclosed.error, 'empty_ai_response');
+});
+
+test('parseEditPlanSteps strictly caps plans at 8 steps', () => {
+  assert.equal(MAX_PLAN_STEPS, 8);
+  const steps = Array.from({ length: 12 }, (_, idx) => ({
+    id: idx + 1,
+    path: `src/file${idx + 1}.js`,
+    mode: 'patch',
+    goal: `Edit file ${idx + 1}`,
+  }));
+  const parsed = parseEditPlanSteps(JSON.stringify({ summary: 'many edits', steps }));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.steps.length, 8);
+  assert.equal(parsed.steps[0].id, 1);
+  assert.equal(parsed.steps[0].path, 'src/file1.js');
+  assert.equal(parsed.steps[7].id, 8);
+  assert.equal(parsed.steps[7].path, 'src/file8.js');
+});
+
+test('parseEditPlanSteps blocks protected paths anywhere in the plan (including past step 8)', () => {
+  const blockedEarly = parseEditPlanSteps(JSON.stringify({
+    steps: [
+      { id: 1, path: 'src/ok.js', mode: 'patch', goal: 'safe' },
+      { id: 2, path: 'worker/sandbox-deploy-worker/src/index.js', mode: 'patch', goal: 'unsafe' },
+    ],
+  }));
+  assert.equal(blockedEarly.ok, false);
+  assert.equal(blockedEarly.error, 'protected_path_blocked');
+
+  const blockedLate = parseEditPlanSteps(JSON.stringify({
+    steps: [
+      ...Array.from({ length: 9 }, (_, i) => ({ id: i + 1, path: `src/f${i}.js`, mode: 'patch', goal: 'safe' })),
+      { id: 10, path: 'src/components/my-section/AppsTab.jsx', mode: 'write', goal: 'hidden protected' },
+    ],
+  }));
+  assert.equal(blockedLate.ok, false);
+  assert.equal(blockedLate.error, 'protected_path_blocked');
+
+  const blockedEnv = parseEditPlanSteps(JSON.stringify({
+    steps: [{ id: 1, path: '.env.production', mode: 'write', goal: 'bad' }],
+  }));
+  assert.equal(blockedEnv.ok, false);
+  assert.equal(blockedEnv.error, 'protected_path_blocked');
+});
+
+test('applyFileReplacements and parseSingleFileEdit support exact multi-hunk patching and preserve $ sequences', () => {
+  const source = 'const price = "10";\nconst label = "Old";\n';
+  const edit = parseSingleFileEdit(
+    JSON.stringify({
+      mode: 'patch',
+      summary: 'Update price and label',
+      replacements: [
+        { find: 'const price = "10";', replace: 'const price = "$& 20";' },
+        { find: 'const label = "Old";', replace: 'const label = "New";' },
+      ],
+    }),
+    'src/pricing.js',
+  );
+  assert.equal(edit.ok, true);
+  assert.equal(edit.mode, 'patch');
+
+  const patched = applyFileReplacements(source, edit.replacements);
+  assert.equal(patched.ok, true);
+  assert.equal(patched.appliedCount, 2);
+  assert.equal(patched.content, 'const price = "$& 20";\nconst label = "New";\n');
+
+  const missing = applyFileReplacements(source, [{ find: 'DOES_NOT_EXIST', replace: 'x' }]);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'patch_target_not_found');
+
+  const badSecret = parseSingleFileEdit(
+    JSON.stringify({
+      mode: 'patch',
+      replacements: [{ find: '[vars]', replace: 'CLOUDFLARE_API_TOKEN = "secretValue999"' }],
+    }),
+    'worker/demo/wrangler.toml',
+  );
+  assert.equal(badSecret.ok, false);
+  assert.equal(badSecret.error, 'secret_in_wrangler_toml');
+
+  const badTarget = parseSingleFileEdit(
+    JSON.stringify({ mode: 'write', content: 'nope' }),
+    'worker/baileys-bridge-worker/src/index.js',
+  );
+  assert.equal(badTarget.ok, false);
+  assert.equal(badTarget.error, 'protected_path_blocked');
+});
+
+test('generateEditPlan and generateSingleFileEdit fall back to gemma-4 on empty/unparseable response and keep max_tokens 4096', async () => {
+  const seenCalls = [];
+  const aiEmptyThenOk = {
+    async run(model, input) {
+      seenCalls.push({ model, maxTokens: input.max_tokens });
+      if (model !== FALLBACK_AI_MODEL) {
+        return { response: '' };
+      }
+      return {
+        response: JSON.stringify({
+          summary: 'fallback plan',
+          steps: [{ id: 1, path: 'src/pages/Dashboard.jsx', mode: 'patch', goal: 'Fix tab' }],
+        }),
+      };
+    },
+  };
+
+  const plan = await generateEditPlan({
+    ai: aiEmptyThenOk,
+    prompt: 'Fix the dashboard tab',
+    fileTree: ['src/pages/Dashboard.jsx', 'src/components/my-section/AppsTab.jsx'],
+    sleep: async () => {},
+  });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.usedFallback, true);
+  assert.equal(plan.modelUsed, FALLBACK_AI_MODEL);
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[0].maxTokens, AI_MAX_TOKENS);
+  assert.equal(seenCalls[1].model, FALLBACK_AI_MODEL);
+
+  // Security block MUST NOT trigger fallback model.
+  const secCalls = [];
+  const aiProtected = {
+    async run(model) {
+      secCalls.push(model);
+      return {
+        response: JSON.stringify({
+          steps: [{ id: 1, path: 'worker/sandbox-deploy-worker/src/index.js', mode: 'patch', goal: 'nope' }],
+        }),
+      };
+    },
+  };
+  const blocked = await generateEditPlan({
+    ai: aiProtected,
+    prompt: 'Try blocked path',
+    fileTree: ['src/app.js'],
+    sleep: async () => {},
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error, 'protected_path_blocked');
+  assert.equal(secCalls.length, 1);
+
+  // Single-file fallback on unparseable JSON.
+  const editCalls = [];
+  const aiGarbledThenPatch = {
+    async run(model) {
+      editCalls.push(model);
+      if (model !== FALLBACK_AI_MODEL) return { response: 'not json at all' };
+      return {
+        response: JSON.stringify({
+          mode: 'patch',
+          summary: 'fixed',
+          replacements: [{ find: 'old', replace: 'new' }],
+        }),
+      };
+    },
+  };
+  const single = await generateSingleFileEdit({
+    ai: aiGarbledThenPatch,
+    prompt: 'Replace old with new',
+    step: { id: 1, path: 'src/a.js', mode: 'patch', goal: 'replace' },
+    fileContent: 'export const v = "old";',
+    fileTree: ['src/a.js'],
+    sleep: async () => {},
+  });
+  assert.equal(single.ok, true);
+  assert.equal(single.usedFallback, true);
+  assert.equal(single.mode, 'patch');
+  assert.equal(editCalls.length, 2);
+});
+
+test('extractImportedRelativePaths resolves safe local imports and skips protected paths', () => {
+  const imports = extractImportedRelativePaths(
+    [
+      "import a from './helper';",
+      "import b from '../my-section/AppsTab';",
+      "import c from './other.js';",
+    ].join('\n'),
+    'src/components/payment-hub/Demo.jsx',
+    [
+      'src/components/payment-hub/helper.js',
+      'src/components/my-section/AppsTab.jsx',
+      'src/components/payment-hub/other.js',
+    ],
+  );
+  assert.deepEqual(imports, [
+    'src/components/payment-hub/helper.js',
+    'src/components/payment-hub/other.js',
+  ]);
 });

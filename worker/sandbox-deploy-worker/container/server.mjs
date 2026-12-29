@@ -279,8 +279,37 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 400, { ok: false, error: `Invalid target path: ${rel}` });
         return;
       }
-      await fs.mkdir(path.dirname(full), { recursive: true });
-      await fs.writeFile(full, String(edit?.content ?? ''), 'utf8');
+      if (edit?.mode === 'patch' || Array.isArray(edit?.replacements)) {
+        const replacements = Array.isArray(edit?.replacements) ? edit.replacements : [];
+        if (replacements.length === 0) {
+          sendJson(res, 422, { ok: false, error: `Patch for ${rel} included no replacements.` });
+          return;
+        }
+        const original = await fs.readFile(full, 'utf8').catch(() => null);
+        if (original === null) {
+          sendJson(res, 422, { ok: false, error: `patch_target_missing: ${rel}` });
+          return;
+        }
+        let next = original;
+        for (let i = 0; i < replacements.length; i += 1) {
+          const find = typeof replacements[i]?.find === 'string' ? replacements[i].find : '';
+          const replace = typeof replacements[i]?.replace === 'string' ? replacements[i].replace : null;
+          if (!find || replace === null) {
+            sendJson(res, 422, { ok: false, error: `Invalid replacement #${i + 1} for ${rel}.` });
+            return;
+          }
+          const idx = next.indexOf(find);
+          if (idx === -1) {
+            sendJson(res, 422, { ok: false, error: `patch_target_not_found: snippet #${i + 1} not found in ${rel}.` });
+            return;
+          }
+          next = next.slice(0, idx) + replace + next.slice(idx + find.length);
+        }
+        await fs.writeFile(full, next, 'utf8');
+      } else {
+        await fs.mkdir(path.dirname(full), { recursive: true });
+        await fs.writeFile(full, String(edit?.content ?? ''), 'utf8');
+      }
       changedFiles.push(rel);
       lastEditedFiles.add(rel);
     }
