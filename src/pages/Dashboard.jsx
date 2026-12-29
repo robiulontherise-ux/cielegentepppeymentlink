@@ -460,7 +460,7 @@ export default function Dashboard() {
     const number = profile.telegramNumber.replace(/\D/g, '');
     if (!name) return setError('আপনার নাম লিখুন।');
     if (!selectedCountry) return setError('দেশের country code নির্বাচন করুন।');
-    if (number.length < 4) return setError('সঠিক Telegram নম্বর লিখুন।');
+    if (number.length < 4) return setError('সঠিক Mobile নম্বর লিখুন।');
     const fullDigits = `${selectedCountry.dialCode.replace(/\D/g, '')}${number}`;
     if (fullDigits.length > 15) return setError('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।');
 
@@ -621,7 +621,7 @@ export default function Dashboard() {
           <div className="profile-page-heading">
             <div>
               <h1 id="profile-page-title">Account information</h1>
-              <p>আপনার নাম, Telegram নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
+              <p>আপনার নাম, Mobile নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
             </div>
           </div>
 
@@ -678,10 +678,10 @@ export default function Dashboard() {
                 </label>
 
                 <label className="profile-field">
-                  <span>Telegram number</span>
+                  <span>Mobile number</span>
                   <div className="telegram-number-control">
                     <select
-                      aria-label="Telegram country code"
+                      aria-label="Mobile country code"
                       value={profile.telegramCountryIso || ''}
                       onChange={(event) => {
                         const country = COUNTRIES.find((item) => item.iso === event.target.value);
