@@ -142,7 +142,11 @@ export function normalizeGateways(record = {}) {
     for (const id of (mfsProviders.length ? mfsProviders : ['bkash', 'nagad'])) addGateway(out, 'personal_mfs', id);
   }
   if (truthy(record.merchant_api) || truthy(record.merchant_api_active)) {
-    addGateway(out, 'local_merchant', 'bkash_merchant');
+    const rawMerchant = String(record.merchant_provider || '').trim().toLowerCase();
+    const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
+      ? 'nagad_merchant'
+      : 'bkash_merchant';
+    addGateway(out, 'local_merchant', merchantGatewayId);
   }
   if (truthy(record.international_api)) {
     for (const id of ['stripe', 'paypal']) addGateway(out, 'international', id);

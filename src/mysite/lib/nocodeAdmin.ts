@@ -153,6 +153,7 @@ export interface NcPostPayload {
   isHidden?: boolean;
   serial?: number;
   course_id?: string;
+  sync_to_social_agent?: boolean;
   video_url?: string;
   video_thumbnail?: string;
   video_radius?: number;

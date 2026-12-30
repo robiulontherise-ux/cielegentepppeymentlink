@@ -14,11 +14,16 @@ import { Copy, ExternalLink, Edit, Trash2, Plus, X } from "lucide-react";
 // Payment links live in KV `section:pay:{client}:payment_links` and sync to
 // canonical `BRAND_KV` `paylink:{brand_unique_code}:{link_id}` with HMAC-signed URLs.
 const PRODUCT_TYPE_LABELS = {
-  digital: "Digital / Course",
-  physical_cod: "Physical (COD)",
-  physical_advance: "Physical (Advance)",
-  physical_full_payment: "Physical (Full Payment)",
+  digital: "Digital / Course (Full Payment)",
+  physical_cod: "Full COD / Collect Details Only",
+  physical_advance: "Advance Payment (+ COD)",
+  physical_full_payment: "Full Payment (Prepaid)",
 };
+const DEFAULT_CUSTOMER_FIELDS = [
+  { name: "Name", type: "text", required: true },
+  { name: "Phone", type: "tel", required: true },
+  { name: "Address", type: "textarea", required: true }
+];
 export default function PaymentLinks({ brands, sharedContext }) {
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -39,11 +44,8 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const [requireLogin, setRequireLogin] = useState(false);
   const [verifyPhone, setVerifyPhone] = useState(false);
   const [verifyTrxId, setVerifyTrxId] = useState(false);
-  const [customFields, setCustomFields] = useState([
-    { name: "Name", type: "text", required: true },
-    { name: "Email", type: "email", required: true },
-    { name: "Phone", type: "tel", required: true }
-  ]);
+  const [syncToSocialAgent, setSyncToSocialAgent] = useState(true);
+  const [customFields, setCustomFields] = useState(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
   const verifySharedAccess = async (action) => {
     if (!sharedContext) return;
     const { data, error } = await supabase.rpc("has_dashboard_page_access", {
@@ -81,8 +83,9 @@ export default function PaymentLinks({ brands, sharedContext }) {
     void fetchLinks();
   }, [brands, sharedContext?.clientId, sharedContext?.brandId]);
   const handleCreateOrUpdate = async () => {
-    if (!title || !amount || !selectedBrandId) {
-      showToast("Please fill all fields!", "error");
+    const isCodOnly = productType === "physical_cod";
+    if (!title || (!isCodOnly && !amount) || !selectedBrandId) {
+      showToast(isCodOnly ? "Please enter a product name and select a brand!" : "Please fill all fields!", "error");
       return;
     }
     if (sharedContext && selectedBrandId !== sharedContext.brandId) {
@@ -113,7 +116,7 @@ export default function PaymentLinks({ brands, sharedContext }) {
         link_id: linkId || undefined,
         brand_id: brandId,
         product_name: title,
-        price: parseFloat(amount),
+        price: isCodOnly ? (parseFloat(amount) || 0) : parseFloat(amount),
         product_image: imageUrl || "https://i.postimg.cc/qqKpCcqV/BCO-3cfd8d70-7be6-4f9d-bcbe-c113f06c17da.png",
         redirect_link: redirectLink,
         success_url: redirectLink,
@@ -125,6 +128,7 @@ export default function PaymentLinks({ brands, sharedContext }) {
         require_login: requireLogin,
         verify_phone: verifyPhone,
         verify_trx_id: verifyTrxId,
+        sync_to_social_agent: syncToSocialAgent,
         custom_fields: customFields
       };
       if (editId) {
@@ -160,12 +164,9 @@ export default function PaymentLinks({ brands, sharedContext }) {
     setRequireLogin(false);
     setVerifyPhone(false);
     setVerifyTrxId(false);
+    setSyncToSocialAgent(true);
     if (brands.length > 0) setSelectedBrandId(sharedContext?.brandId || brands[0].id);
-    setCustomFields([
-      { name: "Name", type: "text", required: true },
-      { name: "Email", type: "email", required: true },
-      { name: "Phone", type: "tel", required: true }
-    ]);
+    setCustomFields(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
   };
   const handleEditClick = (link) => {
     setIsCreating(true);
@@ -183,14 +184,17 @@ export default function PaymentLinks({ brands, sharedContext }) {
     setRequireLogin(Boolean(link.require_login));
     setVerifyPhone(Boolean(link.verify_phone));
     setVerifyTrxId(Boolean(link.verify_trx_id));
+    setSyncToSocialAgent(link.sync_to_social_agent !== false);
     if (link.custom_fields && Array.isArray(link.custom_fields) && link.custom_fields.length > 0) {
-      setCustomFields(link.custom_fields);
+      setCustomFields(link.custom_fields.map((f) => ({ ...f })));
     } else {
-      setCustomFields([
-        { name: "Name", type: "text", required: true },
-        { name: "Phone", type: "tel", required: true }
-      ]);
+      setCustomFields(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
     }
+  };
+  const addPresetField = (preset) => {
+    const exists = customFields.some((f) => f.name.trim().toLowerCase() === preset.name.toLowerCase());
+    if (exists) return;
+    setCustomFields([...customFields, { ...preset }]);
   };
   const addCustomField = () => {
     setCustomFields([...customFields, { name: "", type: "text", required: true }]);
@@ -261,6 +265,24 @@ export default function PaymentLinks({ brands, sharedContext }) {
             + Create Link
           </button>}
       </div>
+      <div className="mb-5 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 text-xs leading-relaxed text-slate-200">
+        <div className="font-bold text-cyan-200 mb-2">Which option should you use?</div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <div className="font-semibold text-white mb-1">Social Media Only (no website)</div>
+            <p className="text-slate-400">Create Payment Links here and keep &quot;Sync to Social Agent&quot; enabled.</p>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <div className="font-semibold text-white mb-1">No-Code Website</div>
+            <p className="text-slate-400">Do not duplicate links here — create your product/course inside Website Builder → Posts &amp; Pages (it syncs automatically to Payment Links &amp; Social Agent).</p>
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <div className="font-semibold text-white mb-1">Custom Website</div>
+            <p className="text-slate-400">Use the API / Webhook integration to send order data and receive a pre-filled Checkout URL.</p>
+          </div>
+        </div>
+      </div>
+
       {errorMessage && <div role="alert" className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
           {errorMessage}
         </div>}
@@ -306,6 +328,7 @@ export default function PaymentLinks({ brands, sharedContext }) {
                               {displayPath}
                             </span>
                             {link.pay_url && <span className="text-[11px] font-medium text-emerald-300/90">Signed</span>}
+                            {link.sync_to_social_agent !== false && <span className="text-[11px] font-medium text-indigo-300/90">Social Agent</span>}
                           </div>
                         </td>
                         <td className="px-6 py-4 text-right">
@@ -412,16 +435,16 @@ export default function PaymentLinks({ brands, sharedContext }) {
                 <h4 className="text-[#0ea5e9] font-bold">Checkout Options (Optional)</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm text-slate-300 mb-1">Product Type</label>
+                    <label className="block text-sm text-slate-300 mb-1">Payment Mode / Product Type</label>
                     <select
     value={productType}
     onChange={(e) => setProductType(e.target.value)}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
   >
-                      <option value="digital">Digital / Course</option>
-                      <option value="physical_cod">Physical (COD)</option>
-                      <option value="physical_advance">Physical (Advance)</option>
-                      <option value="physical_full_payment">Physical (Full Payment)</option>
+                      <option value="digital">Digital / Course (Full Payment)</option>
+                      <option value="physical_advance">Advance Payment (+ COD)</option>
+                      <option value="physical_full_payment">Full Payment (Prepaid)</option>
+                      <option value="physical_cod">Full COD / Collect Details Only</option>
                     </select>
                   </div>
                   <div>
@@ -446,6 +469,22 @@ export default function PaymentLinks({ brands, sharedContext }) {
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none placeholder-slate-600"
   />
                   </div>}
+                <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3.5">
+                  <label className="flex items-start gap-2.5 text-sm text-slate-100 cursor-pointer">
+                    <input
+    type="checkbox"
+    checked={syncToSocialAgent}
+    onChange={(e) => setSyncToSocialAgent(e.target.checked)}
+    className="mt-0.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+  />
+                    <span>
+                      <span className="font-semibold text-indigo-200 block">Sync to Social Agent</span>
+                      <span className="text-xs text-slate-300 block mt-0.5">
+                        Keep enabled so Social Agent / Web Agent uses this automatically as your catalog item — no duplicate catalog needed.
+                      </span>
+                    </span>
+                  </label>
+                </div>
                 <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
                   <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
                     <input
@@ -478,28 +517,58 @@ export default function PaymentLinks({ brands, sharedContext }) {
               </div>
 
               <div className="pt-4 border-t border-slate-800">
-                <h4 className="text-[#0ea5e9] font-bold mb-4">Customer Input Fields</h4>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h4 className="text-[#0ea5e9] font-bold">Customer Input Fields</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { name: "Name", type: "text", required: true },
+                      { name: "Phone", type: "tel", required: true },
+                      { name: "Address", type: "textarea", required: true },
+                      { name: "Email", type: "email", required: false }
+                    ].map((preset) => (
+                      <button
+                        key={preset.name}
+                        type="button"
+                        onClick={() => addPresetField(preset)}
+                        className="text-[11px] px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900 hover:border-cyan-500/50 text-slate-300 transition-colors"
+                      >
+                        + {preset.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="space-y-3">
-                  {customFields.map((field, idx) => <div key={idx} className="flex items-center gap-3">
+                  {customFields.map((field, idx) => <div key={idx} className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
                       <input
     type="text"
     value={field.name}
     onChange={(e) => updateCustomField(idx, "name", e.target.value)}
     placeholder="Field Name (e.g. Name)"
-    className="flex-1 bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
+    className="flex-1 min-w-[140px] bg-slate-900 border border-slate-700 text-white rounded-lg px-3.5 py-2.5 focus:border-blue-500 focus:outline-none text-sm"
   />
                       <select
     value={field.type}
     onChange={(e) => updateCustomField(idx, "type", e.target.value)}
-    className="flex-1 bg-slate-900 border border-slate-700 text-slate-300 rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
+    className="w-28 bg-slate-900 border border-slate-700 text-slate-300 rounded-lg px-3 py-2.5 focus:border-blue-500 focus:outline-none text-sm"
   >
                         <option value="text">text</option>
-                        <option value="email">email</option>
                         <option value="tel">tel</option>
+                        <option value="textarea">textarea</option>
+                        <option value="email">email</option>
                         <option value="number">number</option>
                       </select>
+                      <label className="flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap cursor-pointer">
+                        <input
+    type="checkbox"
+    checked={field.required !== false}
+    onChange={(e) => updateCustomField(idx, "required", e.target.checked)}
+    className="rounded border-slate-600 bg-slate-900 text-blue-500"
+  />
+                        Req
+                      </label>
                       <button
+    type="button"
     onClick={() => removeCustomField(idx)}
     className="p-2 text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
   >
@@ -508,6 +577,7 @@ export default function PaymentLinks({ brands, sharedContext }) {
                     </div>)}
 
                   <button
+    type="button"
     onClick={addCustomField}
     className="text-[#0ea5e9] hover:text-blue-400 font-medium text-sm flex items-center gap-1 mt-2 transition-colors"
   >

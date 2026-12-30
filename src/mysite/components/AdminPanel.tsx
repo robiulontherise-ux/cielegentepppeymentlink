@@ -465,7 +465,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postSerial, setPostSerial] = useState<number | ''>('');
   const [courseId, setCourseId] = useState('');
   const [postPrice, setPostPrice] = useState<number>(0);
-  const [syncToSocialAgent, setSyncToSocialAgent] = useState(false);
+  const [syncToSocialAgent, setSyncToSocialAgent] = useState(true);
   const [postVideoUrl, setPostVideoUrl] = useState('');
   const [postVideoThumbnail, setPostVideoThumbnail] = useState('');
   const [postVideoRadius, setPostVideoRadius] = useState<number>(0);
@@ -1292,7 +1292,7 @@ ${defaultHomeContent}`
     setPostSerial('');
     setCourseId('');
     setPostPrice(0);
-    setSyncToSocialAgent(false);
+    setSyncToSocialAgent(true);
     setPostVideoUrl('');
     setPostVideoThumbnail('');
     setPostVideoRadius(0);
@@ -1350,7 +1350,8 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setCourseId(p.course_id || '');
     setPostPrice(typeof p.price === 'number' ? p.price : 0);
     const editAny: any = p as any;
-    setSyncToSocialAgent(Boolean(editAny.sync_to_social_agent ?? editAny.digital_settings?.sync_to_social_agent ?? false));
+    const savedSync = editAny.sync_to_social_agent ?? editAny.digital_settings?.sync_to_social_agent;
+    setSyncToSocialAgent(savedSync !== false);
     setPostVideoUrl(String(editAny.video_url ?? editAny.digital_settings?.video_url ?? ''));
     setPostVideoThumbnail(String(editAny.video_thumbnail ?? editAny.digital_settings?.video_thumbnail ?? ''));
     setPostVideoRadius(clampVideoRadius(editAny.video_radius ?? editAny.digital_settings?.video_radius ?? 0));
@@ -1532,6 +1533,7 @@ ${effectiveContent}`
             isHidden: isCustomPage,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim() || undefined,
+            sync_to_social_agent: syncToSocialAgent,
             video_url: trimmedVideoUrl || undefined,
             video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
             video_radius: clampedVideoRadius,
@@ -3185,7 +3187,7 @@ ${effectiveContent}`
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
                 <span className="text-[11px] text-slate-400">
-                  Public — visible to all visitors, sales pages &amp; promo videos.
+                  Public — auto-syncs as a Payment Link &amp; catalog item when enabled.
                 </span>
                 <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 cursor-pointer shrink-0">
                   <input
@@ -3199,6 +3201,11 @@ ${effectiveContent}`
                   </span>
                 </label>
               </div>
+              {syncToSocialAgent && (
+                <p className="text-[11px] text-indigo-200/75">
+                  Keep enabled so Social Agent / Web Agent uses this automatically as your catalog item — no duplicate Payment Link needed.
+                </p>
+              )}
             </div>
             
             {/* POST DISPLAY SETTINGS - Collapsible */}

@@ -1041,6 +1041,9 @@ export function postSummary(record, serial) {
     low_stock: stock.low_stock,
     authenticity_type: authenticity.type,
     authenticity_label: authenticity.label,
+    sync_to_social_agent: record.sync_to_social_agent !== false,
+    ...(record.link_id ? { link_id: record.link_id } : {}),
+    ...(record.pay_url ? { pay_url: record.pay_url } : {}),
   };
 }
 
@@ -2669,8 +2672,205 @@ function parsePostFields(body, existing, siteType = '') {
     video_radius: Math.max(0, Math.min(40, Math.round(Number(body.video_radius !== undefined ? body.video_radius : base.video_radius) || 0))),
     isHidden,
     course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
+    sync_to_social_agent: body.sync_to_social_agent !== undefined
+      ? truthyFlag(body.sync_to_social_agent)
+      : (base.sync_to_social_agent !== false),
+    link_id: typeof base.link_id === 'string' ? base.link_id : '',
+    pay_url: typeof base.pay_url === 'string' ? base.pay_url : '',
     updatedAt: Date.now(),
   };
+}
+
+function mapPostToCheckoutProductType(postType = '') {
+  const raw = String(postType || '').trim().toLowerCase();
+  if (raw === 'physical_cod' || raw === 'just_form') return 'physical_cod';
+  if (raw === 'physical_advance') return 'physical_advance';
+  if (raw === 'physical_full_payment' || raw === 'physical' || raw === 'gadget') return 'physical_full_payment';
+  return 'digital';
+}
+
+function derivePostLinkId(slug, existingLinkId = '') {
+  const cleanExisting = String(existingLinkId || '').trim();
+  if (/^[A-Za-z0-9_-]{4,64}$/.test(cleanExisting)) return cleanExisting;
+  const cleanSlug = String(slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  const id = `nc_${cleanSlug || 'post'}`.slice(0, 64);
+  return /^[A-Za-z0-9_-]{4,64}$/.test(id) ? id : `nc_${cleanSlug.padEnd(4, '0')}`.slice(0, 64);
+}
+
+async function upsertDocRowInServiceKv(kv, docKey, matchFn, nextRow) {
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') return;
+  let existing = null;
+  try {
+    const raw = await kv.get(docKey);
+    existing = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+  } catch {
+    existing = null;
+  }
+  const rows = Array.isArray(existing?.rows) ? existing.rows.slice() : [];
+  const idx = rows.findIndex((item) => item && matchFn(item));
+  const stamp = new Date().toISOString();
+  if (idx >= 0) {
+    rows[idx] = { ...rows[idx], ...nextRow, id: rows[idx].id || nextRow.id, updated_at: stamp };
+  } else {
+    rows.push({ ...nextRow, created_at: stamp, updated_at: stamp });
+  }
+  await kv.put(docKey, JSON.stringify({ rows, updated_at: stamp }));
+}
+
+async function syncNoCodePostPaylink(request, env, check, record) {
+  if (record.sync_to_social_agent === false) {
+    return { synced: false, status: 'skipped', reason: 'sync_disabled' };
+  }
+  const checkoutProductType = mapPostToCheckoutProductType(record.product_type);
+  const price = Math.max(0, Number(record.price) || 0);
+  if (price <= 0 && checkoutProductType !== 'physical_cod') {
+    return { synced: false, status: 'skipped', reason: 'no_price' };
+  }
+  const binding = env?.CHECKOUT_WORKER;
+  const base = String(env?.CHECKOUT_URL || '').replace(/\/+$/, '');
+  if ((!binding || typeof binding.fetch !== 'function') && !base) {
+    return { synced: false, status: 'unavailable', reason: 'checkout_worker_not_bound' };
+  }
+
+  const brandCode = check.brandCode;
+  const brandRecord = await readBrandKv(env, `brand:${brandCode}`, null);
+  const clientId = String(
+    brandRecord?.client_id || brandRecord?.clientId || check.site?.client_id || check.auth?.clientId || '',
+  ).trim().toLowerCase();
+  const brandId = String(brandRecord?.brand_id || brandRecord?.id || check.site?.brand_id || '').trim();
+  const linkId = derivePostLinkId(record.slug, record.link_id);
+  const siteUrl = String(check.site?.site_url || '').replace(/\/+$/, '');
+  const successUrl = siteUrl ? `${siteUrl}/${record.category}/${record.slug}` : '';
+  const paylinkPayload = {
+    link_id: linkId,
+    title: record.title,
+    description: safeText(record.seoDescription || '', 500),
+    image_url: record.thumb_url || '',
+    payable_amount: price,
+    currency: String(brandRecord?.currency || 'BDT').toUpperCase(),
+    product_category: record.product_category === 'edtech' ? 'edtech' : 'ecommerce',
+    product_type: checkoutProductType,
+    coupon_enabled: true,
+    course_id: record.course_id || '',
+    success_url: successUrl,
+  };
+
+  const headers = new Headers({
+    'content-type': 'application/json',
+    accept: 'application/json',
+    'x-section-bridge': '1',
+  });
+  const cookie = request.headers.get('cookie');
+  if (cookie) headers.set('cookie', cookie);
+  const authorization = request.headers.get('authorization');
+  if (authorization) headers.set('authorization', authorization);
+
+  const reqBody = JSON.stringify({
+    ...(clientId ? { client_id: clientId } : {}),
+    brand_unique_code: brandCode,
+    paylink: paylinkPayload,
+  });
+
+  try {
+    const response = binding && typeof binding.fetch === 'function'
+      ? await binding.fetch(new Request('https://checkoutworker/internal/section/paylinks/upsert', {
+        method: 'POST',
+        headers,
+        body: reqBody,
+      }))
+      : await fetch(`${base}/internal/section/paylinks/upsert`, {
+        method: 'POST',
+        headers,
+        body: reqBody,
+      });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.ok !== true || !data?.link_id || !data?.pay_url) {
+      return {
+        synced: false,
+        status: 'failed',
+        reason: data?.error || `http_${response.status}`,
+      };
+    }
+
+    const syncedLinkId = String(data.link_id);
+    const syncedPayUrl = String(data.pay_url);
+    const syncedSig = String(data.sig || '');
+    const syncedTs = String(data.ts || '');
+
+    // Mirror into section catalog & payment_links KV so Social Agent / Web Agent
+    // and Payment Links share the exact same canonical link_id without duplicates.
+    const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+    if (serviceKv && clientId && brandId) {
+      const catalogKey = `section:site:${clientId}:${brandId}:catalog`;
+      await upsertDocRowInServiceKv(
+        serviceKv,
+        catalogKey,
+        (row) => row.row_type === 'product' && (row.slug === record.slug || row.link_id === syncedLinkId),
+        {
+          id: `prd_${syncedLinkId}`,
+          row_type: 'product',
+          brand_id: brandId,
+          brand_unique_code: brandCode,
+          name: record.title,
+          slug: record.slug,
+          price,
+          currency: paylinkPayload.currency,
+          image_url: record.thumb_url || '',
+          description: paylinkPayload.description,
+          link_id: syncedLinkId,
+          pay_url: syncedPayUrl,
+          sync_to_social_agent: true,
+          active: record.isHidden !== true,
+        },
+      ).catch(() => {});
+
+      const paylinksKey = `section:pay:${clientId}:payment_links`;
+      await upsertDocRowInServiceKv(
+        serviceKv,
+        paylinksKey,
+        (row) => row.link_id === syncedLinkId || row.id === syncedLinkId,
+        {
+          id: syncedLinkId,
+          link_id: syncedLinkId,
+          brand_id: brandId,
+          brand_unique_code: brandCode,
+          client_id: clientId,
+          product_name: record.title,
+          description: paylinkPayload.description,
+          price,
+          currency: paylinkPayload.currency,
+          product_image: record.thumb_url || '',
+          redirect_link: successUrl,
+          success_url: successUrl,
+          payment_note: paylinkPayload.description,
+          product_category: paylinkPayload.product_category,
+          product_type: checkoutProductType,
+          coupon_enabled: true,
+          sync_to_social_agent: true,
+          course_id: record.course_id || '',
+          pay_url: syncedPayUrl,
+          sig: syncedSig,
+          ts: syncedTs,
+          slug: record.slug,
+          active: record.isHidden !== true,
+          source: 'nocode_post',
+        },
+      ).catch(() => {});
+    }
+
+    return {
+      synced: true,
+      status: 'synced',
+      link_id: syncedLinkId,
+      pay_url: syncedPayUrl,
+    };
+  } catch (error) {
+    return {
+      synced: false,
+      status: 'failed',
+      reason: String(error?.message || 'paylink_sync_error').slice(0, 120),
+    };
+  }
 }
 
 export async function handleAdminListPosts(request, env, url) {
@@ -2751,8 +2951,19 @@ export async function handleAdminCreatePost(request, env) {
     });
   }
 
+  const paylinkSync = await syncNoCodePostPaylink(request, env, check, record);
+  if (paylinkSync.synced) {
+    record.link_id = paylinkSync.link_id;
+    record.pay_url = paylinkSync.pay_url;
+    const syncedIndex = [...targetIndex.filter((item) => item.slug !== slug), postSummary(record, serial)];
+    await Promise.all([
+      writeBrandKv(env, postKeys.post(brand, category, slug), record),
+      writeCategoryIndex(env, brand, category, syncedIndex),
+    ]);
+  }
+
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, post: record, serial, category }, existing ? 200 : 201, request, env);
+  return json({ ok: true, post: record, serial, category, paylink_sync: paylinkSync }, existing ? 200 : 201, request, env);
 }
 
 export async function handleAdminUpdatePost(request, env, slugParam, categoryParam) {
@@ -2808,8 +3019,19 @@ export async function handleAdminUpdatePost(request, env, slugParam, categoryPar
     });
   }
 
+  const paylinkSync = await syncNoCodePostPaylink(request, env, check, nextPost);
+  if (paylinkSync.synced) {
+    nextPost.link_id = paylinkSync.link_id;
+    nextPost.pay_url = paylinkSync.pay_url;
+    const syncedIndex = [...index.filter((item) => item.slug !== slug), postSummary(nextPost, serial)];
+    await Promise.all([
+      writeBrandKv(env, postKeys.post(brand, nextCategory, slug), nextPost),
+      writeCategoryIndex(env, brand, nextCategory, syncedIndex),
+    ]);
+  }
+
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, post: nextPost, serial, category: nextCategory }, 200, request, env);
+  return json({ ok: true, post: nextPost, serial, category: nextCategory, paylink_sync: paylinkSync }, 200, request, env);
 }
 
 export async function handleAdminDeletePost(request, env, slugParam, categoryParam) {

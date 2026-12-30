@@ -172,7 +172,13 @@ export function gatewayList(record = {}) {
     }
   }
   if (record.personal_api === true) push('personal_mfs', 'bkash');
-  if (record.merchant_api === true) push('local_merchant', record.merchant_provider || 'bkash_merchant');
+  if (record.merchant_api === true) {
+    const rawMerchant = String(record.merchant_provider || '').trim().toLowerCase();
+    const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
+      ? 'nagad_merchant'
+      : 'bkash_merchant';
+    push('local_merchant', merchantGatewayId);
+  }
   if (record.international_api === true) push('international', 'stripe');
   return out;
 }
@@ -410,7 +416,9 @@ export const PAY_WRITE_ROUTES = [
         slug: source.slug || paymentLinkSlug(source.product_name || source.title),
       });
       if (!normalized.product_name) return jsonError(400, 'missing_product_name', 'A product name is required.');
-      if (!normalized.price) return jsonError(400, 'invalid_price', 'A price greater than zero is required.');
+      if (normalized.product_type !== 'physical_cod' && !normalized.price) {
+        return jsonError(400, 'invalid_price', 'A price greater than zero is required.');
+      }
 
       const checkoutFields = normalized.custom_fields.map((field) => {
         const cleanName = field.name.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';

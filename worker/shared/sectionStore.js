@@ -258,7 +258,7 @@ export function normalizePaymentLink(row = {}) {
     .slice(0, 10)
     .map((field) => ({
       name: text(field?.name, 60),
-      type: ['text', 'email', 'tel', 'number'].includes(lower(field?.type, 10)) ? lower(field?.type, 10) : 'text',
+      type: ['text', 'email', 'tel', 'number', 'textarea'].includes(lower(field?.type, 10)) ? lower(field?.type, 10) : 'text',
       required: flag(field?.required, true),
     }))
     .filter((field) => field.name);
@@ -296,6 +296,7 @@ export function normalizePaymentLink(row = {}) {
     delivery_zone: deliveryZone,
     delivery_fees: row.delivery_fees && typeof row.delivery_fees === 'object' ? row.delivery_fees : undefined,
     coupon_enabled: flag(row.coupon_enabled, true),
+    sync_to_social_agent: flag(row.sync_to_social_agent, true),
     require_login: flag(row.require_login, false),
     verify_phone: flag(row.verify_phone, false),
     verify_trx_id: flag(row.verify_trx_id, false),

@@ -395,7 +395,7 @@ export default function GatewaySettings({
       notifyMerchantWebhook(selectedBrandId, "brand.settings_updated", {
         brand_id: selectedBrandId,
         personal_api_active: brand?.personal_api ?? true,
-        merchant_api_active: true,
+        merchant_api_active: merchantActive,
         auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
       });
       invokeCustomHostname({
@@ -651,9 +651,10 @@ export default function GatewaySettings({
     }
   ];
   const internationalProviders = [
-    { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Hosted card checkout", gateway: true, note: "\u09B8\u09BE\u09A7\u09BE\u09B0\u09A3 international card/Wallet checkout-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF \u0989\u09AA\u09AF\u09C1\u0995\u09CD\u09A4\u0964" },
-    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Orders + capture checkout", gateway: true, note: "Single-merchant PayPal checkout-\u098F\u09B0 \u099C\u09A8\u09CD\u09AF \u0989\u09AA\u09AF\u09C1\u0995\u09CD\u09A4\u0964" },
-    { id: "cryptomus", name: "Cryptomus", logoUrl: "/assets/international/cryptomus.png", badge: "Crypto Gateway", capability: "Crypto invoice checkout", gateway: true, note: "Official Merchant UUID \u0993 Payment API Key \u09A6\u09BF\u09DF\u09C7 crypto invoice \u09A4\u09C8\u09B0\u09BF \u0995\u09B0\u09C7; \u0986\u09B2\u09BE\u09A6\u09BE webhook secret \u09A8\u09C7\u0987\u0964" }
+    { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Hosted card checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for international card and wallet checkout." },
+    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Orders + capture checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for PayPal checkout." },
+    { id: "payoneer", name: "Payoneer", logoUrl: "/assets/international/payoneer.png", badge: "Global Payouts & Checkout", capability: "International checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for Payoneer integration." },
+    { id: "cryptomus", name: "Cryptomus", logoUrl: "/assets/international/cryptomus.png", badge: "Crypto Gateway", capability: "Crypto invoice checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for crypto invoice checkout." }
   ];
   const internationalFieldConfig = {
     stripe: [
@@ -1043,36 +1044,43 @@ export default function GatewaySettings({
                       </button>)}
                   </div>
                 </div> : <div className="border-t-2 border-red-600 pt-2.5 space-y-4">
-                  <div className="flex items-center gap-2 px-0.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#7fd6c3]" />
-                    <h3 className="text-[15px] leading-none font-bold text-slate-100">International</h3>
+                  <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#7fd6c3]" />
+                      <h3 className="text-[15px] leading-none font-bold text-slate-100">International</h3>
+                    </div>
+                    <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-0.5">
+                      Coming Soon — Launch focused on Bangladesh local payments
+                    </span>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-                    {internationalProviders.filter((provider) => provider.id !== "cryptomus" || isAdmin).map((provider) => <button
+                    {internationalProviders.map((provider) => <button
     key={provider.id}
-    onClick={() => {
-      setSelectedMerchantProvider(null);
-      setSelectedInternationalProvider(provider.id);
-      setInternationalForm({});
-    }}
-    className="flex flex-col items-center justify-center px-4 py-4 bg-[#111a2e] border border-[#263653] rounded-[14px] hover:border-cyan-400/70 hover:bg-[#15213a] transition-all gap-3.5 h-[134px] relative group shadow-[0_8px_22px_rgba(2,8,23,0.16)]"
+    type="button"
+    disabled
+    aria-disabled="true"
+    title={`${provider.name} — Coming Soon`}
+    className="flex flex-col items-center justify-center px-4 py-4 bg-[#0d1424] border border-slate-800/80 rounded-[14px] transition-all gap-2.5 h-[134px] relative opacity-60 cursor-not-allowed select-none"
   >
-                        <div className="h-11 w-full flex items-center justify-center">
+                        <span className="absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                          Coming Soon
+                        </span>
+                        <div className="h-11 w-full flex items-center justify-center mt-2">
                           <img
     src={provider.logoUrl}
     alt={provider.name}
-    className={`max-h-10 max-w-[124px] object-contain ${""}`}
+    className="max-h-10 max-w-[124px] object-contain grayscale"
     onError={(e) => {
       e.target.src = `https://ui-avatars.com/api/?name=${provider.name}&background=1a2234&color=7fd6c3&bold=true`;
     }}
   />
                         </div>
-                        <span className="font-bold text-slate-200 text-[15px] leading-none block">{provider.name}</span>
+                        <span className="font-bold text-slate-400 text-[15px] leading-none block">{provider.name}</span>
                       </button>)}
                   </div>
                 </div>}
-            </div> : selectedInternationalProvider ? (
-    /* International Gateway UI Form - persistence will be connected separately */
+            </div> : false && selectedInternationalProvider ? (
+    /* International gateways are locked as Coming Soon for launch */
     <div className="bg-[#1a2234] border border-slate-800 rounded-xl p-6 relative max-w-3xl">
               <button
       onClick={() => setSelectedInternationalProvider(null)}

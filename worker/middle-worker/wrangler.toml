@@ -59,6 +59,11 @@ CF_ACCOUNT_2_ROOT_DOMAIN = ""
 binding = "BILLING_WORKER"
 service = "billingworker"
 
+# checkoutworker service binding (sync No-Code post paylinks to BRAND_KV with real HMAC signatures).
+[[services]]
+binding = "CHECKOUT_WORKER"
+service = "checkoutworker"
+
 [[kv_namespaces]]
 binding = "BRAND_KV"
 id = "eb698fbd3df04952beb3b36fd34164b3"
