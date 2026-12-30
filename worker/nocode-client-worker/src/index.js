@@ -37,6 +37,39 @@ function accountButtons(env) {
   return ACCOUNT_BUTTONS[getSiteType(env)];
 }
 
+// Display-only JWT payload reader for the header menu label and Admin Panel visibility.
+// Never used for authorization — every protected API re-verifies the JWT on the Middle Worker.
+function decodeSessionInfo(token) {
+  const empty = { label: '', isAdminEligible: false };
+  if (!token) return empty;
+  let raw = String(token);
+  try { raw = decodeURIComponent(raw); } catch (e) { /* keep raw */ }
+  const parts = raw.split('.');
+  if (parts.length !== 3) {
+    return { label: 'My Account', isAdminEligible: true };
+  }
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 ? '='.repeat(4 - (b64.length % 4)) : '';
+    const payload = JSON.parse(atob(b64 + pad));
+    if (!payload || typeof payload !== 'object') {
+      return { label: 'My Account', isAdminEligible: true };
+    }
+    const name = typeof payload.telegram_name === 'string' ? payload.telegram_name.trim() : '';
+    const email = typeof payload.email === 'string'
+      ? payload.email.trim()
+      : (typeof payload.sub === 'string' ? payload.sub.trim() : '');
+    const isSyntheticTg = email.indexOf('telegram-') === 0 && email.indexOf('@users.invalid') > 0;
+    const label = name || (!isSyntheticTg ? email : 'Telegram Account') || 'My Account';
+    const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
+    const isTgOnly = payload.auth_provider === 'telegram' || isSyntheticTg;
+    const isAdminEligible = role !== 'customer' && role !== 'student' && !isTgOnly;
+    return { label: label.slice(0, 64), isAdminEligible: isAdminEligible };
+  } catch (e) {
+    return { label: 'My Account', isAdminEligible: true };
+  }
+}
+
 function escXml(value) {
   return String(value === null || value === undefined ? '' : value)
     .replace(/&/g, '&amp;')
@@ -540,10 +573,46 @@ function renderLayout(options) {
 
   const safeLoginHref = String(loginHref || '');
   const signupHref = safeLoginHref + (safeLoginHref.indexOf('?') >= 0 ? '&' : '?') + 'tab=signup';
+  const info = options.userInfo || { label: 'My Account', isAdminEligible: activeUser };
+  const userLabel = String(info.label || 'My Account').slice(0, 64);
+  const showAdminInMenu = Boolean(info.isAdminEligible);
+  const menuButtons = ACCOUNT_BUTTONS[siteType] || ACCOUNT_BUTTONS.ecommerce;
+  const menuLinksHtml = menuButtons.map((button) => (
+    '<a class="acct-menu-item" role="menuitem" href="' + button.href + '">' + escHtml(button.label) + '</a>'
+  )).join('');
   const authHeaderAction = activeUser
-    ? '<a class="btn-primary" href="/account">Dashboard</a><a class="btn-ghost btn-sm" href="/logout">Logout</a>'
+    ? '<div class="acct-menu-wrap" data-acct-menu>'
+      + '<button type="button" class="acct-icon-btn" id="ncAcctBtn" aria-label="Account menu" aria-expanded="false" aria-haspopup="menu" aria-controls="ncAcctMenu">'
+      + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<circle cx="12" cy="8" r="4"></circle>'
+      + '<path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"></path>'
+      + '</svg></button>'
+      + '<div class="acct-dropdown" id="ncAcctMenu" role="menu" hidden>'
+      + '<div class="acct-menu-head">'
+      + '<span class="acct-menu-user">' + escHtml(userLabel) + '</span>'
+      + '<button type="button" class="acct-menu-close" id="ncAcctClose" aria-label="Close account menu">'
+      + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
+      + '<path d="M18 6L6 18M6 6l12 12"></path></svg></button></div>'
+      + '<a class="acct-menu-item" role="menuitem" href="/account">Dashboard</a>'
+      + menuLinksHtml
+      + (showAdminInMenu ? '<a class="acct-menu-item" role="menuitem" href="/admin">Admin Panel</a>' : '')
+      + '<div class="acct-menu-sep" role="separator"></div>'
+      + '<a class="acct-menu-item acct-menu-logout" role="menuitem" href="/logout">Logout</a>'
+      + '</div></div>'
     : '<a class="btn-ghost" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
       + '<a class="btn-primary" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
+  const authMenuScript = activeUser
+    ? '<script>(function(){'
+      + 'var w=document.querySelector("[data-acct-menu]");if(!w)return;'
+      + 'var b=document.getElementById("ncAcctBtn"),m=document.getElementById("ncAcctMenu"),c=document.getElementById("ncAcctClose");'
+      + 'if(!b||!m)return;'
+      + 'function set(open){m.hidden=!open;b.setAttribute("aria-expanded",open?"true":"false");}'
+      + 'b.addEventListener("click",function(e){e.stopPropagation();set(m.hidden);});'
+      + 'if(c)c.addEventListener("click",function(e){e.stopPropagation();set(false);b.focus();});'
+      + 'document.addEventListener("click",function(e){if(!m.hidden&&!w.contains(e.target))set(false);});'
+      + 'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!m.hidden){set(false);b.focus();}});'
+      + '})();</script>'
+    : '';
 
   const socialHtml = design.socialLinks
     .map((item) => '<a class="social-link" href="' + escHtml(safeUrl(item.url)) + '" rel="noopener noreferrer">' + escHtml(item.label) + '</a>')
@@ -647,9 +716,27 @@ function renderLayout(options) {
     + 'input,textarea,select{width:100%;background:rgba(255,255,255,.04);color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:calc(var(--radius-btn) / 1.4);padding:9px 12px;font:inherit}'
     + 'label{display:block;font-size:.86rem;opacity:.8;margin-bottom:6px}.field{margin-bottom:14px}'
     // /account dashboard + course access page
-    + '.acct-nav{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 22px}'
+    + '.acct-nav{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 22px;align-items:center}'
     + '.acct-btn{padding:10px 16px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.14);font-weight:600;font-size:var(--btn-font)}'
     + '.acct-btn:hover,.acct-btn.active{border-color:var(--primary);color:var(--primary)}'
+    + '.acct-home{opacity:.78;border-style:dashed}'
+    + '.acct-menu-wrap{position:relative;display:inline-flex;align-items:center}'
+    + '.acct-icon-btn{width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:border-color .18s ease,background .18s ease,color .18s ease}'
+    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{border-color:var(--primary);color:var(--primary);background:rgba(255,255,255,.1)}'
+    + '.acct-icon-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}'
+    + '.acct-dropdown{position:absolute;top:calc(100% + 10px);right:0;width:min(260px,calc(100vw - 24px));background:var(--card);border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:8px;box-shadow:0 20px 44px rgba(0,0,0,.42);z-index:50;display:flex;flex-direction:column;gap:2px;animation:nc-fade-up .18s ease both}'
+    + '.acct-dropdown[hidden]{display:none}'
+    + '.nav-right .acct-dropdown{right:auto;left:0}'
+    + '.acct-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 10px;border-bottom:1px solid rgba(255,255,255,.1);margin-bottom:4px}'
+    + '.acct-menu-user{font-size:.82rem;font-weight:700;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.acct-menu-close{width:26px;height:26px;border-radius:999px;border:0;background:transparent;color:var(--text);opacity:.65;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0}'
+    + '.acct-menu-close:hover{opacity:1;background:rgba(255,255,255,.1)}'
+    + '.acct-menu-item{display:flex;align-items:center;padding:9px 10px;border-radius:calc(var(--radius-btn) / 1.2);font-size:.9rem;font-weight:500;color:var(--text);transition:background .15s ease,color .15s ease}'
+    + '.acct-menu-item:hover,.acct-menu-item:focus-visible{background:rgba(255,255,255,.08);color:var(--primary);outline:none}'
+    + '.acct-menu-sep{height:1px;background:rgba(255,255,255,.1);margin:4px 6px}'
+    + '.acct-menu-logout{color:#fca5a5}'
+    + '.acct-menu-logout:hover,.acct-menu-logout:focus-visible{color:#fecaca;background:rgba(239,68,68,.14)}'
+    + '@media (max-width:640px){.acct-dropdown{position:fixed;top:68px;right:12px;left:auto;width:min(280px,calc(100vw - 24px))}.nav-right .acct-dropdown{right:auto;left:12px}}'
     + '.course-video{width:100%;aspect-ratio:16/9;border:0;border-radius:var(--radius-card);background:#000;display:block;margin-bottom:6px}'
     + '.panel{background:var(--card);border:1px solid rgba(255,255,255,.1);border-radius:var(--radius-card);padding:18px;margin-bottom:16px}'
     + '.panel h2{margin:0 0 10px;font-size:1.05rem}'
@@ -673,6 +760,7 @@ function renderLayout(options) {
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
     + '<div class="foot-links">' + socialHtml + '</div></div></footer>'
+    + authMenuScript
     + '</body></html>';
 }
 
@@ -834,7 +922,8 @@ function renderAccountNav(siteType, activePath) {
   return '<nav class="acct-nav" aria-label="Account dashboard">' + buttons.map((button) => (
     '<a class="acct-btn' + (activePath === button.href ? ' active' : '') + '" href="' + button.href + '">'
     + escHtml(button.label) + '</a>'
-  )).join('') + '</nav>';
+  )).join('')
+    + '<a class="acct-btn acct-home" href="/">Back to Home</a></nav>';
 }
 
 function renderAccountPage(options) {
@@ -844,6 +933,7 @@ function renderAccountPage(options) {
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
+    userInfo: options.userInfo,
     siteType: options.siteType,
     noindex: true,
     body: '<section class="hero"><h1>' + escHtml(options.title || 'My Account') + '</h1></section>'
@@ -857,19 +947,21 @@ const ACCOUNT_PLACEHOLDERS = {
   '/account/access': 'Active course / product access will appear here.',
 };
 
-function renderAccountHome(design, loginHref, siteType) {
+function renderAccountHome(design, loginHref, siteType, userInfo) {
   const cards = ACCOUNT_BUTTONS[siteType].map((button) => (
     '<a class="panel" href="' + button.href + '"><h2>' + escHtml(button.label) + '</h2>'
     + '<p class="muted">' + escHtml(ACCOUNT_PLACEHOLDERS[button.href] || 'Open ' + button.label) + '</p></a>'
   )).join('');
+  const showAdmin = !userInfo || userInfo.isAdminEligible !== false;
   return renderAccountPage({
     design: design,
     loginHref: loginHref,
     siteType: siteType,
+    userInfo: userInfo,
     title: 'My Account',
     activePath: '/account',
     body: '<div class="grid2">' + cards + '</div>'
-      + '<p class="hint" style="margin-top:18px"><a class="btn-ghost btn-sm" href="/admin">Admin Panel</a></p>',
+      + (showAdmin ? '<p class="hint" style="margin-top:18px"><a class="btn-ghost btn-sm" href="/admin">Admin Panel</a></p>' : ''),
   });
 }
 
@@ -909,9 +1001,10 @@ function renderMyCoursesPage(options) {
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
+    userInfo: options.userInfo,
     siteType: options.siteType,
     noindex: true,
-    body: body,
+    body: renderAccountNav(options.siteType, '/account/courses') + body,
   });
 }
 
@@ -1133,24 +1226,26 @@ function renderOrdersPage(options) {
     design: design,
     loginHref: options.loginHref,
     siteType: options.siteType,
+    userInfo: options.userInfo,
     title: 'Orders',
     activePath: '/account/orders',
     body: body,
   });
 }
 
-function renderLockedPage(design, loginHref, siteType, message) {
+function renderLockedPage(design, loginHref, siteType, message, userInfo) {
   return renderLayout({
     title: 'Locked — ' + design.siteName,
     design: design,
     loginHref: loginHref,
     activeUser: true,
+    userInfo: userInfo,
     siteType: siteType,
     noindex: true,
     body: '<div class="empty"><h1>Locked</h1>'
       + '<p>' + escHtml(message || 'This course is not active for your account yet.') + '</p>'
       + '<p class="muted">Please complete your purchase or contact support to unlock this course.</p>'
-      + '<p><a class="btn-ghost" href="/account/access">My Access</a></p></div>',
+      + '<p><a class="btn-ghost" href="/account/access">My Access</a> <a class="btn-ghost" href="/">Back to Home</a></p></div>',
   });
 }
 
@@ -1306,9 +1401,10 @@ function renderCoursePage(options) {
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
+    userInfo: options.userInfo,
     siteType: options.siteType,
     noindex: true,
-    body: body,
+    body: '<p style="margin:0 0 12px"><a class="acct-btn acct-home" href="/">Back to Home</a></p>' + body,
   });
 }
 // Inline browser JS for the course page: 1-time Telegram claim + admin connect forms.
@@ -1443,6 +1539,7 @@ async function handleSiteRequest(request, env, ctx) {
   const design = getThemeDesign(env);
   const loginHref = getLoginLink(env, url);
   const sessionToken = readCookie(request, SESSION_COOKIE);
+  const sessionInfo = decodeSessionInfo(sessionToken);
 
   // Same-origin AI widget proxy (the browser never talks to the AI worker directly).
   if (request.method === 'POST' && (url.pathname === '/__sa_ai/message' || url.pathname === '/__sa_ai/voice')) {
@@ -1466,6 +1563,8 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
+        userInfo: sessionInfo,
+        siteType: getSiteType(env),
         body: '<div class="post-box"><h1>Login</h1><p class="muted">Set AUTH_LOGIN_URL to the main authworker No-Code login route.</p></div>',
       }));
     }
@@ -1712,7 +1811,7 @@ async function handleSiteRequest(request, env, ctx) {
     // ---- /account dashboard (fixed buttons per site_type) ----
     if (url.pathname === '/account' || url.pathname === '/account/') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      return htmlResponse(renderAccountHome(design, loginHref, siteType), 200, { 'cache-control': 'no-store' });
+      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/account/orders') {
@@ -1729,6 +1828,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         siteType: siteType,
+        userInfo: sessionInfo,
         brandCode: env.BRAND_UNIQUE_CODE || '',
         orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
       }), 200, { 'cache-control': 'no-store' });
@@ -1741,6 +1841,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         siteType: siteType,
+        userInfo: sessionInfo,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -1750,6 +1851,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         siteType: siteType,
+        userInfo: sessionInfo,
         title: url.pathname.replace('/account/', '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }),
         activePath: url.pathname,
         body: '<div class="empty">' + escHtml(ACCOUNT_PLACEHOLDERS[url.pathname]) + '</div>',
@@ -1761,7 +1863,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!sessionToken) return Response.redirect(loginHref, 302);
       const courseId = decodeURIComponent(url.pathname.slice('/account/course/'.length)).trim().toLowerCase();
       if (!/^[a-z0-9_-]{1,60}$/.test(courseId)) {
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.'), 400);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo), 400);
       }
       const accessRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
         headers: {
@@ -1774,12 +1876,13 @@ async function handleSiteRequest(request, env, ctx) {
       if (accessRes.status === 401) return Response.redirect(loginHref, 302);
       if (!accessRes.ok || !accessData || accessData.ok !== true) {
         const message = (accessData && accessData.message) || 'This course is locked for your account.';
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, message), accessRes.status === 404 ? 404 : 403);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, message, sessionInfo), accessRes.status === 404 ? 404 : 403);
       }
       return htmlResponse(renderCoursePage({
         design: design,
         loginHref: loginHref,
         siteType: siteType,
+        userInfo: sessionInfo,
         course: accessData.course || {},
         admin: accessData.admin === true,
         stateView: {
@@ -1813,6 +1916,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
+        userInfo: sessionInfo,
         activeCat: selectedCat,
         siteType: siteType,
         canonical: url.origin + url.pathname,
@@ -1838,6 +1942,7 @@ async function handleSiteRequest(request, env, ctx) {
           design: design,
           loginHref: loginHref,
           activeUser: Boolean(sessionToken),
+          userInfo: sessionInfo,
           siteType: siteType,
           noindex: true,
           body: '<div class="empty">Post not found.</div>',
@@ -1874,6 +1979,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
+        userInfo: sessionInfo,
         siteType: siteType,
         post: post,
         noindex: post.isHidden === true,

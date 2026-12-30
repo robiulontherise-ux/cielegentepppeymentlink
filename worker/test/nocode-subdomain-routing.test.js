@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { handleCreateSite, handleGetSite } from '../middle-worker/src/index.js';
+import { handleCreateSite, handleGetSite, handleRedeploySite } from '../middle-worker/src/index.js';
 import siteWrite from '../site-write-worker/src/index.js';
 import siteRead from '../site-read-worker/src/index.js';
 import { handleRequest } from '../gateway-worker/src/index.js';
@@ -674,6 +674,155 @@ test('gatewayworker never fetches self/100:: when nocode client_worker_url is mi
     assert.match(await customLoopRes.text(), /No-Code Loop Detected/);
 
     assert.equal(fetchCount, 0, 'gatewayworker must never fetch self/subdomain on nocode loop');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleCreateSite 409 retry and POST /api/site/write/nc-sites/:brandCode/redeploy push latest clientTemplate.js while preserving existing config', async () => {
+  const serviceKv = makeKv();
+  const brandKv = makeKv(makeBrandSeed());
+  const poolKv = makeKv();
+  const middleEnv = {
+    NC_POOL_STATE_KV: poolKv,
+    BRAND_KV: brandKv,
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    JWT_Secret: JWT_SECRET,
+    SITE_ROOT_DOMAIN: 'socialagent.site',
+    MAIN_ZONE_ID: ZONE_1,
+    MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+    AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+    CF_ACCOUNT_1_ID: ACCOUNT_1,
+    CF_ACCOUNT_1_TOKEN: TOKEN,
+    CF_WORKERS_DEV_SUBDOMAIN: WORKER_DEV_SUB,
+  };
+  const middleBinding = {
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (req.method === 'POST' && u.pathname === '/api/nc/sites/create') {
+        return handleCreateSite(req, middleEnv);
+      }
+      const redeployMatch = /^\/api\/nc\/sites\/([^/]+)\/redeploy$/.exec(u.pathname);
+      if (req.method === 'POST' && redeployMatch) {
+        return handleRedeploySite(req, middleEnv, decodeURIComponent(redeployMatch[1]));
+      }
+      return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
+    },
+  };
+  const sectionEnv = {
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    BRAND_KV: brandKv,
+    JWT_Secret: JWT_SECRET,
+    ALLOWED_ORIGINS: 'https://socialagent.site',
+    NC_MIDDLE_WORKER: middleBinding,
+  };
+
+  const uploads = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    if (href.includes('/workers/scripts/') && !href.endsWith('/subdomain') && init.method === 'PUT' && init.body) {
+      const metaRaw = await init.body.get('metadata').text();
+      const scriptRaw = await init.body.get('index.js').text();
+      uploads.push({ href, metadata: JSON.parse(metaRaw), script: scriptRaw });
+    }
+    if (href.includes('/workers/routes')) {
+      return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'route-rsg' } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
+  };
+
+  try {
+    // 1. Seed an older existing site with custom domain, edtech site_type, and design config.
+    const existingRecord = {
+      brand_unique_code: BRAND_CODE,
+      site_type: 'edtech',
+      owner_email: 'owner@example.com',
+      account_slot: '1',
+      cf_account_id: ACCOUNT_1,
+      zone_id: ZONE_1,
+      worker_name: `nc-${BRAND_CODE}`,
+      worker_key: 'existing-secret-worker-key',
+      serial: 51,
+      subdomain: SUB_HOST,
+      site_url: `https://${SUB_HOST}`,
+      client_worker_url: EXPECTED_WORKER_URL,
+      custom_domains: ['academy.rsg.example'],
+      design_config: { siteName: 'RSG Academy', tagline: 'Learn better', primaryColor: '#10b981', categories: [{ id: 'courses', name: 'Courses' }] },
+      status: 'on',
+      created_at: '2026-12-01T00:00:00.000Z',
+      last_deployed_at: '2026-12-01T00:00:00.000Z',
+    };
+    await poolKv.put(`nc:pool:site:${BRAND_CODE}`, JSON.stringify(existingRecord));
+
+    const otherNow = Math.floor(Date.now() / 1000);
+    const otherJwt = signJwt({
+      sub: 'other@example.com',
+      email: 'other@example.com',
+      client_id: 'client-other',
+      iss: 'social-agent',
+      iat: otherNow,
+      exp: otherNow + 3600,
+      jti: 'jti-other-redeploy',
+    });
+    const ownerJwt = authJwt();
+
+    // 2. Unauthenticated & cross-tenant redeploy calls are rejected.
+    const unauth = await siteWrite.fetch(new Request(`https://socialagent.site/api/site/write/nc-sites/${BRAND_CODE}/redeploy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section', origin: 'https://socialagent.site' },
+    }), sectionEnv);
+    assert.equal(unauth.status, 401);
+
+    const crossTenant = await siteWrite.fetch(new Request(`https://socialagent.site/api/site/write/nc-sites/${BRAND_CODE}/redeploy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section', origin: 'https://socialagent.site', cookie: `session=${otherJwt}` },
+    }), sectionEnv);
+    assert.equal(crossTenant.status, 403);
+    assert.equal(uploads.length, 0, 'unauthorized requests must never redeploy');
+
+    // 3. Another user hitting handleCreateSite 409 branch is also blocked (403).
+    const otherCreate = await handleCreateSite(new Request('https://nc-middle.socialagent.site/api/nc/sites/create', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${otherJwt}` },
+      body: JSON.stringify({ brand_unique_code: BRAND_CODE, subdomain: 'rsg', site_type: 'edtech' }),
+    }), middleEnv);
+    assert.equal(otherCreate.status, 403);
+    assert.equal(uploads.length, 0);
+
+    // 4. Owner Retry/Activate (409) uploads the latest clientTemplate.js while keeping bindings/config.
+    const retryRes = await siteWrite.fetch(new Request('https://socialagent.site/api/site/write/nc-sites/create', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section', origin: 'https://socialagent.site', cookie: `session=${ownerJwt}` },
+      body: JSON.stringify({ brand_unique_code: BRAND_CODE, subdomain: 'rsg', site_type: 'edtech' }),
+    }), sectionEnv);
+    assert.equal(retryRes.status, 409);
+    assert.equal(uploads.length, 1, '409 retry must upload updated client worker script');
+    assert.deepEqual(uploads[0].metadata.keep_bindings, ['secret_text'], 'existing WORKER_API_KEY secret is preserved');
+    assert.equal(uploads[0].metadata.bindings.find((b) => b.name === 'SITE_TYPE')?.text, 'edtech');
+    assert.match(uploads[0].script, /href="\/account">Dashboard</, 'latest header template is deployed');
+    assert.doesNotMatch(uploads[0].script, /href="\/shop">Products</, 'old hardcoded Products button is gone');
+
+    // 5. Same-origin POST /api/site/write/nc-sites/:brandCode/redeploy updates worker and preserves record fields.
+    const redeployRes = await siteWrite.fetch(new Request(`https://socialagent.site/api/site/write/nc-sites/${BRAND_CODE}/redeploy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section', origin: 'https://socialagent.site', cookie: `session=${ownerJwt}` },
+    }), sectionEnv);
+    assert.equal(redeployRes.status, 200);
+    const redeployData = await redeployRes.json();
+    assert.equal(redeployData.ok, true);
+    assert.equal(uploads.length, 2);
+    assert.deepEqual(uploads[1].metadata.keep_bindings, ['secret_text']);
+    assert.equal(redeployData.site.site_type, 'edtech');
+    assert.deepEqual(redeployData.site.custom_domains, ['academy.rsg.example']);
+    assert.equal(redeployData.site.status, 'on');
+    assert.notEqual(redeployData.site.last_deployed_at, existingRecord.last_deployed_at);
+
+    const saved = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND_CODE}`));
+    assert.equal(saved.worker_key, 'existing-secret-worker-key');
+    assert.equal(saved.client_worker_url, EXPECTED_WORKER_URL);
+    assert.deepEqual(saved.custom_domains, ['academy.rsg.example']);
+    assert.equal(saved.design_config.siteName, 'RSG Academy');
   } finally {
     globalThis.fetch = origFetch;
   }

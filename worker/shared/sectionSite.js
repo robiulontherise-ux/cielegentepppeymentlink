@@ -1006,6 +1006,18 @@ async function getNcSiteProxy({ env, auth, request, params }) {
   });
 }
 
+async function redeployNcSiteProxy({ env, auth, request, params }) {
+  const brandCode = String(params?.brandCode || '').trim();
+  if (!NC_SITE_BRAND_CODE_RE.test(brandCode)) {
+    return jsonError(400, 'invalid_brand_code', 'Invalid brand code.');
+  }
+  const denied = await assertBrandCodeOwned(env, auth, brandCode);
+  if (denied) return denied;
+  return forwardToMiddleWorker(env, auth, request, `/api/nc/sites/${encodeURIComponent(brandCode)}/redeploy`, {
+    method: 'POST',
+  });
+}
+
 export const SITE_BUILDER_READ_ROUTES = [
   {
     method: 'GET',
@@ -1544,6 +1556,20 @@ async function metaAdsDryRunRoute({ env, auth, body }) {
 
 export const SITE_BUILDER_WRITE_ROUTES = [
   { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
+  {
+    method: 'POST',
+    path: '/nc-sites/:brandCode/redeploy',
+    match: (pathname) => {
+      const m = /^\/nc-sites\/([^/]+)\/redeploy$/.exec(pathname);
+      if (!m) return null;
+      try {
+        return { brandCode: decodeURIComponent(m[1]) };
+      } catch {
+        return null;
+      }
+    },
+    handler: redeployNcSiteProxy,
+  },
   { method: 'POST', path: '/meta-ads/config', handler: saveMetaAdsSettings },
   { method: 'POST', path: '/meta-ads/disconnect', handler: disconnectMetaAds },
   { method: 'POST', path: '/meta-ads/insights', handler: metaAdsInsightsRoute },

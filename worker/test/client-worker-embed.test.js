@@ -172,28 +172,77 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.doesNotMatch(header, /href="\/shop">Products</, 'hardcoded Products button is removed from header');
     assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
     assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
+    assert.doesNotMatch(header, /id="ncAcctBtn"/, 'logged-out header does not show profile icon');
+    assert.doesNotMatch(header, /id="ncAcctMenu"/, 'logged-out header does not emit account dropdown');
 
     assert.match(footer, /class="social-link" href="https:\/\/t\.me\/example"/);
     assert.match(footer, />Telegram</);
     assert.doesNotMatch(footer, /Order Now|Login|Sign In|Sign Up|My Account|Dashboard|Admin Panel|Logout/, 'footer only keeps footerNote and socialLinks');
 
-    // Logged-in header shows Dashboard + Logout and keeps footer clean.
+    // Helper to build an unsigned display-only JWT payload matching authworker shape.
+    const makeDisplayJwt = (payload) => {
+      const enc = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+      return `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc(payload)}.sig`;
+    };
+
+    // Logged-in ecommerce header shows circular profile icon button + 2 scoped links + email label + Admin Panel.
+    const ownerJwt = makeDisplayJwt({ sub: 'owner@shop.example', email: 'owner@shop.example' });
     const loggedInRes = await worker.fetch(new Request('https://shop.example/', {
-      headers: { cookie: 'nc_session=fake-session-token' },
-    }), makeEnv(), { waitUntil() {} });
+      headers: { cookie: `nc_session=${ownerJwt}` },
+    }), makeEnv({ SITE_TYPE: 'ecommerce' }), { waitUntil() {} });
     const loggedInHtml = await loggedInRes.text();
     const authHeader = loggedInHtml.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
     const authFooter = loggedInHtml.match(/<footer>[\s\S]*?<\/footer>/)?.[0] || '';
-    assert.match(authHeader, /href="\/account">Dashboard</);
-    assert.match(authHeader, /href="\/logout">Logout</);
+    assert.match(authHeader, /id="ncAcctBtn"[^>]*aria-label="Account menu"[^>]*aria-expanded="false"/);
+    assert.match(authHeader, /id="ncAcctMenu" role="menu" hidden/);
     assert.doesNotMatch(authHeader, />Sign In</);
+    assert.doesNotMatch(authHeader, />Sign Up</);
+    assert.doesNotMatch(authHeader, /\son[a-z]+=/i, 'header uses zero inline event handler attributes');
+    assert.match(authHeader, /class="acct-menu-user">owner@shop\.example</);
+    assert.match(authHeader, /href="\/account">Dashboard</);
+    assert.match(authHeader, /href="\/account\/orders">Orders</);
+    assert.match(authHeader, /href="\/account\/access">Access</);
+    assert.doesNotMatch(authHeader, /href="\/account\/courses">My Courses</);
+    assert.doesNotMatch(authHeader, /href="\/account\/exams">Exams</);
+    assert.doesNotMatch(authHeader, /href="\/account\/results">Results</);
+    assert.match(authHeader, /href="\/admin">Admin Panel</);
+    assert.match(authHeader, /href="\/logout">Logout</);
     assert.doesNotMatch(authFooter, /Dashboard|My Account|Admin Panel|Logout/);
 
-    // /account keeps Admin Panel accessible off the footer.
+    const menuScriptMatch = loggedInHtml.match(/<script>([\s\S]*?ncAcctMenu[\s\S]*?)<\/script>/);
+    assert.ok(menuScriptMatch, 'logged-in page includes vanilla JS toggle script');
+    assert.doesNotThrow(() => new Function(menuScriptMatch[1]), 'account menu toggle script must parse cleanly');
+
+    // Logged-in edtech Telegram customer header shows 5 scoped links, Telegram name, and hides Admin Panel.
+    const tgJwt = makeDisplayJwt({
+      sub: 'telegram-5550001@users.invalid',
+      email: 'telegram-5550001@users.invalid',
+      auth_provider: 'telegram',
+      telegram_name: 'Nadia <Admin>',
+    });
+    const edtechRes = await worker.fetch(new Request('https://shop.example/', {
+      headers: { cookie: `nc_session=${tgJwt}` },
+    }), makeEnv({ SITE_TYPE: 'edtech' }), { waitUntil() {} });
+    const edtechHeader = (await edtechRes.text()).match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+    assert.match(edtechHeader, /class="acct-menu-user">Nadia &lt;Admin&gt;</, 'user label is HTML-escaped');
+    for (const [href, label] of [
+      ['/account/courses', 'My Courses'],
+      ['/account/orders', 'Orders'],
+      ['/account/access', 'Access'],
+      ['/account/exams', 'Exams'],
+      ['/account/results', 'Results'],
+    ]) {
+      assert.match(edtechHeader, new RegExp(`href="${href}">${label}<`));
+    }
+    assert.doesNotMatch(edtechHeader, /href="\/admin">Admin Panel</, 'Telegram customer menu hides Admin Panel');
+
+    // /account keeps Admin Panel accessible off the footer and exposes a subtle Back to Home link.
     const acctRes = await worker.fetch(new Request('https://shop.example/account', {
       headers: { cookie: 'nc_session=fake-session-token' },
     }), makeEnv(), { waitUntil() {} });
-    assert.match(await acctRes.text(), /href="\/admin">Admin Panel</);
+    const acctHtml = await acctRes.text();
+    assert.match(acctHtml, /href="\/admin">Admin Panel</);
+    assert.match(acctHtml, /href="\/">Back to Home</);
 
     // posts_index serial/position decides the order: #1 First Post before #2 Second Post.
     assert.ok(html.indexOf('First Post') < html.indexOf('Second Post'), 'posts follow position/order');

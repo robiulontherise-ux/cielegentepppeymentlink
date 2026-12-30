@@ -1753,6 +1753,9 @@ export async function handleCreateSite(request, env) {
 
   const existing = await readPool(env, poolKeys.site(brandCode), null);
   if (existing) {
+    if (existing.owner_email && existing.owner_email !== auth.email) {
+      return json({ message: 'Forbidden.' }, 403, request, env);
+    }
     const existingHost = normalizeHostname(existing.subdomain || existing.site_url || '');
     const existingSiteUrl = existing.site_url || (existingHost ? `https://${existingHost}` : '');
     const existingAccount = findAccountBySlot(env, existing.account_slot);
@@ -1812,7 +1815,22 @@ export async function handleCreateSite(request, env) {
         site: publicSiteView(existing),
       }, 503, request, env);
     }
-    return json({ message: 'A site already exists for this brand.', site: publicSiteView(existing) }, 409, request, env);
+    let currentSite = existing;
+    if (existingAccount && existing.worker_name) {
+      const design = sanitizeDesign(existing.design_config || {}, DEFAULT_DESIGN);
+      try {
+        currentSite = await redeploySite(env, existing, design, existing.status);
+        await purgeClientWorkerCache(currentSite, env);
+      } catch (error) {
+        return json({
+          ok: false,
+          code: 'REDEPLOY_FAILED',
+          message: `Redeploy failed: ${error.message}`,
+          site: publicSiteView(existing),
+        }, 503, request, env);
+      }
+    }
+    return json({ message: 'A site already exists for this brand.', site: publicSiteView(currentSite) }, 409, request, env);
   }
 
   const accounts = getConfiguredAccounts(env);
@@ -2008,7 +2026,7 @@ export async function handleRedeploySite(request, env, brandCode) {
   try {
     const saved = await redeploySite(env, site, design, site.status);
     await purgeClientWorkerCache(saved, env);
-    return json({ ok: true, brand_unique_code: brandCode }, 200, request, env);
+    return json({ ok: true, brand_unique_code: brandCode, site: publicSiteView(saved) }, 200, request, env);
   } catch (error) {
     return json({ message: `Redeploy failed: ${error.message}` }, 503, request, env);
   }

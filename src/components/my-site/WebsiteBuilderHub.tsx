@@ -4,7 +4,7 @@ import MySiteApp from "../../mysite/App";
 import { supabase } from "./siteBridge";
 import { getSiteSettings, resolveOwnerId, saveSiteSettings } from "../../lib/siteStore";
 import { brandCodeOf } from "../../lib/customHostname";
-import { ncCreateSite, ncGetSite } from "../../mysite/lib/nocodeAdmin";
+import { ncCreateSite, ncGetSite, ncRedeploySite } from "../../mysite/lib/nocodeAdmin";
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -50,6 +50,7 @@ export default function WebsiteBuilderHub({
   const [isLoading, setIsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
+  const [isRedeploying, setIsRedeploying] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState('');
 
@@ -479,6 +480,47 @@ export default function WebsiteBuilderHub({
     }
   };
 
+  const handleRedeploySite = async () => {
+    setCreateError('');
+    if (isSharedMode) {
+      const msg = 'The client must update this site template from their own account.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+    const selectedBrandObj = brands.find((b: any) => String(b?.id || '') === brandId);
+    const brandCode = brandCodeOf(selectedBrandObj, String(existingSiteSettings?.brand_unique_code || ''));
+    if (!brandCode) {
+      const msg = 'This brand is missing a brand_unique_code and cannot be updated yet.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setIsRedeploying(true);
+    try {
+      const res = await ncRedeploySite(brandCode);
+      if (!res.ok) {
+        const statusLabel = res.status ? ` (HTTP ${res.status})` : '';
+        const detail = res.data?.message || 'Unable to update the site template right now.';
+        const msg = `Site template update failed${statusLabel}: ${detail}`;
+        setCreateError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      const siteUrl = String(res.data?.site?.site_url || '').trim();
+      if (siteUrl) setProvisionedUrl(siteUrl);
+      showToast('Site template updated successfully!', 'success');
+    } catch (error: any) {
+      const msg = `Site template update failed: ${error?.message || 'Network error'}`;
+      setCreateError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsRedeploying(false);
+    }
+  };
+
   const handleManageSite = () => {
     changeActiveView('no_code');
   };
@@ -657,7 +699,7 @@ export default function WebsiteBuilderHub({
                   {!isSharedMode && provisionState !== 'provisioned' && (
                     <button
                       type="button"
-                      disabled={isProvisioning || provisionState === 'checking'}
+                      disabled={isProvisioning || isRedeploying || provisionState === 'checking'}
                       onClick={handleRetryProvision}
                       className="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
                     >
@@ -667,6 +709,21 @@ export default function WebsiteBuilderHub({
                       {isProvisioning
                         ? 'Provisioning subdomain…'
                         : 'Retry Provision / Activate Subdomain'}
+                    </button>
+                  )}
+                  {!isSharedMode && provisionState === 'provisioned' && (
+                    <button
+                      type="button"
+                      disabled={isRedeploying || isProvisioning}
+                      onClick={handleRedeploySite}
+                      className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-600 disabled:opacity-50 disabled:cursor-not-allowed text-cyan-300 px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
+                    >
+                      {isRedeploying
+                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                        : <RefreshCw className="w-4 h-4" />}
+                      {isRedeploying
+                        ? 'Updating site template…'
+                        : 'Update Site Template / Redeploy'}
                     </button>
                   )}
                   <button

@@ -219,6 +219,26 @@ export async function ncGetSite(brandCode: string): Promise<NcResult<NcProvision
   return { ok: response.ok, status: response.status, data: data as NcProvisionSiteResult };
 }
 
+export async function ncRedeploySite(brandCode: string): Promise<NcResult<NcProvisionSiteResult>> {
+  const cleanCode = String(brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(cleanCode)) {
+    return { ok: false, status: 400, data: { ok: false, message: 'Invalid brand_unique_code.' } };
+  }
+  const token = getNcSessionToken();
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'x-requested-with': 'sa-section',
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`/api/site/write/nc-sites/${encodeURIComponent(cleanCode)}/redeploy`, {
+    method: 'POST',
+    headers,
+    credentials: 'same-origin',
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data as NcProvisionSiteResult };
+}
+
 export function ncListPosts(site: NcSiteRef | null, category?: string) {
   const query = category ? `?category=${encodeURIComponent(category)}` : '';
   return ncRequest(`/api/nc/v1/admin/posts${query}`, { method: 'GET', site });
@@ -554,6 +574,7 @@ export default {
   ncIsSiteConfigured,
   ncCreateSite,
   ncGetSite,
+  ncRedeploySite,
   ncListPosts,
   ncPublishPost,
   ncDeletePost,
