@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Check,
   CheckCircle2,
   CreditCard,
   Globe,
@@ -41,18 +42,18 @@ import {
 } from '../../lib/brandSelection';
 
 const SERVICE_ICONS = {
-  social_bot_base: <Bot size={18} className="ms-text-indigo" />,
-  digital_social_base: <Sparkles size={18} className="ms-text-indigo" />,
-  order_mode_full_cod: <ShieldCheck size={18} className="ms-text-emerald" />,
-  order_mode_payment_link: <CreditCard size={18} className="ms-text-emerald" />,
-  social_capi: <TrendingUp size={18} className="ms-text-cyan" />,
-  extra_channel: <Layers size={18} className="ms-text-blue" />,
-  extra_ai_credits_3k: <Zap size={18} className="ms-text-amber" />,
-  ai_ad_guard: <ShieldCheck size={18} className="ms-text-amber" />,
-  site_payment: <CreditCard size={18} className="ms-text-emerald" />,
-  web_ai_agent_widget: <Bot size={18} className="ms-text-purple" />,
-  cname_edge_cache: <Globe size={18} className="ms-text-blue" />,
-  site_capi: <TrendingUp size={18} className="ms-text-cyan" />,
+  social_bot_base: Bot,
+  digital_social_base: Sparkles,
+  order_mode_full_cod: ShieldCheck,
+  order_mode_payment_link: CreditCard,
+  social_capi: TrendingUp,
+  extra_channel: Layers,
+  extra_ai_credits_3k: Zap,
+  ai_ad_guard: ShieldCheck,
+  site_payment: CreditCard,
+  web_ai_agent_widget: Bot,
+  cname_edge_cache: Globe,
+  site_capi: TrendingUp,
 };
 
 const CATEGORY_ADDONS = {
@@ -311,7 +312,7 @@ export default function ServiceBillingTab({
       if (current.includes(serviceId)) {
         return current.filter((id) => id !== serviceId);
       }
-      // Helpful client-side sync: adding Site CAPI also reminds/selects CNAME Edge Cache.
+      // Helpful client-side sync: adding Site CAPI also selects CNAME Edge Cache.
       if (serviceId === 'site_capi' && !current.includes('cname_edge_cache')) {
         const cnameItem = resolvedCatalog.cname_edge_cache;
         const cnameActive = myServices.some(
@@ -337,7 +338,7 @@ export default function ServiceBillingTab({
       const applied = result.data?.coupon;
       if (applied?.code) {
         setCouponInfo(
-          `Coupon ${applied.code}: -৳${Number(applied.discount_amount || 0).toFixed(2)} · payable ৳${Number(applied.net_paid_amount ?? result.data?.invoice?.amount ?? 0).toFixed(2)}`,
+          `Coupon ${applied.code}: -${formatBdt(roundPlainBdt(applied.discount_amount || 0))} · payable ${formatBdt(roundPlainBdt(applied.net_paid_amount ?? result.data?.invoice?.amount ?? 0))}`,
         );
       } else {
         setCouponInfo('');
@@ -386,377 +387,527 @@ export default function ServiceBillingTab({
     }
   }
 
-  function renderServiceCard(serviceId) {
+  function renderBuilderToggleRow(serviceId) {
     const item = resolvedCatalog[serviceId];
     if (!item) return null;
+    const Icon = SERVICE_ICONS[serviceId] || Zap;
     const selected = item.available && selectedAddonIds.includes(serviceId);
-    const displayPrice = formatDualPrice(item);
     return (
       <button
         key={serviceId}
         type="button"
         disabled={!item.available}
-        className={`ms-feature-card ${selected ? 'selected' : ''} ${!item.available ? 'disabled' : ''}`}
         onClick={() => toggleAddon(serviceId)}
+        className={`group flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all ${
+          !item.available
+            ? 'cursor-not-allowed border-slate-800/70 bg-slate-950/40 opacity-50'
+            : selected
+              ? 'cursor-pointer border-sky-400/70 bg-sky-500/10 shadow-[0_0_0_1px_rgba(56,189,248,0.22)]'
+              : 'cursor-pointer border-slate-800 bg-slate-950/60 hover:border-slate-600 hover:bg-slate-900/70'
+        }`}
       >
-        <div className="ms-fc-top">
-          <div className="ms-fc-title-row">
-            <span className="ms-fc-icon">{SERVICE_ICONS[serviceId] || <Zap size={18} />}</span>
-            <strong>{item.name}</strong>
+        <span
+          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold transition-colors ${
+            selected
+              ? 'border-sky-300 bg-sky-300 text-slate-950'
+              : 'border-slate-600 bg-slate-900 text-transparent group-hover:border-slate-400'
+          }`}
+          aria-hidden="true"
+        >
+          <Check className="h-3.5 w-3.5 stroke-[3]" />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+                selected ? 'border-sky-400/40 bg-sky-500/15 text-sky-300' : 'border-slate-700/80 bg-slate-900 text-slate-300'
+              }`}>
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="truncate text-sm font-bold text-white">{item.name}</span>
+            </div>
+            <div className="shrink-0 text-right">
+              {item.available ? (
+                item.priceBdt === 0 ? (
+                  <span className="text-xs font-bold text-emerald-400">FREE</span>
+                ) : (
+                  <div className="leading-tight">
+                    <span className="block text-sm font-extrabold text-sky-200">{formatBdt(item.priceBdt)}</span>
+                    <span className="block text-[11px] font-medium text-slate-400">{formatUsd(item.priceUsd)} / {item.days}d</span>
+                  </div>
+                )
+              ) : (
+                <span className="text-xs font-semibold text-slate-500">Unavailable</span>
+              )}
+            </div>
           </div>
-          <span className={`ms-fc-check ${selected ? 'selected' : ''}`}>✓</span>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{item.description}</p>
         </div>
-        <p className="ms-fc-desc">{item.description}</p>
-        <p className="ms-fc-price">
-          {item.available ? (item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : `${displayPrice} / ${item.days}d`) : 'Unavailable'}
-        </p>
       </button>
     );
   }
 
   const baseItem = resolvedCatalog[activeCategoryConfig.baseId];
+  const BaseIcon = (baseItem && SERVICE_ICONS[baseItem.id]) || Bot;
 
   return (
-    <div className="ms-container ms-wide">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <h2 className="ms-heading-lg">Service &amp; Billing</h2>
-        <div className="ms-mode-pills" role="tablist" aria-label="Billing views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={billingView === 'plans'}
-            className={`ms-mode-btn indigo ${billingView === 'plans' ? 'active' : ''}`}
-            onClick={() => setBillingView('plans')}
+    <div className="mx-auto w-full max-w-6xl space-y-6 pb-8">
+      {/* Top Header Bar: Title + Brand Selector + View Switcher */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="m-0 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              Service &amp; Billing
+            </h2>
+            {billingSource === 'kv' && (
+              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                Server synced
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            Unified 30-day pricing catalog · 1 USD = ৳{USD_TO_BDT} · Dual BDT / USD plain rounding
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-1.5">
+            <span className="shrink-0 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Brand
+            </span>
+            <select
+              aria-label="Select Brand"
+              value={activeBrandId}
+              onChange={(e) => setSelectedBrandId?.(e.target.value)}
+              className="min-w-[140px] max-w-[220px] cursor-pointer bg-transparent text-sm font-semibold text-white focus:outline-none"
+            >
+              <option value="" className="bg-slate-950 text-slate-300">Select a brand</option>
+              {brands.map((b, idx) => (
+                <option
+                  key={brandOptionKey(b, idx)}
+                  value={brandOptionValue(b)}
+                  disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
+                  className="bg-slate-950 text-white"
+                >
+                  {brandOptionLabel(b)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div
+            className="inline-flex rounded-xl border border-slate-700/80 bg-slate-950/80 p-1"
+            role="tablist"
+            aria-label="Billing views"
           >
-            Plans
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={billingView === 'invoices'}
-            className={`ms-mode-btn amber ${billingView === 'invoices' ? 'active' : ''}`}
-            onClick={() => {
-              setBillingView('invoices');
-              loadBilling();
-            }}
-          >
-            <ReceiptText size={15} style={{ marginRight: 6, verticalAlign: '-2px' }} />
-            My Invoices
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingView === 'plans'}
+              onClick={() => setBillingView('plans')}
+              className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all sm:text-sm ${
+                billingView === 'plans'
+                  ? 'bg-sky-500 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Plans
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingView === 'invoices'}
+              onClick={() => {
+                setBillingView('invoices');
+                loadBilling();
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all sm:text-sm ${
+                billingView === 'invoices'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <ReceiptText className="h-3.5 w-3.5" />
+              My Invoices
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="ms-block-sm">
-        <label className="ms-field">
-          <span>Active Brand</span>
-          <select
-            aria-label="Select Brand"
-            className="ms-select-half"
-            value={activeBrandId}
-            onChange={(e) => setSelectedBrandId?.(e.target.value)}
-          >
-            <option value="">Select a brand</option>
-            {brands.map((b, idx) => (
-              <option
-                key={brandOptionKey(b, idx)}
-                value={brandOptionValue(b)}
-                disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}
-              >
-                {brandOptionLabel(b)}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
+      {/* Expiry warning banner */}
       {expiringServices.length > 0 && (
         <div
           role="alert"
-          style={{
-            margin: '10px 0 16px',
-            padding: '10px 14px',
-            borderRadius: 12,
-            border: '1px solid #f59e0b',
-            background: 'rgba(245,158,11,0.12)',
-            color: '#fbbf24',
-            fontSize: 13,
-          }}
+          className="flex items-start gap-2.5 rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 sm:text-sm"
         >
-          <strong>Service expiry warning:</strong>{' '}
-          {expiringServices.map((service) => (
-            service.status === 'on'
-              ? `${service.name} expires in ${service.days_left} day(s)`
-              : `${service.name} has expired`
-          )).join(' · ')}
-          {' '}— click Renew below to keep it active.
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+          <div>
+            <strong className="text-amber-300">Service expiry warning:</strong>{' '}
+            {expiringServices.map((service) => (
+              service.status === 'on'
+                ? `${service.name} expires in ${service.days_left} day(s)`
+                : `${service.name} has expired`
+            )).join(' · ')}
+            {' '}— click Renew below to keep it active.
+          </div>
         </div>
       )}
 
       {billingView === 'plans' ? (
         <>
-          {/* Real Active Plans / Services from GET /api/services */}
-          <div className="ms-billing-top-card">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+          {/* Compact My Active Services Strip (full-width balanced grid) */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="ms-subheading" style={{ marginBottom: 2 }}>My Active Plans &amp; Services</h3>
-                <p className="ms-muted-sm">
-                  Live subscription status synced directly from the billing service (30-day cycle per service).
+                <h3 className="m-0 text-base font-bold text-white">My Active Services</h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Live subscriptions synced from billing (30-day cycle per service).
                 </p>
               </div>
-              <button type="button" className="ms-btn ms-btn-slate" onClick={loadBilling} disabled={billingLoading}>
-                <RefreshCw size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+              <button
+                type="button"
+                onClick={loadBilling}
+                disabled={billingLoading}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${billingLoading ? 'animate-spin' : ''}`} />
                 {billingLoading ? 'Refreshing…' : 'Refresh'}
               </button>
             </div>
 
             {billingError && (
-              <p role="alert" style={{ marginBottom: 10, color: '#fca5a5', fontSize: 13 }}>{billingError}</p>
+              <p role="alert" className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                {billingError}
+              </p>
             )}
 
             {billingLoading && myServices.length === 0 ? (
-              <p className="ms-muted-sm">Loading active services…</p>
+              <p className="text-xs text-slate-400">Loading active services…</p>
             ) : myServices.length === 0 ? (
-              <div
-                style={{
-                  border: '1px dashed rgba(148,163,184,0.3)',
-                  borderRadius: 12,
-                  padding: '16px 18px',
-                  background: 'rgba(15,23,42,0.45)',
-                }}
-              >
-                <p style={{ margin: 0, fontSize: 14, fontWeight: 600, color: '#e2e8f0' }}>
-                  No active services yet
-                </p>
-                <p className="ms-muted-sm" style={{ marginTop: 4 }}>
-                  Pick either <strong>F &amp; E-Commerce</strong> or <strong>Digital &amp; Course (EdTech)</strong> below and click “Request this plan” to activate services for your account.
-                </p>
+              <div className="flex flex-col gap-1 rounded-xl border border-dashed border-slate-700/80 bg-slate-950/50 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="m-0 text-sm font-semibold text-slate-200">No active services yet</p>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Choose <strong className="text-slate-200">F &amp; E-Commerce</strong> or{' '}
+                    <strong className="text-slate-200">Digital &amp; Course (EdTech)</strong> below and click{' '}
+                    <strong className="text-sky-300">Request this plan</strong> to activate.
+                  </p>
+                </div>
               </div>
             ) : (
-              <div style={{ display: 'grid', gap: 10 }}>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {myServices.map((svc) => {
                   const isActive = svc.status === 'on';
                   const isWarn = svc.warning === true;
-                  const badgeColor = !isActive ? '#f87171' : (isWarn ? '#fbbf24' : '#34d399');
-                  const badgeLabel = !isActive ? 'Expired / Off' : (isWarn ? `Expiring (${svc.days_left}d)` : `Active (${svc.days_left}d left)`);
+                  const statusTone = !isActive
+                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                    : isWarn
+                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300';
+                  const badgeLabel = !isActive
+                    ? 'Expired'
+                    : isWarn
+                      ? `${svc.days_left}d left`
+                      : `Active · ${svc.days_left}d`;
                   return (
                     <div
                       key={svc.service_id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 12,
-                        flexWrap: 'wrap',
-                        border: `1px solid ${isWarn ? 'rgba(245,158,11,0.45)' : 'rgba(148,163,184,0.2)'}`,
-                        borderRadius: 12,
-                        padding: '12px 14px',
-                        background: 'rgba(15,23,42,0.55)',
-                      }}
+                      className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 ${
+                        isWarn
+                          ? 'border-amber-500/40 bg-amber-950/15'
+                          : 'border-slate-800 bg-slate-950/65'
+                      }`}
                     >
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                          {isActive && !isWarn ? (
-                            <CheckCircle2 size={15} style={{ color: '#34d399' }} />
-                          ) : (
-                            <AlertTriangle size={15} style={{ color: badgeColor }} />
-                          )}
-                          <strong style={{ fontSize: 14, color: '#f8fafc' }}>{svc.name || svc.service_id}</strong>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 600,
-                              color: badgeColor,
-                              border: `1px solid ${badgeColor}`,
-                              borderRadius: 999,
-                              padding: '1px 8px',
-                            }}
-                          >
+                      <div className="min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {isActive && !isWarn ? (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                            ) : (
+                              <AlertTriangle className={`h-4 w-4 shrink-0 ${isWarn ? 'text-amber-400' : 'text-rose-400'}`} />
+                            )}
+                            <strong className="truncate text-sm font-bold text-white">
+                              {svc.name || svc.service_id}
+                            </strong>
+                          </div>
+                          <span className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusTone}`}>
                             {badgeLabel}
                           </span>
                         </div>
-                        <p className="ms-muted-sm" style={{ marginTop: 4 }}>
-                          {isActive ? `Expires: ${formatDate(svc.expires_at)}` : 'Expired — renew to restore access'}
-                          {svc.invoice_no ? ` · Invoice ${svc.invoice_no}` : ''}
+                        <p className="mt-1.5 text-[11px] text-slate-400">
+                          {isActive ? `Expires ${formatDate(svc.expires_at)}` : 'Renew to restore access'}
+                          {svc.invoice_no ? ` · ${svc.invoice_no}` : ''}
                         </p>
                       </div>
                       <button
                         type="button"
-                        className="ms-btn ms-btn-emerald"
                         disabled={renewingServiceId === svc.service_id}
                         onClick={() => void submitInvoice([svc.service_id], { renewId: svc.service_id })}
+                        className="w-full cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
                       >
-                        {renewingServiceId === svc.service_id ? 'Creating…' : 'Renew'}
+                        {renewingServiceId === svc.service_id ? 'Creating invoice…' : 'Renew'}
                       </button>
                     </div>
                   );
                 })}
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Unified two-category catalog matching EmailLogin.jsx */}
-          <div className="ms-builder-intro">
-            <div className="ms-builder-head">
-              <p className="ms-kicker">
-                Unified pricing catalog · 30-day cycle · 1 USD = ৳{USD_TO_BDT}
-                {billingSource === 'kv' ? ' · Server synced' : ''}
-              </p>
-              <h3>Choose Your Plan</h3>
-              <p className="ms-muted-md">
-                {activePlanMeta.audience}
-              </p>
-            </div>
-
-            <div className="ms-mode-pills" role="tablist" aria-label="Service categories">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={category === 'ecommerce'}
-                className={`ms-mode-btn indigo ${category === 'ecommerce' ? 'active' : ''}`}
-                onClick={() => {
-                  setCategory('ecommerce');
-                  setOrderModeId('order_mode_full_cod');
-                }}
-              >
-                {SOCIAL_AGENT_PLANS.ecommerce.label}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={category === 'digital'}
-                className={`ms-mode-btn amber ${category === 'digital' ? 'active' : ''}`}
-                onClick={() => {
-                  setCategory('digital');
-                  setOrderModeId('');
-                }}
-              >
-                {SOCIAL_AGENT_PLANS.digital.label}
-              </button>
-            </div>
-          </div>
-
-          <div className="ms-builder-layout">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-              {/* Base Plan */}
-              {baseItem && (
-                <div>
-                  <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Base Plan (Included)</h4>
-                  <div
-                    className="ms-feature-card selected"
-                    style={{ cursor: 'default', width: '100%' }}
+          {/* Segmented Category Switcher matching EmailLogin.jsx */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="tablist" aria-label="Service categories">
+              {[
+                { key: 'ecommerce', meta: SOCIAL_AGENT_PLANS.ecommerce, defaultOrderMode: 'order_mode_full_cod' },
+                { key: 'digital', meta: SOCIAL_AGENT_PLANS.digital, defaultOrderMode: '' },
+              ].map(({ key, meta, defaultOrderMode }) => {
+                const active = category === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setCategory(key);
+                      setOrderModeId(defaultOrderMode);
+                    }}
+                    className={`flex min-h-[76px] cursor-pointer flex-col items-start justify-center rounded-xl border px-4 py-3.5 text-left transition-all ${
+                      active
+                        ? 'border-sky-400/75 bg-sky-500/15 shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
+                        : 'border-slate-800 bg-slate-900/60 hover:border-slate-600 hover:bg-slate-900/90'
+                    }`}
                   >
-                    <div className="ms-fc-top">
-                      <div className="ms-fc-title-row">
-                        <span className="ms-fc-icon">{SERVICE_ICONS[baseItem.id] || <Bot size={18} />}</span>
-                        <strong>{baseItem.name}</strong>
-                      </div>
-                      <span className="ms-fc-check selected">✓</span>
-                    </div>
-                    <p className="ms-fc-desc">{baseItem.description}</p>
-                    <p className="ms-fc-price">
-                      {baseItem.available ? `${formatDualPrice(baseItem)} / ${baseItem.days}d` : 'Unavailable'}
-                    </p>
-                  </div>
-                </div>
-              )}
+                    <strong className={`text-base font-extrabold ${active ? 'text-white' : 'text-slate-200'}`}>
+                      {meta.label}
+                    </strong>
+                    <span className={`mt-1 text-xs leading-snug ${active ? 'text-sky-200' : 'text-slate-400'}`}>
+                      {meta.subtitle}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="px-1 text-xs text-slate-400 sm:text-sm">{activePlanMeta.audience}</p>
+          </div>
 
-              {/* Order Mode (F & E-Commerce) */}
-              {activeCategoryConfig.orderModeIds.length > 0 && (
+          {/* Main 2-Column Plan Builder + Sticky Order Summary */}
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+            {/* Left: Builder Shell matching EmailLogin.jsx */}
+            <div className="min-w-0 rounded-2xl border border-slate-800 bg-slate-900/65 p-4 sm:p-5">
+              {/* Builder header */}
+              <div className="mb-4 flex flex-col gap-3 border-b border-slate-800 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Order Mode (Select 1)</h4>
-                  <div className="ms-feature-grid">
-                    {activeCategoryConfig.orderModeIds.map((id) => {
-                      const item = resolvedCatalog[id];
-                      if (!item) return null;
-                      const selected = orderModeId === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          disabled={!item.available}
-                          className={`ms-feature-card ${selected ? 'selected' : ''} ${!item.available ? 'disabled' : ''}`}
-                          onClick={() => setOrderModeId(id)}
-                        >
-                          <div className="ms-fc-top">
-                            <div className="ms-fc-title-row">
-                              <span className="ms-fc-icon">{SERVICE_ICONS[id] || <ShieldCheck size={18} />}</span>
-                              <strong>{item.name}</strong>
-                            </div>
-                            <span className={`ms-fc-check ${selected ? 'selected' : ''}`}>✓</span>
-                          </div>
-                          <p className="ms-fc-desc">{item.description}</p>
-                          <p className="ms-fc-price">
-                            {item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : `+ ${formatDualPrice(item)} / ${item.days}d`}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                    Choose your own plan · 1 USD = ৳{USD_TO_BDT}
+                  </span>
+                  <h3 className="m-0 mt-1 text-xl font-black tracking-tight text-white">
+                    {activePlanMeta.label}
+                  </h3>
                 </div>
-              )}
-
-              {/* Social Section Add-ons */}
-              <div>
-                <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Social Section Add-ons</h4>
-                <div className="ms-feature-grid">
-                  {activeCategoryConfig.socialAddonIds.map((id) => renderServiceCard(id))}
+                <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-3.5 py-2 sm:text-right">
+                  <small className="block text-[11px] text-sky-200/80">
+                    Monthly total ({formatUsd(combinedUsd)})
+                  </small>
+                  <strong className="block text-xl font-black text-white">
+                    {formatBdt(combinedBdt)}
+                  </strong>
                 </div>
               </div>
 
-              {/* Site Section Add-ons */}
-              <div>
-                <h4 className="ms-subheading" style={{ marginBottom: 8 }}>Site Section Add-ons</h4>
-                <div className="ms-feature-grid">
-                  {activeCategoryConfig.siteAddonIds.map((id) => renderServiceCard(id))}
+              {/* Social Section */}
+              <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/35">
+                <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
+                  <h4 className="m-0 text-sm font-bold text-sky-200">Social Section</h4>
+                </div>
+                <div className="space-y-3 p-3.5">
+                  {/* Base Plan (Included) */}
+                  {baseItem && (
+                    <div className="flex items-start gap-3.5 rounded-xl border border-sky-400/40 bg-sky-500/10 p-4">
+                      <span
+                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-sky-300 bg-sky-300 text-slate-950"
+                        aria-hidden="true"
+                      >
+                        <Check className="h-3.5 w-3.5 stroke-[3]" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
+                              <BaseIcon className="h-4 w-4" />
+                            </span>
+                            <span className="text-sm font-bold text-white">{baseItem.name}</span>
+                            <span className="rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-300">
+                              Included
+                            </span>
+                          </div>
+                          <div className="shrink-0 text-right leading-tight">
+                            {baseItem.available ? (
+                              <>
+                                <span className="block text-sm font-extrabold text-sky-200">{formatBdt(baseItem.priceBdt)}</span>
+                                <span className="block text-[11px] font-medium text-slate-400">{formatUsd(baseItem.priceUsd)} / {baseItem.days}d</span>
+                              </>
+                            ) : (
+                              <span className="text-xs font-semibold text-slate-500">Unavailable</span>
+                            )}
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{baseItem.description}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Order Mode (F & E-Commerce) */}
+                  {activeCategoryConfig.orderModeIds.length > 0 && (
+                    <div className="rounded-xl border border-slate-800/90 bg-slate-950/50 p-3.5">
+                      <div className="mb-2.5 flex flex-wrap items-baseline gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                          Order Mode
+                        </span>
+                        <span className="text-[11px] text-slate-400">যেকোনো ১টি select করুন</span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {activeCategoryConfig.orderModeIds.map((id) => {
+                          const item = resolvedCatalog[id];
+                          if (!item) return null;
+                          const selected = orderModeId === id;
+                          const Icon = SERVICE_ICONS[id] || ShieldCheck;
+                          return (
+                            <label
+                              key={id}
+                              className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-all ${
+                                !item.available
+                                  ? 'cursor-not-allowed border-slate-800 opacity-50'
+                                  : selected
+                                    ? 'border-sky-400/75 bg-sky-500/12 shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
+                                    : 'border-slate-800 bg-slate-900/50 hover:border-slate-600'
+                              }`}
+                            >
+                              <input
+                                type="radio"
+                                name="sa-order-mode"
+                                disabled={!item.available}
+                                checked={selected}
+                                onChange={() => setOrderModeId(id)}
+                                className="sr-only"
+                              />
+                              <span
+                                className={`mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border ${
+                                  selected ? 'border-sky-300 bg-sky-300' : 'border-slate-600 bg-slate-900'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {selected && <span className="h-2 w-2 rounded-full bg-slate-950" />}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-white">
+                                    <Icon className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                                    <span className="truncate">{item.name}</span>
+                                  </span>
+                                </div>
+                                <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.description}</p>
+                                <p className="mt-2 text-xs font-extrabold text-sky-200">
+                                  {item.priceBdt === 0
+                                    ? 'FREE (৳0 / $0.00)'
+                                    : `+ ${formatBdt(item.priceBdt)} (${formatUsd(item.priceUsd)}) / ${item.days}d`}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Social Add-ons Grid */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {activeCategoryConfig.socialAddonIds.map((id) => renderBuilderToggleRow(id))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Site Section */}
+              <div className="mt-4 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/35">
+                <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
+                  <h4 className="m-0 text-sm font-bold text-sky-200">Site Section</h4>
+                </div>
+                <div className="grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+                  {activeCategoryConfig.siteAddonIds.map((id) => renderBuilderToggleRow(id))}
                 </div>
               </div>
             </div>
 
-            <aside className="ms-summary-card">
-              <p className="ms-kicker">
+            {/* Right: Sticky Order Summary Panel */}
+            <aside className="rounded-2xl border border-sky-500/35 bg-gradient-to-b from-slate-900/95 to-slate-950/95 p-5 shadow-xl lg:sticky lg:top-5">
+              <p className="m-0 text-[11px] font-bold uppercase tracking-wider text-sky-400">
                 {selectedBrand ? `${selectedBrand.name} · ` : ''}
-                {activePlanMeta.label} · 30-day cycle
+                {activePlanMeta.label}
               </p>
-              <h3>
+              <h3 className="m-0 mt-1 text-lg font-extrabold text-white">Order Summary</h3>
+              <p className="mt-0.5 text-xs text-slate-400">
                 {selectedServiceItems.length} service{selectedServiceItems.length === 1 ? '' : 's'}
-                {edTechEstimate ? ' + EdTech Media Quote' : ''}
-              </h3>
-              <div className="ms-summary-total">
-                <strong>{formatBdt(combinedBdt)}</strong>
-                <span>{formatUsd(combinedUsd)} / 30 days</span>
-              </div>
-              <p className="ms-muted-sm">
-                Plan invoice total: {formatBdt(planTotalBdt)} ({formatUsd(planTotalUsd)})
-                {edTechEstimate ? ` · EdTech media estimate: ${formatBdt(mediaMonthlyBdt)} (${formatUsd(mediaMonthlyUsd)})/mo` : ''}
+                {edTechEstimate ? ' + EdTech Media Quote' : ''} · 30-day cycle
               </p>
 
-              <div className="ms-summary-list">
+              <div className="my-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-400">Estimated Total</span>
+                  <span className="text-xs font-semibold text-sky-300">{formatUsd(combinedUsd)} / 30d</span>
+                </div>
+                <div className="mt-1 text-3xl font-black tracking-tight text-white">
+                  {formatBdt(combinedBdt)}
+                </div>
+                {edTechEstimate && (
+                  <p className="mt-2 border-t border-slate-800/80 pt-2 text-[11px] leading-relaxed text-slate-400">
+                    Plan invoice: <strong className="text-slate-200">{formatBdt(planTotalBdt)}</strong> ({formatUsd(planTotalUsd)})
+                    {' · '}EdTech media quote: <strong className="text-slate-200">{formatBdt(mediaMonthlyBdt)}</strong> ({formatUsd(mediaMonthlyUsd)})/mo
+                  </p>
+                )}
+              </div>
+
+              {/* Selected line items */}
+              <div className="divide-y divide-slate-800/80 border-y border-slate-800">
                 {selectedServiceItems.map((item) => (
-                  <div key={item.id} className="ms-summary-line">
-                    <span>{item.name}</span>
-                    <span>{item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : formatDualPrice(item)}</span>
+                  <div key={item.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
+                    <span className="min-w-0 font-medium text-slate-200">{item.name}</span>
+                    <span className="shrink-0 text-right font-semibold text-slate-300">
+                      {item.priceBdt === 0 ? 'FREE' : (
+                        <>
+                          <span className="block text-white">{formatBdt(item.priceBdt)}</span>
+                          <span className="block text-[10px] font-normal text-slate-400">{formatUsd(item.priceUsd)}</span>
+                        </>
+                      )}
+                    </span>
                   </div>
                 ))}
                 {edTechEstimate && (
-                  <div className="ms-summary-line">
-                    <span>EdTech Video &amp; Live Quote</span>
-                    <span>
-                      {formatBdt(mediaMonthlyBdt)} ({formatUsd(mediaMonthlyUsd)})
+                  <div className="flex items-start justify-between gap-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="block font-medium text-slate-200">EdTech Video &amp; Live Quote</span>
                       <button
                         type="button"
-                        className="ml-2 text-xs text-rose-400 hover:underline"
                         onClick={() => setEdTechEstimate(null)}
+                        className="mt-0.5 cursor-pointer text-[11px] font-semibold text-rose-400 hover:underline"
                       >
                         Remove
                       </button>
+                    </div>
+                    <span className="shrink-0 text-right font-semibold">
+                      <span className="block text-white">{formatBdt(mediaMonthlyBdt)}</span>
+                      <span className="block text-[10px] font-normal text-slate-400">{formatUsd(mediaMonthlyUsd)}</span>
                     </span>
                   </div>
                 )}
               </div>
 
+              {/* Optional server-gated coupon box */}
               {showCouponBox && (
-                <div className="ms-summary-line" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-                  <label htmlFor="sa-coupon" className="ms-muted-sm">Influencer coupon code (optional)</label>
+                <div className="mt-4 space-y-1.5">
+                  <label htmlFor="sa-coupon" className="block text-xs font-semibold text-slate-300">
+                    Coupon code (optional)
+                  </label>
                   <input
                     id="sa-coupon"
                     type="text"
@@ -764,25 +915,25 @@ export default function ServiceBillingTab({
                     onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
                     placeholder="SAVE10"
                     autoComplete="off"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
                   />
-                  {couponInfo && <span className="text-xs text-emerald-400">{couponInfo}</span>}
-                  <span className="text-[11px] text-slate-500">
+                  {couponInfo && <p className="text-xs font-medium text-emerald-400">{couponInfo}</p>}
+                  <p className="text-[11px] text-slate-500">
                     Discount is validated server-side when generating the invoice.
-                  </span>
+                  </p>
                 </div>
               )}
 
               <button
                 type="button"
-                className="ms-btn ms-btn-indigo-full"
                 onClick={handleRequestPlan}
                 disabled={creatingInvoice || !selectedServiceItems.length}
+                className="mt-5 w-full cursor-pointer rounded-xl bg-sky-300 px-4 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-sky-500/15 transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {creatingInvoice ? 'Creating invoice…' : 'Request this plan'}
+                {creatingInvoice ? 'Creating invoice…' : `Request this plan · ${formatBdt(planTotalBdt)}`}
               </button>
-              <p className="ms-summary-disclaimer">
-                Prices are validated server-side from <code>platform:pricing</code>. Final invoice amount always matches server pricing.
+              <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+                Prices are validated server-side when the invoice is created. Final payable amount always matches active server pricing.
               </p>
             </aside>
           </div>
@@ -799,38 +950,48 @@ export default function ServiceBillingTab({
           />
         </>
       ) : (
-        <div className="ms-billing-top-card" style={{ padding: 18 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <section className="rounded-2xl border border-slate-800 bg-slate-900/65 p-4 sm:p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="ms-subheading" style={{ marginBottom: 2 }}>My Invoices</h3>
-              <p className="ms-muted-sm">
+              <h3 className="m-0 text-lg font-bold text-white">My Invoices</h3>
+              <p className="mt-0.5 text-xs text-slate-400">
                 Every service invoice is kept for 30 days. Pending invoices can be cancelled within 15 minutes.
               </p>
             </div>
-            <button type="button" className="ms-btn ms-btn-slate" onClick={loadBilling} disabled={billingLoading}>
+            <button
+              type="button"
+              onClick={loadBilling}
+              disabled={billingLoading}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${billingLoading ? 'animate-spin' : ''}`} />
               {billingLoading ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
 
           {billingError && (
-            <p role="alert" style={{ marginTop: 12, color: '#fca5a5', fontSize: 13 }}>{billingError}</p>
-          )}
-
-          {billingLoading && invoices.length === 0 && (
-            <p className="ms-muted-sm" style={{ marginTop: 14 }}>Loading invoices…</p>
-          )}
-
-          {!billingLoading && invoices.length === 0 && !billingError && (
-            <p className="ms-muted-sm" style={{ marginTop: 14 }}>
-              No invoices yet. Select services in the Plans tab and press “Request this plan”.
+            <p role="alert" className="mb-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+              {billingError}
             </p>
           )}
 
-          <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
+          {billingLoading && invoices.length === 0 && (
+            <p className="text-sm text-slate-400">Loading invoices…</p>
+          )}
+
+          {!billingLoading && invoices.length === 0 && !billingError && (
+            <div className="rounded-xl border border-dashed border-slate-700/80 bg-slate-950/50 px-4 py-6 text-center text-sm text-slate-400">
+              No invoices yet. Select services in the Plans tab and click “Request this plan”.
+            </div>
+          )}
+
+          <div className="space-y-3">
             {invoices.map((invoice) => {
-              const statusColor = invoice.status === 'paid'
-                ? '#34d399'
-                : (invoice.status === 'pending' ? '#fbbf24' : '#94a3b8');
+              const badgeClass = invoice.status === 'paid'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : invoice.status === 'pending'
+                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                  : 'border-slate-600 bg-slate-800/70 text-slate-300';
               const deadline = Date.parse(invoice.cancel_deadline || invoice.expires_at || '');
               const minutesLeft = Number.isFinite(deadline)
                 ? Math.max(0, Math.ceil((deadline - Date.now()) / 60000))
@@ -838,70 +999,54 @@ export default function ServiceBillingTab({
               return (
                 <div
                   key={invoice.invoice_no}
-                  style={{
-                    border: '1px solid rgba(148,163,184,0.25)',
-                    borderRadius: 12,
-                    padding: '12px 14px',
-                    background: 'rgba(15,23,42,0.55)',
-                  }}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/65 p-4 sm:flex-row sm:items-center"
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                    <div>
-                      <strong style={{ fontSize: 14 }}>{invoice.invoice_no}</strong>
-                      <span
-                        style={{
-                          marginLeft: 8,
-                          fontSize: 11,
-                          textTransform: 'uppercase',
-                          letterSpacing: '.05em',
-                          color: statusColor,
-                          border: `1px solid ${statusColor}`,
-                          borderRadius: 999,
-                          padding: '1px 8px',
-                        }}
-                      >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="font-mono text-sm text-white">{invoice.invoice_no}</strong>
+                      <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${badgeClass}`}>
                         {invoice.status}
                       </span>
-                      <p className="ms-muted-sm" style={{ marginTop: 4 }}>
-                        {new Date(invoice.created_at).toLocaleString()} · {formatDualPrice(invoice.amount, invoice.currency)}
-                        {invoice.kind === 'edtech_topup' ? ' · EdTech top-up' : ''}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-400">
+                      {new Date(invoice.created_at).toLocaleString()} · {formatDualPrice(invoice.amount, invoice.currency)}
+                      {invoice.kind === 'edtech_topup' ? ' · EdTech top-up' : ''}
+                    </p>
+                    {Array.isArray(invoice.items) && invoice.items.length > 0 && (
+                      <p className="mt-1 text-xs text-slate-300">
+                        {invoice.items.map((item) => item.name || item.service_id).join(', ')}
                       </p>
-                      {Array.isArray(invoice.items) && invoice.items.length > 0 && (
-                        <p className="ms-muted-sm">
-                          {invoice.items.map((item) => item.name || item.service_id).join(', ')}
-                        </p>
-                      )}
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                      {invoice.status === 'pending' && invoice.pay_url && (
-                        <a
-                          className="ms-btn ms-btn-emerald"
-                          href={billingUrl(invoice.pay_url)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          Pay / View
-                        </a>
-                      )}
-                      {invoice.can_cancel && (
-                        <button
-                          type="button"
-                          className="ms-btn ms-btn-slate"
-                          onClick={() => handleCancelInvoice(invoice.invoice_no)}
-                          disabled={cancellingInvoice === invoice.invoice_no}
-                        >
-                          {cancellingInvoice === invoice.invoice_no
-                            ? 'Cancelling…'
-                            : `Cancel (${minutesLeft}m)`}
-                        </button>
-                      )}
-                    </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {invoice.status === 'pending' && invoice.pay_url && (
+                      <a
+                        className="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white no-underline transition hover:bg-emerald-500"
+                        href={billingUrl(invoice.pay_url)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Pay / View
+                      </a>
+                    )}
+                    {invoice.can_cancel && (
+                      <button
+                        type="button"
+                        onClick={() => handleCancelInvoice(invoice.invoice_no)}
+                        disabled={cancellingInvoice === invoice.invoice_no}
+                        className="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-200 transition hover:bg-slate-700 disabled:opacity-50"
+                      >
+                        {cancellingInvoice === invoice.invoice_no
+                          ? 'Cancelling…'
+                          : `Cancel (${minutesLeft}m)`}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </section>
       )}
     </div>
   );
