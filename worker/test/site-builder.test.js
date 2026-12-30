@@ -211,7 +211,9 @@ test('site-write saves site_settings to KV and mirrors the routing registries', 
   const hostRecord = JSON.parse(kv.store.get('shop.example.com'));
   assert.equal(hostRecord.brand_unique_code, BRAND_CODE);
   assert.equal(hostRecord.mode, 'nocode');
-  assert.equal(hostRecord.client_worker_url, 'https://alpha.mecopay.space');
+  assert.equal(hostRecord.subdomain, 'alpha.mecopay.space');
+  assert.equal(hostRecord.custom_domain, 'shop.example.com');
+  assert.equal(hostRecord.client_worker_url, undefined);
   assert.equal(hostRecord.status, 'on');
 
   // the anonymous resolver keys

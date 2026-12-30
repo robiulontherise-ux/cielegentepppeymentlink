@@ -35,14 +35,32 @@ export function normalizeMode(value) {
   return '';
 }
 
+function isDistinctWorkerUrl(candidateUrl, hostsToAvoid = []) {
+  const origin = normalizeOriginUrl(candidateUrl);
+  if (!origin) return false;
+  let targetHost = '';
+  try {
+    targetHost = normalizeHostname(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
+  if (!targetHost) return false;
+  const blocked = new Set(
+    (Array.isArray(hostsToAvoid) ? hostsToAvoid : [hostsToAvoid])
+      .map((item) => normalizeHostname(item))
+      .filter(Boolean),
+  );
+  return !blocked.has(targetHost);
+}
+
 function readClientWorkerUrl(record) {
   if (!record || typeof record !== 'object') return '';
   for (const key of ['client_worker_url', 'clientWorkerUrl', 'worker_url', 'workerUrl']) {
     const candidate = normalizeOriginUrl(record[key]);
     if (candidate) return candidate;
   }
-  const subdomain = normalizeHostname(record.subdomain || '');
-  return subdomain ? `https://${subdomain}` : '';
+  // NEVER synthesize https://{subdomain} (causes 100:: self-loop / HTTP 522).
+  return '';
 }
 
 export function normalizeOriginUrl(value) {
@@ -113,23 +131,35 @@ export async function readServiceHost(env, hostname) {
   }
 
   const explicitMode = detectExplicitMode(parsed);
+  const bareSubdomain = normalizeHostname(parsed?.subdomain || '');
+  const bareHostsToAvoid = [host, bareSubdomain].filter(Boolean);
+  const bareWorkerUrl = readClientWorkerUrl(parsed);
+  const hasDistinctBareWorkerUrl = Boolean(bareWorkerUrl && isDistinctWorkerUrl(bareWorkerUrl, bareHostsToAvoid));
+
   let fallback = null;
-  if (!parsed || !explicitMode) {
+  let fallbackWorkerUrl = '';
+  const needsFallback = !parsed || !explicitMode || (explicitMode === 'nocode' && !hasDistinctBareWorkerUrl);
+  if (needsFallback) {
     const candidates = [
       `section:site:subdomain:${host}`,
       `section:site:hostname:${host}`,
     ];
-    const refSub = normalizeHostname(parsed?.subdomain || '');
-    if (refSub && refSub !== host) {
-      candidates.push(`section:site:subdomain:${refSub}`, refSub);
+    if (bareSubdomain && bareSubdomain !== host) {
+      candidates.push(`section:site:subdomain:${bareSubdomain}`, bareSubdomain);
     }
     for (const key of candidates) {
       const hit = await readJsonKey(kv, key);
       if (!hit) continue;
       if (!fallback) fallback = hit;
-      if (detectExplicitMode(hit) === 'nocode') {
+      const hitSub = normalizeHostname(hit.subdomain || bareSubdomain || '');
+      const hitWorker = readClientWorkerUrl(hit);
+      if (hitWorker && isDistinctWorkerUrl(hitWorker, [host, hitSub].filter(Boolean))) {
         fallback = hit;
+        fallbackWorkerUrl = hitWorker;
         break;
+      }
+      if (!explicitMode && detectExplicitMode(hit) === 'nocode') {
+        fallback = hit;
       }
     }
   }
@@ -137,16 +167,19 @@ export async function readServiceHost(env, hostname) {
   if (parsed || fallback) {
     const merged = fallback ? { ...fallback, ...(parsed || {}) } : parsed;
     const mode = explicitMode || detectExplicitMode(fallback) || 'external_site';
-    const subdomain = normalizeHostname(merged.subdomain || '');
-    const customDomain = normalizeHostname(merged.custom_domain || '');
-    const clientWorkerUrl = readClientWorkerUrl(merged) || (fallback ? readClientWorkerUrl(fallback) : '');
+    const subdomain = normalizeHostname(merged.subdomain || fallback?.subdomain || '');
+    const customDomain = normalizeHostname(merged.custom_domain || fallback?.custom_domain || '');
+    const finalBlocked = [host, subdomain, customDomain].filter(Boolean);
+    const chosenWorkerUrl = hasDistinctBareWorkerUrl
+      ? bareWorkerUrl
+      : (fallbackWorkerUrl || (isDistinctWorkerUrl(readClientWorkerUrl(merged), finalBlocked) ? readClientWorkerUrl(merged) : bareWorkerUrl));
     return {
       hostname: host,
       brandUniqueCode: normalizeBrandCode(merged.brand_unique_code),
       status: normalizeStatus(merged.status),
       mode,
       originUrl: readOriginField(merged),
-      clientWorkerUrl,
+      clientWorkerUrl: mode === 'nocode' ? chosenWorkerUrl : readClientWorkerUrl(merged),
       subdomain,
       customDomain,
       record: merged,

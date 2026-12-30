@@ -402,7 +402,10 @@ export async function upsertServiceHost(env, {
   if (origin !== undefined) record.origin = String(origin || '');
   if (mode !== undefined && mode) record.mode = String(mode);
   if (siteMode !== undefined && siteMode) record.site_mode = String(siteMode);
-  if (clientWorkerUrl !== undefined && clientWorkerUrl) record.client_worker_url = String(clientWorkerUrl);
+  if (clientWorkerUrl !== undefined) {
+    if (clientWorkerUrl) record.client_worker_url = String(clientWorkerUrl);
+    else delete record.client_worker_url;
+  }
   if (originUrl !== undefined && originUrl) record.origin_url = String(originUrl);
   if (subdomain !== undefined) record.subdomain = normalizeHostname(subdomain) || '';
   if (customDomain !== undefined) {
@@ -413,19 +416,105 @@ export async function upsertServiceHost(env, {
   return true;
 }
 
-function resolveNoCodeClientWorkerUrl(env, account, siteRecord, fallbackHost = '') {
-  const existingUrl = String(siteRecord?.client_worker_url || siteRecord?.worker_url || '').trim();
-  if (existingUrl) return existingUrl;
-  const workersDomain = String(account?.workersDomain || env?.CF_WORKERS_DEV_SUBDOMAIN || '').trim().toLowerCase();
-  const workerName = String(siteRecord?.worker_name || '').trim().toLowerCase();
-  if (workersDomain && workerName) {
-    const devHost = workersDomain.endsWith('.workers.dev')
-      ? `${workerName}.${workersDomain}`
-      : `${workerName}.${workersDomain}.workers.dev`;
-    return `https://${devHost}`;
+function normalizeWorkersDevSubdomain(value) {
+  let clean = String(value || '').trim().toLowerCase();
+  if (!clean) return '';
+  clean = clean.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (clean.endsWith('.workers.dev')) {
+    clean = clean.slice(0, -'.workers.dev'.length);
   }
-  const cleanHost = normalizeHostname(fallbackHost || siteRecord?.subdomain || siteRecord?.site_url || '');
-  return cleanHost ? `https://${cleanHost}` : '';
+  clean = clean.replace(/\.+$/, '');
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(clean) ? clean : '';
+}
+
+function isSelfLoopWorkerUrl(candidateUrl, hostsToAvoid = []) {
+  const raw = String(candidateUrl || '').trim();
+  if (!raw) return true;
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return true;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return true;
+  const targetHost = normalizeHostname(parsed.hostname);
+  if (!targetHost) return true;
+  const blocked = new Set(
+    (Array.isArray(hostsToAvoid) ? hostsToAvoid : [hostsToAvoid])
+      .map((item) => normalizeHostname(item))
+      .filter(Boolean),
+  );
+  return blocked.has(targetHost);
+}
+
+function collectSitePublicHosts(siteRecord, extraHosts = []) {
+  const customList = Array.isArray(siteRecord?.custom_domains)
+    ? siteRecord.custom_domains.map((item) => (typeof item === 'string' ? item : item?.hostname))
+    : [];
+  return [...new Set([
+    siteRecord?.subdomain,
+    siteRecord?.site_url,
+    ...customList,
+    ...extraHosts,
+  ].map((item) => normalizeHostname(item)).filter(Boolean))];
+}
+
+function resolveNoCodeClientWorkerUrl(env, account, siteRecord, fallbackHost = '', workersDevSubdomain = '') {
+  const hostsToAvoid = collectSitePublicHosts(siteRecord, [fallbackHost]);
+  const existingUrl = String(siteRecord?.client_worker_url || siteRecord?.worker_url || '').trim();
+  if (existingUrl && !isSelfLoopWorkerUrl(existingUrl, hostsToAvoid)) {
+    try {
+      return new URL(existingUrl).origin;
+    } catch {
+      // fall through to workers.dev resolution
+    }
+  }
+  const devSub = normalizeWorkersDevSubdomain(
+    workersDevSubdomain || account?.workersDomain || env?.CF_WORKERS_DEV_SUBDOMAIN || '',
+  );
+  const workerName = String(siteRecord?.worker_name || '').trim().toLowerCase();
+  if (devSub && workerName) {
+    const candidate = `https://${workerName}.${devSub}.workers.dev`;
+    if (!isSelfLoopWorkerUrl(candidate, hostsToAvoid)) return candidate;
+  }
+  // NEVER fall back to https://{subdomain}.socialagent.site (causes 100:: self-loop / HTTP 522).
+  return '';
+}
+
+async function lookupAccountWorkersDevSubdomain(account, env) {
+  const configured = normalizeWorkersDevSubdomain(
+    account?.workersDomain || env?.CF_WORKERS_DEV_SUBDOMAIN || '',
+  );
+  if (configured) return configured;
+  if (!account?.apiToken || !account?.accountId) return '';
+  try {
+    const result = await cfRequest(
+      account.apiToken,
+      `/accounts/${encodeURIComponent(account.accountId)}/workers/subdomain`,
+      { method: 'GET' },
+    );
+    return normalizeWorkersDevSubdomain(result?.subdomain || '');
+  } catch {
+    return '';
+  }
+}
+
+async function enableWorkerWorkersDevRoute({ cfToken, accountId, workerName }) {
+  if (!cfToken || !accountId || !workerName) return false;
+  try {
+    await cfRequest(
+      cfToken,
+      `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(workerName)}/subdomain`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      },
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function refreshNoCodeSubdomainRegistry(env, {
@@ -442,7 +531,6 @@ async function refreshNoCodeSubdomainRegistry(env, {
   const host = normalizeHostname(hostname);
   if (!kv || !host || !BRAND_CODE_RE.test(String(brandCode || ''))) return false;
   const resolvedSiteUrl = siteUrl || `https://${host}`;
-  const resolvedWorkerUrl = String(clientWorkerUrl || '').trim() || resolvedSiteUrl;
 
   // Keep the internal subdomain lookup key aligned with the bare gateway key.
   const subKey = `section:site:subdomain:${host}`;
@@ -453,6 +541,12 @@ async function refreshNoCodeSubdomainRegistry(env, {
   }
   const subBase = existingSub && typeof existingSub === 'object' ? existingSub : {};
   const resolvedCustomDomain = normalizeHostname(customDomain) || normalizeHostname(subBase.custom_domain || '') || '';
+  const hostsToAvoid = [host, resolvedCustomDomain].filter(Boolean);
+  const candidateWorkerUrl = String(clientWorkerUrl || '').trim();
+  const existingSubWorkerUrl = String(subBase.client_worker_url || '').trim();
+  const resolvedWorkerUrl = !isSelfLoopWorkerUrl(candidateWorkerUrl, hostsToAvoid)
+    ? new URL(candidateWorkerUrl).origin
+    : (!isSelfLoopWorkerUrl(existingSubWorkerUrl, hostsToAvoid) ? new URL(existingSubWorkerUrl).origin : '');
 
   await upsertServiceHost(env, {
     hostname: host,
@@ -463,6 +557,7 @@ async function refreshNoCodeSubdomainRegistry(env, {
     siteMode: 'nocode',
     subdomain: host,
     customDomain: resolvedCustomDomain,
+    // Explicitly clear poisoned self-looping values if no distinct worker URL is available.
     clientWorkerUrl: resolvedWorkerUrl,
   });
 
@@ -475,10 +570,11 @@ async function refreshNoCodeSubdomainRegistry(env, {
     status: status === 'off' ? 'off' : 'on',
     mode: 'nocode',
     site_mode: 'nocode',
-    client_worker_url: String(subBase.client_worker_url || '').trim() || resolvedWorkerUrl,
     site_url: resolvedSiteUrl,
     updated_at: new Date().toISOString(),
   };
+  if (resolvedWorkerUrl) subRecord.client_worker_url = resolvedWorkerUrl;
+  else delete subRecord.client_worker_url;
   if (siteType && !subRecord.site_type) subRecord.site_type = siteType;
   if (siteName && !subRecord.site_name) subRecord.site_name = siteName;
   await kv.put(subKey, JSON.stringify(subRecord));
@@ -556,7 +652,10 @@ export function getConfiguredAccounts(env) {
     const rootDomain = slot === 1
       ? String(env.SITE_ROOT_DOMAIN || '').trim().toLowerCase()
       : String(env[`CF_ACCOUNT_${slot}_ROOT_DOMAIN`] || '').trim().toLowerCase();
-    accounts.push({ slot, accountId, apiToken, zoneId, rootDomain });
+    const workersDomain = normalizeWorkersDevSubdomain(
+      env[`CF_ACCOUNT_${slot}_WORKERS_DEV_SUBDOMAIN`] || (slot === 1 ? env.CF_WORKERS_DEV_SUBDOMAIN : '') || '',
+    );
+    accounts.push({ slot, accountId, apiToken, zoneId, rootDomain, workersDomain });
   }
   return accounts;
 }
@@ -807,6 +906,12 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
     `/accounts/${encodeURIComponent(account.accountId)}/workers/scripts/${encodeURIComponent(workerName)}`,
     { method: 'PUT', body: form },
   );
+  // Enable the distinct *.workers.dev route so gatewayworker never loops onto 100:: (HTTP 522).
+  await enableWorkerWorkersDevRoute({
+    cfToken: account.apiToken,
+    accountId: account.accountId,
+    workerName,
+  });
   return source;
 }
 
@@ -1650,12 +1755,25 @@ export async function handleCreateSite(request, env) {
   if (existing) {
     const existingHost = normalizeHostname(existing.subdomain || existing.site_url || '');
     const existingSiteUrl = existing.site_url || (existingHost ? `https://${existingHost}` : '');
+    const existingAccount = findAccountBySlot(env, existing.account_slot);
+    const existingWorkersDev = await lookupAccountWorkersDevSubdomain(existingAccount, env);
+    const existingWorkerUrl = resolveNoCodeClientWorkerUrl(env, existingAccount, existing, existingHost, existingWorkersDev);
+    const existingCustomDomain = Array.isArray(existing.custom_domains)
+      ? (typeof existing.custom_domains[0] === 'string' ? existing.custom_domains[0] : (existing.custom_domains[0]?.hostname || ''))
+      : '';
     if (existingHost) {
-      const existingAccount = findAccountBySlot(env, existing.account_slot);
-      const existingWorkerUrl = resolveNoCodeClientWorkerUrl(env, existingAccount, existing, existingHost);
-      const existingCustomDomain = Array.isArray(existing.custom_domains)
-        ? (typeof existing.custom_domains[0] === 'string' ? existing.custom_domains[0] : (existing.custom_domains[0]?.hostname || ''))
-        : '';
+      if (existingWorkerUrl && existingAccount && existing.worker_name) {
+        await enableWorkerWorkersDevRoute({
+          cfToken: existingAccount.apiToken,
+          accountId: existingAccount.accountId,
+          workerName: existing.worker_name,
+        });
+      }
+      if (existingWorkerUrl && existing.client_worker_url !== existingWorkerUrl) {
+        existing.client_worker_url = existingWorkerUrl;
+        existing.updated_at = new Date().toISOString();
+        await writePool(env, poolKeys.site(brandCode), existing);
+      }
       await refreshNoCodeSubdomainRegistry(env, {
         hostname: existingHost,
         brandCode,
@@ -1666,6 +1784,33 @@ export async function handleCreateSite(request, env) {
         siteName: existing.design_config?.siteName || '',
         customDomain: existingCustomDomain,
       });
+      if (existingWorkerUrl && Array.isArray(existing.custom_domains)) {
+        for (const item of existing.custom_domains) {
+          const customHost = normalizeHostname(typeof item === 'string' ? item : item?.hostname);
+          if (!customHost || customHost === existingHost) continue;
+          const customRec = await readServiceHostRecord(env, customHost);
+          if (customRec?.brand_unique_code && customRec.brand_unique_code !== brandCode) continue;
+          await upsertServiceHost(env, {
+            hostname: customHost,
+            brandCode,
+            status: existing.status || 'on',
+            siteUrl: `https://${customHost}`,
+            mode: 'nocode',
+            siteMode: 'nocode',
+            subdomain: existingHost,
+            customDomain: customHost,
+            clientWorkerUrl: existingWorkerUrl,
+          });
+        }
+      }
+    }
+    if (!existingWorkerUrl) {
+      return json({
+        ok: false,
+        code: 'MISSING_WORKERS_DEV_SUBDOMAIN',
+        message: 'Set CF_WORKERS_DEV_SUBDOMAIN (or enable a workers.dev subdomain on this Cloudflare account) so No-Code sites resolve to a real *.workers.dev worker URL instead of timing out with HTTP 522.',
+        site: publicSiteView(existing),
+      }, 503, request, env);
     }
     return json({ message: 'A site already exists for this brand.', site: publicSiteView(existing) }, 409, request, env);
   }
@@ -1701,6 +1846,23 @@ export async function handleCreateSite(request, env) {
     if (taken) return json({ message: 'This subdomain is already taken.' }, 409, request, env);
   }
 
+  const workerName = `nc-${brandCode.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48)}`;
+  const workersDevSubdomain = await lookupAccountWorkersDevSubdomain(account, env);
+  const clientWorkerUrl = resolveNoCodeClientWorkerUrl(
+    env,
+    account,
+    { worker_name: workerName, subdomain: fullSubdomain },
+    fullSubdomain,
+    workersDevSubdomain,
+  );
+  if (!clientWorkerUrl) {
+    return json({
+      ok: false,
+      code: 'MISSING_WORKERS_DEV_SUBDOMAIN',
+      message: 'Set CF_WORKERS_DEV_SUBDOMAIN (or enable a workers.dev subdomain on this Cloudflare account) so No-Code sites resolve to a real *.workers.dev worker URL instead of timing out with HTTP 522.',
+    }, 503, request, env);
+  }
+
   const fallbackName = typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : brandCode;
   const designInput = {
     ...(body.design && typeof body.design === 'object' ? body.design : {}),
@@ -1708,11 +1870,11 @@ export async function handleCreateSite(request, env) {
   };
   const design = sanitizeDesign(designInput, { ...DEFAULT_DESIGN, siteName: fallbackName });
 
-  const workerName = `nc-${brandCode.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 48)}`;
   const workerKey = randomSecret(32);
   const workerKeyHash = await sha256Hex(workerKey);
 
-  // 1. Deploy the Client Worker straight into the account that owns this serial.
+  // 1. Deploy the Client Worker straight into the account that owns this serial
+  //    (and enable its distinct *.workers.dev route).
   //    SITE_TYPE decides the fixed /account buttons + the edtech Products/Shop button.
   await deployClientWorkerScript({
     env,
@@ -1738,7 +1900,6 @@ export async function handleCreateSite(request, env) {
   }
 
   const now = new Date().toISOString();
-  const clientWorkerUrl = resolveNoCodeClientWorkerUrl(env, account, { worker_name: workerName }, fullSubdomain);
   const siteRecord = {
     brand_unique_code: brandCode,
     site_type: requestedSiteType,
@@ -1975,14 +2136,28 @@ export async function handleAttachDomain(request, env) {
     : [...(site.custom_domains || []), hostname];
   const nextRoutes = { ...(site.domain_routes || {}), [hostname]: { zone_id: zoneId, route_id: routeId, route_type: routeType } };
 
+  const siteSubdomain = normalizeHostname(site.subdomain || '');
+  const attachWorkerUrl = resolveNoCodeClientWorkerUrl(env, account, site, hostname);
+
   await Promise.all([
     writePool(env, poolKeys.site(brandCode), {
       ...site,
       custom_domains: nextDomains,
       domain_routes: nextRoutes,
+      ...(attachWorkerUrl && !site.client_worker_url ? { client_worker_url: attachWorkerUrl } : {}),
       updated_at: new Date().toISOString(),
     }),
-    upsertServiceHost(env, { hostname, brandCode, status: site.status || 'on', siteUrl: `https://${hostname}` }),
+    upsertServiceHost(env, {
+      hostname,
+      brandCode,
+      status: site.status || 'on',
+      siteUrl: `https://${hostname}`,
+      mode: 'nocode',
+      siteMode: 'nocode',
+      subdomain: siteSubdomain,
+      customDomain: hostname,
+      ...(attachWorkerUrl ? { clientWorkerUrl: attachWorkerUrl } : {}),
+    }),
   ]);
 
   return json({ ok: true, hostname, route_type: routeType, cf_route_id: routeId }, 200, request, env);
@@ -3002,22 +3177,30 @@ async function deleteCloudflareCustomHostnameBestEffort({ zoneId, token, hostnam
   }
 }
 
-function resolveRoutingHints(existing, site, originUrlInput = '') {
+function resolveRoutingHints(existing, site, originUrlInput = '', env = null, customHostname = '') {
   const cleanOrigin = String(originUrlInput || '').trim();
   const existingMode = String(existing?.mode || existing?.site_mode || '').trim();
-  const existingWorkerUrl = String(existing?.client_worker_url || '').trim();
-  const fallbackWorkerUrl = site?.subdomain ? `https://${normalizeCustomHostname(site.subdomain)}` : '';
+  const siteSubdomain = normalizeCustomHostname(site?.subdomain || '');
+  const hostsToAvoid = [siteSubdomain, normalizeCustomHostname(customHostname)].filter(Boolean);
+  const candidateExistingUrl = String(existing?.client_worker_url || '').trim();
+  const safeExistingUrl = !isSelfLoopWorkerUrl(candidateExistingUrl, hostsToAvoid) ? candidateExistingUrl : '';
+  const safeSiteWorkerUrl = env
+    ? resolveNoCodeClientWorkerUrl(env, findAccountBySlot(env, site?.account_slot), site, customHostname)
+    : (!isSelfLoopWorkerUrl(site?.client_worker_url, hostsToAvoid) ? String(site.client_worker_url).trim() : '');
+  const workerUrl = safeSiteWorkerUrl || safeExistingUrl;
+
   if (cleanOrigin) {
-    return { mode: 'external_site', siteMode: 'external_site', originUrl: cleanOrigin, clientWorkerUrl: existingWorkerUrl || undefined };
+    return { mode: 'external_site', siteMode: 'external_site', originUrl: cleanOrigin, clientWorkerUrl: workerUrl || undefined };
   }
   if (existingMode === 'external_site') {
-    return { mode: 'external_site', siteMode: 'external_site', clientWorkerUrl: existingWorkerUrl || undefined };
+    return { mode: 'external_site', siteMode: 'external_site', clientWorkerUrl: workerUrl || undefined };
   }
-  const workerUrl = existingWorkerUrl || fallbackWorkerUrl;
   return {
-    mode: existingMode || (workerUrl ? 'nocode' : undefined),
-    siteMode: existingMode || (workerUrl ? 'nocode' : undefined),
-    clientWorkerUrl: workerUrl || undefined,
+    mode: existingMode || 'nocode',
+    siteMode: existingMode || 'nocode',
+    ...(siteSubdomain ? { subdomain: siteSubdomain } : {}),
+    ...(customHostname ? { customDomain: normalizeCustomHostname(customHostname) } : {}),
+    ...(workerUrl ? { clientWorkerUrl: workerUrl } : {}),
   };
 }
 
@@ -3070,7 +3253,7 @@ export async function handleCustomHostname(request, env) {
   }
 
   const existingRecord = await readServiceHostRecord(env, hostname);
-  const routingHints = resolveRoutingHints(existingRecord, check.site, body.origin_url);
+  const routingHints = resolveRoutingHints(existingRecord, check.site, body.origin_url, env, hostname);
 
   if (action === 'sync_brand') {
     const saved = await upsertServiceHost(env, {

@@ -67,6 +67,7 @@ function makeEnv() {
     AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
     CF_ACCOUNT_1_ID: ACCOUNT_1,
     CF_ACCOUNT_1_TOKEN: TOKEN,
+    CF_WORKERS_DEV_SUBDOMAIN: 'socialagent-pool',
   };
 }
 

@@ -629,13 +629,33 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
 
   const existingSubBare = subdomain ? ((await readKvJson(kv, subdomain, null)) || {}) : {};
   const existingSubInternal = subdomain ? ((await readKvJson(kv, subdomainRegistryKey(subdomain), null)) || {}) : {};
-  const subdomainWorkerUrl = String(
-    existingSubBare.client_worker_url
-    || existingSubBare.worker_url
-    || existingSubInternal.client_worker_url
-    || existingSubInternal.worker_url
-    || (subdomain ? `https://${subdomain}` : ''),
-  ).trim();
+  const existingHostBare = host ? ((await readKvJson(kv, host, null)) || {}) : {};
+  const blockedWorkerHosts = new Set([host, subdomain].filter(Boolean));
+  const pickDistinctWorkerUrl = (...candidates) => {
+    for (const rawCandidate of candidates) {
+      const candidate = String(rawCandidate || '').trim();
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+        const targetHost = normalizeHostnameValue(parsed.hostname);
+        if (!targetHost || blockedWorkerHosts.has(targetHost)) continue;
+        return parsed.origin;
+      } catch {
+        continue;
+      }
+    }
+    return '';
+  };
+  // NEVER fall back to https://{subdomain} (causes 100:: self-loop / HTTP 522).
+  const subdomainWorkerUrl = pickDistinctWorkerUrl(
+    existingSubBare.client_worker_url,
+    existingSubBare.worker_url,
+    existingSubInternal.client_worker_url,
+    existingSubInternal.worker_url,
+    existingHostBare.client_worker_url,
+    existingHostBare.worker_url,
+  );
   const existingSubIsNoCode = String(existingSubBare.mode || existingSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
     || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode';
 
@@ -671,6 +691,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       site_mode: (existingSubIsNoCode || mode === 'nocode') ? 'nocode' : mode,
     };
     if (subdomainWorkerUrl) subInternal.client_worker_url = subdomainWorkerUrl;
+    else delete subInternal.client_worker_url;
     await writeKvJson(kv, subdomainRegistryKey(subdomain), subInternal);
   }
 
@@ -689,20 +710,24 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       updated_at: stamp,
     };
     if (siteUrl) record.site_url = siteUrl;
-    const existingWorkerUrl = String(existing.client_worker_url || existing.worker_url || '').trim();
-    const clientWorkerUrl = existingWorkerUrl || subdomainWorkerUrl;
+    const clientWorkerUrl = pickDistinctWorkerUrl(
+      existing.client_worker_url,
+      existing.worker_url,
+      subdomainWorkerUrl,
+    );
 
     if (host && hostname === host) {
       if (mode === 'external_site') {
         record.mode = 'external_site';
         record.site_mode = 'external_site';
         if (settings.origin_url) record.origin_url = settings.origin_url;
-      } else if (clientWorkerUrl) {
+      } else {
         record.mode = 'nocode';
         record.site_mode = 'nocode';
         record.subdomain = subdomain || normalizeHostnameValue(existing.subdomain || '') || '';
         record.custom_domain = host;
-        record.client_worker_url = clientWorkerUrl;
+        if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
+        else delete record.client_worker_url;
       }
     } else if (subdomain && hostname === subdomain) {
       // Never omit mode/client_worker_url on the bare free subdomain key
@@ -714,6 +739,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
         record.subdomain = subdomain;
         record.custom_domain = host || normalizeHostnameValue(existing.custom_domain || '') || '';
         if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
+        else delete record.client_worker_url;
       } else {
         record.mode = mode;
         record.site_mode = mode;

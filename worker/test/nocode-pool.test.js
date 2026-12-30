@@ -55,10 +55,12 @@ function makeEnv({ withAccount2 = true } = {}) {
     AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
     CF_ACCOUNT_1_ID: ACCOUNT_1,
     CF_ACCOUNT_1_TOKEN: TOKEN,
+    CF_WORKERS_DEV_SUBDOMAIN: 'socialagent-pool',
     CF_ACCOUNT_2_ID: withAccount2 ? ACCOUNT_2 : '',
     CF_ACCOUNT_2_TOKEN: withAccount2 ? TOKEN : '',
     CF_ACCOUNT_2_ZONE_ID: withAccount2 ? ZONE_2 : '',
     CF_ACCOUNT_2_ROOT_DOMAIN: withAccount2 ? 'shop2.socialagent.site' : '',
+    CF_ACCOUNT_2_WORKERS_DEV_SUBDOMAIN: withAccount2 ? 'socialagent-pool-2' : '',
   };
 }
 

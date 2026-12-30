@@ -178,7 +178,7 @@ test('syncHostRegistries always writes mode: "nocode" and never clobbers nocode/
     ALLOWED_ORIGINS: 'https://socialagent.site',
   };
 
-  // 1. Settings save BEFORE handleCreateSite must still write mode: "nocode" + client_worker_url on bare subdomain.
+  // 1. Settings save BEFORE handleCreateSite must write mode: "nocode" and NEVER fabricate https://{subdomain}.
   const firstSave = await siteWrite.fetch(saveSettingsRequest({
     brand_id: BRAND,
     site_name: 'RSG Store',
@@ -190,11 +190,11 @@ test('syncHostRegistries always writes mode: "nocode" and never clobbers nocode/
   const initialBare = JSON.parse(kv.store.get(SUB_HOST));
   assert.equal(initialBare.mode, 'nocode');
   assert.equal(initialBare.site_mode, 'nocode');
-  assert.equal(initialBare.client_worker_url, `https://${SUB_HOST}`);
+  assert.equal(initialBare.client_worker_url, undefined);
 
   const initialSubInternal = JSON.parse(kv.store.get(`section:site:subdomain:${SUB_HOST}`));
   assert.equal(initialSubInternal.mode, 'nocode');
-  assert.equal(initialSubInternal.client_worker_url, `https://${SUB_HOST}`);
+  assert.equal(initialSubInternal.client_worker_url, undefined);
 
   // 2. Once handleCreateSite populates a dedicated client_worker_url, saving settings again must preserve it.
   await kv.put(SUB_HOST, JSON.stringify({
@@ -227,6 +227,28 @@ test('syncHostRegistries always writes mode: "nocode" and never clobbers nocode/
   const customBare = JSON.parse(kv.store.get('shop.rsg.example'));
   assert.equal(customBare.mode, 'external_site');
   assert.equal(customBare.origin_url, 'https://wp.rsg.example/');
+
+  // 3. Attaching a custom domain in nocode mode keeps the exact same client_worker_url and subdomain.
+  const nocodeCustomSave = await siteWrite.fetch(saveSettingsRequest({
+    brand_id: BRAND,
+    site_name: 'RSG Store NoCode',
+    subdomain: SUB_HOST,
+    domain: 'custom.rsg.example',
+    site_mode: 'nocode',
+  }), env);
+  assert.equal(nocodeCustomSave.status, 200);
+
+  const nocodeCustomBare = JSON.parse(kv.store.get('custom.rsg.example'));
+  assert.equal(nocodeCustomBare.mode, 'nocode');
+  assert.equal(nocodeCustomBare.subdomain, SUB_HOST);
+  assert.equal(nocodeCustomBare.custom_domain, 'custom.rsg.example');
+  assert.equal(nocodeCustomBare.client_worker_url, EXPECTED_WORKER_URL);
+
+  const subAfterCustom = JSON.parse(kv.store.get(SUB_HOST));
+  assert.equal(subAfterCustom.mode, 'nocode');
+  assert.equal(subAfterCustom.subdomain, SUB_HOST);
+  assert.equal(subAfterCustom.custom_domain, 'custom.rsg.example');
+  assert.equal(subAfterCustom.client_worker_url, EXPECTED_WORKER_URL);
 });
 
 test('gatewayworker routes {sub}.socialagent.site with mode: "nocode" to clientWorkerUrl instead of Origin Not Configured', async () => {
@@ -492,6 +514,166 @@ test('gatewayworker routes nocode custom domains and fallback records to clientW
     const extBody = await extRes.text();
     assert.match(extBody, /Origin Not Configured/);
     assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleCreateSite discovers workers.dev subdomain, enables script subdomain, refuses self-looping fallback, and repairs poisoned 409 site', async () => {
+  const serviceKv = makeKv();
+  const poolKv = makeKv();
+  const env = {
+    NC_POOL_STATE_KV: poolKv,
+    BRAND_KV: makeKv(makeBrandSeed()),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    JWT_Secret: JWT_SECRET,
+    SITE_ROOT_DOMAIN: 'socialagent.site',
+    MAIN_ZONE_ID: ZONE_1,
+    MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+    AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+    CF_ACCOUNT_1_ID: ACCOUNT_1,
+    CF_ACCOUNT_1_TOKEN: TOKEN,
+    // Intentionally omit CF_WORKERS_DEV_SUBDOMAIN to test account API lookup & missing-subdomain error.
+  };
+
+  const cfCalls = [];
+  const origFetch = globalThis.fetch;
+  try {
+    // A. When neither env var nor account API provides a workers.dev subdomain, return 503 (never self-loop).
+    globalThis.fetch = async (url, init = {}) => {
+      cfCalls.push({ url: String(url), method: String(init.method || 'GET') });
+      return { ok: false, status: 404, json: async () => ({ success: false, errors: [{ message: 'not configured' }] }) };
+    };
+    const missing = await handleCreateSite(createSiteRequest({
+      brand_unique_code: BRAND_CODE,
+      subdomain: 'rsg',
+      site_type: 'ecommerce',
+      siteName: 'RSG Store',
+    }), env);
+    assert.equal(missing.status, 503);
+    const missingJson = await missing.json();
+    assert.equal(missingJson.code, 'MISSING_WORKERS_DEV_SUBDOMAIN');
+    assert.equal(serviceKv.store.has(SUB_HOST), false);
+
+    // B. Account lookup succeeds -> deploys worker, enables workers.dev subdomain, writes real *.workers.dev URL.
+    cfCalls.length = 0;
+    globalThis.fetch = async (url, init = {}) => {
+      const href = String(url);
+      cfCalls.push({ url: href, method: String(init.method || 'GET') });
+      if (href.endsWith('/workers/subdomain')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, result: { subdomain: WORKER_DEV_SUB } }) };
+      }
+      if (href.includes('/workers/scripts/') && href.endsWith('/subdomain')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, result: { enabled: true } }) };
+      }
+      if (href.includes('/workers/routes')) {
+        return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'route-rsg' } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
+    };
+    const created = await handleCreateSite(createSiteRequest({
+      brand_unique_code: BRAND_CODE,
+      subdomain: 'rsg',
+      site_type: 'ecommerce',
+      siteName: 'RSG Store',
+    }), env);
+    assert.equal(created.status, 201);
+    assert.ok(cfCalls.some((c) => c.method === 'GET' && c.url.endsWith('/workers/subdomain')));
+    assert.ok(cfCalls.some((c) => c.method === 'POST' && c.url.includes('/workers/scripts/') && c.url.endsWith('/subdomain')));
+
+    const bare = JSON.parse(serviceKv.store.get(SUB_HOST));
+    assert.equal(bare.client_worker_url, EXPECTED_WORKER_URL);
+
+    // C. Poison existing site & KV with self-looping https://rsg.socialagent.site -> 409 retry repairs both.
+    const storedSite = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND_CODE}`));
+    storedSite.client_worker_url = `https://${SUB_HOST}`;
+    await poolKv.put(`nc:pool:site:${BRAND_CODE}`, JSON.stringify(storedSite));
+    await serviceKv.put(SUB_HOST, JSON.stringify({
+      hostname: SUB_HOST,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SUB_HOST,
+      client_worker_url: `https://${SUB_HOST}`,
+    }));
+    await serviceKv.put(`section:site:subdomain:${SUB_HOST}`, JSON.stringify({
+      hostname: SUB_HOST,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SUB_HOST,
+      client_worker_url: `https://${SUB_HOST}`,
+    }));
+
+    const repaired = await handleCreateSite(createSiteRequest({
+      brand_unique_code: BRAND_CODE,
+      subdomain: 'rsg',
+      site_type: 'ecommerce',
+      siteName: 'RSG Store',
+    }), env);
+    assert.equal(repaired.status, 409);
+    const repairedPool = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND_CODE}`));
+    assert.equal(repairedPool.client_worker_url, EXPECTED_WORKER_URL);
+    const repairedBare = JSON.parse(serviceKv.store.get(SUB_HOST));
+    assert.equal(repairedBare.client_worker_url, EXPECTED_WORKER_URL);
+    assert.equal(repairedBare.mode, 'nocode');
+    assert.equal(repairedBare.subdomain, SUB_HOST);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('gatewayworker never fetches self/100:: when nocode client_worker_url is missing or loops onto subdomain', async () => {
+  const MISSING_HOST = 'missing.socialagent.site';
+  const SELF_LOOP_HOST = 'loop.socialagent.site';
+  const CUSTOM_SUB_LOOP = 'customloop.example';
+  const serviceKv = makeKv({
+    [MISSING_HOST]: JSON.stringify({
+      hostname: MISSING_HOST,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: MISSING_HOST,
+    }),
+    [SELF_LOOP_HOST]: JSON.stringify({
+      hostname: SELF_LOOP_HOST,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SELF_LOOP_HOST,
+      client_worker_url: `https://${SELF_LOOP_HOST}`,
+    }),
+    [CUSTOM_SUB_LOOP]: JSON.stringify({
+      hostname: CUSTOM_SUB_LOOP,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SELF_LOOP_HOST,
+      custom_domain: CUSTOM_SUB_LOOP,
+      client_worker_url: `https://${SELF_LOOP_HOST}`,
+    }),
+  });
+  const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv };
+  let fetchCount = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    return new Response('should never be called', { status: 200 });
+  };
+  try {
+    const missingRes = await handleRequest(new Request(`https://${MISSING_HOST}/`), env, {});
+    assert.equal(missingRes.status, 502);
+    assert.match(await missingRes.text(), /client_worker_url configured/);
+
+    const loopRes = await handleRequest(new Request(`https://${SELF_LOOP_HOST}/`), env, {});
+    assert.equal(loopRes.status, 502);
+    assert.match(await loopRes.text(), /No-Code Loop Detected/);
+
+    const customLoopRes = await handleRequest(new Request(`https://${CUSTOM_SUB_LOOP}/`), env, {});
+    assert.equal(customLoopRes.status, 502);
+    assert.match(await customLoopRes.text(), /No-Code Loop Detected/);
+
+    assert.equal(fetchCount, 0, 'gatewayworker must never fetch self/subdomain on nocode loop');
   } finally {
     globalThis.fetch = origFetch;
   }

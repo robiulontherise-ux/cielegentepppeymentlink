@@ -57,6 +57,8 @@ function makeEnv(overrides = {}) {
       brand_unique_code: BRAND,
       owner_email: OWNER,
       status: 'on',
+      worker_name: `nc-${BRAND}`,
+      client_worker_url: `https://nc-${BRAND}.socialagent-pool.workers.dev`,
       subdomain: 'demo.socialagent.site',
       custom_domains: [],
     }),
@@ -171,7 +173,9 @@ test('create calls the Cloudflare API, preserves nocode routing, and stores host
     assert.equal(record.ssl_status, 'active');
     assert.equal(record.origin, 'cname.socialagent.site');
     assert.equal(record.mode, 'nocode');
-    assert.equal(record.client_worker_url, 'https://demo.socialagent.site');
+    assert.equal(record.subdomain, 'demo.socialagent.site');
+    assert.equal(record.custom_domain, 'shop.example.com');
+    assert.equal(record.client_worker_url, `https://nc-${BRAND}.socialagent-pool.workers.dev`);
     assert.equal(record.status, 'on');
   } finally {
     globalThis.fetch = originalFetch;
@@ -304,7 +308,7 @@ test('sync_brand writes the KV record without calling Cloudflare and preserves m
     const record = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('shop.example.com'));
     assert.equal(record.ssl_status, 'active');
     assert.equal(record.mode, 'nocode');
-    assert.equal(record.client_worker_url, 'https://demo.socialagent.site');
+    assert.equal(record.client_worker_url, `https://nc-${BRAND}.socialagent-pool.workers.dev`);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -311,22 +311,39 @@ async function proxyOriginOnly(request, record, url) {
 // The client Worker renders the storefront and owns its own tracking; the gateway
 // only forwards the Host + brand code (1ms KV lookup, never a DB query).
 async function serveNoCodeSite(request, env, ctx, record, url) {
-  const target = record.clientWorkerUrl;
+  const target = String(record.clientWorkerUrl || '').trim();
   if (!target) {
     return errorPage(
       502,
       'No-Code Site Not Configured',
-      'This website has no No-Code Client Worker configured yet. Please contact Social Agent support.',
+      'This No-Code site has no client_worker_url configured yet. Set CF_WORKERS_DEV_SUBDOMAIN and click Activate Subdomain to finish launching it.',
     );
   }
   let targetUrl;
   try {
     targetUrl = new URL(target);
   } catch {
-    return errorPage(502, 'No-Code Site Not Configured', 'The No-Code Client Worker URL is invalid.');
+    return errorPage(502, 'No-Code Site Not Configured', 'The No-Code site client_worker_url is invalid.');
   }
-  if (targetUrl.hostname.toLowerCase() === url.hostname.toLowerCase()) {
-    return errorPage(502, 'No-Code Loop Detected', 'The No-Code Client Worker must not point at this hostname.');
+  if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
+    return errorPage(502, 'No-Code Site Not Configured', 'The No-Code site client_worker_url must use http or https.');
+  }
+  const targetHost = normalizeHostname(targetUrl.hostname);
+  const requestHost = normalizeHostname(url.hostname);
+  const siteSubdomain = normalizeHostname(record.subdomain || '');
+  if (!targetHost || targetHost === requestHost) {
+    return errorPage(
+      502,
+      'No-Code Loop Detected',
+      'client_worker_url points to this same hostname instead of a dedicated *.workers.dev worker URL (loop prevented to avoid HTTP 522).',
+    );
+  }
+  if (siteSubdomain && targetHost === siteSubdomain) {
+    return errorPage(
+      502,
+      'No-Code Loop Detected',
+      'client_worker_url points to the site public subdomain instead of a dedicated *.workers.dev worker URL (loop prevented to avoid HTTP 522).',
+    );
   }
   targetUrl.pathname = url.pathname;
   targetUrl.search = url.search;
