@@ -96,14 +96,15 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
     ? `<div class="row"><span>Coupon ${esc(coupon.code || '')} (${esc(coupon.discount_pct ?? 0)}% off)</span><strong>-${money(invoice.currency, couponDiscount)}</strong></div>`
     : '';
   const rows = `${itemRows}${couponRow}`;
+  const isFree = !(Number(invoice.amount) > 0);
   const cancelHtml = pending
     ? `<div class="actions">
-         <button id="pay" class="primary" type="button">Pay now</button>
+         <button id="pay" class="primary" type="button">${isFree ? 'Activate Free Service' : 'Pay now'}</button>
          <button id="cancel" class="danger" type="button">Cancel invoice</button>
        </div>
        <p class="hint">Cancel is available for 15 minutes. <span id="timer"></span></p>`
     : `<p class="hint">This invoice is ${esc(status)}.</p>`;
-  const directPayHtml = pending
+  const directPayHtml = pending && !isFree
     ? `<div class="paybox">
          <h2>Pay with Nagad (Bangla QR)</h2>
          <div class="field">

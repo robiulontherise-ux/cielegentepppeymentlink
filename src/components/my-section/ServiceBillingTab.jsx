@@ -17,8 +17,11 @@ import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
 import {
   PLATFORM_SERVICES,
   SOCIAL_AGENT_PLANS,
-  USD_TO_BDT_RATE,
+  USD_TO_BDT,
+  bdtToUsd,
   formatBdt,
+  formatUsd,
+  roundPlainBdt,
   usdToBdt,
 } from '../../lib/pricingCatalog.js';
 import {
@@ -93,18 +96,48 @@ function formatDate(iso) {
   });
 }
 
-function priceInBdt(amount, currency) {
-  const num = Number(amount) || 0;
-  return String(currency || 'BDT').toUpperCase() === 'USD' ? usdToBdt(num) : Math.ceil(num);
+function resolveDualPrice(rawAmount, currency = 'BDT', priceUsdHint = undefined, priceBdtHint = undefined) {
+  const curr = String(currency || 'BDT').toUpperCase();
+  const num = Number(rawAmount) || 0;
+  const hasUsdHint = priceUsdHint !== undefined && priceUsdHint !== null && Number.isFinite(Number(priceUsdHint));
+  const hasBdtHint = priceBdtHint !== undefined && priceBdtHint !== null && Number.isFinite(Number(priceBdtHint));
+  if (hasUsdHint && hasBdtHint) {
+    return {
+      usd: Math.max(0, Number(priceUsdHint)),
+      bdt: roundPlainBdt(priceBdtHint),
+    };
+  }
+  if (curr === 'USD') {
+    const usd = Math.max(0, num);
+    return { usd, bdt: usdToBdt(usd) };
+  }
+  const bdt = roundPlainBdt(num);
+  return { usd: bdtToUsd(bdt), bdt };
 }
 
-function formatServerPrice(amount, currency) {
-  const num = Number(amount) || 0;
-  if (num <= 0) return 'FREE';
-  if (String(currency || 'BDT').toUpperCase() === 'USD') {
-    return `$${num.toFixed(2)} (${formatBdt(usdToBdt(num))})`;
+function formatDualPrice(itemOrAmount, currency = 'BDT', priceUsdHint = undefined, priceBdtHint = undefined) {
+  const isObj = itemOrAmount && typeof itemOrAmount === 'object';
+  const dual = isObj
+    ? resolveDualPrice(itemOrAmount.price, itemOrAmount.currency, itemOrAmount.priceUsd, itemOrAmount.priceBdt)
+    : resolveDualPrice(itemOrAmount, currency, priceUsdHint, priceBdtHint);
+  if (dual.bdt <= 0 && dual.usd <= 0) return 'FREE (৳0 / $0.00)';
+  return `${formatBdt(dual.bdt)} (${formatUsd(dual.usd)})`;
+}
+
+function priceInBdt(amount, currency, priceBdtHint = undefined) {
+  if (priceBdtHint !== undefined && priceBdtHint !== null && Number.isFinite(Number(priceBdtHint))) {
+    return roundPlainBdt(priceBdtHint);
   }
-  return formatBdt(num);
+  const num = Number(amount) || 0;
+  return String(currency || 'BDT').toUpperCase() === 'USD' ? usdToBdt(num) : roundPlainBdt(num);
+}
+
+function priceInUsd(amount, currency, priceUsdHint = undefined) {
+  if (priceUsdHint !== undefined && priceUsdHint !== null && Number.isFinite(Number(priceUsdHint))) {
+    return Math.max(0, Number(priceUsdHint));
+  }
+  const num = Number(amount) || 0;
+  return String(currency || 'BDT').toUpperCase() === 'USD' ? Math.max(0, num) : bdtToUsd(roundPlainBdt(num));
 }
 
 export default function ServiceBillingTab({
@@ -194,15 +227,23 @@ export default function ServiceBillingTab({
     for (const def of PLATFORM_SERVICES) {
       const override = serverPricingMap[def.id];
       const hasOverride = Boolean(override && typeof override === 'object');
-      const price = hasOverride ? Number(override.price ?? def.price) : def.price;
+      const entryCurrency = hasOverride
+        ? String(override.currency || serverCurrency || 'BDT').toUpperCase()
+        : String(def.currency || 'BDT').toUpperCase();
+      const dual = hasOverride
+        ? resolveDualPrice(override.price ?? def.price, entryCurrency, override.price_usd, override.price_bdt)
+        : resolveDualPrice(def.price, entryCurrency, def.priceUsd, def.price);
       const available = hasOverride ? override.available !== false && override.visible !== false : def.visible !== false;
       map[def.id] = {
         id: def.id,
         name: (hasOverride && override.name) || def.name,
-        price: Number.isFinite(price) && price >= 0 ? price : def.price,
+        price: dual.bdt,
+        priceBdt: dual.bdt,
+        priceUsd: dual.usd,
         available,
         days: hasOverride && Number(override.days) ? Number(override.days) : 30,
-        currency: hasOverride ? serverCurrency : 'BDT',
+        currency: 'BDT',
+        sourceCurrency: entryCurrency,
         fromServer: hasOverride,
         description: SERVICE_COPY[def.id] || '',
       };
@@ -232,11 +273,17 @@ export default function ServiceBillingTab({
   }, [activeCategoryConfig, orderModeId, selectedAddonIds, resolvedCatalog]);
 
   const planTotalBdt = useMemo(
-    () => selectedServiceItems.reduce((sum, item) => sum + priceInBdt(item.price, item.currency), 0),
+    () => roundPlainBdt(selectedServiceItems.reduce((sum, item) => sum + priceInBdt(item.price, item.currency, item.priceBdt), 0)),
     [selectedServiceItems],
   );
-  const mediaMonthlyBdt = edTechEstimate ? usdToBdt(edTechEstimate.totalClientUsd) : 0;
+  const planTotalUsd = useMemo(
+    () => Math.round(selectedServiceItems.reduce((sum, item) => sum + priceInUsd(item.price, item.currency, item.priceUsd), 0) * 100) / 100,
+    [selectedServiceItems],
+  );
+  const mediaMonthlyUsd = edTechEstimate ? Number(edTechEstimate.totalClientUsd) || 0 : 0;
+  const mediaMonthlyBdt = edTechEstimate ? usdToBdt(mediaMonthlyUsd) : 0;
   const combinedBdt = planTotalBdt + mediaMonthlyBdt;
+  const combinedUsd = Math.round((planTotalUsd + mediaMonthlyUsd) * 100) / 100;
 
   const activeBrandId = String(selectedBrandId || '');
   const selectedBrand = brands.find((b) => String(b.id) === activeBrandId) || null;
@@ -343,7 +390,7 @@ export default function ServiceBillingTab({
     const item = resolvedCatalog[serviceId];
     if (!item) return null;
     const selected = item.available && selectedAddonIds.includes(serviceId);
-    const displayPrice = formatServerPrice(item.price, item.currency);
+    const displayPrice = formatDualPrice(item);
     return (
       <button
         key={serviceId}
@@ -361,7 +408,7 @@ export default function ServiceBillingTab({
         </div>
         <p className="ms-fc-desc">{item.description}</p>
         <p className="ms-fc-price">
-          {item.available ? (item.price === 0 ? 'FREE' : `${displayPrice} / ${item.days}d`) : 'Unavailable'}
+          {item.available ? (item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : `${displayPrice} / ${item.days}d`) : 'Unavailable'}
         </p>
       </button>
     );
@@ -551,7 +598,7 @@ export default function ServiceBillingTab({
           <div className="ms-builder-intro">
             <div className="ms-builder-head">
               <p className="ms-kicker">
-                Unified pricing catalog · 30-day cycle · 1 USD = ৳{USD_TO_BDT_RATE}
+                Unified pricing catalog · 30-day cycle · 1 USD = ৳{USD_TO_BDT}
                 {billingSource === 'kv' ? ' · Server synced' : ''}
               </p>
               <h3>Choose Your Plan</h3>
@@ -607,7 +654,7 @@ export default function ServiceBillingTab({
                     </div>
                     <p className="ms-fc-desc">{baseItem.description}</p>
                     <p className="ms-fc-price">
-                      {baseItem.available ? `${formatServerPrice(baseItem.price, baseItem.currency)} / ${baseItem.days}d` : 'Unavailable'}
+                      {baseItem.available ? `${formatDualPrice(baseItem)} / ${baseItem.days}d` : 'Unavailable'}
                     </p>
                   </div>
                 </div>
@@ -639,7 +686,7 @@ export default function ServiceBillingTab({
                           </div>
                           <p className="ms-fc-desc">{item.description}</p>
                           <p className="ms-fc-price">
-                            {item.price === 0 ? 'FREE (+৳০)' : `+ ${formatServerPrice(item.price, item.currency)} / ${item.days}d`}
+                            {item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : `+ ${formatDualPrice(item)} / ${item.days}d`}
                           </p>
                         </button>
                       );
@@ -676,25 +723,25 @@ export default function ServiceBillingTab({
               </h3>
               <div className="ms-summary-total">
                 <strong>{formatBdt(combinedBdt)}</strong>
-                <span>/30 days</span>
+                <span>{formatUsd(combinedUsd)} / 30 days</span>
               </div>
               <p className="ms-muted-sm">
-                Plan invoice total: {formatBdt(planTotalBdt)}
-                {edTechEstimate ? ` · EdTech media estimate: ${formatBdt(mediaMonthlyBdt)}/mo` : ''}
+                Plan invoice total: {formatBdt(planTotalBdt)} ({formatUsd(planTotalUsd)})
+                {edTechEstimate ? ` · EdTech media estimate: ${formatBdt(mediaMonthlyBdt)} (${formatUsd(mediaMonthlyUsd)})/mo` : ''}
               </p>
 
               <div className="ms-summary-list">
                 {selectedServiceItems.map((item) => (
                   <div key={item.id} className="ms-summary-line">
                     <span>{item.name}</span>
-                    <span>{item.price === 0 ? 'FREE' : formatServerPrice(item.price, item.currency)}</span>
+                    <span>{item.priceBdt === 0 ? 'FREE (৳0 / $0.00)' : formatDualPrice(item)}</span>
                   </div>
                 ))}
                 {edTechEstimate && (
                   <div className="ms-summary-line">
                     <span>EdTech Video &amp; Live Quote</span>
                     <span>
-                      {formatBdt(mediaMonthlyBdt)}
+                      {formatBdt(mediaMonthlyBdt)} ({formatUsd(mediaMonthlyUsd)})
                       <button
                         type="button"
                         className="ml-2 text-xs text-rose-400 hover:underline"
@@ -816,7 +863,7 @@ export default function ServiceBillingTab({
                         {invoice.status}
                       </span>
                       <p className="ms-muted-sm" style={{ marginTop: 4 }}>
-                        {new Date(invoice.created_at).toLocaleString()} · {invoice.currency} {Number(invoice.amount).toFixed(2)}
+                        {new Date(invoice.created_at).toLocaleString()} · {formatDualPrice(invoice.amount, invoice.currency)}
                         {invoice.kind === 'edtech_topup' ? ' · EdTech top-up' : ''}
                       </p>
                       {Array.isArray(invoice.items) && invoice.items.length > 0 && (

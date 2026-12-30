@@ -117,36 +117,64 @@ export function activeServiceIds(services, now = Date.now()) {
 
 export const PRICING_KV_KEY = 'platform:pricing';
 export const TOPUP_KV_KEY = 'platform:edtech-topup';
+export const USD_TO_BDT = 125;
 
-// Unified two-category BDT catalogue mirrored from `src/lib/pricingCatalog.js`.
+export function roundMoney(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric * 100) / 100 : 0;
+}
+
+export function roundPlainBdt(raw) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  // Guard floating-point artifacts such as 4.00 * 125 = 500.00000000000006
+  const clean = Math.round(value * 1e6) / 1e6;
+  return Math.ceil(clean / 5) * 5;
+}
+
+export function usdToBdt(usd) {
+  const value = Number(usd);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return roundPlainBdt(value * USD_TO_BDT);
+}
+
+export function bdtToUsd(bdt) {
+  const value = Number(bdt);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round((value / USD_TO_BDT) * 100) / 100;
+}
+
+// Unified two-category catalogue mirrored from `src/lib/pricingCatalog.js`.
+// USD base * 125 -> plain rounded BDT (multiples of 5, never *99).
 export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
-  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, category: 'ecommerce', available: true, visible: true },
-  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, category: 'ecommerce', available: true, visible: true },
-  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, category: 'ecommerce', available: true, visible: true },
-  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, category: 'ecommerce', available: true, visible: true },
-  { id: 'extra_channel', name: 'Extra Channel', price: 200, category: 'ecommerce', available: true, visible: true },
-  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, category: 'ecommerce', available: true, visible: true },
-  { id: 'site_payment', name: 'Site Payment', price: 499, category: 'ecommerce', available: true, visible: true },
-  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, category: 'ecommerce', available: true, visible: true },
-  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, category: 'ecommerce', available: true, visible: true },
-  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, category: 'ecommerce', available: true, visible: true },
-  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, category: 'ecommerce', available: true, visible: true },
-  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, category: 'edtech', available: true, visible: true },
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'site_payment', name: 'Site Payment', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
 ]);
 
 // Legacy service keys retained strictly for backward-compatibility with existing
 // active subscriptions and legacy `platform:pricing` KV entries.
+// Prices are explicitly denominated in USD so they NEVER display or charge as ৳5 / ৳2.
 export const LEGACY_PLATFORM_SERVICES = Object.freeze([
-  { id: 'no-code-website', name: 'No-Code Website Builder', price: 625, available: true, visible: true },
-  { id: 'custom-domain', name: 'Custom Domain (2x Speed)', price: 0, available: true, visible: true },
-  { id: 'capi', name: 'Server-Side Tracking (CAPI)', price: 250, available: true, visible: true },
-  { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 250, available: true, visible: true },
-  { id: 'local-gateway', name: 'Local Payment Gateway', price: 250, available: true, visible: true },
-  { id: 'international-gateway', name: 'International Gateway', price: 375, available: true, visible: true },
-  { id: 'notifications', name: 'Notification (Telegram + Email)', price: 250, available: true, visible: true },
-  { id: 'courier', name: 'Courier Auto-Book', price: 250, available: true, visible: true },
-  { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 250, available: true, visible: true },
-  { id: 'business-email', name: 'Business Email (Custom Domain)', price: 125, available: true, visible: true },
+  { id: 'no-code-website', name: 'No-Code Website Builder', price: 5, price_usd: 5, price_bdt: 625, currency: 'USD', available: true, visible: true },
+  { id: 'custom-domain', name: 'Custom Domain (2x Speed)', price: 0, price_usd: 0, price_bdt: 0, currency: 'USD', available: true, visible: true },
+  { id: 'capi', name: 'Server-Side Tracking (CAPI)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'international-gateway', name: 'International Gateway', price: 3, price_usd: 3, price_bdt: 375, currency: 'USD', available: true, visible: true },
+  { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'courier', name: 'Courier Auto-Book', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
+  { id: 'business-email', name: 'Business Email (Custom Domain)', price: 1, price_usd: 1, price_bdt: 125, currency: 'USD', available: true, visible: true },
 ]);
 
 // Fallback catalogue used only when `platform:pricing` is missing. Includes every
@@ -170,11 +198,6 @@ export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
 const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 const STATUSES = new Set(['pending', 'paid', 'cancelled', 'expired']);
 
-export function roundMoney(value) {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) && numeric >= 0 ? Math.round(numeric * 100) / 100 : 0;
-}
-
 function text(value, max = 160) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
@@ -184,17 +207,45 @@ function stamp(value, fallback = '') {
   return Number.isFinite(parsed) ? new Date(parsed).toISOString() : fallback;
 }
 
-function normalizeServiceEntry(entry, index = 0) {
+function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
   if (!entry || typeof entry !== 'object') return null;
   const id = text(entry.id || entry.service_id || entry.key, 64).toLowerCase();
   if (!SERVICE_ID_RE.test(id)) return null;
   // `visible:false` is the Super Admin Frontend Show OFF switch: a hidden
   // service never appears in the client catalogue and cannot be bought.
   const visible = entry.visible === false ? false : true;
+  const targetCurrency = text(catalogueCurrency, 8).toUpperCase() || 'BDT';
+  const entryCurrency = text(entry.currency, 8).toUpperCase() || targetCurrency;
+  const rawAmount = entry.price ?? entry.amount ?? 0;
+
+  let priceUsd = 0;
+  let priceBdt = 0;
+  let price = 0;
+
+  if (entryCurrency === 'USD') {
+    priceUsd = roundMoney(entry.price_usd ?? rawAmount);
+    priceBdt = usdToBdt(priceUsd);
+    price = targetCurrency === 'BDT' ? priceBdt : priceUsd;
+  } else {
+    // BDT (or other local) entries always normalize to plain rounded BDT (multiples of 5).
+    const rawBdt = entry.price_bdt !== undefined && targetCurrency === 'BDT'
+      ? rawAmount
+      : rawAmount;
+    priceBdt = roundPlainBdt(rawBdt);
+    priceUsd = entry.price_usd !== undefined && Number.isFinite(Number(entry.price_usd)) && Number(entry.price_usd) >= 0
+      ? roundMoney(entry.price_usd)
+      : bdtToUsd(priceBdt);
+    price = targetCurrency === 'USD' ? priceUsd : priceBdt;
+  }
+
   return {
     id,
     name: text(entry.name || entry.title, 120) || id,
-    price: roundMoney(entry.price ?? entry.amount ?? 0),
+    price,
+    currency: targetCurrency,
+    base_currency: entryCurrency,
+    price_usd: priceUsd,
+    price_bdt: priceBdt,
     available: entry.available === false || !visible ? false : true,
     visible,
     days: Math.min(Math.max(Math.trunc(Number(entry.days) || SERVICE_PERIOD_DAYS), 1), 365),
@@ -223,14 +274,16 @@ function extractServiceList(raw) {
 
 export function normalizePricing(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
+  const currency = text(source.currency, 8).toUpperCase() || DEFAULT_PLATFORM_PRICING.currency;
   const services = extractServiceList(source)
-    .map((entry, index) => normalizeServiceEntry(entry, index))
+    .map((entry, index) => normalizeServiceEntry(entry, index, currency))
     .filter(Boolean);
   return {
-    currency: text(source.currency, 8).toUpperCase() || DEFAULT_PLATFORM_PRICING.currency,
+    currency,
+    usd_to_bdt: USD_TO_BDT,
     services: services.length
       ? services
-      : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index)),
+      : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index, currency)),
     updated_at: text(source.updated_at, 40),
   };
 }
@@ -283,10 +336,28 @@ export function computeInvoiceTotals({ serviceIds = [], pricing } = {}) {
     if (!service.available || service.visible === false) {
       return { ok: false, error: 'service_unavailable', items: [], total: 0, currency: catalogue.currency };
     }
-    items.push({ service_id: service.id, name: service.name, price: service.price, days: service.days });
+    items.push({
+      service_id: service.id,
+      name: service.name,
+      price: service.price,
+      currency: service.currency,
+      price_usd: service.price_usd,
+      price_bdt: service.price_bdt,
+      days: service.days,
+    });
   }
-  const total = roundMoney(items.reduce((sum, item) => sum + item.price, 0));
-  return { ok: true, error: '', items, total, currency: catalogue.currency, days: SERVICE_PERIOD_DAYS };
+  const sum = items.reduce((acc, item) => acc + item.price, 0);
+  const total = catalogue.currency === 'BDT' ? roundPlainBdt(sum) : roundMoney(sum);
+  return {
+    ok: true,
+    error: '',
+    items,
+    total,
+    total_usd: roundMoney(items.reduce((acc, item) => acc + (Number(item.price_usd) || 0), 0)),
+    total_bdt: roundPlainBdt(items.reduce((acc, item) => acc + (Number(item.price_bdt) || 0), 0)),
+    currency: catalogue.currency,
+    days: SERVICE_PERIOD_DAYS,
+  };
 }
 
 export function createBillingState() {
@@ -605,6 +676,10 @@ export function publicServiceList(state, pricing, now = Date.now()) {
       service_id: service.id,
       name: service.name,
       price: service.price,
+      currency: service.currency,
+      base_currency: service.base_currency,
+      price_usd: service.price_usd,
+      price_bdt: service.price_bdt,
       status: active ? 'on' : 'off',
       expires_at: active ? expiresAt : '',
       days_left: daysLeft,
@@ -620,11 +695,16 @@ export function publicServiceList(state, pricing, now = Date.now()) {
     const expiresMs = Date.parse(expiresAt);
     const active = entry.status === 'on' && Number.isFinite(expiresMs) && expiresMs > now;
     const daysLeft = active ? Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000)) : 0;
-    const fallback = DEFAULT_PLATFORM_PRICING.services.find((item) => item.id === serviceId);
+    const rawFallback = DEFAULT_PLATFORM_PRICING.services.find((item) => item.id === serviceId);
+    const fallback = rawFallback ? normalizeServiceEntry(rawFallback, 0, catalogue.currency) : null;
     rows.push({
       service_id: serviceId,
       name: fallback?.name || serviceId,
       price: fallback ? fallback.price : 0,
+      currency: catalogue.currency,
+      base_currency: fallback?.base_currency || catalogue.currency,
+      price_usd: fallback ? fallback.price_usd : 0,
+      price_bdt: fallback ? fallback.price_bdt : 0,
       status: active ? 'on' : 'off',
       expires_at: active ? expiresAt : '',
       days_left: daysLeft,

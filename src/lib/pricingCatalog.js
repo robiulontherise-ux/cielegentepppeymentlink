@@ -2,7 +2,8 @@
  * Unified Social Agent & EdTech Media Pricing Catalog
  * Single source of truth for both landing page (EmailLogin.jsx) and Service & Billing tab.
  *
- * Conversion rule: 1 USD = 125 BDT. Any fractional BDT rounds UP by 1 (Math.ceil).
+ * Conversion rule: 1 USD = 125 BDT. Plain BDT rounding rounds UP to the
+ * next multiple of 5 (never decimals, never *99): e.g. 499->500, 125.4->130, 125->125.
  * Cloudflare media rates verified against Cloudflare Stream & RealtimeKit pricing:
  *  - Stream storage: $5.00 / 1,000 mins / month ($0.005 / min). Ingress & encoding FREE.
  *  - Stream delivery (adaptive HLS/DASH): $1.00 / 1,000 mins ($0.001 / min).
@@ -14,23 +15,37 @@
  * margins remain safe even after the monthly free allowance is exceeded.
  */
 
-export const USD_TO_BDT_RATE = 125;
+export const USD_TO_BDT = 125;
+export const USD_TO_BDT_RATE = USD_TO_BDT;
+
+export function roundPlainBdt(raw) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  // Guard floating-point artifacts like 4.00 * 125 = 500.00000000000006
+  const clean = Math.round(value * 1e6) / 1e6;
+  return Math.ceil(clean / 5) * 5;
+}
 
 export function usdToBdt(usd) {
   const value = Number(usd);
   if (!Number.isFinite(value) || value <= 0) return 0;
-  // Avoid floating-point artifacts like 4.00 * 125 = 500.00000000000006
-  const scaled = Math.round(value * USD_TO_BDT_RATE * 1e6) / 1e6;
-  return Math.ceil(scaled);
+  return roundPlainBdt(value * USD_TO_BDT);
+}
+
+export function bdtToUsd(bdt) {
+  const value = Number(bdt);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.round((value / USD_TO_BDT) * 100) / 100;
 }
 
 export function formatBdt(amount) {
-  return `৳${new Intl.NumberFormat('bn-BD').format(Math.round(Number(amount) || 0))}`;
+  return `৳${new Intl.NumberFormat('bn-BD').format(roundPlainBdt(amount))}`;
 }
 
 export function formatUsd(amount) {
-  const n = Number(amount) || 0;
-  return `$${n.toFixed(2)}`;
+  const n = Number(amount);
+  const safe = Number.isFinite(n) && n > 0 ? n : 0;
+  return `$${safe.toFixed(2)}`;
 }
 
 export const EXTRA_CHANNEL_PRICE_USD = 1.6; // $1.60 * 125 = ৳200
@@ -255,52 +270,57 @@ export function calculateEdTechCosts({
 }
 
 // ---------------------------------------------------------------------------
-// BDT platform catalogue (Super Admin mirror). The Worker always re-reads
+// Plain BDT platform catalogue (Super Admin mirror). The Worker always re-reads
 // `platform:pricing` from KV; this list is the browser-side reference only.
+// Base prices are USD * 125 rounded to plain multiples of 5 (never *99).
 // ---------------------------------------------------------------------------
 
 export const PRICING_CURRENCY = 'BDT';
 export const PRICING_PERIOD_DAYS = 30;
 
 export const PLATFORM_SERVICES = [
-  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, category: 'ecommerce', visible: true },
-  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, category: 'ecommerce', visible: true },
-  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, category: 'ecommerce', visible: true },
-  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, category: 'ecommerce', visible: true },
-  { id: 'extra_channel', name: 'Extra Channel', price: 200, category: 'ecommerce', visible: true },
-  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, category: 'ecommerce', visible: true },
-  { id: 'site_payment', name: 'Site Payment', price: 499, category: 'ecommerce', visible: true },
-  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, category: 'ecommerce', visible: true },
-  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, category: 'ecommerce', visible: true },
-  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, category: 'ecommerce', visible: true },
-  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, category: 'ecommerce', visible: true },
-  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, category: 'edtech', visible: true },
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, priceUsd: 0, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'site_payment', name: 'Site Payment', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, priceUsd: 6.4, currency: 'BDT', category: 'edtech', visible: true },
 ];
 
-// 4 recommended combos (no lock-in).
+// 4 recommended combos (no lock-in). Plain multiples of 5 aligned to 1 USD = 125 BDT.
 export const PLATFORM_COMBOS = [
   {
     id: 'ecom_recommended',
     name: 'E-Com Recommended',
-    price: 2595,
+    price: 2600,
+    priceUsd: 20.8,
     includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
   },
   {
     id: 'ecom_autopilot_pro',
     name: 'E-Com Auto-Pilot Pro',
-    price: 2894,
+    price: 2900,
+    priceUsd: 23.2,
     includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
   },
   {
     id: 'digital_recommended',
     name: 'Digital Recommended',
-    price: 2496,
+    price: 2500,
+    priceUsd: 20.0,
     includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
   },
   {
     id: 'digital_autopilot_pro',
     name: 'Digital Auto-Pilot Pro',
-    price: 2795,
+    price: 2800,
+    priceUsd: 22.4,
     includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
   },
 ];
@@ -320,6 +340,11 @@ export function findService(serviceId, services = PLATFORM_SERVICES) {
 }
 
 export default {
+  USD_TO_BDT,
+  USD_TO_BDT_RATE,
+  roundPlainBdt,
+  usdToBdt,
+  bdtToUsd,
   PRICING_CURRENCY,
   PRICING_PERIOD_DAYS,
   PLATFORM_SERVICES,

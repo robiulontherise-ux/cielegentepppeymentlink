@@ -334,12 +334,13 @@ test('pure state: pending invoices expire after 15 minutes; a service warning ap
 });
 
 test('pure state: normalizePricing accepts the dashboard shapes', () => {
-  assert.equal(normalizePricing({ nocode: { tier3: [{ id: 'capi', price: 2 }] } }).services[0].id, 'capi');
-  assert.equal(normalizePricing({ capi: 2 }).services[0].price, 2);
+  assert.equal(normalizePricing({ currency: 'USD', nocode: { tier3: [{ id: 'capi', price: 2 }] } }).services[0].id, 'capi');
+  assert.equal(normalizePricing({ currency: 'USD', capi: 2 }).services[0].price, 2);
+  assert.equal(normalizePricing({ currency: 'BDT', social_bot_base: 499 }).services[0].price, 500);
   assert.ok(normalizePricing(null).services.length > 0);
   const totals = computeInvoiceTotals({
     serviceIds: ['capi', 'capi'],
-    pricing: { services: [{ id: 'capi', price: 2 }] },
+    pricing: { currency: 'USD', services: [{ id: 'capi', price: 2 }] },
   });
   assert.equal(totals.total, 2);
 });
