@@ -518,7 +518,7 @@ function TermsContentEn() {
           <li>Impersonating other businesses, couriers, payment providers, or platform administrators.</li>
         </ul>
         <p>
-          Social Agent is provided &ldquo;as is&rdquo; and depends on external DNS/CDN, banking/MFS, courier, and
+          Social Agent is provided &ldquo;as is&rdquo; and depends on external DNS, interconnected global and local cloud server network, banking/MFS, courier, and
           messaging networks. We are not liable for third-party outages, WhatsApp session bans/disconnects, courier
           delays, or merchant-customer disputes. We may suspend accounts that violate these Terms.
         </p>
@@ -668,7 +668,7 @@ function TermsContentBn() {
           <li>অন্য ব্যবসা, কুরিয়ার, পেমেন্ট প্রোভাইডার বা অ্যাডমিনের ছদ্মবেশ ধারণ করা।</li>
         </ul>
         <p>
-          Social Agent বাহ্যিক DNS/CDN, ব্যাংক/MFS, কুরিয়ার ও মেসেজিং নেটওয়ার্কের ওপর নির্ভরশীল এবং &ldquo;যেমন আছে&rdquo;
+          Social Agent বাহ্যিক DNS, ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক, ব্যাংক/MFS, কুরিয়ার ও মেসেজিং নেটওয়ার্কের ওপর নির্ভরশীল এবং &ldquo;যেমন আছে&rdquo;
           ভিত্তিতে প্রদান করা হয়। তৃতীয় পক্ষের বিভ্রাট, WhatsApp সেশন ডিসকানেক্ট/নিষেধাজ্ঞা, কুরিয়ার বিলম্ব বা মার্চেন্ট-গ্রাহক
           বিরোধের জন্য Social Agent দায়ী নয়। শর্তাবলি লঙ্ঘন করলে যেকোনো অ্যাকাউন্ট স্থগিত করা হতে পারে।
         </p>

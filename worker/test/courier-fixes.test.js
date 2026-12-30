@@ -176,5 +176,5 @@ test('WebsiteBuilder App.tsx uses activeSiteId fallback and WebsiteBuilderHub re
   const hubSrc = fs.readFileSync(new URL('../../src/components/my-site/WebsiteBuilderHub.tsx', import.meta.url), 'utf8');
   assert.equal(hubSrc.includes('showHostingModal'), false);
   assert.equal(hubSrc.includes('Hosting + Social Agent Cloud VPS'), false);
-  assert.match(hubSrc, /existingCheck\.exists && existingCheck\.settings/);
+  assert.match(hubSrc, /existingCheck && existingCheck\.ok !== false && existingCheck\.exists === true && existingCheck\.settings/);
 });

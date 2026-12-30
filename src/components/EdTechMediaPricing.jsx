@@ -61,10 +61,10 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             EdTech Hosting &amp; Live Class Pricing
           </p>
           <h3 id="edtech-media-heading" className="mt-1 text-lg font-bold text-white sm:text-xl">
-            Recorded Class (Secure Video CDN) ও Live Class (Live Video SFU) ক্যালকুলেটর
+            Recorded Class (ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক) ও Live Class (Live Video SFU) ক্যালকুলেটর
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            ১ ডলার = ৳{USD_TO_BDT_RATE} (পরবর্তী ৫-এর গুণিতকে রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—Secure Video CDN নিজেই YouTube-এর মতো Auto Quality বানায়।
+            ১ ডলার = ৳{USD_TO_BDT_RATE} (পরবর্তী ৫-এর গুণিতকে রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক নিজেই YouTube-এর মতো Auto Quality বানায়।
           </p>
         </div>
         <div className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">
@@ -249,7 +249,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
                 onChange={(e) => setRecordLive(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-600 accent-emerald-500"
               />
-              <span>লাইভ ক্লাস অটো রেকর্ড করে Stream-এ সেভ করুন (+$0.015/মিনিট ক্লায়েন্ট রেট)</span>
+              <span>লাইভ ক্লাস অটো রেকর্ড করে ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে সেভ করুন (+$0.015/মিনিট ক্লায়েন্ট রেট)</span>
             </label>
           </div>
         </div>
@@ -317,7 +317,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             </div>
 
             <p className="mt-3 text-[10px] leading-relaxed text-slate-400">
-              * RealtimeKit-এ প্রতি মাসে প্রথম <strong className="text-slate-200">10,000 participant-minute ফ্রি</strong>—তারপরেও আমরা সেফ মার্জিনের জন্য ফ্রি বাদ দিয়ে সর্বোচ্চ খরচ ধরে হিসাব দেখিয়েছি।
+              * ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে প্রতি মাসে প্রথম <strong className="text-slate-200">10,000 participant-minute ফ্রি</strong>—তারপরেও আমরা সেফ মার্জিনের জন্য ফ্রি বাদ দিয়ে সর্বোচ্চ খরচ ধরে হিসাব দেখিয়েছি।
             </p>
           </div>
 
@@ -389,7 +389,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             <span>YouTube-এর মতো Auto Quality</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            ভিডিও একবার Secure Video CDN-এ আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। আমাদের প্ল্যাটফর্মেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।
+            ভিডিও একবার ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। আমাদের প্ল্যাটফর্মেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।
           </p>
         </div>
 
@@ -399,7 +399,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             <span>ল্যাগ হবে কি না?</span>
           </div>
           <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            আমাদের ৩৩৫+ গ্লোবাল Edge নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <strong>&lt;50ms</strong>। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।
+            আমাদের ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <strong>&lt;50ms</strong>। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।
           </p>
         </div>
 
@@ -415,11 +415,11 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-500">
-        <span className="inline-flex items-center gap-1"><Activity size={11} /> Secure Video CDN Ingress/Encoding: Free</span>
+        <span className="inline-flex items-center gap-1"><Activity size={11} /> interconnected global and local cloud server network Ingress/Encoding: Free</span>
         <span>·</span>
-        <span>Stream Storage: $5 / 1,000 min/mo</span>
+        <span>Video Storage: $5 / 1,000 min/mo</span>
         <span>·</span>
-        <span>Stream Delivery: $1 / 1,000 min</span>
+        <span>Video Delivery: $1 / 1,000 min</span>
         <span>·</span>
         <span>Live A/V: $0.002/min (10k free/mo)</span>
       </div>
