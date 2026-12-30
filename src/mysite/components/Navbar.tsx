@@ -65,41 +65,69 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
   };
 
+  const logoPosition = siteSettings?.logo_position === 'center' || siteSettings?.logo_position === 'right'
+    ? siteSettings.logo_position
+    : 'left';
+  const showSiteName = siteSettings?.show_site_name !== false;
+  const siteNameBold = siteSettings?.site_name_bold !== false;
+
+  const brandNode = (
+    <div
+      className={`flex items-center gap-2 cursor-pointer select-none shrink-0 ${
+        logoPosition === 'center'
+          ? `sm:absolute sm:left-1/2 sm:-translate-x-1/2 sm:z-10 ${isSearchOpen ? 'hidden sm:flex' : ''}`
+          : ''
+      }`}
+      onClick={onNavigateHome}
+    >
+      {siteSettings?.site_logo ? (
+        <img src={siteSettings.site_logo} alt={siteSettings?.site_name?.trim() || 'Logo'} className="h-8 w-auto object-contain rounded" />
+      ) : (
+        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center shadow-md shadow-indigo-500/20 ring-1 ring-indigo-400/30">
+          <Sparkles className="w-4 h-4 text-white animate-pulse" />
+        </div>
+      )}
+      {showSiteName && (
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight ${
+              siteSettings?.site_name_size === 'small' ? 'text-sm sm:text-base' : 
+              siteSettings?.site_name_size === 'large' ? 'text-xl sm:text-2xl' : 
+              'text-base sm:text-lg'
+            }`}
+            style={{
+              color: siteSettings?.site_name_color || 'transparent',
+              backgroundImage: siteSettings?.site_name_color ? 'none' : (siteSettings?.primary_color ? `linear-gradient(to right, white, ${siteSettings.primary_color})` : 'linear-gradient(to right, white, #e2e8f0)'),
+              WebkitBackgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
+              backgroundClip: siteSettings?.site_name_color ? 'unset' : 'text'
+            }}
+          >
+            {siteSettings?.site_name?.trim() || 'My Site'}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <header className="sticky top-0 z-40 w-full border-b border-slate-800 bg-slate-950/90 backdrop-blur-md text-slate-100 shadow-lg transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Top Row: Logo & Actions */}
-        <div className="flex items-center justify-between h-16 border-b border-slate-800/50">
-          
+        <div
+          className={`relative flex items-center justify-between h-16 border-b border-slate-800/50 ${
+            logoPosition === 'right' ? 'flex-row-reverse' : ''
+          }`}
+        >
           {/* Logo Brand */}
-          <div className="flex items-center gap-2 cursor-pointer select-none shrink-0" onClick={onNavigateHome}>
-            {siteSettings?.site_logo ? (
-              <img src={siteSettings.site_logo} alt="Logo" className="h-8 w-auto object-contain rounded" />
-            ) : (
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center shadow-md shadow-indigo-500/20 ring-1 ring-indigo-400/30">
-                <Sparkles className="w-4 h-4 text-white animate-pulse" />
-              </div>
-            )}
-            <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span
-                className={`font-black tracking-tight ${
-                  siteSettings?.site_name_size === 'small' ? 'text-sm sm:text-base' : 
-                  siteSettings?.site_name_size === 'large' ? 'text-xl sm:text-2xl' : 
-                  'text-base sm:text-lg'
-                }`}
-                style={{
-                  color: siteSettings?.site_name_color || 'transparent',
-                  backgroundImage: siteSettings?.site_name_color ? 'none' : (siteSettings?.primary_color ? `linear-gradient(to right, white, ${siteSettings.primary_color})` : 'linear-gradient(to right, white, #e2e8f0)'),
-                  WebkitBackgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
-                  backgroundClip: siteSettings?.site_name_color ? 'unset' : 'text'
-                }}
-              >
-                {siteSettings?.site_name?.trim() || 'My Site'}
-              </span>
-            </div>
-          </div>
+          {brandNode}
 
-          <div className="flex items-center gap-2 sm:gap-3 flex-1 justify-end ml-4">
+          <div
+            className={`flex items-center gap-2 sm:gap-3 flex-1 ${
+              logoPosition === 'right'
+                ? 'justify-start mr-4'
+                : 'justify-end ml-4'
+            }`}
+          >
             {/* Search Icon & Input */}
             <div className={`flex items-center transition-all ${isSearchOpen ? 'w-full max-w-xs' : 'w-auto'}`}>
               {isSearchOpen ? (

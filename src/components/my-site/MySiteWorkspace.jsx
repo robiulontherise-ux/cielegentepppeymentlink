@@ -63,18 +63,7 @@ export default function MySiteWorkspace({
   }
 
   let content = null;
-  if (activeSubSection === 'Website Builder') {
-    content = (
-      <WebsiteBuilderHub
-        user={user}
-        brands={brands}
-        selectedBrandId={selectedBrandId}
-        setSelectedBrandId={setSelectedBrandId}
-        setBrands={setBrands}
-        refreshBrands={refreshBrands}
-      />
-    );
-  } else if (activeSubSection === 'Custom Domain Buy') {
+  if (activeSubSection === 'Custom Domain Buy') {
     content = <CustomDomainBuy user={user} brands={brands} />;
   } else if (activeSubSection === 'Integrate Custom Domain') {
     content = (
@@ -134,10 +123,21 @@ export default function MySiteWorkspace({
         setSelectedBrandId={setSelectedBrandId}
       />
     );
+  } else {
+    content = (
+      <WebsiteBuilderHub
+        user={user}
+        brands={brands}
+        selectedBrandId={selectedBrandId}
+        setSelectedBrandId={setSelectedBrandId}
+        setBrands={setBrands}
+        refreshBrands={refreshBrands}
+      />
+    );
   }
 
   return (
-    <section className="profile-content ph-scope ms-scope" aria-label={activeSubSection}>
+    <section className="profile-content ph-scope ms-scope" aria-label={activeSubSection || 'Website Builder'}>
       {content}
 
       {confirmDialog && (

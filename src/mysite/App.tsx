@@ -10,6 +10,7 @@ import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
 import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
+import { resolveFaviconUrl } from './lib/faviconHelper';
 import {
   deleteRow,
   getPublicSiteSettings,
@@ -78,7 +79,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   }, [toast]);
 
   // Dynamic Browser Tab Title & Favicon Synchronizer
-  const updateBrowserTabAndFavicon = useCallback((titleName?: string, logoUrl?: string, primaryColor?: string, postTitle?: string) => {
+  const updateBrowserTabAndFavicon = useCallback((titleName?: string, logoUrl?: string, primaryColor?: string, postTitle?: string, faviconOverride?: string) => {
     const effectiveName = titleName?.trim() || '';
     if (!effectiveName || effectiveName === 'Store' || effectiveName === 'Social Agent Store') return;
 
@@ -94,15 +95,13 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       localStorage.setItem('mysite_cached_title', effectiveName);
     } catch (e) {}
 
-    // Determine Favicon (Custom client logo or Dynamic letter badge - never mother site logo)
-    let faviconUrl = (logoUrl && !logoUrl.includes('cJk7YcMb')) ? logoUrl.trim() : '';
-    if (!faviconUrl) {
-      // Dynamic crisp SVG favicon badge with the first letter of the brand name
-      const char = effectiveName.charAt(0).toUpperCase();
-      const color = primaryColor?.trim() || '#6366f1';
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${color}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="36" font-weight="bold" fill="#ffffff">${char}</text></svg>`;
-      faviconUrl = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-    }
+    // Determine Favicon (dedicated favicon -> custom client logo -> dynamic letter badge)
+    const faviconUrl = resolveFaviconUrl({
+      siteFavicon: faviconOverride,
+      siteLogo: logoUrl,
+      siteName: effectiveName,
+      primaryColor,
+    });
 
     try {
       const iconLinks = document.querySelectorAll<HTMLLinkElement>("link[id='mysite-favicon'], link[id='app-favicon'], link[rel*='icon']");
@@ -139,10 +138,11 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         siteSettings.site_name,
         siteSettings.site_logo,
         siteSettings.primary_color,
-        activePost?.title
+        activePost?.title,
+        siteSettings.site_favicon
       );
     }
-  }, [siteSettings?.site_name, siteSettings?.site_logo, siteSettings?.primary_color, activePost?.title, updateBrowserTabAndFavicon]);
+  }, [siteSettings?.site_name, siteSettings?.site_logo, siteSettings?.site_favicon, siteSettings?.primary_color, activePost?.title, updateBrowserTabAndFavicon]);
 
   // 5. Meta CAPI Tracking Hook
 
@@ -283,7 +283,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
           settingsData.site_name,
           settingsData.site_logo,
           settingsData.primary_color,
-          activePost?.title
+          activePost?.title,
+          settingsData.site_favicon
         );
       }
 
@@ -719,7 +720,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         sitePayload.site_name,
         sitePayload.site_logo,
         sitePayload.primary_color,
-        activePost?.title
+        activePost?.title,
+        sitePayload.site_favicon
       );
     }
   };

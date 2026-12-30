@@ -7,6 +7,7 @@ import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
+import { resolveFaviconUrl } from '../lib/faviconHelper';
 import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
@@ -277,6 +278,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // State for Site Settings
   const [siteName, setSiteName] = useState(siteSettings?.site_name || '');
   const [siteLogo, setSiteLogo] = useState(siteSettings?.site_logo || '');
+  const [siteFavicon, setSiteFavicon] = useState(siteSettings?.site_favicon || '');
+  const [logoPosition, setLogoPosition] = useState<'left' | 'center' | 'right'>(
+    siteSettings?.logo_position === 'center' || siteSettings?.logo_position === 'right'
+      ? siteSettings.logo_position
+      : 'left'
+  );
+  const [siteNameBold, setSiteNameBold] = useState<boolean>(siteSettings?.site_name_bold !== false);
+  const [showSiteName, setShowSiteName] = useState<boolean>(siteSettings?.show_site_name !== false);
+  const [isUploadingFavicon, setIsUploadingFavicon] = useState(false);
   const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#6366f1');
   const [textSize, setTextSize] = useState(siteSettings?.text_size || 'normal');
   const [mobileCols, setMobileCols] = useState<number>(Number(siteSettings?.mobile_cols) || 2);
@@ -307,13 +317,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         localStorage.setItem('mysite_cached_title', siteName.trim());
       } catch (e) {}
 
-      let faviconUrl = siteLogo?.trim() || '';
-      if (!faviconUrl) {
-        const char = siteName.trim().charAt(0).toUpperCase() || 'S';
-        const color = primaryColor || '#6366f1';
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${color}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="36" font-weight="bold" fill="#ffffff">${char}</text></svg>`;
-        faviconUrl = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-      }
+      const faviconUrl = resolveFaviconUrl({
+        siteFavicon,
+        siteLogo,
+        siteName,
+        primaryColor,
+      });
 
       let iconLink: HTMLLinkElement | null = document.querySelector("link[id='app-favicon'], link[rel*='icon']");
       if (!iconLink) {
@@ -337,7 +346,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         localStorage.setItem('mysite_cached_logo', faviconUrl);
       } catch (e) {}
     }
-  }, [siteName, siteLogo, primaryColor]);
+  }, [siteName, siteLogo, siteFavicon, primaryColor]);
 
   // Form State for Post Creation / Edit
   const [postTitle, setPostTitle] = useState('');
@@ -447,6 +456,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (siteSettings) {
       setSiteName(siteSettings.site_name || '');
       setSiteLogo(siteSettings.site_logo || '');
+      setSiteFavicon(siteSettings.site_favicon || '');
+      setLogoPosition(
+        siteSettings.logo_position === 'center' || siteSettings.logo_position === 'right'
+          ? siteSettings.logo_position
+          : 'left'
+      );
+      setSiteNameBold(siteSettings.site_name_bold !== false);
+      setShowSiteName(siteSettings.show_site_name !== false);
       setPrimaryColor(siteSettings.primary_color || '#6366f1');
       setTextSize(siteSettings.text_size || 'normal');
       setMobileCols(Number(siteSettings.mobile_cols) || 2);
@@ -467,6 +484,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         id: siteSettings?.id || 'default',
         site_name: siteName.trim(),
         site_logo: siteLogo,
+        site_favicon: siteFavicon.trim(),
+        logo_position: logoPosition,
+        site_name_bold: siteNameBold,
+        show_site_name: showSiteName,
         primary_color: primaryColor,
         text_size: textSize,
         mobile_cols: mobileCols,
@@ -598,9 +619,14 @@ ${defaultHomeContent}`
       
       if (onSaveSiteSettings) {
         await onSaveSiteSettings({
-          id: 'default',
+          ...(siteSettings || {}),
+          id: siteSettings?.id || 'default',
           site_name: siteName,
           site_logo: newLogoUrl,
+          site_favicon: siteFavicon.trim(),
+          logo_position: logoPosition,
+          site_name_bold: siteNameBold,
+          show_site_name: showSiteName,
           primary_color: primaryColor,
           text_size: textSize,
           mobile_cols: mobileCols,
@@ -612,7 +638,8 @@ ${defaultHomeContent}`
             ? `<!-- CODE:live_html -->
 ${defaultHomeContent}`
             : defaultHomeContent,
-          default_home_format_type: defaultHomeFormatType as 'standard' | 'code'
+          default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
+          footer_buttons: footerButtons
         });
         showNotice("Logo uploaded and saved successfully!");
       }
@@ -623,6 +650,56 @@ ${defaultHomeContent}`
       }
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleFaviconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disableExternalEffects) {
+      showNotice('Image uploads are disabled in shared mode. Paste an existing image URL instead.');
+      return;
+    }
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setIsUploadingFavicon(true);
+      const { url: newFaviconUrl } = await uploadEditorImage(file, 'logos', siteSettings as any);
+      if (!newFaviconUrl) throw new Error('The favicon upload returned no URL.');
+      setSiteFavicon(newFaviconUrl);
+      if (onSaveSiteSettings) {
+        await onSaveSiteSettings({
+          ...(siteSettings || {}),
+          id: siteSettings?.id || 'default',
+          site_name: siteName,
+          site_logo: siteLogo,
+          site_favicon: newFaviconUrl,
+          logo_position: logoPosition,
+          site_name_bold: siteNameBold,
+          show_site_name: showSiteName,
+          primary_color: primaryColor,
+          text_size: textSize,
+          mobile_cols: mobileCols,
+          desktop_cols: desktopCols,
+          site_name_color: siteNameColor,
+          site_name_size: siteNameSize,
+          show_default_home: showDefaultHome,
+          default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:') 
+            ? `<!-- CODE:live_html -->
+${defaultHomeContent}`
+            : defaultHomeContent,
+          default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
+          footer_buttons: footerButtons
+        });
+        showNotice("Favicon uploaded and saved successfully!");
+      } else {
+        showNotice("Favicon uploaded!");
+      }
+    } catch (err: any) {
+      console.error('Favicon upload error:', err);
+      if (!err.message?.includes('policy')) {
+        showNotice("Favicon Upload Failed: " + (err.message || "Check storage settings"));
+      }
+    } finally {
+      setIsUploadingFavicon(false);
     }
   };
 
@@ -1828,6 +1905,149 @@ ${effectiveContent}`
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Website Favicon (Optional)</label>
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
+                    <img
+                      src={resolveFaviconUrl({ siteFavicon, siteLogo, siteName, primaryColor })}
+                      alt="Favicon preview"
+                      className="w-6 h-6 object-contain rounded-sm"
+                    />
+                  </div>
+                  <input
+                    type="url"
+                    value={siteFavicon}
+                    onChange={(e) => setSiteFavicon(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                    placeholder="Icon URL or upload..."
+                  />
+                  {siteFavicon && (
+                    <button
+                      type="button"
+                      onClick={() => setSiteFavicon('')}
+                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
+                      title="Use website logo as favicon"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <div className="relative">
+                    <input
+                      type="file"
+                      accept="image/png,image/svg+xml,image/x-icon,image/webp,image/jpeg"
+                      onChange={handleFaviconUpload}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                      disabled={isUploadingFavicon || disableExternalEffects}
+                    />
+                    <button
+                      type="button"
+                      disabled={isUploadingFavicon || disableExternalEffects}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center h-full border border-slate-700"
+                    >
+                      {isUploadingFavicon ? "..." : "Upload"}
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Leave empty to fall back to your Website Logo, or an auto-generated brand badge.
+                </p>
+              </div>
+
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Header Logo Placement</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['left', 'center', 'right'] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => setLogoPosition(pos)}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                          logoPosition === pos
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        {pos}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <div>
+                      <span className="block text-xs font-medium text-slate-200">Show Brand Name</span>
+                      <span className="block text-[10px] text-slate-400">Turn off for logo-only header</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showSiteName}
+                      onChange={(e) => setShowSiteName(e.target.checked)}
+                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer ${!showSiteName ? 'opacity-50' : ''}`}>
+                    <div>
+                      <span className="block text-xs font-medium text-slate-200">Brand Name Bold</span>
+                      <span className="block text-[10px] text-slate-400">Toggle heavy vs normal text</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={siteNameBold}
+                      onChange={(e) => setSiteNameBold(e.target.checked)}
+                      disabled={!showSiteName}
+                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
+                    />
+                  </label>
+                </div>
+
+                {/* Live Header Preview */}
+                <div>
+                  <span className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Live Header Preview</span>
+                  <div
+                    className={`relative flex items-center justify-between h-12 px-3 rounded-lg bg-slate-950 border border-slate-800 ${
+                      logoPosition === 'right' ? 'flex-row-reverse' : ''
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-2 shrink-0 ${
+                        logoPosition === 'center' ? 'absolute left-1/2 -translate-x-1/2' : ''
+                      }`}
+                    >
+                      {siteLogo ? (
+                        <img src={siteLogo} alt="Preview logo" className="h-6 w-auto object-contain rounded" />
+                      ) : (
+                        <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center">
+                          <Sparkles className="w-3 h-3 text-white" />
+                        </div>
+                      )}
+                      {showSiteName && (
+                        <span
+                          className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight whitespace-nowrap ${
+                            siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
+                          }`}
+                          style={{
+                            color: siteNameColor || 'transparent',
+                            backgroundImage: siteNameColor ? 'none' : `linear-gradient(to right, white, ${primaryColor || '#e2e8f0'})`,
+                            WebkitBackgroundClip: siteNameColor ? 'unset' : 'text',
+                            backgroundClip: siteNameColor ? 'unset' : 'text',
+                          }}
+                        >
+                          {siteName.trim() || 'My Site'}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`flex items-center gap-1.5 ${logoPosition === 'right' ? 'mr-auto' : 'ml-auto'}`}>
+                      <span className="w-5 h-5 rounded bg-slate-800 border border-slate-700" />
+                      <span className="w-10 h-5 rounded bg-slate-800 border border-slate-700" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Logo Name Color</label>
@@ -1838,7 +2058,7 @@ ${effectiveContent}`
                       onChange={(e) => setSiteNameColor(e.target.value)}
                       className="w-10 h-10 rounded border-0 bg-transparent cursor-pointer"
                     />
-                    <button onClick={() => setSiteNameColor('')} className="text-[10px] text-slate-400 hover:text-white">Clear</button>
+                    <button type="button" onClick={() => setSiteNameColor('')} className="text-[10px] text-slate-400 hover:text-white">Clear</button>
                   </div>
                 </div>
                 <div>

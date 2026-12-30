@@ -2,6 +2,29 @@
  * Dynamic Favicon and Document Title Synchronization helper
  */
 
+export function resolveFaviconUrl(options: {
+  siteFavicon?: string | null;
+  siteLogo?: string | null;
+  siteName?: string | null;
+  primaryColor?: string | null;
+}): string {
+  const cleanFavicon = options.siteFavicon && !options.siteFavicon.includes('cJk7YcMb')
+    ? options.siteFavicon.trim()
+    : '';
+  if (cleanFavicon) return cleanFavicon;
+
+  const cleanLogo = options.siteLogo && !options.siteLogo.includes('cJk7YcMb')
+    ? options.siteLogo.trim()
+    : '';
+  if (cleanLogo) return cleanLogo;
+
+  const effectiveName = options.siteName?.trim() || 'S';
+  const char = effectiveName.charAt(0).toUpperCase() || 'S';
+  const color = options.primaryColor?.trim() || '#6366f1';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${color}"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-family="system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif" font-size="36" font-weight="bold" fill="#ffffff">${char}</text></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 export function updateFavicon(iconUrl: string | null | undefined): void {
   if (typeof document === 'undefined') return;
 

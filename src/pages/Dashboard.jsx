@@ -582,7 +582,7 @@ export default function Dashboard() {
               onClick={() => {
                 pendingRoleTabRef.current = '';
                 setActiveSection(section.id);
-                setActiveSubSection('');
+                setActiveSubSection(section.id === 'site' ? 'Website Builder' : '');
                 setSectionMenuOpen(!section.isRoleTab);
               }}
             >
@@ -769,9 +769,9 @@ export default function Dashboard() {
             setBrands={setBrands}
             refreshBrands={refreshBrands}
           />
-        ) : activeSection === 'site' && MY_SITE_SECTION_TABS.has(activeSubSection) ? (
+        ) : activeSection === 'site' && (!activeSubSection || MY_SITE_SECTION_TABS.has(activeSubSection)) ? (
           <MySiteWorkspace
-            activeSubSection={activeSubSection}
+            activeSubSection={activeSubSection || 'Website Builder'}
             user={user}
             brands={brands}
             selectedBrandId={selectedBrandId}

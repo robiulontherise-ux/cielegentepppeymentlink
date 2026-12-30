@@ -128,6 +128,10 @@ export interface SiteSettings {
   id: string;
   site_name: string;
   site_logo: string;
+  site_favicon?: string;
+  logo_position?: 'left' | 'center' | 'right';
+  site_name_bold?: boolean;
+  show_site_name?: boolean;
   site_name_color?: string;
   site_name_size?: string;
   primary_color: string;
