@@ -151,6 +151,8 @@ export interface NcPostPayload {
   seoKeywords?: string[] | string;
   og_image?: string;
   isHidden?: boolean;
+  status?: 'published' | 'draft';
+  show_on_home?: boolean;
   serial?: number;
   course_id?: string;
   sync_to_social_agent?: boolean;
@@ -346,6 +348,24 @@ export function ncDeleteCourse(site: NcSiteRef | null, courseId: string) {
   return ncRequest(`/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}`, { method: 'DELETE', site });
 }
 
+export function ncImportCourseContent(
+  site: NcSiteRef | null,
+  targetCourseId: string,
+  payload: {
+    source_course_id: string;
+    mode: 'subject' | 'lesson';
+    source_subject_id?: string;
+    source_lesson_id?: string;
+    target_subject_id?: string;
+    target_subject_name?: string;
+  },
+) {
+  return ncRequest<{ ok: boolean; course?: any; imported_count?: number; message?: string }>(
+    `/api/nc/v1/admin/courses/${encodeURIComponent(targetCourseId)}/import`,
+    { method: 'POST', site, body: payload },
+  );
+}
+
 // Coupons (ecommerce + edtech). Validation and used_count happen on the server.
 export function ncListCoupons(site: NcSiteRef | null) {
   return ncRequest('/api/nc/v1/admin/coupons', { method: 'GET', site });
@@ -452,8 +472,12 @@ export interface NcEdtechMediaUploadResult {
   lesson_id?: string;
   video_r2_key?: string;
   thumb_r2_key?: string;
+  notes_key?: string;
+  notes_r2_key?: string;
+  notes_name?: string;
   video_playback_url?: string;
   thumb_playback_url?: string;
+  notes_download_url?: string;
   message?: string;
 }
 
@@ -483,6 +507,7 @@ export function ncUploadEdtechMedia(
     lesson_id?: string;
     video?: File | null;
     thumbnail?: File | null;
+    notes?: File | null;
   },
   onProgress?: (percent: number) => void,
 ): Promise<NcResult<NcEdtechMediaUploadResult>> {
@@ -497,6 +522,7 @@ export function ncUploadEdtechMedia(
   if (payload.lesson_id) form.append('lesson_id', payload.lesson_id);
   if (payload.video) form.append('video', payload.video);
   if (payload.thumbnail) form.append('thumbnail', payload.thumbnail);
+  if (payload.notes) form.append('notes', payload.notes);
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -629,6 +655,7 @@ export default {
   ncListCourses,
   ncSaveCourse,
   ncDeleteCourse,
+  ncImportCourseContent,
   ncUploadEdtechMedia,
   ncStreamDirectUpload,
   ncUploadToDirectUrl,

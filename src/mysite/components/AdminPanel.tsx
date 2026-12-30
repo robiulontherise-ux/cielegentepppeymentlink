@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown';
 import { Category, Post, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
-import { ncGetSite, ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
+import { ncGetSite, ncIsSiteConfigured, ncListCourses, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
@@ -40,7 +40,8 @@ import {
   GraduationCap,
   Copy,
   Video,
-  ChevronDown
+  ChevronDown,
+  EyeOff
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -451,6 +452,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showFullPost, setShowFullPost] = useState(false);
   const [showAsLanding, setShowAsLanding] = useState(false);
   const [isCustomPage, setIsCustomPage] = useState(false);
+  const [postStatus, setPostStatus] = useState<'published' | 'draft'>('published');
+  const [showOnHome, setShowOnHome] = useState(true);
+  const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
+  const [availableCourses, setAvailableCourses] = useState<Array<{ course_id: string; title?: string; state?: string; status?: string }>>([]);
+  const [customCourseIdMode, setCustomCourseIdMode] = useState(false);
   const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form' | 'gadget'>('physical');
   const [digitalSettings, setDigitalSettings] = useState<any>({ buttons: [] });
   // Inventory (3 ON/OFF controls) — completely separate from the courier settings.
@@ -1010,6 +1016,21 @@ ${defaultHomeContent}`
     }
   }, [activeTab, designerSiteKind]);
 
+  // Keep EdTech Course ID dropdown synced with independent courses created in Courses & Videos.
+  useEffect(() => {
+    if (designerSiteKind !== 'edtech') return;
+    if (!ncIsSiteConfigured(designerSiteRef)) return;
+    let active = true;
+    ncListCourses(designerSiteRef)
+      .then((res) => {
+        if (!active || !res.ok) return;
+        const list = Array.isArray((res.data as any)?.courses) ? (res.data as any).courses : [];
+        setAvailableCourses(list);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [designerSiteKind, designerSiteRef.brand_unique_code, designerSiteRef.subdomain, designerSiteRef.domain, activeTab]);
+
   const designerRedAlert = checkDesignerRedAlert(designerBlocks, isLiveCode ? postContent : undefined);
 
   const resetDesignerState = () => {
@@ -1278,6 +1299,9 @@ ${defaultHomeContent}`
     setShowFullPost(false);
     setShowAsLanding(false);
     setIsCustomPage(isPage);
+    setPostStatus('published');
+    setShowOnHome(!isPage);
+    setCustomCourseIdMode(false);
     setSeoTitle('');
     setSeoDescription('');
     setSeoKeywords('');
@@ -1326,6 +1350,9 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostThumbnail(p.thumbnail);
     setPostContent(p.content);
     setIsCustomPage(p.is_custom_page ?? false);
+    setPostStatus(p.status === 'draft' ? 'draft' : 'published');
+    setShowOnHome(p.show_on_home !== false);
+    setCustomCourseIdMode(false);
     setSeoTitle(cleanTitle);
     setSeoDescription(p.summary || '');
     setSeoKeywords(Array.isArray(p.tags) ? p.tags.join(', ') : (p.tags || ''));
@@ -1503,6 +1530,8 @@ ${effectiveContent}`
       seo_description: effectiveSummary,
       seo_keywords: tagsArray,
       is_hidden: isCustomPage,
+      status: postStatus,
+      show_on_home: showOnHome,
     } as Post;
 
     // ---- No-Code Middle Worker publish (JWT + R2 thumbnail + serial), Supabase is the fallback ----
@@ -1531,6 +1560,8 @@ ${effectiveContent}`
             seoKeywords: tagsArray,
             og_image: newOrUpdatedPost.thumbnail,
             isHidden: isCustomPage,
+            status: postStatus,
+            show_on_home: showOnHome,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim() || undefined,
             sync_to_social_agent: syncToSocialAgent,
@@ -1557,11 +1588,16 @@ ${effectiveContent}`
           ...newOrUpdatedPost,
           serial: typeof result.data?.serial === 'number' ? result.data.serial : newOrUpdatedPost.serial,
           course_id: result.data?.post?.course_id || newOrUpdatedPost.course_id,
+          status: result.data?.post?.status === 'draft' ? 'draft' : postStatus,
+          show_on_home: result.data?.post?.show_on_home !== undefined ? result.data.post.show_on_home !== false : showOnHome,
         };
         onPostPublished?.(savedPost);
-        showNotice(isCustomPage
-          ? (editingPost ? 'Hidden page updated on your No-Code site!' : 'Hidden page published to your No-Code site!')
-          : (editingPost ? 'Post updated on your No-Code site!' : 'Post published to your No-Code site!')
+        showNotice(
+          postStatus === 'draft'
+            ? (isCustomPage ? 'Page saved as Draft (hidden from visitors).' : 'Post saved as Draft (unpublished).')
+            : (isCustomPage
+              ? (editingPost ? 'Hidden page updated on your No-Code site!' : 'Hidden page published to your No-Code site!')
+              : (editingPost ? 'Post updated on your No-Code site!' : 'Post published to your No-Code site!')),
         );
         setActiveTab(isCustomPage ? 'pages' : 'posts');
         return;
@@ -1572,11 +1608,69 @@ ${effectiveContent}`
     }
 
     await onSavePost(newOrUpdatedPost);
-    showNotice(isCustomPage 
-      ? (editingPost ? 'Custom Page updated successfully!' : 'New Page published successfully!')
-      : (editingPost ? 'Post updated successfully!' : 'New post published successfully!')
+    showNotice(
+      postStatus === 'draft'
+        ? (isCustomPage ? 'Page saved as Draft.' : 'Post saved as Draft.')
+        : (isCustomPage
+          ? (editingPost ? 'Custom Page updated successfully!' : 'New Page published successfully!')
+          : (editingPost ? 'Post updated successfully!' : 'New post published successfully!')),
     );
     setActiveTab(isCustomPage ? 'pages' : 'posts');
+  };
+
+  const handleTogglePostField = async (post: Post, patch: { status?: 'published' | 'draft'; show_on_home?: boolean }) => {
+    setTogglingPostId(post.id);
+    const nextStatus: 'published' | 'draft' = patch.status ?? (post.status === 'draft' ? 'published' : 'draft');
+    const nextShowOnHome: boolean = patch.show_on_home !== undefined ? patch.show_on_home : (post.show_on_home !== false);
+    const updatedPost: Post = {
+      ...post,
+      status: nextStatus,
+      show_on_home: nextShowOnHome,
+    };
+    const ncSite = siteSettings as any;
+    const categorySlug = (post as any).category_slug || categories.find((c) => c.id === post.category_id)?.slug || 'general';
+    try {
+      if (ncIsSiteConfigured(ncSite)) {
+        const result = await ncPublishPost(
+          ncSite,
+          {
+            slug: post.slug,
+            title: post.title || post.slug,
+            body: post.content,
+            category: categorySlug,
+            price: Number(post.price) || 0,
+            thumb_url: post.thumbnail,
+            product_type: post.product_type || 'digital',
+            isHidden: Boolean((post as any).is_hidden || post.is_custom_page),
+            status: nextStatus,
+            show_on_home: nextShowOnHome,
+            course_id: post.course_id || undefined,
+            serial: typeof post.serial === 'number' && post.serial > 0 ? post.serial : undefined,
+          },
+          { category: categorySlug, slug: post.slug },
+        );
+        if (!result.ok && result.status !== 404) {
+          showNotice(result.data?.message || 'Failed to update post visibility.');
+          return;
+        }
+        if (result.status === 404) {
+          await onSavePost(updatedPost);
+        } else {
+          onPostPublished?.(updatedPost);
+        }
+      } else {
+        await onSavePost(updatedPost);
+      }
+      if (patch.status !== undefined) {
+        showNotice(nextStatus === 'draft' ? `"${post.title || post.slug}" unpublished (Draft).` : `"${post.title || post.slug}" published!`);
+      } else {
+        showNotice(nextShowOnHome ? `"${post.title || post.slug}" is now shown on Home.` : `"${post.title || post.slug}" set to Landing Only.`);
+      }
+    } catch (error: any) {
+      showNotice('Update failed: ' + (error?.message || 'unknown error'));
+    } finally {
+      setTogglingPostId(null);
+    }
   };
 
   const handleSaveCategoryForm = async (e: React.FormEvent) => {
@@ -1820,7 +1914,20 @@ ${effectiveContent}`
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                             {categoryObj?.name || 'Uncategorized'}
                           </span>
-
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                              post.status === 'draft'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            }`}
+                          >
+                            {post.status === 'draft' ? 'Draft' : 'Published'}
+                          </span>
+                          {post.show_on_home === false && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                              Landing Only
+                            </span>
+                          )}
                           <span className="text-[10px] text-slate-500">
                             {new Date(post.created_at).toLocaleDateString()}
                           </span>
@@ -1837,7 +1944,21 @@ ${effectiveContent}`
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">
+                      <button
+                        type="button"
+                        disabled={togglingPostId === post.id}
+                        onClick={() => void handleTogglePostField(post, { show_on_home: post.show_on_home === false })}
+                        className={`p-2 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                          post.show_on_home === false
+                            ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30'
+                            : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                        }`}
+                        title={post.show_on_home === false ? 'Show on Home Page' : 'Hide from Home (Landing Page Only)'}
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        <span>{post.show_on_home === false ? 'Landing Only' : 'Home: On'}</span>
+                      </button>
                       <button
                         onClick={() => {
                           navigator.clipboard.writeText(window.location.origin + '/#post/' + post.slug);
@@ -1848,6 +1969,20 @@ ${effectiveContent}`
                       >
                         <Link className="w-3.5 h-3.5 text-slate-400" />
                         <span>Copy Link</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={togglingPostId === post.id}
+                        onClick={() => void handleTogglePostField(post, { status: post.status === 'draft' ? 'published' : 'draft' })}
+                        className={`p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                          post.status === 'draft'
+                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30'
+                            : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30'
+                        }`}
+                        title={post.status === 'draft' ? 'Publish Post' : 'Unpublish Post (Set as Draft)'}
+                      >
+                        {post.status === 'draft' ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        <span>{post.status === 'draft' ? 'Publish' : 'Unpublish'}</span>
                       </button>
                       <button
                         onClick={() => handleEditPost(post)}
@@ -1908,6 +2043,20 @@ ${effectiveContent}`
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-300">
                         Page
                       </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                          post.status === 'draft'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        }`}
+                      >
+                        {post.status === 'draft' ? 'Draft' : 'Published'}
+                      </span>
+                      {post.show_on_home === false && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                          Landing Only
+                        </span>
+                      )}
                       <span className="text-[10px] text-slate-500 font-medium">
                         {new Date(post.created_at).toLocaleDateString()}
                       </span>
@@ -1920,7 +2069,7 @@ ${effectiveContent}`
                       )}
                     </h3>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0 self-end md:self-center mt-4">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center mt-4">
                     <button
                       onClick={() => {
                         navigator.clipboard.writeText(window.location.origin + '/#post/' + post.slug);
@@ -1931,6 +2080,19 @@ ${effectiveContent}`
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-slate-400"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
                       <span>Copy Link</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={togglingPostId === post.id}
+                      onClick={() => void handleTogglePostField(post, { status: post.status === 'draft' ? 'published' : 'draft' })}
+                      className={`p-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                        post.status === 'draft'
+                          ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30'
+                      }`}
+                    >
+                      {post.status === 'draft' ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      <span>{post.status === 'draft' ? 'Publish' : 'Unpublish'}</span>
                     </button>
                     <button
                       onClick={() => handleEditPost(post)}
@@ -3071,10 +3233,18 @@ ${effectiveContent}`
               <div className="flex items-center gap-2">
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white text-xs font-bold shadow-md shadow-indigo-600/30 flex items-center gap-1.5 cursor-pointer"
+                  className={`px-5 py-2 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-1.5 cursor-pointer ${
+                    postStatus === 'draft'
+                      ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/25'
+                      : 'bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 shadow-indigo-600/30'
+                  }`}
                 >
                   <Save className="w-4 h-4" />
-                  <span>{ncIsSiteConfigured(siteSettings as any) ? 'Publish to No-Code Site' : 'Publish'}</span>
+                  <span>
+                    {postStatus === 'draft'
+                      ? 'Save as Draft'
+                      : (ncIsSiteConfigured(siteSettings as any) ? 'Publish to No-Code Site' : 'Publish')}
+                  </span>
                 </button>
               </div>
             </div>
@@ -3161,14 +3331,51 @@ ${effectiveContent}`
 
                 {designerSiteKind === 'edtech' ? (
                   <div className="md:col-span-2">
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Course ID</label>
-                    <input
-                      type="text"
-                      placeholder="math-101"
-                      value={courseId}
-                      onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
-                    />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-300">Linked Course</label>
+                      <button
+                        type="button"
+                        onClick={() => setCustomCourseIdMode((v) => !v)}
+                        className="text-[10px] text-indigo-300 hover:text-indigo-200 cursor-pointer"
+                      >
+                        {customCourseIdMode ? 'Use dropdown' : 'Custom ID'}
+                      </button>
+                    </div>
+                    {customCourseIdMode ? (
+                      <input
+                        type="text"
+                        placeholder="math-101"
+                        value={courseId}
+                        onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
+                      />
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={courseId}
+                          onChange={(e) => setCourseId(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">No linked course</option>
+                          {availableCourses.map((c) => (
+                            <option key={c.course_id} value={c.course_id}>
+                              {(c.title || c.course_id)} ({c.course_id}){(c.state === 'archived' || c.status === 'archived') ? ' [archived]' : ''}
+                            </option>
+                          ))}
+                          {courseId && !availableCourses.some((c) => c.course_id === courseId) && (
+                            <option value={courseId}>{courseId} (custom)</option>
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('courses')}
+                          title="Manage Courses & Videos"
+                          className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 shrink-0 cursor-pointer"
+                        >
+                          <GraduationCap className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="md:col-span-1">
@@ -3182,6 +3389,41 @@ ${effectiveContent}`
                       className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/80">
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-slate-300">Status:</label>
+                  <select
+                    value={postStatus}
+                    onChange={(e) => setPostStatus(e.target.value === 'draft' ? 'draft' : 'published')}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="published">Published (Live)</option>
+                    <option value="draft">Draft (Unpublished)</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showOnHome}
+                    onChange={(e) => setShowOnHome(e.target.checked)}
+                    className="w-4 h-4 accent-cyan-500 rounded"
+                  />
+                  <span className="text-xs font-semibold text-cyan-200 whitespace-nowrap">
+                    Show on Home Page
+                  </span>
+                </label>
+                {!showOnHome && (
+                  <span className="text-[11px] text-cyan-300/85">
+                    Landing Page Only — hidden from Home/category grids, still accessible via direct URL and footer links.
+                  </span>
+                )}
+                {postStatus === 'draft' && (
+                  <span className="text-[11px] text-amber-300/90">
+                    Unpublished — hidden from homepage, categories, sitemap, and direct visitor URLs (404).
+                  </span>
                 )}
               </div>
 

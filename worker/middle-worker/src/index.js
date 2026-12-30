@@ -40,6 +40,8 @@ import {
   emptyRoomState,
   integrationState,
   LINE_BUSY_MESSAGE,
+  courseReferencesMediaKey,
+  importCurriculumFromCourse,
   listenerQueuePosition,
   normalizeCurriculum,
   normalizeEdtechQuota,
@@ -1033,6 +1035,8 @@ export function postSummary(record, serial) {
     product_category: record.product_category || 'ecommerce',
     price: Number(record.price) || 0,
     isHidden: record.isHidden === true,
+    status: normalizePostStatus(record.status),
+    show_on_home: record.show_on_home !== false,
     course_id: record.course_id || '',
     // Inventory summary (3 ON/OFF controls) + gadget authenticity badge.
     stock: stock.stock,
@@ -1105,8 +1109,19 @@ export async function readAllPostIndex(env, brandCode) {
   return sortIndexBySerial(merged);
 }
 
+export const POST_STATUSES = Object.freeze(['published', 'draft']);
+
+export function normalizePostStatus(value, fallback = 'published') {
+  const raw = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  if (raw === 'draft' || raw === 'unpublished') return 'draft';
+  if (raw === 'published') return 'published';
+  return fallback;
+}
+
 export function filterPublicPosts(list) {
-  return (Array.isArray(list) ? list : []).filter((item) => item && item.isHidden !== true);
+  return (Array.isArray(list) ? list : []).filter(
+    (item) => item && item.isHidden !== true && normalizePostStatus(item.status) !== 'draft' && item.show_on_home !== false,
+  );
 }
 
 // Locate a post record without knowing its category (legacy /:slug admin routes).
@@ -1181,7 +1196,14 @@ export function normalizeCourseRecord(body = {}, existing = null) {
   return {
     course_id: normalizeCourseId(body.course_id || base.course_id),
     title: safeText(body.title, 140) || base.title || '',
-    state: normalizeCourseState(body.state !== undefined ? body.state : base.state, 'active'),
+    state: normalizeCourseState(
+      body.state !== undefined ? body.state : (body.status !== undefined ? body.status : base.state),
+      'active',
+    ),
+    status: normalizeCourseState(
+      body.state !== undefined ? body.state : (body.status !== undefined ? body.status : base.state),
+      'active',
+    ),
     revoked_access: revokedAccess,
     class_name: curriculum.class_name,
     subject: curriculum.subject,
@@ -2342,6 +2364,9 @@ export async function handleWorkerGetPost(request, env, slug, categoryParam) {
     if (!post) post = await readBrandKv(env, postKeys.legacyPost(brand, cleanSlug), null);
   }
   if (!post) return json({ message: 'Post not found.' }, 404, request, env);
+  if (normalizePostStatus(post.status) === 'draft') {
+    return json({ message: 'Post not found.' }, 404, request, env);
+  }
   return json({ ok: true, post }, 200, request, env);
 }
 
@@ -2671,6 +2696,10 @@ function parsePostFields(body, existing, siteType = '') {
     video_thumbnail: safeHttpsUrl(body.video_thumbnail !== undefined ? body.video_thumbnail : base.video_thumbnail),
     video_radius: Math.max(0, Math.min(40, Math.round(Number(body.video_radius !== undefined ? body.video_radius : base.video_radius) || 0))),
     isHidden,
+    status: normalizePostStatus(body.status !== undefined ? body.status : base.status, 'published'),
+    show_on_home: body.show_on_home !== undefined
+      ? !(body.show_on_home === false || body.show_on_home === 'false' || body.show_on_home === 0 || body.show_on_home === '0')
+      : (base.show_on_home !== false),
     course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
     sync_to_social_agent: body.sync_to_social_agent !== undefined
       ? truthyFlag(body.sync_to_social_agent)
@@ -2820,7 +2849,7 @@ async function syncNoCodePostPaylink(request, env, check, record) {
           link_id: syncedLinkId,
           pay_url: syncedPayUrl,
           sync_to_social_agent: true,
-          active: record.isHidden !== true,
+          active: record.isHidden !== true && normalizePostStatus(record.status) !== 'draft',
         },
       ).catch(() => {});
 
@@ -2852,7 +2881,7 @@ async function syncNoCodePostPaylink(request, env, check, record) {
           sig: syncedSig,
           ts: syncedTs,
           slug: record.slug,
-          active: record.isHidden !== true,
+          active: record.isHidden !== true && normalizePostStatus(record.status) !== 'draft',
           source: 'nocode_post',
         },
       ).catch(() => {});
@@ -3216,6 +3245,14 @@ export async function handleAdminUpload(request, env) {
 
 const EDTECH_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
 const EDTECH_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB Worker multipart ceiling
+const EDTECH_NOTES_TYPES = {
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+};
+const EDTECH_NOTES_MAX_BYTES = 25 * 1024 * 1024; // 25 MB private lesson PDF/notes ceiling
 const EDTECH_MEDIA_MIME_BY_EXT = {
   mp4: 'video/mp4',
   webm: 'video/webm',
@@ -3223,6 +3260,11 @@ const EDTECH_MEDIA_MIME_BY_EXT = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
 export function normalizeEdtechClientSegment(site, fallbackBrand = '') {
@@ -3260,7 +3302,7 @@ function inferEdtechMime(objectKey, fallback = 'application/octet-stream') {
   return (match && EDTECH_MEDIA_MIME_BY_EXT[match[1].toLowerCase()]) || fallback;
 }
 
-// POST /api/nc/v1/admin/edtech/media-upload -> optional paired video + thumbnail in private R2.
+// POST /api/nc/v1/admin/edtech/media-upload -> optional video + thumbnail + private PDF/notes in private R2.
 export async function handleAdminEdtechMediaUpload(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
@@ -3273,15 +3315,19 @@ export async function handleAdminEdtechMediaUpload(request, env) {
   const lessonId = normalizeCourseId(form.get('lesson_id')) || `lesson-${crypto.randomUUID().slice(0, 8)}`;
   const videoFile = form.get('video');
   const thumbFile = form.get('thumbnail');
+  const notesFile = form.get('notes');
   const hasVideo = videoFile && typeof videoFile.arrayBuffer === 'function';
   const hasThumb = thumbFile && typeof thumbFile.arrayBuffer === 'function';
-  if (!hasVideo && !hasThumb) {
-    return json({ message: 'At least one video or thumbnail file is required.' }, 400, request, env);
+  const hasNotes = notesFile && typeof notesFile.arrayBuffer === 'function';
+  if (!hasVideo && !hasThumb && !hasNotes) {
+    return json({ message: 'At least one video, thumbnail, or PDF/notes file is required.' }, 400, request, env);
   }
 
   const clientSegment = normalizeEdtechClientSegment(check.site, check.brandCode);
   let videoKey = '';
   let thumbKey = '';
+  let notesKey = '';
+  let notesName = '';
 
   if (hasVideo) {
     const contentType = String(videoFile.type || '').toLowerCase();
@@ -3309,6 +3355,25 @@ export async function handleAdminEdtechMediaUpload(request, env) {
     });
   }
 
+  if (hasNotes) {
+    const rawType = String(notesFile.type || '').split(';')[0].trim().toLowerCase();
+    const rawName = String(notesFile.name || 'notes.pdf').trim();
+    const extFromName = (/\.([a-z0-9]+)$/i.exec(rawName)?.[1] || '').toLowerCase();
+    const ext = EDTECH_NOTES_TYPES[rawType]
+      || (['pdf', 'txt', 'md', 'doc', 'docx'].includes(extFromName) ? extFromName : '');
+    if (!ext) return json({ message: 'Only PDF, TXT, MD, DOC, and DOCX notes files are allowed.' }, 415, request, env);
+    if (notesFile.size <= 0 || notesFile.size > EDTECH_NOTES_MAX_BYTES) {
+      return json({ message: 'Notes files must be 25 MB or smaller.' }, 413, request, env);
+    }
+    const contentType = EDTECH_NOTES_TYPES[rawType] ? rawType : (EDTECH_MEDIA_MIME_BY_EXT[ext] || 'application/octet-stream');
+    notesName = rawName.replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 120) || `notes.${ext}`;
+    notesKey = `${clientSegment}/${check.brandCode}/${courseId}/notes/${lessonId}/${crypto.randomUUID()}.${ext}`;
+    await env.EDTECH_MEDIA.put(notesKey, await notesFile.arrayBuffer(), {
+      httpMetadata: { contentType, cacheControl: 'private, no-store' },
+      customMetadata: { filename: notesName },
+    });
+  }
+
   const playbackBase = `/api/nc/v1/account/course/${encodeURIComponent(courseId)}/media?key=`;
   return json({
     ok: true,
@@ -3318,12 +3383,16 @@ export async function handleAdminEdtechMediaUpload(request, env) {
     lesson_id: lessonId,
     video_r2_key: videoKey,
     thumb_r2_key: thumbKey,
+    notes_key: notesKey,
+    notes_r2_key: notesKey,
+    notes_name: notesName,
     video_playback_url: videoKey ? `${playbackBase}${encodeURIComponent(videoKey)}` : '',
     thumb_playback_url: thumbKey ? `${playbackBase}${encodeURIComponent(thumbKey)}` : '',
+    notes_download_url: notesKey ? `${playbackBase}${encodeURIComponent(notesKey)}` : '',
   }, 201, request, env);
 }
 
-// GET /api/nc/v1/account/course/:course_id/media?key=... -> auth-gated private R2 playback with HTTP Range.
+// GET /api/nc/v1/account/course/:course_id/media?key=... -> auth-gated private R2 playback / PDF notes download.
 export async function handleAccountCourseMedia(request, env, courseIdParam, url) {
   const courseId = normalizeCourseId(courseIdParam);
   if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
@@ -3337,18 +3406,36 @@ export async function handleAccountCourseMedia(request, env, courseIdParam, url)
   }
   const site = await readPool(env, poolKeys.site(access.brandCode), null);
   const clientSegment = normalizeEdtechClientSegment(site, access.brandCode);
-  const expectedPrefix = `${clientSegment}/${access.brandCode}/${courseId}/`;
-  if (!key.startsWith(expectedPrefix)) {
+  const brandPrefix = `${clientSegment}/${access.brandCode}/`;
+  const coursePrefix = `${brandPrefix}${courseId}/`;
+  if (!key.startsWith(brandPrefix)) {
     return json({ message: 'Access denied for this media key.', code: 'CROSS_SCOPE_DENIED' }, 403, request, env);
   }
-  const rest = key.slice(expectedPrefix.length).split('/');
+  let rest;
+  if (key.startsWith(coursePrefix)) {
+    rest = key.slice(coursePrefix.length).split('/');
+  } else {
+    // Allow cross-course linked lessons ONLY when this exact key is explicitly referenced
+    // in the requesting course's curriculum AND still scoped to the same client+brand.
+    const brandRest = key.slice(brandPrefix.length).split('/');
+    if (brandRest.length !== 4) {
+      return json({ message: 'Access denied for this media key.', code: 'CROSS_SCOPE_DENIED' }, 403, request, env);
+    }
+    const targetCourse = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+    if (!courseReferencesMediaKey(targetCourse, key)) {
+      return json({ message: 'Access denied for this media key.', code: 'CROSS_SCOPE_DENIED' }, 403, request, env);
+    }
+    rest = brandRest.slice(1);
+  }
   if (
     rest.length !== 3
-    || (rest[0] !== 'videos' && rest[0] !== 'thumbnails')
+    || (rest[0] !== 'videos' && rest[0] !== 'thumbnails' && rest[0] !== 'notes')
     || rest.some((seg) => !seg || seg === '.' || seg === '..' || !SAFE_MEDIA_SEGMENT_RE.test(seg))
   ) {
     return json({ message: 'Invalid media key.', code: 'INVALID_KEY' }, 403, request, env);
   }
+  const isNotes = rest[0] === 'notes';
+  const wantsDownload = url?.searchParams?.get('download') === '1';
 
   const rangeHeader = request.headers.get('range');
   if (rangeHeader) {
@@ -3398,6 +3485,13 @@ export async function handleAccountCourseMedia(request, env, courseIdParam, url)
   if (typeof object.writeHttpMetadata === 'function') object.writeHttpMetadata(headers);
   headers.set('cache-control', 'private, no-store');
   headers.set('accept-ranges', 'bytes');
+  if (isNotes) {
+    const safeName = String(object.customMetadata?.filename || rest[2] || 'notes.pdf')
+      .replace(/[^a-zA-Z0-9._ -]/g, '_')
+      .slice(0, 120);
+    const disposition = wantsDownload ? 'attachment' : 'inline';
+    headers.set('content-disposition', `${disposition}; filename="${safeName}"`);
+  }
   return new Response(object.body, { status: 200, headers });
 }
 
@@ -3634,15 +3728,58 @@ export async function handleAdminListCourses(request, env) {
 }
 
 // POST /api/nc/v1/admin/courses -> create or patch the course access page record.
+// Independent from posts: auto-generates a clean course_id from title when omitted.
 export async function handleAdminSaveCourse(request, env, courseIdParam) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
   const body = await readJson(request);
-  const courseId = normalizeCourseId(courseIdParam || body.course_id);
-  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const courseId = normalizeCourseId(courseIdParam || body.course_id || body.title);
+  if (!courseId) return json({ message: 'A valid course_id or title is required.' }, 400, request, env);
   const record = await ensureCourseRecord(env, check.brandCode, courseId, body);
   await purgeClientWorkerCache(check.site, env);
   return json({ ok: true, course: record }, 200, request, env);
+}
+
+// POST /api/nc/v1/admin/courses/:course_id/import -> link/import a module or lesson
+// from another course/archive inside the same brand (zero duplicate large media files).
+export async function handleAdminImportCourseContent(request, env, courseIdParam) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const targetCourseId = normalizeCourseId(courseIdParam);
+  if (!targetCourseId) return json({ message: 'A valid target course_id is required.' }, 400, request, env);
+  const body = await readJson(request);
+  const sourceCourseId = normalizeCourseId(body.source_course_id);
+  if (!sourceCourseId) return json({ message: 'A valid source_course_id is required.' }, 400, request, env);
+  if (sourceCourseId === targetCourseId) {
+    return json({ message: 'Cannot import from the same course.' }, 400, request, env);
+  }
+  const [targetCourse, sourceCourse] = await Promise.all([
+    readBrandKv(env, courseKeys.course(check.brandCode, targetCourseId), null),
+    readBrandKv(env, courseKeys.course(check.brandCode, sourceCourseId), null),
+  ]);
+  if (!targetCourse) return json({ message: 'Target course not found.' }, 404, request, env);
+  if (!sourceCourse) return json({ message: 'Source course not found.' }, 404, request, env);
+  const imported = importCurriculumFromCourse(targetCourse, sourceCourse, {
+    mode: body.mode,
+    source_subject_id: body.source_subject_id,
+    source_lesson_id: body.source_lesson_id,
+    target_subject_id: body.target_subject_id,
+    target_subject_name: body.target_subject_name,
+  });
+  if (!imported.ok) {
+    const status = imported.error.includes('not_found') ? 404 : 400;
+    return json({ message: `Import failed: ${imported.error}`, code: imported.error }, status, request, env);
+  }
+  const saved = await ensureCourseRecord(env, check.brandCode, targetCourseId, {
+    subjects: imported.curriculum.subjects,
+  });
+  await purgeClientWorkerCache(check.site, env);
+  return json({
+    ok: true,
+    course: saved,
+    imported_count: imported.imported_count,
+    source_course_id: sourceCourseId,
+  }, 200, request, env);
 }
 
 export async function handleAdminDeleteCourse(request, env, courseIdParam) {
@@ -4241,17 +4378,22 @@ export async function handleAccountCourses(request, env) {
       }
     }
     const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(brandCode, courseId), null));
-    const lessons = Array.isArray(course.lessons) ? course.lessons : (Array.isArray(course.curriculum) ? course.curriculum : []);
+    const subjectLessonCount = Array.isArray(course.subjects)
+      ? course.subjects.reduce((sum, s) => sum + (Array.isArray(s?.lessons) ? s.lessons.length : 0), 0)
+      : 0;
+    const flatLessons = Array.isArray(course.lessons) ? course.lessons : (Array.isArray(course.curriculum) ? course.curriculum : []);
+    const lessonsCount = subjectLessonCount || flatLessons.length;
     const live = course.live_class && typeof course.live_class === 'object' ? course.live_class : {};
     courses.push({
       course_id: courseId,
       title: course.title || `Course ${courseId}`,
       state: courseState,
+      status: courseState,
       archived: courseState === 'archived',
       can_join_live: courseState === 'active',
       can_start_exam: courseState === 'active',
       admin: isOwner,
-      lessons_count: lessons.length,
+      lessons_count: lessonsCount,
       live: {
         scheduled: Boolean(live.schedule_at),
         schedule_at: live.schedule_at || '',
@@ -4856,6 +4998,10 @@ export default {
       const curriculumMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/reorder$/);
       if (curriculumMatch && method === 'POST') {
         return await handleAdminReorderCurriculum(request, env, decodeURIComponent(curriculumMatch[1]));
+      }
+      const courseImportMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/import$/);
+      if (courseImportMatch && method === 'POST') {
+        return await handleAdminImportCourseContent(request, env, decodeURIComponent(courseImportMatch[1]));
       }
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/topup/credit') {
         return await handleInternalEdtechTopupCredit(request, env);

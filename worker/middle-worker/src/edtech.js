@@ -151,6 +151,9 @@ export function normalizeLesson(entry, index = 0, subjectId = '') {
     thumb_r2_key: text(entry.thumb_r2_key, 300),
     notes_url: safeUrl(entry.notes_url),
     notes_key: text(entry.notes_key, 300),
+    notes_name: text(entry.notes_name, 160),
+    source_course_id: normalizeId(entry.source_course_id, ''),
+    source_lesson_id: normalizeId(entry.source_lesson_id, ''),
     live: {
       title: text(liveInput.title || entry.title, 160),
       schedule_at: text(liveInput.schedule_at, 40),
@@ -173,6 +176,8 @@ export function normalizeSubject(entry, index = 0) {
     id,
     name: text(entry.name || entry.title, 120) || `Subject ${index + 1}`,
     serial: int(entry.serial, index + 1, 10000) || index + 1,
+    source_course_id: normalizeId(entry.source_course_id, ''),
+    source_subject_id: normalizeId(entry.source_subject_id, ''),
     lessons,
   };
 }
@@ -245,6 +250,134 @@ export function reorderCurriculum(record, body = {}) {
     });
   }
   return curriculum;
+}
+
+// Checks whether a course's curriculum explicitly references a given private R2 key
+// (allows cross-course linked lessons to stream/download safely without copying files).
+export function courseReferencesMediaKey(course, key) {
+  const target = text(key, 400);
+  if (!target || !course || typeof course !== 'object') return false;
+  const subjects = Array.isArray(course.subjects) ? course.subjects : [];
+  for (const subject of subjects) {
+    const lessons = Array.isArray(subject?.lessons) ? subject.lessons : [];
+    for (const lesson of lessons) {
+      if (
+        lesson
+        && (lesson.video_r2_key === target || lesson.thumb_r2_key === target || lesson.notes_key === target)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function uniqueId(base, usedSet) {
+  const root = normalizeId(base, 'item').slice(0, 52);
+  let candidate = root;
+  let counter = 2;
+  while (usedSet.has(candidate)) {
+    candidate = `${root}-${counter}`.slice(0, 64);
+    counter += 1;
+  }
+  usedSet.add(candidate);
+  return candidate;
+}
+
+// Links/imports a module (subject) or a single lesson from sourceCourse into targetCourse.
+// Preserves exact video_r2_key, thumb_r2_key, notes_key, video_uid, and URLs so large media
+// files are NEVER duplicated in R2.
+export function importCurriculumFromCourse(targetCourse, sourceCourse, options = {}) {
+  const sourceId = normalizeId(sourceCourse?.course_id, '');
+  if (!sourceId) return { ok: false, error: 'invalid_source_course' };
+  const targetId = normalizeId(targetCourse?.course_id, '');
+  if (targetId && targetId === sourceId) return { ok: false, error: 'same_course' };
+
+  const targetCur = normalizeCurriculum({}, targetCourse || {});
+  const sourceCur = normalizeCurriculum({}, sourceCourse || {});
+  const mode = String(options.mode || 'lesson').toLowerCase() === 'subject' ? 'subject' : 'lesson';
+  const sourceSubjectId = normalizeId(options.source_subject_id, '');
+  const sourceLessonId = normalizeId(options.source_lesson_id, '');
+  const sourceSubject = sourceCur.subjects.find((s) => s.id === sourceSubjectId) || null;
+  if (!sourceSubject) return { ok: false, error: 'source_subject_not_found' };
+
+  const usedSubjectIds = new Set(targetCur.subjects.map((s) => s.id));
+  const cloneLessonRef = (lesson, usedLessonIds) => {
+    const nextLessonId = uniqueId(lesson.id, usedLessonIds);
+    return {
+      ...lesson,
+      id: nextLessonId,
+      live: { ...(lesson.live || {}) },
+      source_course_id: lesson.source_course_id || sourceId,
+      source_lesson_id: lesson.source_lesson_id || lesson.id,
+    };
+  };
+
+  if (mode === 'subject') {
+    const nextSubjectId = uniqueId(sourceSubject.id, usedSubjectIds);
+    const usedLessonIds = new Set();
+    const clonedLessons = sourceSubject.lessons.map((lesson, idx) => ({
+      ...cloneLessonRef(lesson, usedLessonIds),
+      serial: idx + 1,
+    }));
+    const importedSubject = {
+      id: nextSubjectId,
+      name: text(options.target_subject_name, 120) || sourceSubject.name,
+      serial: targetCur.subjects.length + 1,
+      source_course_id: sourceSubject.source_course_id || sourceId,
+      source_subject_id: sourceSubject.source_subject_id || sourceSubject.id,
+      lessons: clonedLessons,
+    };
+    const nextSubjects = [...targetCur.subjects, importedSubject].map((s, idx) => ({ ...s, serial: idx + 1 }));
+    return {
+      ok: true,
+      curriculum: { ...targetCur, subjects: nextSubjects },
+      imported_count: clonedLessons.length,
+      imported_subject: importedSubject,
+    };
+  }
+
+  const sourceLesson = sourceSubject.lessons.find((l) => l.id === sourceLessonId) || null;
+  if (!sourceLesson) return { ok: false, error: 'source_lesson_not_found' };
+
+  const wantedTargetSubjectId = normalizeId(options.target_subject_id, '');
+  const wantedTargetSubjectName = text(options.target_subject_name, 120);
+  const subjects = targetCur.subjects.map((s) => ({ ...s, lessons: s.lessons.map((l) => ({ ...l })) }));
+  let destSubject = wantedTargetSubjectId
+    ? subjects.find((s) => s.id === wantedTargetSubjectId)
+    : (wantedTargetSubjectName
+      ? subjects.find((s) => s.name.trim().toLowerCase() === wantedTargetSubjectName.toLowerCase())
+      : subjects[0]);
+  if (!destSubject) {
+    const newId = uniqueId(wantedTargetSubjectName || sourceSubject.name || 'subject-1', usedSubjectIds);
+    destSubject = {
+      id: newId,
+      name: wantedTargetSubjectName || sourceSubject.name || 'Imported Lessons',
+      serial: subjects.length + 1,
+      source_course_id: '',
+      source_subject_id: '',
+      lessons: [],
+    };
+    subjects.push(destSubject);
+  }
+  const usedLessonIds = new Set(destSubject.lessons.map((l) => l.id));
+  const importedLesson = {
+    ...cloneLessonRef(sourceLesson, usedLessonIds),
+    serial: destSubject.lessons.length + 1,
+  };
+  destSubject.lessons.push(importedLesson);
+  const nextSubjects = subjects.map((s, idx) => ({
+    ...s,
+    serial: idx + 1,
+    lessons: s.lessons.map((l, lIdx) => ({ ...l, serial: lIdx + 1 })),
+  }));
+  return {
+    ok: true,
+    curriculum: { ...targetCur, subjects: nextSubjects },
+    imported_count: 1,
+    imported_lesson: importedLesson,
+    target_subject_id: destSubject.id,
+  };
 }
 
 // Cloudflare Stream direct creator upload: POST /accounts/{id}/stream/direct_upload

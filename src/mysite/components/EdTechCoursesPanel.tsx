@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   BookOpen,
   Check,
   CheckCircle2,
   Copy,
   ExternalLink,
+  FileText,
   Film,
   GraduationCap,
   HardDrive,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Pencil,
   Plus,
@@ -24,6 +27,7 @@ import {
   NcSiteRef,
   ncDeleteCourse,
   ncFetchCourseMediaUrl,
+  ncImportCourseContent,
   ncIsSiteConfigured,
   ncListCourses,
   ncSaveCourse,
@@ -35,8 +39,10 @@ import { showConfirm } from '../../components/my-site/siteBridge';
 
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
 const THUMB_MAX_BYTES = 3 * 1024 * 1024; // 3 MB
+const NOTES_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
 const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm']);
 const ALLOWED_THUMB_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_NOTES_EXT = new Set(['pdf', 'txt', 'md', 'doc', 'docx']);
 
 interface EdTechLesson {
   id: string;
@@ -51,6 +57,9 @@ interface EdTechLesson {
   thumb_r2_key?: string;
   notes_url?: string;
   notes_key?: string;
+  notes_name?: string;
+  source_course_id?: string;
+  source_lesson_id?: string;
   live?: Record<string, any>;
 }
 
@@ -58,6 +67,8 @@ interface EdTechSubject {
   id: string;
   name: string;
   serial: number;
+  source_course_id?: string;
+  source_subject_id?: string;
   lessons: EdTechLesson[];
 }
 
@@ -65,6 +76,7 @@ interface EdTechCourse {
   course_id: string;
   title: string;
   state?: 'active' | 'hidden' | 'archived' | string;
+  status?: 'active' | 'hidden' | 'archived' | string;
   class_name?: string;
   subject?: string;
   subjects?: EdTechSubject[];
@@ -232,8 +244,22 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
+  const [notesFile, setNotesFile] = useState<File | null>(null);
+  const [existingNotesName, setExistingNotesName] = useState<string>('');
+  const [existingNotesKey, setExistingNotesKey] = useState<string>('');
   const [thumbLocalPreview, setThumbLocalPreview] = useState<string>('');
   const [sessionThumbPreviews, setSessionThumbPreviews] = useState<Record<string, string>>({});
+
+  // Archive & cross-course import state
+  const [archivingCourseId, setArchivingCourseId] = useState<string | null>(null);
+  const [showImportPanel, setShowImportPanel] = useState(false);
+  const [importMode, setImportMode] = useState<'subject' | 'lesson'>('subject');
+  const [importSourceCourseId, setImportSourceCourseId] = useState('');
+  const [importSourceSubjectId, setImportSourceSubjectId] = useState('');
+  const [importSourceLessonId, setImportSourceLessonId] = useState('');
+  const [importTargetSubjectName, setImportTargetSubjectName] = useState('');
+  const [importingContent, setImportingContent] = useState(false);
+  const [openingNotesKey, setOpeningNotesKey] = useState<string | null>(null);
 
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -244,6 +270,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   const videoInputRef = useRef<HTMLInputElement>(null);
   const thumbInputRef = useRef<HTMLInputElement>(null);
+  const notesInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!thumbFile) {
@@ -306,12 +333,16 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setDurationMins('');
     setVideoFile(null);
     setThumbFile(null);
+    setNotesFile(null);
+    setExistingNotesName('');
+    setExistingNotesKey('');
     setFormError(null);
     setFormWarning(null);
     setUploadProgress(0);
     setUploadStage('');
     if (videoInputRef.current) videoInputRef.current.value = '';
     if (thumbInputRef.current) thumbInputRef.current.value = '';
+    if (notesInputRef.current) notesInputRef.current.value = '';
   };
 
   const handleSelectCourse = (courseId: string) => {
@@ -366,13 +397,126 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setNewCourseClass('');
       setShowNewCourse(false);
       resetLessonForm();
-      const msg = `Course "${title}" ready. Student link: /account/course/${created.course_id}`;
+      const msg = `Course "${title}" created independently! Pick course_id "${created.course_id}" from the Linked Course dropdown in any post.`;
       setPanelSuccess(msg);
       onNotice?.(msg);
     } catch (err: any) {
       setPanelError(err?.message || 'Failed to create course.');
     } finally {
       setCreatingCourse(false);
+    }
+  };
+
+  const handleToggleArchiveCourse = async (course: EdTechCourse) => {
+    const isArchived = (course.state === 'archived' || course.status === 'archived');
+    const nextState: 'active' | 'archived' = isArchived ? 'active' : 'archived';
+    setArchivingCourseId(course.course_id);
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await ncSaveCourse(siteRef, course.course_id, {
+        title: course.title || course.course_id,
+        state: nextState,
+        status: nextState,
+      });
+      if (!res.ok) {
+        setPanelError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      const updated = (res.data?.course || { ...course, state: nextState, status: nextState }) as EdTechCourse;
+      setCourses((prev) => prev.map((c) => (c.course_id === updated.course_id ? updated : c)));
+      const msg = nextState === 'archived'
+        ? `Archived "${course.title || course.course_id}". Safe for enrolled students & reuse.`
+        : `Restored "${course.title || course.course_id}" to active.`;
+      setPanelSuccess(msg);
+      onNotice?.(msg);
+    } catch (err: any) {
+      setPanelError(err?.message || 'Failed to update course status.');
+    } finally {
+      setArchivingCourseId(null);
+    }
+  };
+
+  const handleOpenPrivateNotes = async (courseId: string, notesKey: string, notesName?: string) => {
+    setOpeningNotesKey(notesKey);
+    setPanelError(null);
+    try {
+      const blobUrl = await ncFetchCourseMediaUrl(siteRef, courseId, notesKey);
+      if (!blobUrl) {
+        setPanelError('Could not load private PDF / notes file.');
+        return;
+      }
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = notesName || 'lesson-notes.pdf';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    } catch (err: any) {
+      setPanelError(err?.message || 'Failed to download private notes.');
+    } finally {
+      setOpeningNotesKey(null);
+    }
+  };
+
+  const otherCourses = useMemo(
+    () => courses.filter((c) => c.course_id !== selectedCourseId),
+    [courses, selectedCourseId],
+  );
+  const importSourceCourse = useMemo(
+    () => otherCourses.find((c) => c.course_id === importSourceCourseId) || null,
+    [otherCourses, importSourceCourseId],
+  );
+  const importSourceSubjects = useMemo<EdTechSubject[]>(
+    () => (Array.isArray(importSourceCourse?.subjects) ? importSourceCourse!.subjects! : []),
+    [importSourceCourse],
+  );
+  const importSourceSubject = useMemo(
+    () => importSourceSubjects.find((s) => s.id === importSourceSubjectId) || null,
+    [importSourceSubjects, importSourceSubjectId],
+  );
+
+  const handleImportContent = async () => {
+    if (!selectedCourse || !importSourceCourseId || !importSourceSubjectId) {
+      setPanelError('Choose a source course and module to link.');
+      return;
+    }
+    if (importMode === 'lesson' && !importSourceLessonId) {
+      setPanelError('Choose a source lesson to link.');
+      return;
+    }
+    setImportingContent(true);
+    setPanelError(null);
+    setPanelSuccess(null);
+    try {
+      const res = await ncImportCourseContent(siteRef, selectedCourse.course_id, {
+        mode: importMode,
+        source_course_id: importSourceCourseId,
+        source_subject_id: importSourceSubjectId,
+        ...(importMode === 'lesson' ? { source_lesson_id: importSourceLessonId } : {}),
+        ...(importMode === 'lesson' && importTargetSubjectName.trim()
+          ? { target_subject_name: importTargetSubjectName.trim() }
+          : {}),
+      });
+      if (!res.ok) {
+        setPanelError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      const updated = res.data?.course as EdTechCourse;
+      if (updated) {
+        setCourses((prev) => prev.map((c) => (c.course_id === updated.course_id ? updated : c)));
+      }
+      setShowImportPanel(false);
+      setImportSourceLessonId('');
+      setImportTargetSubjectName('');
+      const msg = `Linked ${importMode} from "${importSourceCourseId}" without duplicating media files.`;
+      setPanelSuccess(msg);
+      onNotice?.(msg);
+    } catch (err: any) {
+      setPanelError(err?.message || 'Failed to link content.');
+    } finally {
+      setImportingContent(false);
     }
   };
 
@@ -454,6 +598,28 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setThumbFile(file);
   };
 
+  const handlePickNotes = (file: File | null) => {
+    setFormError(null);
+    if (!file) {
+      setNotesFile(null);
+      return;
+    }
+    const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+    if (!ALLOWED_NOTES_EXT.has(ext)) {
+      setFormError('Only PDF, TXT, MD, DOC, and DOCX files are allowed for lesson notes.');
+      if (notesInputRef.current) notesInputRef.current.value = '';
+      setNotesFile(null);
+      return;
+    }
+    if (file.size <= 0 || file.size > NOTES_MAX_BYTES) {
+      setFormError(`Notes file must be 25 MB or smaller (selected file is ${formatBytes(file.size)}).`);
+      if (notesInputRef.current) notesInputRef.current.value = '';
+      setNotesFile(null);
+      return;
+    }
+    setNotesFile(file);
+  };
+
   const upsertLessonAndSave = async (
     course: EdTechCourse,
     targetSubjectName: string,
@@ -514,7 +680,16 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           ? lessonPatch.thumb_r2_key
           : (existingLesson?.thumb_r2_key || existingInDest?.thumb_r2_key || ''),
       notes_url: existingLesson?.notes_url || existingInDest?.notes_url || '',
-      notes_key: existingLesson?.notes_key || existingInDest?.notes_key || '',
+      notes_key:
+        lessonPatch.notes_key !== undefined
+          ? lessonPatch.notes_key
+          : (existingLesson?.notes_key || existingInDest?.notes_key || ''),
+      notes_name:
+        lessonPatch.notes_name !== undefined
+          ? lessonPatch.notes_name
+          : (existingLesson?.notes_name || existingInDest?.notes_name || ''),
+      source_course_id: existingLesson?.source_course_id || existingInDest?.source_course_id || undefined,
+      source_lesson_id: existingLesson?.source_lesson_id || existingInDest?.source_lesson_id || undefined,
       live: existingLesson?.live || existingInDest?.live || {},
     };
 
@@ -564,12 +739,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     );
     const parsedDuration = Math.max(0, Math.floor(Number(durationMins) || 0));
 
-    if (!editingLesson && uploadMode === 'private' && !videoFile && !thumbFile) {
-      setFormError('Please select a video (MP4/WebM) or a thumbnail (JPG/PNG/WebP) to upload.');
+    if (!editingLesson && uploadMode === 'private' && !videoFile && !thumbFile && !notesFile) {
+      setFormError('Please select a video (MP4/WebM), thumbnail, or private PDF/notes file to upload.');
       return;
     }
-    if (!editingLesson && uploadMode === 'streaming' && !videoFile) {
-      setFormError('Please select a video file to upload with Adaptive Streaming.');
+    if (!editingLesson && uploadMode === 'streaming' && !videoFile && !notesFile) {
+      setFormError('Please select a video file (or private PDF/notes) to upload.');
       return;
     }
 
@@ -579,9 +754,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     try {
       let nextVideoR2Key: string | undefined;
       let nextThumbR2Key: string | undefined;
+      let nextNotesKey: string | undefined;
+      let nextNotesName: string | undefined;
       let nextVideoUid: string | undefined;
 
-      if (uploadMode === 'private' && (videoFile || thumbFile)) {
+      if (uploadMode === 'private' && (videoFile || thumbFile || notesFile)) {
         setUploadStage('Uploading to Social Agent Private Cloud Storage...');
         const uploadRes = await ncUploadEdtechMedia(
           siteRef,
@@ -590,6 +767,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             lesson_id: resolvedLessonId,
             video: videoFile,
             thumbnail: thumbFile,
+            notes: notesFile,
           },
           (pct) => setUploadProgress(pct),
         );
@@ -605,35 +783,61 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             setSessionThumbPreviews((prev) => ({ ...prev, [uploadRes.data.thumb_r2_key!]: previewUrl }));
           }
         }
-      } else if (uploadMode === 'streaming' && videoFile) {
-        setUploadStage('Preparing Adaptive Streaming upload...');
-        const maxSeconds = Math.min(Math.max((Number(maxDurationMins) || 60) * 60, 60), 86400);
-        const initRes = await ncStreamDirectUpload(siteRef, {
-          course_id: selectedCourse.course_id,
-          name: title,
-          max_duration_seconds: maxSeconds,
-        });
-        if (!initRes.ok) {
-          setFormError(mapUploadError(initRes.status, initRes.data?.message, initRes.data?.code));
-          return;
+        if (uploadRes.data?.notes_key || uploadRes.data?.notes_r2_key) {
+          nextNotesKey = uploadRes.data.notes_key || uploadRes.data.notes_r2_key;
+          nextNotesName = uploadRes.data.notes_name || notesFile?.name || 'notes.pdf';
         }
-        if (initRes.data?.configured === false) {
-          setFormWarning(
-            'Adaptive Streaming is not enabled for this workspace yet. Switch to Option A (Low-Cost Direct Video) to upload right away, or contact support to enable Adaptive Streaming.',
+      } else if (uploadMode === 'streaming') {
+        if (videoFile) {
+          setUploadStage('Preparing Adaptive Streaming upload...');
+          const maxSeconds = Math.min(Math.max((Number(maxDurationMins) || 60) * 60, 60), 86400);
+          const initRes = await ncStreamDirectUpload(siteRef, {
+            course_id: selectedCourse.course_id,
+            name: title,
+            max_duration_seconds: maxSeconds,
+          });
+          if (!initRes.ok) {
+            setFormError(mapUploadError(initRes.status, initRes.data?.message, initRes.data?.code));
+            return;
+          }
+          if (initRes.data?.configured === false) {
+            setFormWarning(
+              'Adaptive Streaming is not enabled for this workspace yet. Switch to Option A (Low-Cost Direct Video) to upload right away, or contact support to enable Adaptive Streaming.',
+            );
+            return;
+          }
+          if (!initRes.data?.upload_url || !initRes.data?.uid) {
+            setFormError('No upload URL was returned for Adaptive Streaming. Please try again.');
+            return;
+          }
+          setUploadStage('Uploading video to Adaptive Streaming...');
+          const streamRes = await ncUploadToDirectUrl(initRes.data.upload_url, videoFile, (pct) => setUploadProgress(pct));
+          if (!streamRes.ok) {
+            setFormError(mapUploadError(streamRes.status, streamRes.message));
+            return;
+          }
+          nextVideoUid = initRes.data.uid;
+        }
+        if (notesFile) {
+          setUploadStage('Uploading private PDF / notes...');
+          const notesRes = await ncUploadEdtechMedia(
+            siteRef,
+            {
+              course_id: selectedCourse.course_id,
+              lesson_id: resolvedLessonId,
+              notes: notesFile,
+            },
+            (pct) => setUploadProgress(pct),
           );
-          return;
+          if (!notesRes.ok) {
+            setFormError(mapUploadError(notesRes.status, notesRes.data?.message));
+            return;
+          }
+          if (notesRes.data?.notes_key || notesRes.data?.notes_r2_key) {
+            nextNotesKey = notesRes.data.notes_key || notesRes.data.notes_r2_key;
+            nextNotesName = notesRes.data.notes_name || notesFile.name;
+          }
         }
-        if (!initRes.data?.upload_url || !initRes.data?.uid) {
-          setFormError('No upload URL was returned for Adaptive Streaming. Please try again.');
-          return;
-        }
-        setUploadStage('Uploading video to Adaptive Streaming...');
-        const streamRes = await ncUploadToDirectUrl(initRes.data.upload_url, videoFile, (pct) => setUploadProgress(pct));
-        if (!streamRes.ok) {
-          setFormError(mapUploadError(streamRes.status, streamRes.message));
-          return;
-        }
-        nextVideoUid = initRes.data.uid;
       }
 
       setUploadStage('Saving lesson to course...');
@@ -647,6 +851,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           duration_mins: parsedDuration,
           ...(nextVideoR2Key !== undefined ? { video_r2_key: nextVideoR2Key } : {}),
           ...(nextThumbR2Key !== undefined ? { thumb_r2_key: nextThumbR2Key } : {}),
+          ...(nextNotesKey !== undefined ? { notes_key: nextNotesKey } : {}),
+          ...(nextNotesName !== undefined ? { notes_name: nextNotesName } : {}),
           ...(nextVideoUid !== undefined ? { video_uid: nextVideoUid } : {}),
         },
         editingLesson,
@@ -676,10 +882,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setUploadMode(lesson.video_uid && !lesson.video_r2_key ? 'streaming' : 'private');
     setVideoFile(null);
     setThumbFile(null);
+    setNotesFile(null);
+    setExistingNotesName(lesson.notes_name || '');
+    setExistingNotesKey(lesson.notes_key || '');
     setFormError(null);
     setFormWarning(null);
     if (videoInputRef.current) videoInputRef.current.value = '';
     if (thumbInputRef.current) thumbInputRef.current.value = '';
+    if (notesInputRef.current) notesInputRef.current.value = '';
   };
 
   const handleRemoveLesson = async (subject: EdTechSubject, lesson: EdTechLesson) => {
@@ -932,21 +1142,35 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <div className="mt-2 flex items-center gap-2 text-[10px]">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
-                        {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide ${
-                          course.state === 'archived'
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : course.state === 'hidden'
-                              ? 'bg-slate-700 text-slate-300'
-                              : 'bg-emerald-500/15 text-emerald-300'
-                        }`}
+                    <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
+                      <div className="flex items-center gap-2">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
+                          {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide ${
+                            (course.state === 'archived' || course.status === 'archived')
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : course.state === 'hidden'
+                                ? 'bg-slate-700 text-slate-300'
+                                : 'bg-emerald-500/15 text-emerald-300'
+                          }`}
+                        >
+                          {(course.state === 'archived' || course.status === 'archived') ? 'archived' : (course.state || 'active')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={archivingCourseId === course.course_id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleToggleArchiveCourse(course);
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer disabled:opacity-50"
+                        title={(course.state === 'archived' || course.status === 'archived') ? 'Activate course' : 'Archive course'}
                       >
-                        {course.state || 'active'}
-                      </span>
+                        {(course.state === 'archived' || course.status === 'archived') ? 'Show' : 'Archive'}
+                      </button>
                     </div>
                   </div>
                 );
@@ -985,7 +1209,36 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     </code>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={archivingCourseId === selectedCourse.course_id}
+                    onClick={() => void handleToggleArchiveCourse(selectedCourse)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                      (selectedCourse.state === 'archived' || selectedCourse.status === 'archived')
+                        ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-300'
+                        : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300'
+                    }`}
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>{(selectedCourse.state === 'archived' || selectedCourse.status === 'archived') ? 'Restore Active' : 'Archive'}</span>
+                  </button>
+                  {otherCourses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowImportPanel((v) => !v);
+                        if (!importSourceCourseId && otherCourses[0]) {
+                          setImportSourceCourseId(otherCourses[0].course_id);
+                          setImportSourceSubjectId(otherCourses[0].subjects?.[0]?.id || '');
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>Link from Course</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleCopy(studentFullUrl, 'student-link')}
@@ -1016,6 +1269,122 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                   )}
                 </div>
               </div>
+
+              {showImportPanel && (
+                <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                      <Link2 className="w-4 h-4 text-indigo-400" />
+                      <span>Link / Import Module or Lesson (no duplicate media files)</span>
+                    </h4>
+                    <button type="button" onClick={() => setShowImportPanel(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Import Type</label>
+                      <select
+                        value={importMode}
+                        onChange={(e) => setImportMode(e.target.value === 'lesson' ? 'lesson' : 'subject')}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                      >
+                        <option value="subject">Entire Module (Subject)</option>
+                        <option value="lesson">Single Lesson</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Source Course</label>
+                      <select
+                        value={importSourceCourseId}
+                        onChange={(e) => {
+                          const cid = e.target.value;
+                          setImportSourceCourseId(cid);
+                          const src = otherCourses.find((c) => c.course_id === cid);
+                          const firstSubj = src?.subjects?.[0];
+                          setImportSourceSubjectId(firstSubj?.id || '');
+                          setImportSourceLessonId(firstSubj?.lessons?.[0]?.id || '');
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                      >
+                        <option value="">Select course...</option>
+                        {otherCourses.map((c) => (
+                          <option key={c.course_id} value={c.course_id}>
+                            {(c.title || c.course_id)} ({c.course_id}){(c.state === 'archived' || c.status === 'archived') ? ' [archived]' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Source Module</label>
+                      <select
+                        value={importSourceSubjectId}
+                        onChange={(e) => {
+                          const sid = e.target.value;
+                          setImportSourceSubjectId(sid);
+                          const subj = importSourceSubjects.find((s) => s.id === sid);
+                          setImportSourceLessonId(subj?.lessons?.[0]?.id || '');
+                        }}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                      >
+                        <option value="">Select module...</option>
+                        {importSourceSubjects.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} ({s.lessons?.length || 0} lessons)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {importMode === 'lesson' && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Source Lesson</label>
+                        <select
+                          value={importSourceLessonId}
+                          onChange={(e) => setImportSourceLessonId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                        >
+                          <option value="">Select lesson...</option>
+                          {(importSourceSubject?.lessons || []).map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.title} ({l.id})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  {importMode === 'lesson' && (
+                    <div className="max-w-xs">
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Target Module Name (optional)</label>
+                      <input
+                        type="text"
+                        value={importTargetSubjectName}
+                        onChange={(e) => setImportTargetSubjectName(e.target.value)}
+                        placeholder={importSourceSubject?.name || 'Imported Lessons'}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs"
+                      />
+                    </div>
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowImportPanel(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={importingContent}
+                      onClick={() => void handleImportContent()}
+                      className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {importingContent && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Link Content</span>
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Upload Lesson Video Form */}
               <form onSubmit={handleSubmitLesson} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
@@ -1248,6 +1617,44 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                   )}
                 </div>
 
+                {/* Private Per-Lesson PDF / Notes Attachment */}
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-dashed border-violet-500/40 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-violet-400" />
+                      <span>Private Lesson PDF / Notes (optional, max 25 MB · auth-gated)</span>
+                    </span>
+                    {notesFile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotesFile(null);
+                          if (notesInputRef.current) notesInputRef.current.value = '';
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-red-300 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    ref={notesInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md,.doc,.docx,application/pdf,text/plain,text/markdown"
+                    onChange={(e) => handlePickNotes(e.target.files?.[0] || null)}
+                    className="block w-full text-[11px] text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-violet-500/20 file:text-violet-200 hover:file:bg-violet-500/30 cursor-pointer"
+                  />
+                  {notesFile ? (
+                    <div className="text-[11px] text-violet-300 truncate">
+                      Selected: {notesFile.name} ({formatBytes(notesFile.size)})
+                    </div>
+                  ) : existingNotesKey ? (
+                    <div className="text-[11px] text-slate-400 truncate">
+                      Current attachment: {existingNotesName || existingNotesKey.split('/').pop()} (stored privately)
+                    </div>
+                  ) : null}
+                </div>
+
                 {/* Alerts */}
                 {formError && (
                   <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
@@ -1301,7 +1708,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       {uploading
                         ? `Uploading (${uploadProgress}%)...`
                         : editingLesson
-                          ? (videoFile || thumbFile ? 'Upload & Update Lesson' : 'Save Lesson Details')
+                          ? (videoFile || thumbFile || notesFile ? 'Upload & Update Lesson' : 'Save Lesson Details')
                           : 'Upload & Save Lesson'}
                     </span>
                   </button>
@@ -1387,7 +1794,17 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                           Thumbnail
                                         </span>
                                       )}
-                                      {!hasPrivateVideo && !hasStreamVideo && (
+                                      {lesson.notes_key && (
+                                        <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
+                                          PDF / Notes
+                                        </span>
+                                      )}
+                                      {lesson.source_course_id && (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-semibold">
+                                          Linked from {lesson.source_course_id}
+                                        </span>
+                                      )}
+                                      {!hasPrivateVideo && !hasStreamVideo && !lesson.notes_key && (
                                         <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
                                           No Video Yet
                                         </span>
@@ -1395,6 +1812,18 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-1.5 shrink-0">
+                                    {lesson.notes_key && (
+                                      <button
+                                        type="button"
+                                        disabled={openingNotesKey === lesson.notes_key}
+                                        onClick={() => void handleOpenPrivateNotes(selectedCourse.course_id, lesson.notes_key!, lesson.notes_name)}
+                                        className="px-2.5 py-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-500/30 text-violet-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                        title="Download private lesson PDF/notes"
+                                      >
+                                        <FileText className="w-3 h-3" />
+                                        <span>Notes</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleEditLesson(subject, lesson)}

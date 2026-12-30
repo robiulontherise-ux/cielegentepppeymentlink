@@ -73,6 +73,8 @@ export interface Post {
   serial?: number;
   course_id?: string;
   is_hidden?: boolean;
+  status?: 'published' | 'draft';
+  show_on_home?: boolean;
   seo_title?: string;
   seo_description?: string;
   seo_keywords?: string[];

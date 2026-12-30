@@ -1029,7 +1029,12 @@ function sortPosts(posts) {
 }
 
 function publicPosts(posts) {
-  return sortPosts(posts).filter((post) => post && post.isHidden !== true);
+  return sortPosts(posts).filter((post) => (
+    post
+    && post.isHidden !== true
+    && String(post.status || 'published').toLowerCase() !== 'draft'
+    && post.show_on_home !== false
+  ));
 }
 
 function postThumb(post) {
@@ -1813,24 +1818,43 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div><label>Visibility</label><select name="isHidden">'
     + '<option value="false">Public (index, follow)</option>'
     + '<option value="true">Hidden (noindex, nofollow)</option></select></div>'
+    + '<div><label>Publish Status</label><select name="status">'
+    + '<option value="published">Published</option>'
+    + '<option value="draft">Draft (Unpublished)</option></select></div>'
+    + '<div><label>Show on Home Page</label><select name="show_on_home">'
+    + '<option value="true">Show on Home &amp; Category Grids</option>'
+    + '<option value="false">Landing Page Only (Direct URL)</option></select></div>'
     + '<div><label>Course ID (EdTech — links /account/course/:id)</label><input name="course_id" placeholder="math-101" /></div>'
     + '</div><div style="margin-top:10px"><label>Content</label><textarea name="body" rows="4" required></textarea></div>'
     + '<div style="margin-top:12px"><button class="btn" type="submit">Save Post</button>'
     + '<div class="msg" id="postMsg"></div></div></form></div>'
 
     + '<div class="panel"><h2>Posts Serial Order (' + posts.length + ')</h2><div id="postList">'
-    + posts.map((post, index) => '<div class="row-item"><span>#' + (index + 1) + ' — ' + escHtml(post.title)
-      + ' <span class="muted">(' + escHtml(post.slug) + ')</span></span><span class="row">'
-      + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',-1)">Up</button>'
-      + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',1)">Down</button>'
-      + '<button class="btn-ghost" type="button" onclick="deletePost(' + index + ')">Delete</button>'
-      + '</span></div>').join('')
+    + posts.map((post, index) => {
+      const isDraft = String(post.status || 'published').toLowerCase() === 'draft';
+      const isLandingOnly = post.show_on_home === false;
+      const statusBadge = isDraft
+        ? ' <span class="pill" style="background:rgba(245,158,11,.18);color:#fcd34d">Draft</span>'
+        : ' <span class="pill" style="background:rgba(16,185,129,.18);color:#6ee7b7">Published</span>';
+      const homeBadge = isLandingOnly
+        ? ' <span class="pill" style="background:rgba(6,182,212,.18);color:#67e8f9">Landing Only</span>'
+        : '';
+      return '<div class="row-item"><span>#' + (index + 1) + ' — ' + escHtml(post.title)
+        + ' <span class="muted">(' + escHtml(post.slug) + ')</span>' + statusBadge + homeBadge + '</span><span class="row">'
+        + '<button class="btn-ghost" type="button" onclick="togglePostStatus(' + index + ')">' + (isDraft ? 'Publish' : 'Unpublish') + '</button>'
+        + '<button class="btn-ghost" type="button" onclick="toggleShowOnHome(' + index + ')">' + (isLandingOnly ? 'Show Home' : 'Landing Only') + '</button>'
+        + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',-1)">Up</button>'
+        + '<button class="btn-ghost" type="button" onclick="movePost(' + index + ',1)">Down</button>'
+        + '<button class="btn-ghost" type="button" onclick="deletePost(' + index + ')">Delete</button>'
+        + '</span></div>';
+    }).join('')
     + '</div><div class="msg" id="orderMsg"></div></div>'
 `;
 const RUNTIME_ADMIN_SCRIPT = String.raw`
 var CATS = __CATEGORIES__;
 var SOCIALS = __SOCIALS__;
 var ORDER_SLUGS = __SLUGS__;
+var POSTS_META = __POSTS_META__;
 
 function esc(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -2195,6 +2219,30 @@ function movePost(index, direction) {
   });
 }
 
+function togglePostStatus(index) {
+  var meta = POSTS_META[index];
+  if (!meta || !meta.slug) return;
+  var next = String(meta.status || 'published').toLowerCase() === 'draft' ? 'published' : 'draft';
+  say('orderMsg', next === 'published' ? 'Publishing...' : 'Unpublishing...');
+  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);
+  adminFetch(path, 'PUT', { status: next }).then(function (result) {
+    say('orderMsg', result.ok ? ('Status updated: ' + next) : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 600);
+  });
+}
+
+function toggleShowOnHome(index) {
+  var meta = POSTS_META[index];
+  if (!meta || !meta.slug) return;
+  var next = meta.show_on_home === false;
+  say('orderMsg', 'Updating home visibility...');
+  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);
+  adminFetch(path, 'PUT', { show_on_home: next }).then(function (result) {
+    say('orderMsg', result.ok ? (next ? 'Shown on home page.' : 'Set as Landing Page Only.') : (result.data.message || 'Failed.'));
+    if (result.ok) setTimeout(function () { location.reload(); }, 600);
+  });
+}
+
 function deletePost(index) {
   var slug = ORDER_SLUGS[index];
   if (!slug || !confirm('Delete post "' + slug + '"?')) return;
@@ -2230,6 +2278,16 @@ function buildAdminScript(design, posts) {
     .replace('__SOCIALS__', function () { return JSON.stringify(design.socialLinks || []); })
     .replace('__SLUGS__', function () {
       return JSON.stringify((posts || []).map(function (post) { return post.slug; }));
+    })
+    .replace('__POSTS_META__', function () {
+      return JSON.stringify((posts || []).map(function (post) {
+        return {
+          slug: post.slug,
+          category: post.category || 'general',
+          status: String(post.status || 'published').toLowerCase() === 'draft' ? 'draft' : 'published',
+          show_on_home: post.show_on_home !== false,
+        };
+      }));
     });
 }
 `;
@@ -2671,21 +2729,30 @@ function renderCurriculum(course) {
   if (!subjects.length) return '';
   const display = course.display || {};
   const perPage = Math.max(Number(display.lessons_per_page) || 10, 1);
+  const courseIdEnc = encodeURIComponent(course.course_id || '');
   return '<div class="panel"><h2>' + escHtml(course.class_name || 'Course curriculum') + '</h2>'
     + subjects.map((subject) => '<div class="cur-item"><h3>#' + Number(subject.serial || 0) + ' · ' + escHtml(subject.name) + '</h3>'
-      + (Array.isArray(subject.lessons) ? subject.lessons : []).slice(0, perPage).map((lesson) => (
-        '<div class="cur-lesson"><p class="row"><span class="pill">#' + Number(lesson.serial || 0) + '</span>'
-        + '<strong>' + escHtml(lesson.title) + '</strong>'
-        + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>') + '</p>'
-        + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
-        + lessonVideoHtml(lesson)
-        + (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '')
-        + (lesson.type === 'live' && lesson.live && lesson.live.join_url
-          ? '<p class="row"><a class="btn-primary" href="' + escHtml(safeUrl(lesson.live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
-            + '<span class="pill">' + escHtml(lesson.live.schedule_at || '') + '</span></p>'
-          : '')
-        + '</div>'
-      )).join('')
+      + (Array.isArray(subject.lessons) ? subject.lessons : []).slice(0, perPage).map((lesson) => {
+        const privateNotesHref = lesson.notes_key
+          ? '/account/api/course/' + courseIdEnc + '/media?key=' + encodeURIComponent(lesson.notes_key)
+          : '';
+        const notesHtml = privateNotesHref
+          ? '<p class="row"><a class="btn-ghost" href="' + escHtml(privateNotesHref) + '" target="_blank" rel="noopener noreferrer">View Notes / PDF'
+            + (lesson.notes_name ? ' (' + escHtml(lesson.notes_name) + ')' : '') + '</a>'
+            + '<a class="btn-ghost" href="' + escHtml(privateNotesHref + '&download=1') + '">Download PDF</a></p>'
+          : (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '');
+        return '<div class="cur-lesson"><p class="row"><span class="pill">#' + Number(lesson.serial || 0) + '</span>'
+          + '<strong>' + escHtml(lesson.title) + '</strong>'
+          + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>') + '</p>'
+          + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
+          + lessonVideoHtml(lesson)
+          + notesHtml
+          + (lesson.type === 'live' && lesson.live && lesson.live.join_url
+            ? '<p class="row"><a class="btn-primary" href="' + escHtml(safeUrl(lesson.live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
+              + '<span class="pill">' + escHtml(lesson.live.schedule_at || '') + '</span></p>'
+            : '')
+          + '</div>';
+      }).join('')
       + '</div>').join('')
     + '</div>';
 }
@@ -2846,7 +2913,7 @@ function buildCourseScript(course) {
     + 'function msg(s,l,text){var node=document.querySelector("[data-msg=\\""+s+"-"+l+"\\"]");if(node)node.textContent=text;}'
     + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
     + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
-    + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var body=new FormData();body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];if(kind==="thumb"){lesson.thumb_url=r.data.url;}else{lesson.notes_url=r.data.url;lesson.notes_key=r.data.key;}renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
+    + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var lesson=CURRICULUM.subjects[s].lessons[l];var body=new FormData();if(kind==="notes"){body.append("notes",file);body.append("course_id",COURSE_ID);body.append("lesson_id",lesson.id||"");fetch("/admin/api/edtech/media-upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.notes_key=r.data.notes_key||r.data.notes_r2_key||"";lesson.notes_name=r.data.notes_name||file.name||"notes.pdf";lesson.notes_url="";renderCurriculumEditor();msg(s,l,"Private PDF/notes uploaded. Save curriculum.");});return;}body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.thumb_url=r.data.url;renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
     + 'function saveOrder(kind,subjectId){var payload=kind==="subjects"?{subjects:CURRICULUM.subjects.map(function(s){return s.id;})}:{subject_id:subjectId,lessons:(CURRICULUM.subjects.filter(function(s){return s.id===subjectId;})[0].lessons||[]).map(function(l){return l.id;})};postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID)+"/reorder",payload).then(function(r){say("curriculumMsg",r.ok?"Order saved.":(r.data.message||"Order save failed."));});}'
     + 'function saveCurriculum(){var payload={course_id:COURSE_ID,class_name:el("curClass").value,subject:el("curSubject").value,subjects:CURRICULUM.subjects,display:{lessons_per_page:el("curLessonsPerPage").value,subjects_per_page:el("curSubjectsPerPage").value}};say("curriculumMsg","Saving...");postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),payload).then(function(r){say("curriculumMsg",r.ok?"Saved!":(r.data.message||"Save failed."));if(r.ok)setTimeout(function(){location.reload();},700);});}'
     + 'if(el("curriculumList")){el("addSubject").addEventListener("click",function(){CURRICULUM.subjects=CURRICULUM.subjects||[];CURRICULUM.subjects.push({id:"subject-"+(Date.now().toString(36)),name:"New subject",serial:CURRICULUM.subjects.length+1,lessons:[]});renderCurriculumEditor();});el("saveCurriculum").addEventListener("click",saveCurriculum);renderCurriculumEditor();}'
@@ -3070,20 +3137,31 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
-    // Protected exam PDF (in-page viewer) + gated live-join redirect.
-    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join'))) {
+    // Protected exam PDF (in-page viewer), private lesson media/PDF/notes, + gated live-join redirect.
+    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join') || url.pathname.endsWith('/media'))) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       const subPath = url.pathname.replace('/account/api/course/', '/api/nc/v1/account/course/') + url.search;
+      const upstreamHeaders = {
+        authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+        'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+      };
+      const rangeHeader = request.headers.get('range');
+      if (rangeHeader) upstreamHeaders.range = rangeHeader;
       const upstream = await fetch(getMiddleBase(env) + subPath, {
         method: 'GET',
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-        },
+        headers: upstreamHeaders,
       });
-      const headers = { 'cache-control': 'no-store' };
+      const headers = { 'cache-control': 'private, no-store' };
       const ct = upstream.headers.get('content-type');
       if (ct) headers['content-type'] = ct;
+      const cr = upstream.headers.get('content-range');
+      if (cr) headers['content-range'] = cr;
+      const ar = upstream.headers.get('accept-ranges');
+      if (ar) headers['accept-ranges'] = ar;
+      const cd = upstream.headers.get('content-disposition');
+      if (cd) headers['content-disposition'] = cd;
+      const xcto = upstream.headers.get('x-content-type-options');
+      if (xcto) headers['x-content-type-options'] = xcto;
       const loc = upstream.headers.get('location');
       if (loc) headers.location = loc;
       return new Response(upstream.body, { status: upstream.status, headers: headers });
@@ -3296,7 +3374,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         : '/api/nc/v1/posts/' + encodeURIComponent(slug);
       const postRes = await fetchMiddleData(env, postPath, ctx);
       const post = postRes && postRes.post ? postRes.post : null;
-      if (!post) {
+      if (!post || String(post.status || 'published').toLowerCase() === 'draft') {
         return htmlResponse(renderLayout({
           title: withSiteTitle('Not found', design, url.hostname),
           hostname: url.hostname,
@@ -3307,8 +3385,8 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           userInfo: sessionInfo,
           siteType: siteType,
           noindex: true,
-          body: '<div class="empty">Post not found.</div>',
-        }), 404);
+          body: '<div class="empty">Post not found or currently unavailable.</div>',
+        }), 404, { 'cache-control': 'no-store' });
       }
       const buttonsHtml = Array.isArray(post.buttons) && post.buttons.length
         ? '<div class="row" style="margin-top:20px">' + post.buttons.map((button) => (

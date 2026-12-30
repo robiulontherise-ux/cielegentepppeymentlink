@@ -373,6 +373,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
           show_full_post: p.show_full_post !== undefined ? p.show_full_post : (ds.show_full_post ?? false),
           show_as_landing: p.show_as_landing !== undefined ? p.show_as_landing : (ds.show_as_landing ?? false),
           is_custom_page: p.is_custom_page !== undefined ? p.is_custom_page : (ds.is_custom_page ?? false),
+          status: (p.status === 'draft' || ds.status === 'draft') ? 'draft' : 'published',
+          show_on_home: p.show_on_home !== undefined ? p.show_on_home !== false : (ds.show_on_home !== false),
           summary: p.summary || ds.summary || '',
           tags: p.tags || ds.tags || [],
           digital_settings: ds
@@ -406,6 +408,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
               course_id: p.course_id || undefined,
               is_hidden: p.isHidden === true,
               is_custom_page: p.isHidden === true,
+              status: p.status === 'draft' ? 'draft' : 'published',
+              show_on_home: p.show_on_home !== false,
               summary: p.seoDescription || '',
               tags: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
               seo_title: p.seoTitle || '',
@@ -442,6 +446,11 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
         const slug = hash.replace('post/', '');
         const found = posts.find((p) => p.slug === slug || p.id === slug);
         if (found) {
+          if (found.status === 'draft' && !isAdmin) {
+            setActivePost(null);
+            setCurrentView('home');
+            return;
+          }
           setActivePost(found);
           setCurrentView('post-detail');
         }
@@ -641,6 +650,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       show_full_post: !!post.show_full_post,
       show_as_landing: !!post.show_as_landing,
       is_custom_page: !!post.is_custom_page,
+      status: post.status === 'draft' ? 'draft' : 'published',
+      show_on_home: post.show_on_home !== false,
       summary: post.summary || null,
       tags: post.tags || [],
       ...(post.video_url ? { video_url: post.video_url } : { video_url: undefined }),
@@ -668,6 +679,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       price: (post as any).price || 0,
       serial: (post as any).serial || 0,
       is_hidden: !!(post as any).is_hidden,
+      status: post.status === 'draft' ? 'draft' : 'published',
+      show_on_home: post.show_on_home !== false,
       seo_title: (post as any).seo_title || '',
       seo_description: (post as any).seo_description || '',
       seo_keywords: (post as any).seo_keywords || [],
@@ -695,6 +708,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
         show_share_btn: post.show_share_btn !== false,
         show_thumbnail: post.show_thumbnail !== false,
         is_custom_page: !!post.is_custom_page,
+        status: post.status === 'draft' ? 'draft' : 'published',
+        show_on_home: post.show_on_home !== false,
         ...(successData || {})
       };
 
@@ -897,7 +912,12 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
           <PostDetail
             post={activePost}
             category={categories.find((c) => c.id === activePost.category_id)}
-            relatedPosts={posts.filter((p) => p.category_id === activePost.category_id && p.id !== activePost.id)}
+            relatedPosts={posts.filter((p) => (
+              p.category_id === activePost.category_id
+              && p.id !== activePost.id
+              && p.status !== 'draft'
+              && p.show_on_home !== false
+            ))}
             user={user}
             onBack={handleNavigateHome}
             onSelectPost={handleSelectPost}

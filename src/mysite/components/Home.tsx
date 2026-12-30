@@ -46,8 +46,10 @@ const Home: React.FC<HomeProps> = ({
   const filteredPosts = useMemo(() => {
     return posts
       .filter((post) => {
-        // Skip custom pages from the public feed
+        // Skip custom pages, drafts, and standalone landing-only pages from the public feed
         if (post.is_custom_page) return false;
+        if (post.status === 'draft') return false;
+        if (post.show_on_home === false) return false;
 
         if (activeCategory && post.category_id !== activeCategory) return false;
         
