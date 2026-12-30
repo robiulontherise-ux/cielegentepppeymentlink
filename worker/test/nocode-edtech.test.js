@@ -570,11 +570,11 @@ test('/account dashboard shows the fixed buttons for each site_type', async () =
   });
 });
 
-test('edtech sites expose a public Products/Shop button, ecommerce sites do not', async () => {
+test('neither edtech nor ecommerce headers force a hardcoded Products/Shop button', async () => {
   await withClientRuntime(CLIENT_POSTS, async () => {
     const worker = await loadClientWorker();
     const edtech = await worker.fetch(new Request('https://shop.example/'), clientEnv('edtech'), { waitUntil() {} });
-    assert.match(await edtech.text(), /class="btn-ghost" href="\/shop">Products</);
+    assert.doesNotMatch(await edtech.text(), /href="\/shop">Products</);
 
     const ecommerce = await worker.fetch(new Request('https://shop.example/'), clientEnv('ecommerce'), { waitUntil() {} });
     assert.doesNotMatch(await ecommerce.text(), /href="\/shop">Products</);

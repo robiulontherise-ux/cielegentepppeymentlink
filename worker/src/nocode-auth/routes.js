@@ -26,6 +26,7 @@ import {
   customerLegacyEmailKey,
   customerTelegramKey,
   isTelegramChatId,
+  syntheticTelegramEmail,
 } from '../account-keys.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -42,6 +43,18 @@ const MIN_PASSWORD_LENGTH = 8;
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 const JWT_ISSUER = 'social-agent';
 const SERVICE_STATUS_BLOCKED = new Set(['off', 'disabled', 'inactive', 'blocked']);
+
+// Shared Telegram login flow state (reuses the mother site's `telegram-login-flow` DO and
+// `/api/auth/telegram/webhook`, strictly scoped via `scope: 'nocode'`, `brandCode`, `returnTo`).
+const TG_FLOW_COOKIE = '__Host-sa_tg_flow';
+const TG_FLOW_TTL_SECONDS = 5 * 60;
+const TG_COOKIE_MAX_REQUESTS = 2;
+const TG_IP_MAX_REQUESTS = 10;
+const TG_FLOW_OBJECT_NAME = 'telegram-login-flow';
+const TG_SESSION_SIGNATURE_CONTEXT = 'telegram-login-session:v1';
+const TG_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TG_BOT_USERNAME_RE = /^[A-Za-z0-9_]{5,32}$/;
+const TG_ENCODER = new TextEncoder();
 
 function escHtml(value) {
   return String(value ?? '')
@@ -179,9 +192,13 @@ function getHandoffDo(env, codeHash) {
 
 // ---------- Hosted login page (Sign In / Sign Up / Forgot Password) ----------
 
-function renderLoginPage({ brandCode, returnTo, hostname }) {
+function renderLoginPage({ brandCode, returnTo, hostname, initialTab = 'signin' }) {
   const host = escHtml(hostname);
   const brand = escHtml(brandCode);
+  const startTab = initialTab === 'signup' ? 'signup' : (initialTab === 'forgot' ? 'forgot' : 'signin');
+  const activeClass = (name) => (startTab === name ? ' class="active"' : '');
+  const hideClass = (name) => (startTab === name ? '' : ' class="hide"');
+  const hideTgBlock = startTab === 'forgot' ? ' class="hide"' : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="robots" content="noindex,nofollow" />
@@ -200,6 +217,14 @@ label{display:block;font-size:.82rem;opacity:.8;margin-bottom:6px}
 input{width:100%;background:#0a0a0c;color:#f4f4f5;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:10px 12px;font:inherit;margin-bottom:12px}
 button.primary{width:100%;background:#10b981;color:#050505;border:0;border-radius:10px;padding:11px;font-weight:700;cursor:pointer;font-size:.95rem}
 button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem;padding:10px 0 0;cursor:pointer;text-decoration:underline}
+.divider{display:flex;align-items:center;gap:10px;margin:16px 0 12px;font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;opacity:.55}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.14)}
+button.telegram{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border:1px solid rgba(112,174,255,.45);border-radius:10px;color:#dcebff;background:rgba(112,174,255,.12);font:inherit;font-size:.9rem;font-weight:700;cursor:pointer;transition:background .15s ease}
+button.telegram:hover:not(:disabled){background:rgba(112,174,255,.22)}
+button.telegram:disabled{opacity:.6;cursor:not-allowed}
+.tg-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.tg-open{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(112,174,255,.3);border-radius:10px;padding:9px 12px;color:#93c5fd;font-size:.84rem;font-weight:600;text-decoration:none}
+.tg-open:hover{background:rgba(112,174,255,.1)}
 .msg{margin-top:14px;font-size:.86rem;color:#fca5a5;min-height:1.2em}
 .msg.ok{color:#6ee7b7}
 .hide{display:none}
@@ -211,12 +236,12 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
 <p class="sub">Brand ${brand}</p>
 
 <nav class="tabs" id="tabs">
-<button type="button" data-tab="signin" class="active">Sign In</button>
-<button type="button" data-tab="signup">Sign Up</button>
-<button type="button" data-tab="forgot">Forgot Password</button>
+<button type="button" data-tab="signin"${activeClass('signin')}>Sign In</button>
+<button type="button" data-tab="signup"${activeClass('signup')}>Sign Up</button>
+<button type="button" data-tab="forgot"${activeClass('forgot')}>Forgot Password</button>
 </nav>
 
-<section id="tab-signin">
+<section id="tab-signin"${hideClass('signin')}>
 <form id="signinForm">
 <label for="signinEmail">Email</label>
 <input id="signinEmail" type="email" autocomplete="username" required placeholder="you@example.com" />
@@ -227,7 +252,7 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
 </form>
 </section>
 
-<section id="tab-signup" class="hide">
+<section id="tab-signup"${hideClass('signup')}>
 <div class="step">Step 1 — confirm your email</div>
 <form id="signupEmailForm">
 <label for="signupEmail">Email</label>
@@ -250,7 +275,7 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
 </form>
 </section>
 
-<section id="tab-forgot" class="hide">
+<section id="tab-forgot"${hideClass('forgot')}>
 <div class="step">Step 1 — confirm your email</div>
 <form id="forgotEmailForm">
 <label for="forgotEmail">Email</label>
@@ -273,6 +298,18 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
 </form>
 </section>
 
+<div id="tgBlock"${hideTgBlock}>
+<div class="divider"><span>or</span></div>
+<button id="tgStartBtn" class="telegram" type="button">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
+<span>Login with Telegram</span>
+</button>
+<div id="tgActions" class="tg-actions hide">
+<a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open Telegram Bot &amp; press Start</a>
+<button id="tgVerifyBtn" class="primary" type="button">Verify and sign in</button>
+</div>
+</div>
+
 <div id="msg" class="msg" role="status" aria-live="polite"></div>
 </main>
 <script>
@@ -280,7 +317,12 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
   var BRAND = ${JSON.stringify(brandCode)};
   var RETURN_TO = ${JSON.stringify(returnTo)};
   var msg = document.getElementById('msg');
-  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '' };
+  var tgBlock = document.getElementById('tgBlock');
+  var tgStartBtn = document.getElementById('tgStartBtn');
+  var tgActions = document.getElementById('tgActions');
+  var tgOpenLink = document.getElementById('tgOpenLink');
+  var tgVerifyBtn = document.getElementById('tgVerifyBtn');
+  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '' };
 
   function show(text, ok) {
     msg.textContent = text || '';
@@ -293,6 +335,18 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
       if (el) el.classList.toggle('hide', i !== step);
     }
   }
+  function resetTelegram() {
+    state.tgChallengeId = '';
+    state.tgLoginUrl = '';
+    if (tgActions) tgActions.classList.add('hide');
+    if (tgOpenLink) tgOpenLink.setAttribute('href', '#');
+    if (tgStartBtn) {
+      tgStartBtn.disabled = false;
+      var span = tgStartBtn.querySelector('span');
+      if (span) span.textContent = 'Login with Telegram';
+    }
+    if (tgVerifyBtn) tgVerifyBtn.disabled = false;
+  }
   function switchTab(name) {
     var names = ['signin', 'signup', 'forgot'];
     for (var i = 0; i < names.length; i += 1) {
@@ -303,6 +357,7 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
     for (var j = 0; j < buttons.length; j += 1) {
       buttons[j].classList.toggle('active', buttons[j].getAttribute('data-tab') === name);
     }
+    if (tgBlock) tgBlock.classList.toggle('hide', name === 'forgot');
     show('', true);
   }
   function post(path, body) {
@@ -447,6 +502,68 @@ button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem
       if (!finish(result)) fail(result, 'Unable to reset the password.');
     });
   });
+
+  if (tgStartBtn) {
+    tgStartBtn.addEventListener('click', function () {
+      tgStartBtn.disabled = true;
+      show('Creating your Telegram login link...', true);
+      post('/api/auth/nc/telegram/request-link', {
+        brand_unique_code: BRAND,
+        return_to: RETURN_TO,
+      }).then(function (result) {
+        var loginUrl = result.data && typeof result.data.login_url === 'string' ? result.data.login_url : '';
+        var challengeId = result.data && typeof result.data.challenge_id === 'string' ? result.data.challenge_id : '';
+        if (result.ok && challengeId && loginUrl.indexOf('https://t.me/') === 0) {
+          state.tgChallengeId = challengeId;
+          state.tgLoginUrl = loginUrl;
+          tgOpenLink.setAttribute('href', loginUrl);
+          tgActions.classList.remove('hide');
+          var span = tgStartBtn.querySelector('span');
+          if (span) span.textContent = 'Waiting for Telegram confirmation…';
+          show('Open Telegram, press Start, then click "Verify and sign in".', true);
+          return;
+        }
+        resetTelegram();
+        fail(result, 'Telegram login is unavailable right now.');
+      }).catch(function () {
+        resetTelegram();
+        show('Unable to reach the server. Please try again.', false);
+      });
+    });
+  }
+
+  if (tgVerifyBtn) {
+    tgVerifyBtn.addEventListener('click', function () {
+      if (!state.tgChallengeId) {
+        show('Request a Telegram login link first.', false);
+        return;
+      }
+      tgVerifyBtn.disabled = true;
+      show('Checking Telegram confirmation...', true);
+      post('/api/auth/nc/telegram/verify', {
+        brand_unique_code: BRAND,
+        return_to: RETURN_TO,
+        challenge_id: state.tgChallengeId,
+      }).then(function (result) {
+        if (result.ok && result.data.status === 'pending') {
+          tgVerifyBtn.disabled = false;
+          show(result.data.message || 'Open Telegram, press Start, then verify here.', true);
+          return;
+        }
+        if (finish(result)) return;
+        if (result.status === 401 || result.status === 410) {
+          resetTelegram();
+          fail(result, 'Your Telegram login link expired. Please request a new one.');
+          return;
+        }
+        tgVerifyBtn.disabled = false;
+        fail(result, 'Unable to verify Telegram login.');
+      }).catch(function () {
+        tgVerifyBtn.disabled = false;
+        show('Unable to reach the server. Please try again.', false);
+      });
+    });
+  }
 })();
 </script>
 </body></html>`;
@@ -552,10 +669,18 @@ async function consumeOtp(env, helpers, { brandCode, email, code, intent }) {
 
 // A 60-second single-use code handed back to the Client Worker, which exchanges it
 // server-to-server for the session JWT (so the JWT never appears in a browser URL).
-async function issueHandoff(env, helpers, { brandCode, email, returnUrl }) {
+async function issueHandoff(env, helpers, {
+  brandCode,
+  email,
+  returnUrl,
+  telegramChatId = '',
+  telegramUserId = '',
+  telegramName = '',
+}) {
   const handoffCode = helpers.randomToken(32);
   const handoffHash = await helpers.hashText(handoffCode);
   const record = getHandoffDo(env, handoffHash);
+  const safeChatId = isTelegramChatId(telegramChatId) ? String(telegramChatId).trim() : '';
   await record.saveSetupToken({
     tokenHash: handoffHash,
     purpose: 'nc_handoff',
@@ -563,6 +688,13 @@ async function issueHandoff(env, helpers, { brandCode, email, returnUrl }) {
     brandCode,
     returnTo: returnUrl.toString(),
     expiresAt: Date.now() + HANDOFF_TTL_MS,
+    ...(safeChatId
+      ? {
+          telegramChatId: safeChatId,
+          telegramUserId: String(telegramUserId || '').slice(0, 64),
+          telegramName: String(telegramName || '').slice(0, 120),
+        }
+      : {}),
   });
   const redirect = new URL(returnUrl.toString());
   redirect.searchParams.set('code', handoffCode);
@@ -878,30 +1010,336 @@ async function handleExchange(request, env, helpers) {
     return helpers.json({ message: 'Exchange code invalid or expired.' }, 403);
   }
 
+  const telegramChatId = isTelegramChatId(saved.telegramChatId) ? String(saved.telegramChatId).trim() : '';
   const nowSec = Math.floor(Date.now() / 1000);
   const jti = crypto.randomUUID();
   const exp = nowSec + SESSION_TTL_SECONDS;
-  const token = await helpers.signJwt(
-    {
-      sub: saved.email,
-      email: saved.email,
-      brand_unique_code: saved.brandCode,
-      iss: JWT_ISSUER,
-      iat: nowSec,
-      exp,
-      jti,
-    },
-    env.JWT_Secret,
-  );
+  const claims = {
+    sub: saved.email,
+    email: saved.email,
+    brand_unique_code: saved.brandCode,
+    iss: JWT_ISSUER,
+    iat: nowSec,
+    exp,
+    jti,
+  };
+  if (telegramChatId) {
+    claims.telegram_chat_id = telegramChatId;
+    claims.auth_provider = 'telegram';
+    if (saved.telegramUserId) claims.telegram_user_id = String(saved.telegramUserId);
+    if (saved.telegramName) claims.telegram_name = String(saved.telegramName);
+  }
+  const token = await helpers.signJwt(claims, env.JWT_Secret);
 
-  const account = await resolveNoCodeAccountDo(env, saved.brandCode, { email: saved.email });
+  const account = await resolveNoCodeAccountDo(env, saved.brandCode, { email: saved.email, telegramChatId });
   await account.storeSession(await helpers.hashText(jti), exp * 1000);
 
   return helpers.json({
     ok: true,
     token,
-    user: { email: saved.email, brand_unique_code: saved.brandCode },
+    user: {
+      email: saved.email,
+      brand_unique_code: saved.brandCode,
+      ...(telegramChatId ? { telegram_chat_id: telegramChatId } : {}),
+    },
   });
+}
+
+// ---------- Telegram Login for hosted No-Code login page ----------
+// Reuses the mother site's `telegram-login-flow` DO and `/api/auth/telegram/webhook`
+// so a single bot + webhook serves both mother and white-label sites securely.
+// Challenges created here carry `scope: 'nocode'`, `brandCode`, and `returnTo`, and
+// can NEVER be exchanged on the mother site or for a different brand/domain.
+
+function tgBase64UrlFromBytes(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function tgReadCookie(request, name) {
+  const header = request.headers.get('cookie') || '';
+  for (const part of header.split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0) continue;
+    if (part.slice(0, separator).trim() !== name) continue;
+    return part.slice(separator + 1).trim();
+  }
+  return null;
+}
+
+function tgBuildFlowCookie(value, maxAge = TG_FLOW_TTL_SECONDS) {
+  return `${TG_FLOW_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+function tgBuildJsonResponse(payload, status, cookies) {
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    pragma: 'no-cache',
+  });
+  for (const cookie of cookies || []) {
+    if (typeof cookie === 'string' && cookie) headers.append('set-cookie', cookie);
+  }
+  return new Response(JSON.stringify(payload), { status, headers });
+}
+
+function tgRateLimitedResponse(payload, retryAfterSeconds, cookies) {
+  const headers = new Headers({
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'retry-after': String(retryAfterSeconds),
+  });
+  for (const cookie of cookies || []) {
+    if (typeof cookie === 'string' && cookie) headers.append('set-cookie', cookie);
+  }
+  return new Response(JSON.stringify(payload), { status: 429, headers });
+}
+
+async function tgSignFlowSession(jwtSecret, sessionId) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    TG_ENCODER.encode(jwtSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const signature = await crypto.subtle.sign(
+    'HMAC',
+    key,
+    TG_ENCODER.encode(`${TG_SESSION_SIGNATURE_CONTEXT}:${sessionId}`),
+  );
+  return tgBase64UrlFromBytes(new Uint8Array(signature));
+}
+
+async function tgReadFlowSession(request, env) {
+  const raw = tgReadCookie(request, TG_FLOW_COOKIE);
+  if (!raw) return null;
+  const separator = raw.lastIndexOf('.');
+  if (separator < 1) return null;
+  const sessionId = raw.slice(0, separator);
+  if (!TG_SESSION_ID_RE.test(sessionId)) return null;
+  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) return null;
+  const expected = await tgSignFlowSession(env.JWT_Secret, sessionId);
+  return timingSafeEqualText(raw.slice(separator + 1), expected) ? sessionId : null;
+}
+
+async function tgCreateFlowSession(request, env) {
+  const existing = await tgReadFlowSession(request, env);
+  if (existing) return { sessionId: existing, cookie: null };
+  const sessionId = crypto.randomUUID();
+  const signature = await tgSignFlowSession(env.JWT_Secret, sessionId);
+  return { sessionId, cookie: tgBuildFlowCookie(`${sessionId}.${signature}`) };
+}
+
+function tgGetFlowStore(env) {
+  const binding = env.AUTH_VERIFY_OBJECT;
+  if (!binding) return null;
+  return binding.get(binding.idFromName(TG_FLOW_OBJECT_NAME));
+}
+
+function tgConfig(env) {
+  const botToken = typeof env.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
+  const botUsername = typeof env.TELEGRAM_AUTH_BOT_USERNAME === 'string'
+    ? env.TELEGRAM_AUTH_BOT_USERNAME.replace(/^@/, '').trim()
+    : '';
+  return { botToken, botUsername };
+}
+
+function tgIsAllowedBrowserOrigin(request, env, helpers) {
+  if (!request.headers.get('origin')) return false;
+  if (typeof helpers.isOriginAllowed !== 'function') return false;
+  return helpers.isOriginAllowed(request, env, { requireOrigin: true });
+}
+
+const tgChallengeKey = (id) => `telegram-login:challenge:${id}`;
+const tgStartKey = (hash) => `telegram-login:start:${hash}`;
+const tgActiveKey = (sessionId) => `telegram-login:active:${sessionId}`;
+const tgIpRateKey = (ipHash) => `telegram-login:rate:ip:${ipHash}`;
+const tgCookieRateKey = (sessionId) => `telegram-login:rate:cookie:${sessionId}`;
+
+async function handleNoCodeTelegramRequestLink(request, env, helpers) {
+  if (!tgIsAllowedBrowserOrigin(request, env, helpers)) {
+    return helpers.json({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }, 403);
+  }
+  const ctx = await resolveBrandContext(request, env, helpers, { requireEmail: false });
+  if (ctx.error) return ctx.error;
+
+  const { botToken, botUsername } = tgConfig(env);
+  const store = tgGetFlowStore(env);
+  if (!botToken || !botUsername || !store || typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) {
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
+      message: 'Telegram login is not configured right now.',
+    }, 503);
+  }
+  if (!TG_BOT_USERNAME_RE.test(botUsername)) {
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_AUTH_BOT_USERNAME_INVALID',
+      message: 'Telegram login is not configured properly.',
+    }, 503);
+  }
+
+  const flow = await tgCreateFlowSession(request, env);
+  const cookies = flow.cookie ? [flow.cookie] : [];
+
+  const clientIp = (request.headers.get('cf-connecting-ip') || '').trim();
+  if (clientIp) {
+    const ipHash = await helpers.hashText(`telegram-login-ip:v1:${clientIp}`);
+    const ipRate = await store.consumeRateLimit(tgIpRateKey(ipHash), TG_IP_MAX_REQUESTS, TG_FLOW_TTL_SECONDS * 1000);
+    if (!ipRate.allowed) {
+      return tgRateLimitedResponse({
+        ok: false,
+        error: 'TELEGRAM_LOGIN_IP_RATE_LIMITED',
+        retry_after_seconds: ipRate.retryAfterSeconds,
+        message: 'Too many Telegram login requests from this network. Please wait five minutes.',
+      }, ipRate.retryAfterSeconds, cookies);
+    }
+  }
+
+  const cookieRate = await store.consumeRateLimit(tgCookieRateKey(flow.sessionId), TG_COOKIE_MAX_REQUESTS, TG_FLOW_TTL_SECONDS * 1000);
+  if (!cookieRate.allowed) {
+    return tgRateLimitedResponse({
+      ok: false,
+      error: 'TELEGRAM_LOGIN_RATE_LIMITED',
+      retry_after_seconds: cookieRate.retryAfterSeconds,
+      message: 'You can request up to two Telegram login links in five minutes.',
+    }, cookieRate.retryAfterSeconds, cookies);
+  }
+
+  // A new link invalidates the previous active challenge for this cookie.
+  const activeKeyName = tgActiveKey(flow.sessionId);
+  const previous = await store.kvGet(activeKeyName);
+  if (previous && typeof previous === 'object' && previous.challengeId && previous.startHash) {
+    await store.kvDelete(tgChallengeKey(previous.challengeId));
+    await store.kvDelete(tgStartKey(previous.startHash));
+  }
+
+  const now = Date.now();
+  const challengeId = crypto.randomUUID();
+  const startToken = helpers.randomToken(32);
+  const startHash = await helpers.hashText(startToken);
+  const challenge = {
+    challengeId,
+    sessionId: flow.sessionId,
+    startHash,
+    scope: 'nocode',
+    brandCode: ctx.brandCode,
+    returnTo: ctx.returnUrl.toString(),
+    createdAt: now,
+    expiresAt: now + TG_FLOW_TTL_SECONDS * 1000,
+    confirmed: false,
+    telegramUserId: null,
+    telegramName: null,
+    telegramChatId: null,
+  };
+  await store.kvPut(tgChallengeKey(challengeId), challenge);
+  await store.kvPut(tgStartKey(startHash), challengeId);
+  await store.kvPut(activeKeyName, { challengeId, startHash });
+
+  return tgBuildJsonResponse({
+    ok: true,
+    challenge_id: challengeId,
+    login_url: `https://t.me/${botUsername}?start=${startToken}`,
+    expires_at: challenge.expiresAt,
+    remaining_requests: Math.max(0, TG_COOKIE_MAX_REQUESTS - cookieRate.count),
+  }, 200, cookies);
+}
+
+async function handleNoCodeTelegramVerify(request, env, helpers) {
+  if (!tgIsAllowedBrowserOrigin(request, env, helpers)) {
+    return helpers.json({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }, 403);
+  }
+  const sessionId = await tgReadFlowSession(request, env);
+  if (!sessionId) {
+    return helpers.json({
+      ok: false,
+      status: 'expired',
+      error: 'LOGIN_FLOW_EXPIRED',
+      message: 'Request a new Telegram login link.',
+    }, 401);
+  }
+  const store = tgGetFlowStore(env);
+  if (!store) {
+    return helpers.json({ ok: false, error: 'TELEGRAM_LOGIN_NOT_CONFIGURED' }, 503);
+  }
+
+  const ctx = await resolveBrandContext(request, env, helpers, { requireEmail: false });
+  if (ctx.error) return ctx.error;
+
+  const challengeId = typeof ctx.body.challenge_id === 'string' ? ctx.body.challenge_id.trim() : '';
+  if (!TG_SESSION_ID_RE.test(challengeId)) {
+    return helpers.json({ ok: false, error: 'INVALID_CHALLENGE' }, 400);
+  }
+
+  const challenge = await store.kvGet(tgChallengeKey(challengeId));
+  if (!challenge || typeof challenge !== 'object' || challenge.expiresAt <= Date.now()) {
+    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_EXPIRED', message: 'Telegram login link expired.' }, 410);
+  }
+  if (challenge.sessionId !== sessionId) {
+    return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH' }, 403);
+  }
+  if (challenge.scope !== 'nocode') {
+    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH' }, 403);
+  }
+  if (challenge.brandCode !== ctx.brandCode || challenge.returnTo !== ctx.returnUrl.toString()) {
+    return helpers.json({ ok: false, error: 'CHALLENGE_BRAND_MISMATCH' }, 403);
+  }
+  if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
+    return helpers.json({
+      ok: true,
+      status: 'pending',
+      message: 'Open Telegram, press Start, then verify here.',
+    }, 200);
+  }
+
+  // Single use: a replayed verify always sees an empty challenge.
+  const consumed = await store.kvTake(tgChallengeKey(challengeId));
+  if (
+    !consumed
+    || typeof consumed !== 'object'
+    || consumed.sessionId !== sessionId
+    || consumed.scope !== 'nocode'
+    || consumed.brandCode !== ctx.brandCode
+    || consumed.returnTo !== ctx.returnUrl.toString()
+    || !consumed.confirmed
+    || !consumed.telegramChatId
+  ) {
+    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED' }, 410);
+  }
+
+  const activeKeyName = tgActiveKey(sessionId);
+  const active = await store.kvGet(activeKeyName);
+  if (active && typeof active === 'object' && active.challengeId === challengeId) {
+    await store.kvDelete(activeKeyName);
+  }
+
+  const chatId = String(consumed.telegramChatId);
+  const email = syntheticTelegramEmail(chatId);
+  const account = await resolveNoCodeAccountDo(env, ctx.brandCode, { telegramChatId: chatId });
+  const existingUser = await account.getUser();
+  if (!existingUser) {
+    await account.markEmailVerified(email);
+  }
+
+  const redirectUrl = await issueHandoff(env, helpers, {
+    brandCode: ctx.brandCode,
+    email,
+    returnUrl: ctx.returnUrl,
+    telegramChatId: chatId,
+    telegramUserId: String(consumed.telegramUserId),
+    telegramName: String(consumed.telegramName || ''),
+  });
+
+  return tgBuildJsonResponse({
+    ok: true,
+    status: 'verified',
+    needsExchange: true,
+    redirect_url: redirectUrl,
+    user: { email, telegram_chat_id: chatId },
+  }, 200, [tgBuildFlowCookie('', 0)]);
 }
 
 // ---------- Customer course access (EdTech hidden access pages) ----------
@@ -1134,8 +1572,10 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
     }
     const host = await verifyServiceHost(env, brandCode, returnUrl.hostname);
     if (!host.ok) return hostError(helpers.json, host.reason);
+    const rawTab = String(url.searchParams.get('tab') || '').trim().toLowerCase();
+    const initialTab = rawTab === 'signup' ? 'signup' : (rawTab === 'forgot' ? 'forgot' : 'signin');
     return new Response(
-      renderLoginPage({ brandCode, returnTo: returnUrl.toString(), hostname: returnUrl.hostname }),
+      renderLoginPage({ brandCode, returnTo: returnUrl.toString(), hostname: returnUrl.hostname, initialTab }),
       {
         headers: {
           'content-type': 'text/html; charset=utf-8',
@@ -1168,6 +1608,8 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
     '/api/auth/nc/signup/verify-code': handleSignupVerifyCode,
     '/api/auth/nc/signup/set-password': handleSignupSetPassword,
     '/api/auth/nc/login': handlePasswordLogin,
+    '/api/auth/nc/telegram/request-link': handleNoCodeTelegramRequestLink,
+    '/api/auth/nc/telegram/verify': handleNoCodeTelegramVerify,
     '/api/auth/nc/password/forgot': handleForgotPassword,
     '/api/auth/nc/password/verify-code': handleResetVerifyCode,
     '/api/auth/nc/password/reset': handleResetPassword,

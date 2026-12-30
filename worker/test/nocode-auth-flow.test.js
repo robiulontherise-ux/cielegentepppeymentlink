@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { handleNoCodeAuthRoute } from '../src/nocode-auth/routes.js';
+import { handleTelegramAuthRoute } from '../src/telegram-login/routes.js';
 
 const BRAND = '12-000012';
 const HOST = 'myshop.socialagent.site';
@@ -583,6 +584,208 @@ test('unknown /api/auth/nc/* paths fall through to a JSON 404', async () => {
 
   assert.equal(response.status, 404);
   assert.equal((await response.json()).message, 'Not found.');
+});
+
+// ---------- ?tab=signup & Login with Telegram ----------
+
+function makeTgFlowStore() {
+  const store = new Map();
+  return {
+    store,
+    async kvGet(key) { return store.has(key) ? store.get(key) : null; },
+    async kvPut(key, value) { store.set(key, value); return true; },
+    async kvDelete(key) { store.delete(key); return true; },
+    async kvTake(key) {
+      if (!store.has(key)) return null;
+      const value = store.get(key);
+      store.delete(key);
+      return value;
+    },
+    async consumeRateLimit(key, max, windowMs) {
+      const now = Date.now();
+      const current = store.get(key);
+      const count = current && current.resetAt > now ? current.count : 0;
+      const resetAt = current && current.resetAt > now ? current.resetAt : now + windowMs;
+      const allowed = count < max;
+      const nextCount = allowed ? count + 1 : count;
+      store.set(key, { count: nextCount, resetAt });
+      return {
+        allowed,
+        count: nextCount,
+        remaining: Math.max(0, max - nextCount),
+        retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+      };
+    },
+  };
+}
+
+test('GET /api/auth/nc/login respects ?tab=signup, renders Telegram button without secrets, and emits valid JS', async () => {
+  const { env, helpers } = makeEnv();
+  env.TELEGRAM_AUTH_BOT_TOKEN = '999999:super-secret-bot-token';
+  env.TELEGRAM_AUTH_BOT_USERNAME = 'SocialAgentAuthBot';
+
+  const res = await handleNoCodeAuthRoute(
+    new Request(`https://socialagent.site/api/auth/nc/login?brand=${BRAND}&return_to=${encodeURIComponent(RETURN_TO)}&tab=signup`),
+    env,
+    helpers,
+  );
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /data-tab="signup" class="active"/);
+  assert.match(html, /<section id="tab-signup">/);
+  assert.match(html, /<section id="tab-signin" class="hide">/);
+  assert.match(html, /Login with Telegram/);
+  assert.ok(!html.includes('super-secret-bot-token'), 'bot token never reaches rendered HTML');
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'hosted login page includes inline script');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'hosted login inline script must parse cleanly');
+});
+
+test('No-Code Telegram login completes request-link -> webhook -> verify -> exchange and blocks cross-scope/brand reuse', async () => {
+  const { env, helpers, serviceKv } = makeEnv();
+  const otherBrand = '12-000099';
+  const otherHost = 'other.socialagent.site';
+  const otherReturnTo = `https://${otherHost}/auth/callback`;
+  serviceKv.set(otherHost, JSON.stringify({ hostname: otherHost, brand_unique_code: otherBrand, status: 'on' }));
+
+  const flow = makeTgFlowStore();
+  env.AUTH_VERIFY_OBJECT = { idFromName: () => 'telegram-login-flow', get: () => flow };
+  env.TELEGRAM_AUTH_BOT_TOKEN = '123456:unit-test-bot-token';
+  env.TELEGRAM_AUTH_BOT_USERNAME = 'SocialAgentAuthBot';
+  env.TELEGRAM_WEBHOOK_SECRET = 'unit-test-webhook-secret';
+
+  const tgHelpers = {
+    ...helpers,
+    timingSafeEqualText: (a, b) => typeof a === 'string' && typeof b === 'string' && a === b,
+    isOriginAllowed: (request, currentEnv, { requireOrigin = false } = {}) => {
+      const origin = request.headers.get('origin');
+      if (!origin) return !requireOrigin;
+      return origin === 'https://socialagent.site';
+    },
+    getMotherRecord: async () => { throw new Error('must never be called for nocode challenge'); },
+    issueMotherSession: async () => { throw new Error('must never be called for nocode challenge'); },
+  };
+  helpers.isOriginAllowed = tgHelpers.isOriginAllowed;
+  helpers.randomToken = (bytes = 32) => randomBytes(bytes).toString('base64url');
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+
+  try {
+    // 1. No-Code request-link creates scoped challenge + signed cookie.
+    const reqRes = await handleNoCodeAuthRoute(
+      post('/api/auth/nc/telegram/request-link', { brand_unique_code: BRAND, return_to: RETURN_TO }),
+      env,
+      helpers,
+    );
+    assert.equal(reqRes.status, 200);
+    const reqData = await reqRes.json();
+    assert.match(reqData.login_url, /^https:\/\/t\.me\/SocialAgentAuthBot\?start=[A-Za-z0-9_-]{32,64}$/);
+    const cookie = (reqRes.headers.get('set-cookie') || '').split(';')[0];
+    assert.match(cookie, /^__Host-sa_tg_flow=/);
+
+    // 2. Verify is pending before webhook confirmation.
+    const pendingRes = await handleNoCodeAuthRoute(
+      new Request('https://socialagent.site/api/auth/nc/telegram/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://socialagent.site', cookie },
+        body: JSON.stringify({ brand_unique_code: BRAND, return_to: RETURN_TO, challenge_id: reqData.challenge_id }),
+      }),
+      env,
+      helpers,
+    );
+    assert.equal(pendingRes.status, 200);
+    assert.equal((await pendingRes.json()).status, 'pending');
+
+    // 3. Existing shared Telegram webhook confirms the challenge.
+    const startToken = new URL(reqData.login_url).searchParams.get('start');
+    const webhookRes = await handleTelegramAuthRoute(
+      new Request('https://socialagent.site/api/auth/telegram/webhook', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-telegram-bot-api-secret-token': 'unit-test-webhook-secret',
+        },
+        body: JSON.stringify({
+          message: {
+            chat: { id: 7770001, type: 'private' },
+            from: { id: 7770001, first_name: 'Tariq' },
+            text: `/start ${startToken}`,
+          },
+        }),
+      }),
+      env,
+      tgHelpers,
+    );
+    assert.equal(webhookRes.status, 200);
+    assert.equal(flow.store.get(`telegram-login:challenge:${reqData.challenge_id}`).confirmed, true);
+
+    // 4. Mother-site verify rejects a No-Code scoped challenge.
+    const crossScope = await handleTelegramAuthRoute(
+      new Request('https://socialagent.site/api/auth/telegram/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://socialagent.site', cookie },
+        body: JSON.stringify({ challenge_id: reqData.challenge_id }),
+      }),
+      env,
+      tgHelpers,
+    );
+    assert.equal(crossScope.status, 403);
+    assert.equal((await crossScope.json()).error, 'CHALLENGE_SCOPE_MISMATCH');
+
+    // 5. No-Code verify rejects a different brand/return_to.
+    const crossBrand = await handleNoCodeAuthRoute(
+      new Request('https://socialagent.site/api/auth/nc/telegram/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://socialagent.site', cookie },
+        body: JSON.stringify({ brand_unique_code: otherBrand, return_to: otherReturnTo, challenge_id: reqData.challenge_id }),
+      }),
+      env,
+      helpers,
+    );
+    assert.equal(crossBrand.status, 403);
+    assert.equal((await crossBrand.json()).error, 'CHALLENGE_BRAND_MISMATCH');
+
+    // 6. Matching brand + cookie verifies and issues a one-time handoff code.
+    const verifiedRes = await handleNoCodeAuthRoute(
+      new Request('https://socialagent.site/api/auth/nc/telegram/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://socialagent.site', cookie },
+        body: JSON.stringify({ brand_unique_code: BRAND, return_to: RETURN_TO, challenge_id: reqData.challenge_id }),
+      }),
+      env,
+      helpers,
+    );
+    assert.equal(verifiedRes.status, 200);
+    const verified = await verifiedRes.json();
+    assert.equal(verified.status, 'verified');
+    assert.equal(verified.user.telegram_chat_id, '7770001');
+    const handoffCode = new URL(verified.redirect_url).searchParams.get('code');
+    assert.ok(handoffCode);
+
+    // 7. Server-to-server /exchange mints JWT carrying telegram_chat_id + brand_unique_code.
+    const exchangeRes = await handleNoCodeAuthRoute(
+      post('/api/auth/nc/exchange', { code: handoffCode, brand_unique_code: BRAND, return_to: RETURN_TO }, { origin: null }),
+      env,
+      helpers,
+    );
+    assert.equal(exchangeRes.status, 200);
+    const exchanged = await exchangeRes.json();
+    assert.equal(exchanged.user.telegram_chat_id, '7770001');
+    assert.equal(exchanged.user.brand_unique_code, BRAND);
+    const payload = decodeJwt(exchanged.token);
+    assert.equal(payload.sub, 'telegram-7770001@users.invalid');
+    assert.equal(payload.brand_unique_code, BRAND);
+    assert.equal(payload.telegram_chat_id, '7770001');
+    assert.equal(payload.auth_provider, 'telegram');
+    assert.equal(payload.telegram_name, 'Tariq');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 

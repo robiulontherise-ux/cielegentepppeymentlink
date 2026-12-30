@@ -356,6 +356,9 @@ async function handleVerify(request, env, helpers) {
   if (challenge.sessionId !== sessionId) {
     return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH' }, 403);
   }
+  if (challenge.scope === 'nocode') {
+    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH' }, 403);
+  }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     return helpers.json({
       ok: true,
@@ -366,7 +369,13 @@ async function handleVerify(request, env, helpers) {
 
   // Single use: a replayed verify always sees an empty challenge.
   const consumed = parseChallenge(await store.kvTake(challengeKey(challengeId)));
-  if (!consumed || consumed.sessionId !== sessionId || !consumed.confirmed || !consumed.telegramChatId) {
+  if (
+    !consumed
+    || consumed.sessionId !== sessionId
+    || consumed.scope === 'nocode'
+    || !consumed.confirmed
+    || !consumed.telegramChatId
+  ) {
     return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED' }, 410);
   }
   const activeKeyName = activeKey(sessionId);

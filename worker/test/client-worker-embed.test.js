@@ -164,13 +164,36 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.match(html, />Digital</);
     assert.match(html, />Physical</);
 
-    // Order Access button and footer social links.
-    assert.match(html, /href="https:\/\/orders\.example\/start"[^>]*>Order Now</);
-    assert.match(html, /class="social-link" href="https:\/\/t\.me\/example"/);
-    assert.match(html, />Telegram</);
+    // Order Access button and footer social links (auth actions live in header, not footer).
+    const header = html.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+    const footer = html.match(/<footer>[\s\S]*?<\/footer>/)?.[0] || '';
+    assert.match(header, /href="https:\/\/orders\.example\/start"[^>]*>Order Now</);
+    assert.doesNotMatch(header, />Home</, 'hardcoded Home button is removed from header');
+    assert.doesNotMatch(header, /href="\/shop">Products</, 'hardcoded Products button is removed from header');
+    assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
+    assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
 
-    // Login button points at the main authworker No-Code login with brand + return_to.
-    assert.match(html, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback/);
+    assert.match(footer, /class="social-link" href="https:\/\/t\.me\/example"/);
+    assert.match(footer, />Telegram</);
+    assert.doesNotMatch(footer, /Order Now|Login|Sign In|Sign Up|My Account|Dashboard|Admin Panel|Logout/, 'footer only keeps footerNote and socialLinks');
+
+    // Logged-in header shows Dashboard + Logout and keeps footer clean.
+    const loggedInRes = await worker.fetch(new Request('https://shop.example/', {
+      headers: { cookie: 'nc_session=fake-session-token' },
+    }), makeEnv(), { waitUntil() {} });
+    const loggedInHtml = await loggedInRes.text();
+    const authHeader = loggedInHtml.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+    const authFooter = loggedInHtml.match(/<footer>[\s\S]*?<\/footer>/)?.[0] || '';
+    assert.match(authHeader, /href="\/account">Dashboard</);
+    assert.match(authHeader, /href="\/logout">Logout</);
+    assert.doesNotMatch(authHeader, />Sign In</);
+    assert.doesNotMatch(authFooter, /Dashboard|My Account|Admin Panel|Logout/);
+
+    // /account keeps Admin Panel accessible off the footer.
+    const acctRes = await worker.fetch(new Request('https://shop.example/account', {
+      headers: { cookie: 'nc_session=fake-session-token' },
+    }), makeEnv(), { waitUntil() {} });
+    assert.match(await acctRes.text(), /href="\/admin">Admin Panel</);
 
     // posts_index serial/position decides the order: #1 First Post before #2 Second Post.
     assert.ok(html.indexOf('First Post') < html.indexOf('Second Post'), 'posts follow position/order');

@@ -728,14 +728,12 @@ function renderLayout(options) {
     ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
     : '';
 
-  const authFooterAction = activeUser
-    ? '<a class="btn-primary" href="/account">My Account</a><a class="btn-ghost" href="/admin">Admin Panel</a><a class="btn-ghost" href="/logout">Logout</a>'
-    : '<a class="btn-primary" href="' + escHtml(safeUrl(loginHref)) + '">Login</a>';
-
-  // EdTech sites get a public Products/Shop button so product posts can be published too.
-  const shopHtml = siteType === 'edtech'
-    ? '<a class="btn-ghost" href="/shop">Products</a>'
-    : '';
+  const safeLoginHref = String(loginHref || '');
+  const signupHref = safeLoginHref + (safeLoginHref.indexOf('?') >= 0 ? '&' : '?') + 'tab=signup';
+  const authHeaderAction = activeUser
+    ? '<a class="btn-primary" href="/account">Dashboard</a><a class="btn-ghost btn-sm" href="/logout">Logout</a>'
+    : '<a class="btn-ghost" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
+      + '<a class="btn-primary" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
 
   const socialHtml = design.socialLinks
     .map((item) => '<a class="social-link" href="' + escHtml(safeUrl(item.url)) + '" rel="noopener noreferrer">' + escHtml(item.label) + '</a>')
@@ -828,6 +826,7 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.btn-primary:hover{transform:translateY(-1px);filter:brightness(1.06)}'
     + '.btn-ghost{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.16);color:var(--text);border-radius:var(--radius-btn);padding:var(--btn-padding);font-size:var(--btn-font);background:transparent;cursor:pointer;transition:border-color .2s ease,transform .2s ease}'
     + '.btn-ghost:hover{border-color:var(--primary);transform:translateY(-1px)}'
+    + '.btn-sm{padding:6px 12px;font-size:.82rem}'
     + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:40px}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.foot-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center}'
@@ -862,10 +861,10 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
     + '<header><div class="wrap nav' + navPosClass + '"><a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
-    + '<nav class="row"><a class="btn-ghost" href="/">Home</a>' + shopHtml + orderHtml + '</nav></div></header>'
+    + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
-    + '<div class="foot-links">' + socialHtml + orderHtml + authFooterAction + '</div></div></footer>'
+    + '<div class="foot-links">' + socialHtml + '</div></div></footer>'
     + '</body></html>';
 }
 `;
@@ -1283,7 +1282,8 @@ function renderAccountHome(design, loginHref, siteType) {
     siteType: siteType,
     title: 'My Account',
     activePath: '/account',
-    body: '<div class="grid2">' + cards + '</div>',
+    body: '<div class="grid2">' + cards + '</div>'
+      + '<p class="hint" style="margin-top:18px"><a class="btn-ghost btn-sm" href="/admin">Admin Panel</a></p>',
   });
 }
 
