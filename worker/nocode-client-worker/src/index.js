@@ -3,7 +3,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
 const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeText":"","noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeBold":false,"noticeFontStyle":"sans","postStyle":"seamless","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
-const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
+const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n    ];\n    if (Array.isArray(data.order_items) && data.order_items.length) {\n      lines.push('Items:');\n      for (var i = 0; i < data.order_items.length; i += 1) {\n        var it = data.order_items[i] || {};\n        var sz = it.size ? (' (' + it.size + ')') : '';\n        var qty = Number(it.qty) || 1;\n        var price = Number(it.unit_price) || 0;\n        lines.push(' - ' + (it.variant_label || it.variant_id || 'Item') + sz + ' x' + qty + ' = ' + money(data.currency, price * qty));\n      }\n      lines.push('');\n    }\n    var deliveryLabel = data.delivery_zone ? ('Delivery (' + String(data.delivery_zone).replace(/_/g, ' ') + '): ') : 'Delivery fee: ';\n    lines.push(\n      'Product price: ' + money(data.currency, data.product_price),\n      deliveryLabel + money(data.currency, data.delivery_charge || data.delivery_fee || data.courier_charge),\n    );\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.advance_amount) > 0) {\n      lines.push('Advance paid: ' + money(data.currency, data.advance_amount));\n    }\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    if (data.customer_address) lines.push('Address: ' + data.customer_address);\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
 const SESSION_COOKIE = 'nc_session';
 const BUTTON_PADDING = { sm: '6px 12px', md: '9px 16px', lg: '12px 22px' };
@@ -998,6 +998,56 @@ function renderLayout(options) {
     + '.post-video{width:100%;max-width:100%;display:block;margin-bottom:18px;background:#000}'
     + '.post-ext-video{margin:0 0 18px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);background:rgba(255,255,255,.03)}'
     + '.post-ext-video a{color:var(--primary);text-decoration:underline;word-break:break-all}'
+    + '.vx-wrap{margin:16px 0 22px;display:flex;flex-direction:column;gap:16px}'
+    + '.vx-gallery{position:relative;overflow:hidden;border-radius:var(--radius-card);border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.28)}'
+    + '.vx-track{display:flex;transition:transform .42s cubic-bezier(.22,.61,.36,1);will-change:transform}'
+    + '.vx-slide{min-width:100%;aspect-ratio:4/3;max-height:420px;display:flex;align-items:center;justify-content:center;background:#090d16;position:relative}'
+    + '.vx-slide img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.vx-slide-cap{position:absolute;left:12px;bottom:12px;padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.68);color:#fff;font-size:.78rem;font-weight:700}'
+    + '.vx-dots{display:flex;justify-content:center;gap:6px;padding:10px}'
+    + '.vx-dot{width:9px;height:9px;border-radius:999px;border:0;background:rgba(255,255,255,.28);cursor:pointer;padding:0;transition:all .2s ease}'
+    + '.vx-dot.active{width:24px;background:var(--primary)}'
+    + '.vx-thumbs{display:flex;gap:8px;flex-wrap:wrap}'
+    + '.vx-thumb{border:2px solid transparent;border-radius:10px;padding:2px;background:rgba(255,255,255,.04);cursor:pointer;display:flex;align-items:center;gap:7px;color:var(--text);font-size:.82rem;font-weight:600;padding-right:10px}'
+    + '.vx-thumb img{width:40px;height:40px;object-fit:cover;border-radius:7px;display:block}'
+    + '.vx-thumb.active{border-color:var(--primary);background:rgba(255,255,255,.09)}'
+    + '.vx-badges{display:flex;gap:8px;flex-wrap:wrap;align-items:center}'
+    + '.vx-badge{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700;background:rgba(255,255,255,.09);color:var(--text)}'
+    + '.vx-badge.sold{background:rgba(245,158,11,.18);color:#fbbf24}'
+    + '.vx-badge.in_stock{background:rgba(16,185,129,.18);color:#34d399}'
+    + '.vx-badge.low_stock{background:rgba(249,115,22,.18);color:#fb923c}'
+    + '.vx-badge.out_of_stock{background:rgba(244,63,94,.18);color:#fb7185}'
+    + '.vx-price-row{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}'
+    + '.vx-price{font-size:1.55rem;font-weight:800;color:var(--primary)}'
+    + '.vx-sizes{display:flex;gap:8px;flex-wrap:wrap}'
+    + '.vx-size{border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.04);color:var(--text);border-radius:9px;padding:7px 14px;font-size:.86rem;font-weight:700;cursor:pointer}'
+    + '.vx-size.active{border-color:var(--primary);background:var(--primary);color:var(--btn-text)}'
+    + '.vx-size:disabled{opacity:.38;cursor:not-allowed;text-decoration:line-through}'
+    + '.vx-qty-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
+    + '.vx-stepper{display:inline-flex;align-items:center;border:1px solid rgba(255,255,255,.2);border-radius:9px;overflow:hidden}'
+    + '.vx-stepper button{border:0;background:rgba(255,255,255,.06);color:var(--text);padding:7px 12px;font-weight:700;cursor:pointer}'
+    + '.vx-stepper span{padding:0 12px;font-weight:700;min-width:34px;text-align:center}'
+    + '.vx-cart{border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:14px;background:rgba(255,255,255,.03);display:flex;flex-direction:column;gap:10px}'
+    + '.vx-cart-item{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.08)}'
+    + '.vx-cart-item:first-child{border-top:0;padding-top:0}'
+    + '.vx-cart-item img{width:42px;height:42px;border-radius:7px;object-fit:cover;flex-shrink:0}'
+    + '.vx-cart-meta{flex:1;min-width:0;font-size:.85rem}'
+    + '.vx-cart-meta strong{display:block}'
+    + '.vx-zones{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}'
+    + '.vx-zone{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.03);color:var(--text);border-radius:10px;padding:9px 10px;text-align:left;cursor:pointer;font-size:.82rem}'
+    + '.vx-zone strong{display:block;font-size:.9rem}'
+    + '.vx-zone.active{border-color:var(--primary);background:rgba(16,185,129,.12)}'
+    + '.vx-summary{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:12px;background:rgba(0,0,0,.18);display:flex;flex-direction:column;gap:6px;font-size:.9rem}'
+    + '.vx-sum-row{display:flex;justify-content:space-between;gap:10px}'
+    + '.vx-sum-row.cod{font-weight:800;color:#fbbf24;border-top:1px solid rgba(255,255,255,.1);padding-top:6px;margin-top:2px}'
+    + '.vx-acc{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px 14px;background:rgba(255,255,255,.02)}'
+    + '.vx-acc summary{cursor:pointer;font-weight:700;font-size:.92rem}'
+    + '.vx-acc-body{margin-top:8px;font-size:.88rem;line-height:1.6;opacity:.92;white-space:pre-wrap}'
+    + '.vx-form{display:flex;flex-direction:column;gap:10px;border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:14px;background:rgba(255,255,255,.03)}'
+    + '.vx-err{color:#fb7185;font-size:.85rem;font-weight:600}'
+    + '.order-items-mini{display:flex;flex-direction:column;gap:6px;margin-top:8px}'
+    + '.order-item-mini{display:flex;align-items:center;gap:8px;font-size:.82rem}'
+    + '.order-item-mini img{width:34px;height:34px;border-radius:6px;object-fit:cover}'
     + '.muted{opacity:.7;font-size:.9rem}'
     + '.empty{padding:40px 20px;border:1px dashed rgba(255,255,255,.16);border-radius:var(--radius-card);text-align:center;opacity:.75;animation:nc-fade-in .4s ease both}'
     + 'input,textarea,select{width:100%;background:rgba(255,255,255,.04);color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:calc(var(--radius-btn) / 1.4);padding:9px 12px;font:inherit}'
@@ -1647,6 +1697,9 @@ function buildExamScript(courseId) {
 function orderInvoice(order, brandCode) {
   const paid = String(order.status || '').toLowerCase() === 'paid';
   const amount = Number(order.amount) || 0;
+  const deliveryCharge = Number(order.delivery_charge ?? order.delivery_fee ?? 0) || 0;
+  const codDue = order.cod_due !== undefined && order.cod_due !== null ? Math.max(0, Number(order.cod_due) || 0) : 0;
+  const advanceAmount = Number(order.advance_amount) || 0;
   return {
     invoice_no: order.invoice_id || order.order_id || '',
     status: order.status || 'pending',
@@ -1654,11 +1707,16 @@ function orderInvoice(order, brandCode) {
     currency: order.currency || '',
     amount,
     product_name: order.product_name || order.item_type || 'Order',
-    product_price: amount,
-    delivery_fee: 0,
+    product_price: Number(order.product_price ?? amount) || amount,
+    delivery_zone: order.delivery_zone || '',
+    delivery_fee: deliveryCharge,
+    delivery_charge: deliveryCharge,
+    order_items: Array.isArray(order.order_items) ? order.order_items : [],
     coupon_discount: 0,
     payable_amount: amount,
-    cod_due: 0,
+    advance_amount: advanceAmount,
+    cod_due: codDue,
+    customer_address: order.customer_address || '',
     created_at: order.created_at || '',
     paid_at: paid ? (order.created_at || '') : '',
   };
@@ -1684,12 +1742,31 @@ function renderOrdersPage(options) {
       : (live && live.mode === 'clean_setup'
         ? '<button class="btn-ghost" type="button" disabled>Join Live Class (not started)</button>'
         : '');
+    const itemsMini = Array.isArray(invoice.order_items) && invoice.order_items.length
+      ? '<div class="order-items-mini">' + invoice.order_items.map((it) => {
+        const img = safeUrl(it && it.image_url ? String(it.image_url) : '');
+        const validImg = img && img.indexOf('https://') === 0 ? img : '';
+        const lbl = String((it && (it.variant_label || it.label || it.variant_id)) || 'Item');
+        const sz = it && it.size ? (' (' + escHtml(String(it.size)) + ')') : '';
+        const q = Math.max(1, Number(it && it.qty) || 1);
+        return '<div class="order-item-mini">'
+          + (validImg ? '<img src="' + escHtml(validImg) + '" alt="' + escHtml(lbl) + '" />' : '')
+          + '<span>' + escHtml(lbl) + sz + ' × ' + q + '</span></div>';
+      }).join('') + '</div>'
+      : '';
+    const codText = invoice.cod_due > 0
+      ? ' · COD due: ' + escHtml(String(invoice.cod_due)) + ' ' + escHtml(invoice.currency)
+      : (paid ? ' · COD due: 0' : '');
     return '<div class="invoice-card"><div class="row" style="justify-content:space-between;align-items:flex-start">'
       + '<div><strong>' + escHtml(invoice.invoice_no) + '</strong> '
       + (paid ? '<span class="badge-complete">Complete</span>' : '<span class="pill">' + escHtml(invoice.status) + '</span>')
       + (autoCancelled ? ' <span class="pill">Auto-cancelled (15 min)</span>' : '')
       + '<p class="muted">' + escHtml(invoice.product_name) + ' · ' + escHtml(String(invoice.amount)) + ' ' + escHtml(invoice.currency)
-      + ' · ' + escHtml(invoice.created_at) + '</p></div>'
+      + (invoice.delivery_zone ? ' · ' + escHtml(String(invoice.delivery_zone).replace(/_/g, ' ')) : '')
+      + codText
+      + ' · ' + escHtml(invoice.created_at) + '</p>'
+      + itemsMini
+      + '</div>'
       + '<div class="row">'
       + (order.course_id ? '<a class="btn-primary" href="/account/course/' + encodeURIComponent(order.course_id) + '">Open course</a>' : '')
       + joinLiveHtml
@@ -2556,6 +2633,204 @@ async function handleSiteRequest(request, env, ctx) {
           catalogBySlug = {};
         }
       }
+      const variantListRaw = Array.isArray(post.variants) ? post.variants : [];
+      const hasVariants = variantListRaw.length > 0;
+      const safeJsonEmbed = (obj) => JSON.stringify(obj)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+      let variantShowcaseHtml = '';
+      if (hasVariants) {
+        const cleanVariants = variantListRaw.slice(0, 30).map((v, idx) => ({
+          id: String((v && v.id) || ('v-' + (idx + 1))).slice(0, 48),
+          label: String((v && v.label) || ('Option ' + (idx + 1))).slice(0, 80),
+          image_url: safeHttpsOnly(v && v.image_url),
+          price: Number.isFinite(Number(v && v.price)) && Number(v && v.price) >= 0 ? Number(v.price) : (Number(post.price) || 0),
+          sizes: Array.isArray(v && v.sizes) ? v.sizes.slice(0, 20).map((s) => (
+            typeof s === 'string'
+              ? { size: s.slice(0, 24) }
+              : {
+                  size: String((s && s.size) || '').slice(0, 24),
+                  ...(s && s.price_override !== undefined && s.price_override !== null && s.price_override !== '' && Number.isFinite(Number(s.price_override)) ? { price_override: Number(s.price_override) } : {}),
+                  ...(s && s.stock !== undefined && s.stock !== null && s.stock !== '' && Number.isFinite(Number(s.stock)) ? { stock: Math.trunc(Number(s.stock)) } : {}),
+                }
+          )).filter((s) => s.size) : [],
+        }));
+        const zonesSrc = post.delivery_zones && typeof post.delivery_zones === 'object' ? post.delivery_zones : {};
+        const zones = {
+          inside_dhaka: Number.isFinite(Number(zonesSrc.inside_dhaka)) && Number(zonesSrc.inside_dhaka) >= 0 ? Number(zonesSrc.inside_dhaka) : 70,
+          sub_dhaka: Number.isFinite(Number(zonesSrc.sub_dhaka)) && Number(zonesSrc.sub_dhaka) >= 0 ? Number(zonesSrc.sub_dhaka) : 100,
+          outside_dhaka: Number.isFinite(Number(zonesSrc.outside_dhaka)) && Number(zonesSrc.outside_dhaka) >= 0 ? Number(zonesSrc.outside_dhaka) : 120,
+        };
+        const cFields = Array.isArray(post.customer_fields) && post.customer_fields.length
+          ? post.customer_fields.slice(0, 16)
+          : [
+              { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+              { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+              { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+            ];
+        const stockSt = ['in_stock', 'low_stock', 'out_of_stock'].includes(String(post.stock_status || '')) ? String(post.stock_status) : 'in_stock';
+        const stockLbl = stockSt === 'out_of_stock' ? 'Out of Stock' : (stockSt === 'low_stock' ? 'Low Stock' : 'In Stock');
+        const soldText = String(post.sold_badge || '').trim().slice(0, 40);
+        const orderVideo = safeHttpsOnly(post.order_video_url);
+        const trustPoints = Array.isArray(post.trust_points) ? post.trust_points.map((p) => String(p || '').trim()).filter(Boolean) : [];
+        const slideInterval = Number(post.slider_interval_ms) || 0;
+        const slidesHtml = cleanVariants.map((v, i) => (
+          '<div class="vx-slide">'
+          + (v.image_url ? '<img src="' + escHtml(v.image_url) + '" alt="' + escHtml(v.label) + '" loading="' + (i === 0 ? 'eager' : 'lazy') + '" />' : '<span class="muted">' + escHtml(v.label) + '</span>')
+          + '<span class="vx-slide-cap">' + escHtml(v.label) + '</span></div>'
+        )).join('');
+        const dotsHtml = cleanVariants.length > 1
+          ? '<div class="vx-dots">' + cleanVariants.map((v, i) => '<button type="button" class="vx-dot' + (i === 0 ? ' active' : '') + '" data-vx-slide="' + i + '" aria-label="' + escHtml(v.label) + '"></button>').join('') + '</div>'
+          : '';
+        const thumbsHtml = '<div class="vx-thumbs">' + cleanVariants.map((v, i) => (
+          '<button type="button" class="vx-thumb' + (i === 0 ? ' active' : '') + '" data-vx-pick="' + i + '">'
+          + (v.image_url ? '<img src="' + escHtml(v.image_url) + '" alt="" />' : '')
+          + '<span>' + escHtml(v.label) + '</span></button>'
+        )).join('') + '</div>';
+        const fieldsHtml = cFields.map((f) => {
+          const fname = escHtml(String(f.name || '').replace(/[^a-z0-9_]/gi, '_'));
+          const flabel = escHtml(String(f.label || f.name || 'Field'));
+          const fph = f.placeholder ? ' placeholder="' + escHtml(String(f.placeholder)) + '"' : '';
+          const req = f.required ? ' required' : '';
+          if (f.type === 'textarea') {
+            return '<div class="field"><label for="vxf-' + fname + '">' + flabel + (f.required ? ' *' : '') + '</label><textarea id="vxf-' + fname + '" name="' + fname + '"' + fph + req + '></textarea></div>';
+          }
+          const t = ['email', 'tel', 'number'].includes(String(f.type || '')) ? String(f.type) : 'text';
+          return '<div class="field"><label for="vxf-' + fname + '">' + flabel + (f.required ? ' *' : '') + '</label><input id="vxf-' + fname + '" type="' + t + '" name="' + fname + '"' + fph + req + ' /></div>';
+        }).join('');
+        const accParts = [];
+        if (post.product_details) {
+          accParts.push('<details class="vx-acc" open><summary>Product Details</summary><div class="vx-acc-body">' + escHtml(String(post.product_details)) + '</div></details>');
+        }
+        if (post.show_trust_accordion !== false && trustPoints.length) {
+          accParts.push('<details class="vx-acc"><summary>Why Trust Us</summary><ul class="vx-acc-body" style="padding-left:18px;margin:8px 0 0">' + trustPoints.map((tp) => '<li>' + escHtml(tp) + '</li>').join('') + '</ul></details>');
+        }
+        if (post.order_instructions) {
+          accParts.push('<details class="vx-acc"><summary>Order Instructions</summary><div class="vx-acc-body">' + escHtml(String(post.order_instructions)) + '</div></details>');
+        }
+        if (orderVideo) {
+          accParts.push('<details class="vx-acc"><summary>Watch Order Video</summary><div class="vx-acc-body"><a class="btn-ghost" href="' + escHtml(orderVideo) + '" target="_blank" rel="noopener noreferrer">Open Video Guide</a></div></details>');
+        }
+        const safePayUrl = safeHttpsOnly(post.pay_url || '');
+        const vxConfig = {
+          base_price: Number(post.price) || 0,
+          advance_amount: String(post.product_type || '') === 'physical_advance' ? (Number(post.advance_amount) || 0) : 0,
+          slider_interval_ms: slideInterval,
+          delivery_zones: zones,
+          variants: cleanVariants,
+          link_id: String(post.link_id || ''),
+          pay_url: safePayUrl,
+          stock_status: stockSt,
+          currency: 'BDT',
+        };
+        variantShowcaseHtml = '<section class="vx-wrap" id="sa-vx-root">'
+          + '<div class="vx-gallery" id="sa-vx-gallery"><div class="vx-track" id="sa-vx-track">' + slidesHtml + '</div>' + dotsHtml + '</div>'
+          + thumbsHtml
+          + '<div class="vx-badges">'
+          + (soldText ? '<span class="vx-badge sold">' + escHtml(soldText) + '</span>' : '')
+          + '<span class="vx-badge ' + escHtml(stockSt) + '">' + escHtml(stockLbl) + '</span>'
+          + '</div>'
+          + '<div class="vx-price-row"><span class="vx-price" id="sa-vx-unit-price">৳' + escHtml(String(cleanVariants[0].price)) + '</span><span class="muted" id="sa-vx-active-label">' + escHtml(cleanVariants[0].label) + '</span></div>'
+          + '<div id="sa-vx-size-wrap"><div class="muted" style="margin-bottom:6px;font-weight:600">Select Size</div><div class="vx-sizes" id="sa-vx-sizes"></div></div>'
+          + '<div class="vx-qty-row">'
+          + '<div class="vx-stepper"><button type="button" id="sa-vx-dec" aria-label="Decrease quantity">-</button><span id="sa-vx-qty">1</span><button type="button" id="sa-vx-inc" aria-label="Increase quantity">+</button></div>'
+          + '<button type="button" class="btn-ghost" id="sa-vx-add">+ Add Another Product / Color</button>'
+          + '</div>'
+          + '<div class="vx-cart" id="sa-vx-cart-box"><strong>Order Items</strong><div id="sa-vx-cart-list" class="muted">Pick a variant &amp; size, or click Add Another Product / Color.</div></div>'
+          + '<div><div class="muted" style="margin-bottom:6px;font-weight:600">Select Delivery Zone</div><div class="vx-zones" id="sa-vx-zones">'
+          + '<button type="button" class="vx-zone active" data-vx-zone="inside_dhaka">Inside Dhaka<strong>৳' + escHtml(String(zones.inside_dhaka)) + '</strong></button>'
+          + '<button type="button" class="vx-zone" data-vx-zone="sub_dhaka">Sub-Dhaka<strong>৳' + escHtml(String(zones.sub_dhaka)) + '</strong></button>'
+          + '<button type="button" class="vx-zone" data-vx-zone="outside_dhaka">Outside Dhaka<strong>৳' + escHtml(String(zones.outside_dhaka)) + '</strong></button>'
+          + '</div></div>'
+          + '<div class="vx-summary" id="sa-vx-summary">'
+          + '<div class="vx-sum-row"><span>Item Total</span><strong id="sa-vx-items-total">৳0</strong></div>'
+          + '<div class="vx-sum-row"><span>Delivery Charge</span><strong id="sa-vx-delivery-fee">৳' + escHtml(String(zones.inside_dhaka)) + '</strong></div>'
+          + '<div class="vx-sum-row"><span>Advance Paid</span><strong id="sa-vx-advance">৳0</strong></div>'
+          + '<div class="vx-sum-row cod"><span>Remaining COD Due</span><strong id="sa-vx-cod-due">৳0</strong></div>'
+          + '</div>'
+          + accParts.join('')
+          + '<form class="vx-form" id="sa-vx-form" novalidate>'
+          + '<strong>Order / Buy Now</strong>'
+          + fieldsHtml
+          + '<div class="vx-err" id="sa-vx-err" hidden></div>'
+          + '<button type="submit" class="btn-primary" id="sa-vx-submit"' + (stockSt === 'out_of_stock' ? ' disabled' : '') + '>' + (stockSt === 'out_of_stock' ? 'Out of Stock' : 'Order / Buy Now') + '</button>'
+          + '</form>'
+          + '<script type="application/json" id="sa-variant-data">' + safeJsonEmbed(vxConfig) + '</script>'
+          + '<script>(function(){'
+          + 'var cfg=JSON.parse(document.getElementById("sa-variant-data").textContent||"{}");'
+          + 'var vs=Array.isArray(cfg.variants)?cfg.variants:[];if(!vs.length)return;'
+          + 'var idx=0,sizeIdx=0,qty=1,zone="inside_dhaka",cart=[],timer=null,paused=false;'
+          + 'var track=document.getElementById("sa-vx-track"),gallery=document.getElementById("sa-vx-gallery");'
+          + 'var sizesBox=document.getElementById("sa-vx-sizes"),sizeWrap=document.getElementById("sa-vx-size-wrap");'
+          + 'var priceEl=document.getElementById("sa-vx-unit-price"),lblEl=document.getElementById("sa-vx-active-label");'
+          + 'var qtyEl=document.getElementById("sa-vx-qty"),cartEl=document.getElementById("sa-vx-cart-list");'
+          + 'var errEl=document.getElementById("sa-vx-err");'
+          + 'function fmt(n){return "\\u09f3"+String(Math.round((Number(n)||0)*100)/100);}'
+          + 'function unitPrice(v,s){if(s&&typeof s.price_override==="number"&&isFinite(s.price_override))return s.price_override;return Number(v.price||cfg.base_price||0);}'
+          + 'function activeSize(v){return (v.sizes&&v.sizes.length)?(v.sizes[sizeIdx]||v.sizes[0]):null;}'
+          + 'function setActive(i,manual){idx=(i+vs.length)%vs.length;sizeIdx=0;if(track)track.style.transform="translateX(-"+(idx*100)+"%)";'
+          + 'document.querySelectorAll("[data-vx-slide]").forEach(function(d){d.classList.toggle("active",Number(d.getAttribute("data-vx-slide"))===idx);});'
+          + 'document.querySelectorAll("[data-vx-pick]").forEach(function(t){t.classList.toggle("active",Number(t.getAttribute("data-vx-pick"))===idx);});'
+          + 'renderSelection();if(manual)resetTimer();}'
+          + 'function renderSelection(){var v=vs[idx];if(!v)return;var s=activeSize(v);'
+          + 'if(priceEl)priceEl.textContent=fmt(unitPrice(v,s));if(lblEl)lblEl.textContent=v.label+(s?(" · "+s.size):"");'
+          + 'if(sizesBox){while(sizesBox.firstChild)sizesBox.removeChild(sizesBox.firstChild);'
+          + 'if(!v.sizes||!v.sizes.length){if(sizeWrap)sizeWrap.hidden=true;}else{if(sizeWrap)sizeWrap.hidden=false;'
+          + 'v.sizes.forEach(function(sz,si){var b=document.createElement("button");b.type="button";'
+          + 'b.className="vx-size"+(si===sizeIdx?" active":"");b.textContent=sz.size;'
+          + 'if(sz.stock===0)b.disabled=true;b.addEventListener("click",function(){sizeIdx=si;renderSelection();});'
+          + 'sizesBox.appendChild(b);});}}renderSummary();}'
+          + 'function currentSelectionItem(){var v=vs[idx];var s=activeSize(v);return {variant_id:v.id,label:v.label,image_url:v.image_url||"",size:s?s.size:"",qty:qty,unit_price:unitPrice(v,s)};}'
+          + 'function effectiveItems(){return cart.length?cart:[currentSelectionItem()];}'
+          + 'function renderCart(){if(!cartEl)return;while(cartEl.firstChild)cartEl.removeChild(cartEl.firstChild);'
+          + 'if(!cart.length){var p=document.createElement("div");p.className="muted";p.textContent="Selected item will be ordered automatically, or add more colors/sizes above.";cartEl.appendChild(p);renderSummary();return;}'
+          + 'cart.forEach(function(it,ci){var row=document.createElement("div");row.className="vx-cart-item";'
+          + 'if(it.image_url){var im=document.createElement("img");im.src=it.image_url;im.alt=it.label;row.appendChild(im);}'
+          + 'var m=document.createElement("div");m.className="vx-cart-meta";'
+          + 'var st=document.createElement("strong");st.textContent=it.label+(it.size?(" · Size "+it.size):"");m.appendChild(st);'
+          + 'var sub=document.createElement("span");sub.className="muted";sub.textContent="Qty "+it.qty+" × "+fmt(it.unit_price)+" = "+fmt(it.qty*it.unit_price);m.appendChild(sub);row.appendChild(m);'
+          + 'var rm=document.createElement("button");rm.type="button";rm.className="btn-ghost";rm.textContent="Remove";'
+          + 'rm.addEventListener("click",function(){cart.splice(ci,1);renderCart();});row.appendChild(rm);cartEl.appendChild(row);});renderSummary();}'
+          + 'function renderSummary(){var items=effectiveItems();var sub=0;items.forEach(function(it){sub+=(Number(it.unit_price)||0)*(Number(it.qty)||1);});'
+          + 'var fee=Number((cfg.delivery_zones||{})[zone]||0);var adv=Math.min(Number(cfg.advance_amount||0),sub+fee);var due=Math.max(0,sub+fee-adv);'
+          + 'document.getElementById("sa-vx-items-total").textContent=fmt(sub);'
+          + 'document.getElementById("sa-vx-delivery-fee").textContent=fmt(fee);'
+          + 'document.getElementById("sa-vx-advance").textContent=fmt(adv);'
+          + 'document.getElementById("sa-vx-cod-due").textContent=fmt(due);}'
+          + 'function resetTimer(){if(timer){clearInterval(timer);timer=null;}var ms=Number(cfg.slider_interval_ms)||0;if(ms>0&&vs.length>1){timer=setInterval(function(){if(!paused)setActive(idx+1,false);},ms);}}'
+          + 'if(gallery){gallery.addEventListener("mouseenter",function(){paused=true;});gallery.addEventListener("mouseleave",function(){paused=false;});'
+          + 'gallery.addEventListener("touchstart",function(){paused=true;},{passive:true});gallery.addEventListener("touchend",function(){paused=false;},{passive:true});}'
+          + 'document.querySelectorAll("[data-vx-slide]").forEach(function(b){b.addEventListener("click",function(){setActive(Number(b.getAttribute("data-vx-slide")),true);});});'
+          + 'document.querySelectorAll("[data-vx-pick]").forEach(function(b){b.addEventListener("click",function(){setActive(Number(b.getAttribute("data-vx-pick")),true);});});'
+          + 'document.getElementById("sa-vx-dec").addEventListener("click",function(){qty=Math.max(1,qty-1);qtyEl.textContent=String(qty);renderSummary();});'
+          + 'document.getElementById("sa-vx-inc").addEventListener("click",function(){qty=Math.min(99,qty+1);qtyEl.textContent=String(qty);renderSummary();});'
+          + 'document.getElementById("sa-vx-add").addEventListener("click",function(){var it=currentSelectionItem();'
+          + 'var found=-1;for(var k=0;k<cart.length;k++){if(cart[k].variant_id===it.variant_id&&cart[k].size===it.size){found=k;break;}}'
+          + 'if(found>=0){cart[found].qty=Math.min(99,cart[found].qty+it.qty);}else{cart.push(it);}qty=1;qtyEl.textContent="1";renderCart();});'
+          + 'document.querySelectorAll("[data-vx-zone]").forEach(function(b){b.addEventListener("click",function(){zone=b.getAttribute("data-vx-zone");'
+          + 'document.querySelectorAll("[data-vx-zone]").forEach(function(x){x.classList.toggle("active",x===b);});renderSummary();});});'
+          + 'function showErr(t){if(!errEl)return;errEl.textContent=t;errEl.hidden=false;}'
+          + 'var form=document.getElementById("sa-vx-form");if(form){form.addEventListener("submit",function(ev){ev.preventDefault();if(errEl)errEl.hidden=true;'
+          + 'var items=effectiveItems().map(function(it){return {variant_id:it.variant_id,size:it.size||"",qty:it.qty};});'
+          + 'var fd={};new FormData(form).forEach(function(v,k){fd[k]=String(v).trim();});'
+          + 'var payUrl=String(cfg.pay_url||"");if(!payUrl){showErr("Payment link is not synced yet. Please try again later.");return;}'
+          + 'var btn=document.getElementById("sa-vx-submit");if(btn)btn.disabled=true;'
+          + 'try{var u=new URL(payUrl);var parts=u.pathname.split("/").filter(Boolean);var bc=parts[1]||"";var lid=parts[2]||cfg.link_id||"";'
+          + 'var sig=u.searchParams.get("sig")||"";var ts=u.searchParams.get("ts")||"";'
+          + 'var api=u.origin+"/api/invoices";'
+          + 'fetch(api,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({brand_unique_code:bc,link_id:lid,sig:sig,ts:ts,delivery_zone:zone,order_items:items,fields:fd})})'
+          + '.then(function(r){return r.json().catch(function(){return {};}).then(function(j){return {ok:r.ok,j:j};});})'
+          + '.then(function(res){if(res.ok&&res.j&&res.j.web_url){window.location.href=res.j.web_url;return;}'
+          + 'if(res.j&&res.j.message){showErr(res.j.message);if(btn)btn.disabled=false;return;}'
+          + 'throw new Error("fallback");})'
+          + '.catch(function(){u.searchParams.set("zone",zone);u.searchParams.set("cart",JSON.stringify(items));window.location.href=u.toString();});'
+          + '}catch(e){showErr("Unable to open checkout.");if(btn)btn.disabled=false;}});}'
+          + 'renderSelection();renderCart();resetTimer();})();</script>'
+          + '</section>';
+      }
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         hostname: url.hostname,
@@ -2570,12 +2845,13 @@ async function handleSiteRequest(request, env, ctx) {
         canonical: url.origin + postHref(post),
         body: '<article class="post-box">'
           + promoVideoHtml
-          + (!promoIsDirect && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
+          + (!hasVariants && !promoIsDirect && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
           + '<h1>' + escHtml(post.title) + '</h1>'
           + authenticityBadge(post)
           + stockBadge(post)
           + ratingBadge(post)
-          + (Number(post.price) > 0 ? '<p class="price">' + escHtml(post.price) + '</p>' : '')
+          + (!hasVariants && Number(post.price) > 0 ? '<p class="price">' + escHtml(post.price) + '</p>' : '')
+          + variantShowcaseHtml
           + (Array.isArray(post.design_blocks) && post.design_blocks.length
             ? renderDesignBlocks(post, catalogBySlug)
             : '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>')

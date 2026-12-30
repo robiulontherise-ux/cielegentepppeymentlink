@@ -59,6 +59,12 @@ import {
   withCallRetry,
 } from './edtech.js';
 import {
+  DEFAULT_VARIANT_DELIVERY_ZONES,
+  formatOrderItemsNote,
+  normalizeVariantConfig,
+  sanitizeStoredOrderItems,
+} from '../../shared/productVariants.js';
+import {
   applyStockDecrement,
   authenticityView,
   flagOn,
@@ -1048,6 +1054,8 @@ export function postSummary(record, serial) {
     sync_to_social_agent: record.sync_to_social_agent !== false,
     ...(record.link_id ? { link_id: record.link_id } : {}),
     ...(record.pay_url ? { pay_url: record.pay_url } : {}),
+    ...(Array.isArray(record.variants) && record.variants.length > 0 ? { has_variants: true, variant_count: record.variants.length } : {}),
+    ...(record.sold_badge ? { sold_badge: record.sold_badge } : {}),
   };
 }
 
@@ -2667,10 +2675,28 @@ function parsePostFields(body, existing, siteType = '') {
     partial_cod: courierSwitchOn(courierAutoInput.partial_cod),
     prepaid: courierSwitchOn(courierAutoInput.prepaid),
   };
+  const basePrice = body.price !== undefined ? Math.max(0, Number(body.price) || 0) : (Number(base.price) || 0);
+  const variantInput = {
+    slider_interval_ms: body.slider_interval_ms !== undefined ? body.slider_interval_ms : base.slider_interval_ms,
+    sold_badge: body.sold_badge !== undefined ? body.sold_badge : base.sold_badge,
+    stock_status: body.stock_status !== undefined ? body.stock_status : base.stock_status,
+    show_trust_accordion: body.show_trust_accordion !== undefined ? body.show_trust_accordion : base.show_trust_accordion,
+    product_details: body.product_details !== undefined ? body.product_details : base.product_details,
+    trust_points: body.trust_points !== undefined ? body.trust_points : base.trust_points,
+    order_instructions: body.order_instructions !== undefined ? body.order_instructions : base.order_instructions,
+    order_video_url: body.order_video_url !== undefined ? body.order_video_url : base.order_video_url,
+    delivery_zones: body.delivery_zones !== undefined ? body.delivery_zones : (base.delivery_zones || DEFAULT_VARIANT_DELIVERY_ZONES),
+    variants: body.variants !== undefined ? body.variants : base.variants,
+    customer_fields: body.customer_fields !== undefined ? body.customer_fields : base.customer_fields,
+  };
+  const variantCfg = normalizeVariantConfig(variantInput, basePrice);
+  const hasAdvance = body.advance_amount !== undefined ? body.advance_amount : base.advance_amount;
+  const advanceAmount = Math.max(0, Math.round((Number(hasAdvance) || 0) * 100) / 100);
   return {
     title: typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 140) : (base.title || ''),
     body: typeof body.body === 'string' ? body.body.slice(0, 100_000) : (base.body || ''),
-    price: body.price !== undefined ? Math.max(0, Number(body.price) || 0) : (Number(base.price) || 0),
+    price: basePrice,
+    advance_amount: advanceAmount,
     stock,
     stock_auto_decrement: truthyFlag(autoInput),
     stock_block_when_zero: truthyFlag(blockInput),
@@ -2695,6 +2721,17 @@ function parsePostFields(body, existing, siteType = '') {
     video_url: safeHttpsUrl(body.video_url !== undefined ? body.video_url : base.video_url),
     video_thumbnail: safeHttpsUrl(body.video_thumbnail !== undefined ? body.video_thumbnail : base.video_thumbnail),
     video_radius: Math.max(0, Math.min(40, Math.round(Number(body.video_radius !== undefined ? body.video_radius : base.video_radius) || 0))),
+    slider_interval_ms: variantCfg.slider_interval_ms,
+    sold_badge: variantCfg.sold_badge,
+    stock_status: variantCfg.stock_status,
+    show_trust_accordion: variantCfg.show_trust_accordion,
+    product_details: variantCfg.product_details,
+    trust_points: variantCfg.trust_points,
+    order_instructions: variantCfg.order_instructions,
+    order_video_url: variantCfg.order_video_url,
+    delivery_zones: variantCfg.delivery_zones,
+    variants: variantCfg.variants,
+    customer_fields: variantCfg.customer_fields,
     isHidden,
     status: normalizePostStatus(body.status !== undefined ? body.status : base.status, 'published'),
     show_on_home: body.show_on_home !== undefined
@@ -2770,18 +2807,44 @@ async function syncNoCodePostPaylink(request, env, check, record) {
   const linkId = derivePostLinkId(record.slug, record.link_id);
   const siteUrl = String(check.site?.site_url || '').replace(/\/+$/, '');
   const successUrl = siteUrl ? `${siteUrl}/${record.category}/${record.slug}` : '';
+  const deliveryZones = record.delivery_zones && typeof record.delivery_zones === 'object'
+    ? {
+        inside_dhaka: Number(record.delivery_zones.inside_dhaka ?? DEFAULT_VARIANT_DELIVERY_ZONES.inside_dhaka),
+        sub_dhaka: Number(record.delivery_zones.sub_dhaka ?? DEFAULT_VARIANT_DELIVERY_ZONES.sub_dhaka),
+        outside_dhaka: Number(record.delivery_zones.outside_dhaka ?? DEFAULT_VARIANT_DELIVERY_ZONES.outside_dhaka),
+      }
+    : DEFAULT_VARIANT_DELIVERY_ZONES;
+  const variants = Array.isArray(record.variants) ? record.variants : [];
+  const customerFields = Array.isArray(record.customer_fields) && record.customer_fields.length > 0
+    ? record.customer_fields
+    : undefined;
   const paylinkPayload = {
     link_id: linkId,
     title: record.title,
     description: safeText(record.seoDescription || '', 500),
     image_url: record.thumb_url || '',
     payable_amount: price,
+    advance_amount: Number(record.advance_amount) || 0,
     currency: String(brandRecord?.currency || 'BDT').toUpperCase(),
     product_category: record.product_category === 'edtech' ? 'edtech' : 'ecommerce',
     product_type: checkoutProductType,
     coupon_enabled: true,
     course_id: record.course_id || '',
     success_url: successUrl,
+    delivery_zones: deliveryZones,
+    delivery_fees: { ...deliveryZones, free: 0 },
+    ...(variants.length > 0 ? {
+      variants,
+      slider_interval_ms: record.slider_interval_ms || 0,
+      sold_badge: record.sold_badge || '',
+      stock_status: record.stock_status || 'in_stock',
+      show_trust_accordion: record.show_trust_accordion !== false,
+      product_details: record.product_details || '',
+      trust_points: Array.isArray(record.trust_points) ? record.trust_points : [],
+      order_instructions: record.order_instructions || '',
+      order_video_url: record.order_video_url || '',
+    } : {}),
+    ...(customerFields ? { fields: customerFields, customer_fields: customerFields } : {}),
   };
 
   const headers = new Headers({
@@ -4313,7 +4376,13 @@ export async function handleInternalCourierAutoBook(request, env) {
       missing: status.missing,
     }, 200, request, env);
   }
-  const booking = await bookCourier(config, body.parcel || {});
+  const rawParcel = body.parcel && typeof body.parcel === 'object' ? { ...body.parcel } : {};
+  const orderItems = sanitizeStoredOrderItems(rawParcel.order_items || body.order_items);
+  if (orderItems.length > 0) {
+    rawParcel.order_items = orderItems;
+    if (!rawParcel.note) rawParcel.note = formatOrderItemsNote(orderItems, 200);
+  }
+  const booking = await bookCourier(config, rawParcel);
   return json({
     ok: booking.ok,
     status: booking.ok ? 'courier_booked' : 'pending_courier',

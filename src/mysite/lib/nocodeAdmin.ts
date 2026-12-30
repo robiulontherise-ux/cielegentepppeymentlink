@@ -159,6 +159,32 @@ export interface NcPostPayload {
   video_url?: string;
   video_thumbnail?: string;
   video_radius?: number;
+  // Phase 3 multi-variant product gallery, BD delivery zones & custom order fields.
+  advance_amount?: number;
+  slider_interval_ms?: number;
+  sold_badge?: string;
+  stock_status?: 'in_stock' | 'low_stock' | 'out_of_stock';
+  show_trust_accordion?: boolean;
+  product_details?: string;
+  trust_points?: string[];
+  order_instructions?: string;
+  order_video_url?: string;
+  delivery_zones?: { inside_dhaka: number; sub_dhaka: number; outside_dhaka: number };
+  variants?: Array<{
+    id: string;
+    label: string;
+    image_url: string;
+    price?: number;
+    sizes: Array<{ size: string; price_override?: number; stock?: number }>;
+  }>;
+  customer_fields?: Array<{
+    name: string;
+    label: string;
+    type: 'text' | 'email' | 'tel' | 'number' | 'textarea' | 'select';
+    required: boolean;
+    placeholder?: string;
+    options?: string[];
+  }>;
 }
 
 export interface NcProvisionSitePayload {

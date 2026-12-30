@@ -14,6 +14,7 @@
 
 import { currentTimestamp } from '../../shared/checkoutSignature.js';
 import { shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
+import { formatOrderItemsNote, sanitizeStoredOrderItems } from '../../shared/productVariants.js';
 
 export const PENDING_COURIER = 'pending_courier';
 export const COURIER_BOOKED = 'courier_booked';
@@ -89,13 +90,23 @@ export function buildCourierParcel(invoice) {
   const declaredRaw = Number(invoice?.declared_value ?? invoice?.total_amount ?? invoice?.product_price ?? invoice?.payable_amount ?? codAmount);
   const declaredValue = Number.isFinite(declaredRaw) && declaredRaw > 0 ? declaredRaw : codAmount;
   const fields = invoice?.fields && typeof invoice.fields === 'object' ? invoice.fields : {};
+  const orderItems = sanitizeStoredOrderItems(invoice?.order_items);
+  const itemsSummary = formatOrderItemsNote(orderItems, 160);
+  const baseNote = String(invoice?.product_name || '').trim();
+  const note = itemsSummary
+    ? (baseNote ? `${baseNote}: ${itemsSummary}` : itemsSummary).slice(0, 200)
+    : baseNote.slice(0, 200);
+  const deliveryZone = String(invoice?.delivery_zone || fields?.delivery_zone || '');
+  const deliveryCharge = Number(invoice?.delivery_charge ?? invoice?.delivery_fee ?? 0);
 
   return {
     order_id: String(invoice?.order_id || invoice?.invoice_no || ''),
     recipient_name: String(invoice?.customer_name || ''),
     recipient_phone: String(invoice?.customer_phone || ''),
     recipient_address: extractCustomerAddress(invoice),
-    delivery_area: String(invoice?.delivery_zone || fields?.delivery_zone || ''),
+    delivery_area: deliveryZone,
+    delivery_zone: deliveryZone,
+    delivery_charge: Number.isFinite(deliveryCharge) && deliveryCharge >= 0 ? deliveryCharge : 0,
     recipient_city: invoice?.recipient_city ?? fields?.recipient_city ?? '',
     recipient_zone: invoice?.recipient_zone ?? fields?.recipient_zone ?? '',
     recipient_area: invoice?.recipient_area ?? fields?.recipient_area ?? '',
@@ -103,7 +114,8 @@ export function buildCourierParcel(invoice) {
     total_amount: total,
     declared_value: declaredValue,
     weight: Number(invoice?.parcel_weight) > 0 ? Number(invoice.parcel_weight) : 0.5,
-    note: String(invoice?.product_name || '').slice(0, 200),
+    note,
+    ...(orderItems.length > 0 ? { order_items: orderItems } : {}),
   };
 }
 
@@ -141,6 +153,7 @@ export async function maybeAutoBookCourier(env, invoice) {
     product_type: invoice.product_type,
     courier_auto: invoice.courier_auto || {},
     items: item ? [item] : [],
+    order_items: sanitizeStoredOrderItems(invoice.order_items),
     parcel: buildCourierParcel(invoice),
     ts,
     signature,

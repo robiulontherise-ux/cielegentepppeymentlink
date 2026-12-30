@@ -85,6 +85,50 @@ export interface Post {
   design_blocks?: any[];
   design_seo?: any;
   shape?: any;
+  // Phase 3 multi-variant product showcase, BD delivery zones & custom order fields (1 main link_id).
+  slider_interval_ms?: 0 | 1000 | 2000 | 3000 | 5000 | number;
+  sold_badge?: string;
+  stock_status?: 'in_stock' | 'low_stock' | 'out_of_stock';
+  show_trust_accordion?: boolean;
+  product_details?: string;
+  trust_points?: string[];
+  order_instructions?: string;
+  order_video_url?: string;
+  advance_amount?: number;
+  delivery_zones?: DeliveryZonesConfig;
+  variants?: ProductVariant[];
+  customer_fields?: CustomerFieldConfig[];
+  link_id?: string;
+  pay_url?: string;
+}
+
+export interface ProductVariantSize {
+  size: string;
+  price_override?: number;
+  stock?: number;
+}
+
+export interface ProductVariant {
+  id: string;
+  label: string;
+  image_url: string;
+  price?: number;
+  sizes: ProductVariantSize[];
+}
+
+export interface DeliveryZonesConfig {
+  inside_dhaka: number;
+  sub_dhaka: number;
+  outside_dhaka: number;
+}
+
+export interface CustomerFieldConfig {
+  name: string;
+  label: string;
+  type: 'text' | 'email' | 'tel' | 'number' | 'textarea' | 'select';
+  required: boolean;
+  placeholder?: string;
+  options?: string[];
 }
 
 export interface Purchase {

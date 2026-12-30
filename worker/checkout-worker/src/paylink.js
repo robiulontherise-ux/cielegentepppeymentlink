@@ -14,6 +14,10 @@ import {
   normalizeProductCategory,
 } from './product.js';
 import { paylinkTtlSeconds } from './invoice.js';
+import {
+  DEFAULT_VARIANT_DELIVERY_ZONES,
+  normalizeVariantConfig,
+} from '../../shared/productVariants.js';
 
 const LINK_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const FIELD_NAME_RE = /^[a-z0-9_]{1,40}$/;
@@ -133,7 +137,29 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
     brandSiteType === 'edtech' ? 'edtech' : 'ecommerce',
   );
   const deliveryZone = normalizeDeliveryZone(body.delivery_zone ?? body.deliveryZone);
-  const deliveryFees = normalizeDeliveryFees(body.delivery_fees ?? body.deliveryFees ?? brand?.raw?.delivery_fees);
+  const baseAmount = Math.round(amount * 100) / 100;
+  const hasVariantsInput = Array.isArray(body.variants) && body.variants.length > 0;
+  const variantCfg = normalizeVariantConfig({
+    slider_interval_ms: body.slider_interval_ms,
+    sold_badge: body.sold_badge,
+    stock_status: body.stock_status,
+    show_trust_accordion: body.show_trust_accordion,
+    product_details: body.product_details,
+    trust_points: body.trust_points,
+    order_instructions: body.order_instructions,
+    order_video_url: body.order_video_url,
+    delivery_zones: body.delivery_zones || (hasVariantsInput ? DEFAULT_VARIANT_DELIVERY_ZONES : body.delivery_fees),
+    variants: body.variants,
+    customer_fields: body.customer_fields || body.fields,
+  }, baseAmount);
+  const rawDeliveryFees = body.delivery_fees ?? body.deliveryFees ?? (
+    hasVariantsInput ? { ...variantCfg.delivery_zones, free: 0 } : brand?.raw?.delivery_fees
+  );
+  const deliveryFees = normalizeDeliveryFees(rawDeliveryFees);
+  const advanceAmountRaw = Number(body.advance_amount ?? body.advanceAmount ?? 0);
+  const advanceAmount = Number.isFinite(advanceAmountRaw) && advanceAmountRaw >= 0
+    ? Math.round(advanceAmountRaw * 100) / 100
+    : 0;
   return {
     ok: true,
     paylink: {
@@ -142,15 +168,28 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
       title,
       description: sanitizeText(body.description, 1000),
       image_url: safeUrl(body.image_url ?? body.imageUrl),
-      payable_amount: Math.round(amount * 100) / 100,
+      payable_amount: baseAmount,
+      advance_amount: advanceAmount,
       currency,
       product_category: productCategory,
       product_type: productType,
       delivery_zone: deliveryZone,
       delivery_fees: deliveryFees,
+      ...(hasVariantsInput ? {
+        delivery_zones: variantCfg.delivery_zones,
+        variants: variantCfg.variants,
+        slider_interval_ms: variantCfg.slider_interval_ms,
+        sold_badge: variantCfg.sold_badge,
+        stock_status: variantCfg.stock_status,
+        show_trust_accordion: variantCfg.show_trust_accordion,
+        product_details: variantCfg.product_details,
+        trust_points: variantCfg.trust_points,
+        order_instructions: variantCfg.order_instructions,
+        order_video_url: variantCfg.order_video_url,
+      } : {}),
       // Coupons are enabled for BOTH ecommerce and edtech checkouts.
       coupon_enabled: body.coupon_enabled === false ? false : true,
-      fields: normalizeFields(body.fields),
+      fields: normalizeFields(body.fields ?? (hasVariantsInput ? variantCfg.customer_fields : undefined)),
       require_login: normalizeRequireLogin(body.require_login ?? body.requireLogin),
       // Personal MFS verification modes (brand defaults apply when omitted).
       verify_phone: normalizeRequireLogin(body.verify_phone ?? body.verifyPhone),
@@ -219,6 +258,19 @@ export function publicPaylink(paylink) {
     sender_phone: paylink.sender_phone || '',
     course_id: paylink.course_id || '',
     success_url: paylink.success_url || '',
+    ...(Number(paylink.advance_amount) > 0 ? { advance_amount: Number(paylink.advance_amount) } : {}),
+    ...(Array.isArray(paylink.variants) && paylink.variants.length > 0 ? {
+      variants: paylink.variants,
+      delivery_zones: paylink.delivery_zones || DEFAULT_VARIANT_DELIVERY_ZONES,
+      slider_interval_ms: Number(paylink.slider_interval_ms) || 0,
+      sold_badge: paylink.sold_badge || '',
+      stock_status: paylink.stock_status || 'in_stock',
+      show_trust_accordion: paylink.show_trust_accordion !== false,
+      product_details: paylink.product_details || '',
+      trust_points: Array.isArray(paylink.trust_points) ? paylink.trust_points : [],
+      order_instructions: paylink.order_instructions || '',
+      order_video_url: paylink.order_video_url || '',
+    } : {}),
   };
 }
 

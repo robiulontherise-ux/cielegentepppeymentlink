@@ -57,6 +57,23 @@ export function summarizeBrandInvoice(invoice, now = Date.now()) {
     currency: text(invoice?.currency, 8).toUpperCase(),
     payable_amount: money(invoice?.payable_amount),
     paid_amount: money(invoice?.paid_amount ?? invoice?.payable_amount),
+    total_amount: money(invoice?.total_amount ?? invoice?.payable_amount),
+    advance_amount: money(invoice?.advance_amount ?? 0),
+    cod_due: invoice?.cod_due !== undefined && invoice?.cod_due !== null && invoice?.cod_due !== ''
+      ? money(invoice.cod_due)
+      : 0,
+    delivery_zone: text(invoice?.delivery_zone, 32),
+    delivery_charge: money(invoice?.delivery_charge ?? invoice?.delivery_fee ?? invoice?.courier_charge ?? 0),
+    ...(Array.isArray(invoice?.order_items) && invoice.order_items.length > 0 ? {
+      order_items: invoice.order_items.slice(0, 30).map((item) => ({
+        variant_id: text(item?.variant_id || item?.id, 48),
+        variant_label: text(item?.variant_label || item?.label, 80),
+        image_url: /^https:\/\//i.test(String(item?.image_url || '')) ? String(item.image_url).trim().slice(0, 500) : '',
+        size: text(item?.size, 24),
+        qty: Math.max(1, Math.min(99, Math.trunc(Number(item?.qty ?? 1) || 1))),
+        unit_price: money(item?.unit_price),
+      })),
+    } : {}),
     customer_name: text(invoice?.customer_name, 120),
     customer_email: text(invoice?.customer_email, 160),
     customer_phone: text(invoice?.customer_phone, 32),

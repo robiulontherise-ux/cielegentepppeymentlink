@@ -62,17 +62,35 @@ export const INVOICE_PDF_SCRIPT = String.raw`(function () {
       'Brand: ' + (data.brand_unique_code || ''),
       'Product: ' + (data.product_name || ''),
       '',
-      'Product price: ' + money(data.currency, data.product_price),
-      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),
     ];
+    if (Array.isArray(data.order_items) && data.order_items.length) {
+      lines.push('Items:');
+      for (var i = 0; i < data.order_items.length; i += 1) {
+        var it = data.order_items[i] || {};
+        var sz = it.size ? (' (' + it.size + ')') : '';
+        var qty = Number(it.qty) || 1;
+        var price = Number(it.unit_price) || 0;
+        lines.push(' - ' + (it.variant_label || it.variant_id || 'Item') + sz + ' x' + qty + ' = ' + money(data.currency, price * qty));
+      }
+      lines.push('');
+    }
+    var deliveryLabel = data.delivery_zone ? ('Delivery (' + String(data.delivery_zone).replace(/_/g, ' ') + '): ') : 'Delivery fee: ';
+    lines.push(
+      'Product price: ' + money(data.currency, data.product_price),
+      deliveryLabel + money(data.currency, data.delivery_charge || data.delivery_fee || data.courier_charge),
+    );
     if (Number(data.coupon_discount) > 0) {
       lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));
     }
     lines.push('Payable now: ' + money(data.currency, data.payable_amount));
+    if (Number(data.advance_amount) > 0) {
+      lines.push('Advance paid: ' + money(data.currency, data.advance_amount));
+    }
     if (Number(data.cod_due) > 0) {
       lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));
     }
     lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));
+    if (data.customer_address) lines.push('Address: ' + data.customer_address);
     lines.push('', 'Thank you. Secured by Social Agent.');
     return lines;
   }

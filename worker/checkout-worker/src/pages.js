@@ -124,6 +124,27 @@ const STYLES = `
       .cancel-line { margin-top:.7rem; font-size:.78rem; color:var(--sa-muted); }
       .cancel-line button { padding:.45rem .8rem; font-size:.78rem; }
       .pdf-btn { display:inline-block; margin-top:.9rem; text-decoration:none; }
+      .order-items { margin:1rem 0; border:1px solid var(--sa-border); border-radius:.75rem; padding:.55rem .7rem; background:rgba(15,23,42,.55); }
+      .order-items-title { font-size:.75rem; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--sa-muted); margin-bottom:.45rem; }
+      .order-item-row { display:flex; gap:.65rem; align-items:center; padding:.45rem 0; border-top:1px solid rgba(148,163,184,.12); }
+      .order-item-row:first-of-type { border-top:0; }
+      .order-item-thumb { width:46px; height:46px; object-fit:cover; border-radius:.5rem; border:1px solid var(--sa-border); flex-shrink:0; background:#0a0f1c; }
+      .order-item-meta { flex:1; min-width:0; }
+      .order-item-name { font-size:.86rem; font-weight:700; color:var(--sa-text); }
+      .order-item-sub { font-size:.75rem; color:var(--sa-muted); }
+      .order-item-price { font-size:.84rem; font-weight:700; color:var(--sa-text); white-space:nowrap; }
+      .courier-slip { margin-top:1.1rem; padding:.9rem; border:1px dashed var(--sa-border); border-radius:.75rem; background:rgba(15,23,42,.35); }
+      .courier-slip h2 { margin:0 0 .5rem; font-size:.9rem; text-transform:uppercase; letter-spacing:.05em; }
+      .slip-cod { margin-top:.55rem; padding:.45rem .65rem; border-radius:.5rem; font-weight:800; font-size:.92rem; background:rgba(251,191,36,.12); color:#fbbf24; }
+      .slip-cod.prepaid { background:rgba(16,185,129,.12); color:#10b981; }
+      @media print {
+        body { background:#fff; color:#000; padding:0; display:block; }
+        main { border:0; background:#fff; color:#000; max-width:none; padding:.5rem; }
+        .steps, #sa-pdf, #sa-print-slip, footer, .links { display:none !important; }
+        .courier-slip, .order-items, .breakdown { border-color:#cbd5e1; background:#fff; color:#000; }
+        .order-item-name, .order-item-price, .breakdown-row strong { color:#000; }
+        .order-item-sub, p, dt { color:#334155; }
+      }
       footer { margin-top:1.1rem; font-size:.7rem; color:var(--sa-muted); }
       [hidden] { display:none !important; }
 `;
@@ -197,6 +218,39 @@ function renderBreakdown(publicData) {
   return `<div class="breakdown" id="sa-breakdown">${rows}</div>`;
 }
 
+function safeHttpsImg(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function renderOrderItems(items, currency) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return '';
+  const rows = list.map((item) => {
+    const img = safeHttpsImg(item?.image_url);
+    const label = String(item?.variant_label || item?.label || item?.variant_id || 'Item');
+    const size = String(item?.size || '').trim();
+    const qty = Math.max(1, Math.trunc(Number(item?.qty ?? 1) || 1));
+    const unitPrice = Number(item?.unit_price) || 0;
+    const lineTotal = Number(item?.line_total ?? unitPrice * qty) || 0;
+    return `<div class="order-item-row">
+      ${img ? `<img class="order-item-thumb" src="${escapeHtml(img)}" alt="${escapeHtml(label)}" loading="lazy" />` : ''}
+      <div class="order-item-meta">
+        <div class="order-item-name">${escapeHtml(label)}${size ? ` · Size ${escapeHtml(size)}` : ''}</div>
+        <div class="order-item-sub">Qty: ${qty} × ${money(currency, unitPrice)}</div>
+      </div>
+      <div class="order-item-price">${money(currency, lineTotal)}</div>
+    </div>`;
+  }).join('');
+  return `<div class="order-items" id="sa-order-items"><div class="order-items-title">Selected items (${list.length})</div>${rows}</div>`;
+}
+
 function assetUrl(base, path) {
   const clean = String(path || '');
   if (!clean) return '';
@@ -227,8 +281,24 @@ function renderField(field) {
 }
 
 // Step 1 — /pay/:brand/:link_id (custom info form, optional ?ref= preserved).
-export function renderStep1Page({ paylink, brand, signature, ref, login, customer }) {
+export function renderStep1Page({ paylink, brand, signature, ref, login, customer, prefillItems = [], prefillZone = '' }) {
   const fields = Array.isArray(paylink.fields) ? paylink.fields : [];
+  const items = Array.isArray(prefillItems) ? prefillItems : [];
+  const effectiveAmount = items.length > 0
+    ? items.reduce((sum, it) => sum + (Number(it.line_total ?? (Number(it.unit_price) || 0) * (Number(it.qty) || 1)) || 0), 0)
+    : paylink.payable_amount;
+  const deliveryFees = paylink.delivery_fees && typeof paylink.delivery_fees === 'object'
+    ? paylink.delivery_fees
+    : DEFAULT_DELIVERY_FEES;
+  const showZonePicker = paylink.product_type !== 'digital' && (items.length > 0 || (Array.isArray(paylink.variants) && paylink.variants.length > 0));
+  const zoneHtml = showZonePicker
+    ? `<label for="sa-step1-zone">Delivery zone</label>
+       <select id="sa-step1-zone" name="delivery_zone">
+         <option value="inside_dhaka"${prefillZone === 'inside_dhaka' ? ' selected' : ''}>Inside Dhaka (${money(paylink.currency, deliveryFees.inside_dhaka ?? 70)})</option>
+         <option value="sub_dhaka"${prefillZone === 'sub_dhaka' ? ' selected' : ''}>Sub-Dhaka (${money(paylink.currency, deliveryFees.sub_dhaka ?? 100)})</option>
+         <option value="outside_dhaka"${prefillZone === 'outside_dhaka' ? ' selected' : ''}>Outside Dhaka (${money(paylink.currency, deliveryFees.outside_dhaka ?? 120)})</option>
+       </select>`
+    : '';
   const data = {
     step: 1,
     initial_step: 'info',
@@ -238,10 +308,12 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
     ref: ref || '',
     login,
     customer,
+    prefill_items: items,
+    prefill_zone: prefillZone || '',
     submit_url: '/api/invoices',
   };
 
-  const image = paylink.image_url
+  const image = items.length === 0 && paylink.image_url
     ? `<img src="${escapeHtml(paylink.image_url)}" alt="" style="width:100%;max-height:11rem;object-fit:cover;border-radius:.75rem;margin-bottom:.9rem" />`
     : '';
 
@@ -251,8 +323,10 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
       ${image}
       <h1>${escapeHtml(paylink.title)}</h1>
       ${paylink.description ? `<p>${escapeHtml(paylink.description)}</p>` : ''}
-      <div class="amount">${money(paylink.currency, paylink.payable_amount)}</div>
+      ${renderOrderItems(items, paylink.currency)}
+      <div class="amount">${money(paylink.currency, effectiveAmount)}</div>
       <form id="sa-form" novalidate>
+        ${zoneHtml}
         ${fields.map(renderField).join('')}
         <input type="hidden" name="ref" value="${escapeHtml(ref || '')}" />
         <button id="sa-submit" class="primary" type="submit">Checkout</button>
@@ -284,19 +358,27 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
           new FormData(form).forEach(function (value, name) { values[name] = String(value); });
           button.disabled = true;
           error.hidden = true;
+          var zoneEl = document.getElementById('sa-step1-zone');
+          var payload = {
+            brand_unique_code: data.brand.brand_unique_code,
+            link_id: data.paylink.link_id,
+            sig: data.signature.sig,
+            ts: data.signature.ts,
+            ref: data.ref,
+            customer_token: token,
+            sctx: sctx,
+            delivery_zone: zoneEl ? zoneEl.value : (data.prefill_zone || ''),
+            fields: values
+          };
+          if (Array.isArray(data.prefill_items) && data.prefill_items.length) {
+            payload.order_items = data.prefill_items.map(function (it) {
+              return { variant_id: it.variant_id, size: it.size || '', qty: Number(it.qty) || 1 };
+            });
+          }
           fetch(data.submit_url, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              brand_unique_code: data.brand.brand_unique_code,
-              link_id: data.paylink.link_id,
-              sig: data.signature.sig,
-              ts: data.signature.ts,
-              ref: data.ref,
-              customer_token: token,
-              sctx: sctx,
-              fields: values
-            })
+            body: JSON.stringify(payload)
           }).then(function (response) {
             return response.json().then(function (json) { return { ok: response.ok, json: json }; });
           }).then(function (result) {
@@ -528,6 +610,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
       ${publicData.description ? `<p>${escapeHtml(publicData.description)}</p>` : ''}
       <div class="amount" id="sa-payable">${money(publicData.currency, publicData.payable_amount)}</div>
       <p>${escapeHtml(PRODUCT_CATEGORY_LABELS[publicData.product_category] || '')} · ${escapeHtml(PRODUCT_TYPE_LABELS[publicData.product_type] || publicData.product_type || '')}</p>
+      ${renderOrderItems(publicData.order_items, publicData.currency)}
       ${renderBreakdown(publicData)}
       <dl>
         <dt>Invoice</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
@@ -973,18 +1056,41 @@ export function renderPaidPage({ invoice, brand }) {
       ? `<script>setTimeout(function () { window.location.replace(${JSON.stringify(successUrl)}); }, 1800);</script>`
       : '');
 
+  const codDueNum = Number(publicData.cod_due ?? 0);
+  const hasOrderItems = Array.isArray(publicData.order_items) && publicData.order_items.length > 0;
+  const courierSlipHtml = (hasOrderItems || publicData.customer_address || codDueNum >= 0) && publicData.product_type !== 'digital'
+    ? `<section class="courier-slip" data-courier-slip="1">
+        <h2>Courier Slip / Shipping Label</h2>
+        <dl>
+          <dt>Order / Invoice</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
+          <dt>Recipient</dt><dd>${escapeHtml(publicData.customer_name || '-')}</dd>
+          <dt>Phone</dt><dd>${escapeHtml(publicData.customer_phone || '-')}</dd>
+          <dt>Address</dt><dd>${escapeHtml(publicData.customer_address || '-')}</dd>
+          ${publicData.delivery_zone ? `<dt>Zone</dt><dd>${escapeHtml(DELIVERY_ZONE_LABELS[publicData.delivery_zone] || publicData.delivery_zone)}</dd>` : ''}
+        </dl>
+        ${renderOrderItems(publicData.order_items, publicData.currency)}
+        <div class="slip-cod${codDueNum === 0 ? ' prepaid' : ''}">${codDueNum === 0 ? 'PREPAID — COD DUE: ' + money(publicData.currency, 0) : 'COLLECT ON DELIVERY (COD): ' + money(publicData.currency, codDueNum)}</div>
+      </section>`
+    : '';
+
   const body = `<main>
       ${renderSeal(brand.public?.badge_enabled === true)}
       ${stepBar(3)}
       <h1>${escapeHtml(publicData.product_name || 'Payment complete')}</h1>
       <div class="paid-badge"><span aria-hidden="true">✓</span> Paid! <span class="complete-badge">Complete</span></div>
+      ${renderOrderItems(publicData.order_items, publicData.currency)}
       ${renderBreakdown(publicData)}
       <dl>
         <dt>Invoice ID</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
         <dt>Amount paid</dt><dd>${money(publicData.currency, publicData.payable_amount)}</dd>
+        ${codDueNum > 0 ? `<dt>Remaining COD due</dt><dd>${money(publicData.currency, codDueNum)}</dd>` : ''}
         <dt>Paid at</dt><dd>${escapeHtml(publicData.paid_at || '')}</dd>
       </dl>
-      <button id="sa-pdf" type="button" class="primary">Download Invoice PDF</button>
+      <div class="actions">
+        <button id="sa-pdf" type="button" class="primary" style="margin-top:0">Download Invoice PDF</button>
+        ${courierSlipHtml ? '<button id="sa-print-slip" type="button">Print Courier Slip</button>' : ''}
+      </div>
+      ${courierSlipHtml}
       ${deliveryHtml}
       <footer>Thank you — Secured by Social Agent.</footer>
     </main>
@@ -992,10 +1098,15 @@ export function renderPaidPage({ invoice, brand }) {
     <script>
       (function () {
         var button = document.getElementById('sa-pdf');
-        if (!button) return;
-        button.addEventListener('click', function () {
-          window.saDownloadInvoicePdf(${serializeJsonForScript(publicData)});
-        });
+        if (button) {
+          button.addEventListener('click', function () {
+            window.saDownloadInvoicePdf(${serializeJsonForScript(publicData)});
+          });
+        }
+        var printBtn = document.getElementById('sa-print-slip');
+        if (printBtn) {
+          printBtn.addEventListener('click', function () { window.print(); });
+        }
       })();
     </script>${autoRedirect}`;
   return pageShell({ title: `Paid ${publicData.invoice_no} — Social Agent`, body, data });

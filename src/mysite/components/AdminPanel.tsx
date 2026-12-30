@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Editor, { Toolbar, BtnBold, BtnItalic, BtnUnderline, BtnStrikeThrough, Separator, BtnNumberedList, BtnBulletList, BtnLink, BtnClearFormatting, BtnStyles } from 'react-simple-wysiwyg';
 import ReactMarkdown from 'react-markdown';
-import { Category, Post, SiteSettings } from '../types';
+import { Category, CustomerFieldConfig, DeliveryZonesConfig, Post, ProductVariant, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncGetSite, ncIsSiteConfigured, ncListCourses, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
@@ -475,6 +475,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postVideoUrl, setPostVideoUrl] = useState('');
   const [postVideoThumbnail, setPostVideoThumbnail] = useState('');
   const [postVideoRadius, setPostVideoRadius] = useState<number>(0);
+  // Phase 3 Multi-Variant Product Gallery, BD Delivery Zones & Customer Fields (1 main link_id).
+  const [showVariantsPanel, setShowVariantsPanel] = useState(false);
+  const [sliderIntervalMs, setSliderIntervalMs] = useState<number>(3000);
+  const [soldBadge, setSoldBadge] = useState('');
+  const [stockStatus, setStockStatus] = useState<'in_stock' | 'low_stock' | 'out_of_stock'>('in_stock');
+  const [showTrustAccordion, setShowTrustAccordion] = useState(true);
+  const [productDetailsText, setProductDetailsText] = useState('');
+  const [trustPointsText, setTrustPointsText] = useState('');
+  const [orderInstructionsText, setOrderInstructionsText] = useState('');
+  const [orderVideoUrl, setOrderVideoUrl] = useState('');
+  const [advanceAmount, setAdvanceAmount] = useState<number>(0);
+  const [deliveryZones, setDeliveryZones] = useState<DeliveryZonesConfig>({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120 });
+  const [variantsList, setVariantsList] = useState<ProductVariant[]>([]);
+  const [customerFieldsList, setCustomerFieldsList] = useState<CustomerFieldConfig[]>([
+    { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+    { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+    { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+  ]);
+  const [uploadingVariantIdx, setUploadingVariantIdx] = useState<number | null>(null);
   const [provisionedSiteType, setProvisionedSiteType] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
@@ -1323,6 +1342,23 @@ ${defaultHomeContent}`
     setShowSettingsPanel(false);
     setShowSeoPanel(false);
     setShowProductPanel(false);
+    setShowVariantsPanel(false);
+    setSliderIntervalMs(3000);
+    setSoldBadge('');
+    setStockStatus('in_stock');
+    setShowTrustAccordion(true);
+    setProductDetailsText('');
+    setTrustPointsText('');
+    setOrderInstructionsText('');
+    setOrderVideoUrl('');
+    setAdvanceAmount(0);
+    setDeliveryZones({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120 });
+    setVariantsList([]);
+    setCustomerFieldsList([
+      { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+      { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+      { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+    ]);
     setShowThumbnailShaper(false);
     setPostContent(`# New Admission Module
 
@@ -1382,6 +1418,48 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostVideoUrl(String(editAny.video_url ?? editAny.digital_settings?.video_url ?? ''));
     setPostVideoThumbnail(String(editAny.video_thumbnail ?? editAny.digital_settings?.video_thumbnail ?? ''));
     setPostVideoRadius(clampVideoRadius(editAny.video_radius ?? editAny.digital_settings?.video_radius ?? 0));
+    setSliderIntervalMs(typeof editAny.slider_interval_ms === 'number' ? editAny.slider_interval_ms : 3000);
+    setSoldBadge(String(editAny.sold_badge || ''));
+    setStockStatus(editAny.stock_status === 'low_stock' || editAny.stock_status === 'out_of_stock' ? editAny.stock_status : 'in_stock');
+    setShowTrustAccordion(editAny.show_trust_accordion !== false);
+    setProductDetailsText(String(editAny.product_details || ''));
+    setTrustPointsText(Array.isArray(editAny.trust_points) ? editAny.trust_points.join('\n') : String(editAny.trust_points || ''));
+    setOrderInstructionsText(String(editAny.order_instructions || ''));
+    setOrderVideoUrl(String(editAny.order_video_url || ''));
+    setAdvanceAmount(Number(editAny.advance_amount) || 0);
+    setDeliveryZones({
+      inside_dhaka: Number(editAny.delivery_zones?.inside_dhaka ?? 70),
+      sub_dhaka: Number(editAny.delivery_zones?.sub_dhaka ?? 100),
+      outside_dhaka: Number(editAny.delivery_zones?.outside_dhaka ?? 120),
+    });
+    setVariantsList(Array.isArray(editAny.variants) ? editAny.variants.map((v: any) => ({
+      id: String(v?.id || ''),
+      label: String(v?.label || ''),
+      image_url: String(v?.image_url || ''),
+      price: v?.price !== undefined && v?.price !== null && v?.price !== '' ? Number(v.price) : undefined,
+      sizes: Array.isArray(v?.sizes) ? v.sizes.map((s: any) => ({
+        size: String(typeof s === 'string' ? s : s?.size || ''),
+        ...(s && typeof s === 'object' && s.price_override !== undefined && s.price_override !== '' ? { price_override: Number(s.price_override) } : {}),
+        ...(s && typeof s === 'object' && s.stock !== undefined && s.stock !== '' ? { stock: Number(s.stock) } : {}),
+      })) : [],
+    })) : []);
+    setCustomerFieldsList(
+      Array.isArray(editAny.customer_fields) && editAny.customer_fields.length > 0
+        ? editAny.customer_fields.map((f: any) => ({
+            name: String(f?.name || ''),
+            label: String(f?.label || f?.name || ''),
+            type: (['text', 'email', 'tel', 'number', 'textarea', 'select'].includes(f?.type) ? f.type : 'text') as CustomerFieldConfig['type'],
+            required: f?.required === true,
+            placeholder: String(f?.placeholder || ''),
+            options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
+          }))
+        : [
+            { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+            { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+            { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+          ],
+    );
+    setShowVariantsPanel(Array.isArray(editAny.variants) && editAny.variants.length > 0);
     // Prompt 6: restore structured designer blocks/shape when this post
     // was published by the AI Designer (stored on the Post record).
     const anyPost: any = p as any;
@@ -1532,6 +1610,45 @@ ${effectiveContent}`
       is_hidden: isCustomPage,
       status: postStatus,
       show_on_home: showOnHome,
+      slider_interval_ms: sliderIntervalMs,
+      sold_badge: soldBadge.trim() || undefined,
+      stock_status: stockStatus,
+      show_trust_accordion: showTrustAccordion,
+      product_details: productDetailsText.trim() || undefined,
+      trust_points: trustPointsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+      order_instructions: orderInstructionsText.trim() || undefined,
+      order_video_url: safeHttpsUrl(orderVideoUrl) || undefined,
+      advance_amount: Math.max(0, Number(advanceAmount) || 0),
+      delivery_zones: {
+        inside_dhaka: Math.max(0, Number(deliveryZones.inside_dhaka) || 0),
+        sub_dhaka: Math.max(0, Number(deliveryZones.sub_dhaka) || 0),
+        outside_dhaka: Math.max(0, Number(deliveryZones.outside_dhaka) || 0),
+      },
+      variants: variantsList
+        .filter((v) => v.label.trim())
+        .map((v, idx) => ({
+          id: (v.id.trim() || v.label.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `v-${idx + 1}`).slice(0, 48),
+          label: v.label.trim(),
+          image_url: safeHttpsUrl(v.image_url) || '',
+          ...(v.price !== undefined && Number.isFinite(Number(v.price)) ? { price: Math.max(0, Number(v.price)) } : {}),
+          sizes: (Array.isArray(v.sizes) ? v.sizes : [])
+            .filter((s) => String(s.size || '').trim())
+            .map((s) => ({
+              size: String(s.size).trim(),
+              ...(s.price_override !== undefined && Number.isFinite(Number(s.price_override)) ? { price_override: Math.max(0, Number(s.price_override)) } : {}),
+              ...(s.stock !== undefined && Number.isFinite(Number(s.stock)) ? { stock: Math.trunc(Number(s.stock)) } : {}),
+            })),
+        })),
+      customer_fields: customerFieldsList
+        .filter((f) => f.name.trim() && f.label.trim())
+        .map((f) => ({
+          name: f.name.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
+          label: f.label.trim(),
+          type: f.type,
+          required: Boolean(f.required),
+          ...(f.placeholder ? { placeholder: f.placeholder } : {}),
+          ...(f.type === 'select' && Array.isArray(f.options) && f.options.length ? { options: f.options } : {}),
+        })),
     } as Post;
 
     // ---- No-Code Middle Worker publish (JWT + R2 thumbnail + serial), Supabase is the fallback ----
@@ -1568,6 +1685,18 @@ ${effectiveContent}`
             video_url: trimmedVideoUrl || undefined,
             video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
             video_radius: clampedVideoRadius,
+            advance_amount: newOrUpdatedPost.advance_amount,
+            slider_interval_ms: newOrUpdatedPost.slider_interval_ms,
+            sold_badge: newOrUpdatedPost.sold_badge,
+            stock_status: newOrUpdatedPost.stock_status,
+            show_trust_accordion: newOrUpdatedPost.show_trust_accordion,
+            product_details: newOrUpdatedPost.product_details,
+            trust_points: newOrUpdatedPost.trust_points,
+            order_instructions: newOrUpdatedPost.order_instructions,
+            order_video_url: newOrUpdatedPost.order_video_url,
+            delivery_zones: newOrUpdatedPost.delivery_zones,
+            variants: newOrUpdatedPost.variants,
+            customer_fields: newOrUpdatedPost.customer_fields,
           },
           editingPost
             ? { category: (editingPost as any).category_slug || categorySlug, slug: editingPost.slug }
@@ -4454,6 +4583,475 @@ ${effectiveContent}`
                   </div>
                 )}
                 </div>
+                )}
+              </div>
+            )}
+
+            {/* Phase 3: Multi-Variant Product Gallery, BD Delivery Zones & Customer Fields */}
+            {!isCustomPage && (
+              <div className="mt-6 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowVariantsPanel(!showVariantsPanel)}
+                  className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-slate-800/40 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                      <Box className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-slate-100">
+                        Multi-Variant Product Gallery &amp; BD Delivery
+                        {variantsList.length > 0 && (
+                          <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                            {variantsList.length} variant{variantsList.length === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        1 main payment link handles all colors, sizes, mini-cart items &amp; delivery zones.
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${showVariantsPanel ? 'rotate-180' : ''}`} />
+                </button>
+
+                {showVariantsPanel && (
+                  <div className="px-5 pb-5 pt-2 border-t border-slate-800 space-y-5">
+                    {(editingPost as any)?.link_id && (
+                      <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3 py-2 font-mono">
+                        Main Link ID: {(editingPost as any).link_id} — shared across every variant &amp; size below.
+                      </div>
+                    )}
+
+                    {/* Top Showcase Controls */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">Auto-Slide Speed</label>
+                        <select
+                          value={sliderIntervalMs}
+                          onChange={(e) => setSliderIntervalMs(Number(e.target.value) || 0)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        >
+                          <option value={0}>Off (manual)</option>
+                          <option value={1000}>1 second</option>
+                          <option value={2000}>2 seconds</option>
+                          <option value={3000}>3 seconds</option>
+                          <option value={5000}>5 seconds</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">Sold Badge (optional)</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Sold 50+"
+                          value={soldBadge}
+                          onChange={(e) => setSoldBadge(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">Stock Status</label>
+                        <select
+                          value={stockStatus}
+                          onChange={(e) => setStockStatus(e.target.value as 'in_stock' | 'low_stock' | 'out_of_stock')}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        >
+                          <option value="in_stock">In Stock</option>
+                          <option value="low_stock">Low Stock</option>
+                          <option value="out_of_stock">Out of Stock</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">Advance Amount (0 = none)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={advanceAmount}
+                          onChange={(e) => setAdvanceAmount(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    {/* BD Delivery Zones */}
+                    <div className="space-y-2 border-t border-slate-800 pt-4">
+                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">BD Delivery Zones (৳)</h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Inside Dhaka</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={deliveryZones.inside_dhaka}
+                            onChange={(e) => setDeliveryZones({ ...deliveryZones, inside_dhaka: Math.max(0, Number(e.target.value) || 0) })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Sub-Dhaka</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={deliveryZones.sub_dhaka}
+                            onChange={(e) => setDeliveryZones({ ...deliveryZones, sub_dhaka: Math.max(0, Number(e.target.value) || 0) })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Outside Dhaka</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={deliveryZones.outside_dhaka}
+                            onChange={(e) => setDeliveryZones({ ...deliveryZones, outside_dhaka: Math.max(0, Number(e.target.value) || 0) })}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Variants Builder */}
+                    <div className="space-y-3 border-t border-slate-800 pt-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Color / Design Variants</h4>
+                          <p className="text-[11px] text-slate-400">Leave variant price or size price override blank to use the base post price.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setVariantsList((prev) => [
+                            ...prev,
+                            {
+                              id: `variant-${prev.length + 1}`,
+                              label: '',
+                              image_url: '',
+                              sizes: [{ size: 'M' }, { size: 'L' }, { size: 'XL' }],
+                            },
+                          ])}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold cursor-pointer"
+                        >
+                          + Add Variant
+                        </button>
+                      </div>
+
+                      {variantsList.map((variant, vi) => (
+                        <div key={vi} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                            <div className="md:col-span-3">
+                              <label className="block text-[11px] text-slate-400 mb-1">Color / Label</label>
+                              <input
+                                type="text"
+                                placeholder="e.g. Navy Blue"
+                                value={variant.label}
+                                onChange={(e) => {
+                                  const next = [...variantsList];
+                                  next[vi] = {
+                                    ...next[vi],
+                                    label: e.target.value,
+                                    id: next[vi].id && !next[vi].id.startsWith('variant-')
+                                      ? next[vi].id
+                                      : e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `variant-${vi + 1}`,
+                                  };
+                                  setVariantsList(next);
+                                }}
+                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                              />
+                            </div>
+                            <div className="md:col-span-5">
+                              <label className="block text-[11px] text-slate-400 mb-1">Image URL (https:// R2)</label>
+                              <div className="flex gap-2">
+                                <input
+                                  type="url"
+                                  placeholder="https://..."
+                                  value={variant.image_url}
+                                  onChange={(e) => {
+                                    const next = [...variantsList];
+                                    next[vi] = { ...next[vi], image_url: e.target.value };
+                                    setVariantsList(next);
+                                  }}
+                                  className="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
+                                />
+                                {ncIsSiteConfigured(siteSettings as any) && (
+                                  <label className="px-2.5 py-2 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold cursor-pointer shrink-0">
+                                    {uploadingVariantIdx === vi ? '...' : 'Upload'}
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={async (e) => {
+                                        const file = e.target.files?.[0];
+                                        if (!file) return;
+                                        setUploadingVariantIdx(vi);
+                                        try {
+                                          const up = await ncUploadFile(siteSettings as any, file);
+                                          if (up.ok && up.data?.url) {
+                                            const next = [...variantsList];
+                                            next[vi] = { ...next[vi], image_url: up.data.url };
+                                            setVariantsList(next);
+                                          } else {
+                                            showNotice(up.data?.message || 'Variant image upload failed.');
+                                          }
+                                        } finally {
+                                          setUploadingVariantIdx(null);
+                                          e.target.value = '';
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                            <div className="md:col-span-2">
+                              <label className="block text-[11px] text-slate-400 mb-1">Price override</label>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder={String(postPrice || 0)}
+                                value={variant.price ?? ''}
+                                onChange={(e) => {
+                                  const next = [...variantsList];
+                                  next[vi] = { ...next[vi], price: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
+                                  setVariantsList(next);
+                                }}
+                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                              />
+                            </div>
+                            <div className="md:col-span-2 flex justify-end gap-1.5">
+                              {variant.image_url && safeHttpsUrl(variant.image_url) && (
+                                <img src={variant.image_url} alt={variant.label} className="w-9 h-9 rounded-lg object-cover border border-slate-700" />
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setVariantsList((prev) => prev.filter((_, i) => i !== vi))}
+                                className="px-2.5 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Sizes editor */}
+                          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-semibold text-slate-400">Sizes &amp; optional per-size price/stock</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = [...variantsList];
+                                  next[vi] = { ...next[vi], sizes: [...(next[vi].sizes || []), { size: '' }] };
+                                  setVariantsList(next);
+                                }}
+                                className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                              >
+                                + Add Size
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {(variant.sizes || []).map((sz, si) => (
+                                <div key={si} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                                  <input
+                                    type="text"
+                                    placeholder="Size (XL)"
+                                    value={sz.size}
+                                    onChange={(e) => {
+                                      const next = [...variantsList];
+                                      const nextSizes = [...next[vi].sizes];
+                                      nextSizes[si] = { ...nextSizes[si], size: e.target.value };
+                                      next[vi] = { ...next[vi], sizes: nextSizes };
+                                      setVariantsList(next);
+                                    }}
+                                    className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                  />
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    placeholder="Price"
+                                    value={sz.price_override ?? ''}
+                                    onChange={(e) => {
+                                      const next = [...variantsList];
+                                      const nextSizes = [...next[vi].sizes];
+                                      nextSizes[si] = { ...nextSizes[si], price_override: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
+                                      next[vi] = { ...next[vi], sizes: nextSizes };
+                                      setVariantsList(next);
+                                    }}
+                                    className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                  />
+                                  <input
+                                    type="number"
+                                    min="-1"
+                                    placeholder="Stk"
+                                    value={sz.stock ?? ''}
+                                    onChange={(e) => {
+                                      const next = [...variantsList];
+                                      const nextSizes = [...next[vi].sizes];
+                                      nextSizes[si] = { ...nextSizes[si], stock: e.target.value === '' ? undefined : Math.trunc(Number(e.target.value)) };
+                                      next[vi] = { ...next[vi], sizes: nextSizes };
+                                      setVariantsList(next);
+                                    }}
+                                    className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = [...variantsList];
+                                      next[vi] = { ...next[vi], sizes: next[vi].sizes.filter((_, idx) => idx !== si) };
+                                      setVariantsList(next);
+                                    }}
+                                    className="text-rose-400 hover:text-rose-300 text-xs px-1 cursor-pointer"
+                                    title="Remove size"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Accordions */}
+                    <div className="space-y-3 border-t border-slate-800 pt-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Storefront Accordions</h4>
+                        <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={showTrustAccordion}
+                            onChange={(e) => setShowTrustAccordion(e.target.checked)}
+                            className="accent-emerald-500"
+                          />
+                          Show &ldquo;Why Trust Us&rdquo;
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Product Details</label>
+                          <textarea
+                            rows={3}
+                            placeholder="100% Cotton Oxford Fabric, GSM 180..."
+                            value={productDetailsText}
+                            onChange={(e) => setProductDetailsText(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Trust Points (one per line)</label>
+                          <textarea
+                            rows={3}
+                            placeholder={'Cash on delivery available\n7-day easy exchange\nVerified quality check'}
+                            value={trustPointsText}
+                            onChange={(e) => setTrustPointsText(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Order Instructions</label>
+                          <textarea
+                            rows={2}
+                            placeholder="Pick color & size, add multiple items, select delivery zone..."
+                            value={orderInstructionsText}
+                            onChange={(e) => setOrderInstructionsText(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Order Video URL (https://)</label>
+                          <input
+                            type="url"
+                            placeholder="https://..."
+                            value={orderVideoUrl}
+                            onChange={(e) => setOrderVideoUrl(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 font-mono"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Customer Fields Builder */}
+                    <div className="space-y-3 border-t border-slate-800 pt-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Customer Order Fields</h4>
+                        <button
+                          type="button"
+                          onClick={() => setCustomerFieldsList((prev) => [
+                            ...prev,
+                            { name: `custom_${prev.length + 1}`, label: '', type: 'text', required: false, placeholder: '' },
+                          ])}
+                          className="text-xs text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                        >
+                          + Add Field
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        {customerFieldsList.map((cf, fi) => (
+                          <div key={fi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">
+                            <input
+                              type="text"
+                              placeholder="field_name"
+                              value={cf.name}
+                              onChange={(e) => {
+                                const next = [...customerFieldsList];
+                                next[fi] = { ...next[fi], name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') };
+                                setCustomerFieldsList(next);
+                              }}
+                              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Label"
+                              value={cf.label}
+                              onChange={(e) => {
+                                const next = [...customerFieldsList];
+                                next[fi] = { ...next[fi], label: e.target.value };
+                                setCustomerFieldsList(next);
+                              }}
+                              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            />
+                            <select
+                              value={cf.type}
+                              onChange={(e) => {
+                                const next = [...customerFieldsList];
+                                next[fi] = { ...next[fi], type: e.target.value as CustomerFieldConfig['type'] };
+                                setCustomerFieldsList(next);
+                              }}
+                              className="sm:col-span-2 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              <option value="text">Text</option>
+                              <option value="tel">Phone</option>
+                              <option value="email">Email</option>
+                              <option value="textarea">Address/Area</option>
+                              <option value="number">Number</option>
+                            </select>
+                            <label className="sm:col-span-2 flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={cf.required}
+                                onChange={(e) => {
+                                  const next = [...customerFieldsList];
+                                  next[fi] = { ...next[fi], required: e.target.checked };
+                                  setCustomerFieldsList(next);
+                                }}
+                                className="accent-emerald-500"
+                              />
+                              Required
+                            </label>
+                            <div className="sm:col-span-2 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setCustomerFieldsList((prev) => prev.filter((_, i) => i !== fi))}
+                                className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
             )}

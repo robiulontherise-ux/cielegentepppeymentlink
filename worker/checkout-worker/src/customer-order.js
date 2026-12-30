@@ -6,6 +6,7 @@
 // payment is verified, and by fulfillment.js as the idempotent backup.
 
 export function buildCustomerOrderPayload(invoice) {
+  const codRaw = Number(invoice.cod_due);
   return {
     brand_unique_code: invoice.brand_unique_code,
     invoice_id: invoice.invoice_no,
@@ -14,6 +15,12 @@ export function buildCustomerOrderPayload(invoice) {
     item_id: invoice.item_id || '',
     course_id: invoice.course_id || '',
     amount: Number(invoice.paid_amount ?? invoice.payable_amount ?? 0),
+    total_amount: Number(invoice.total_amount ?? invoice.payable_amount ?? 0),
+    advance_amount: Number(invoice.advance_amount ?? 0),
+    cod_due: Number.isFinite(codRaw) && codRaw >= 0 ? codRaw : 0,
+    delivery_zone: invoice.delivery_zone || '',
+    delivery_charge: Number(invoice.delivery_charge ?? invoice.delivery_fee ?? 0),
+    order_items: Array.isArray(invoice.order_items) ? invoice.order_items : [],
     currency: invoice.currency || '',
     product_name: invoice.product_name || '',
     status: 'paid',

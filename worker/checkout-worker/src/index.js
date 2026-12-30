@@ -90,6 +90,7 @@ import {
   storeSignatureText,
 } from './live-sync.js';
 import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown } from './product.js';
+import { validateOrderItems } from '../../shared/productVariants.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
 import {
   renderClosedPage,
@@ -279,6 +280,32 @@ export async function readSocialContext(env, sctx, brandCode) {
   }
 }
 
+function invoiceCorsHeaders(request, brand = null) {
+  const origin = String(request.headers.get('origin') || '').trim();
+  if (!origin) return {};
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
+      return {};
+    }
+    const host = parsed.hostname.toLowerCase();
+    const brandHost = String(brand?.hostname || '').trim().toLowerCase();
+    const allowed = host === 'socialagent.site'
+      || host.endsWith('.socialagent.site')
+      || (brandHost && host === brandHost)
+      || (Array.isArray(brand?.allowedDomains) && brand.allowedDomains.some((d) => String(d || '').toLowerCase() === host));
+    if (!allowed) return {};
+    return {
+      'access-control-allow-origin': origin,
+      'access-control-allow-methods': 'POST, OPTIONS',
+      'access-control-allow-headers': 'content-type, authorization',
+      vary: 'Origin',
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function handleInvoiceCreate(request, env) {
   const body = await readJsonBody(request);
   if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
@@ -333,9 +360,40 @@ async function handleInvoiceCreate(request, env) {
   const stamp = currentTimestamp();
   const couponCode = sanitizeText(body.value.coupon_code, 32).toUpperCase();
   const deliveryZone = normalizeDeliveryZone(body.value.delivery_zone);
-  // Server-side quote: the browser price is never trusted. A coupon is re-read from
-  // KV and validated against the freshly computed subtotal.
-  const baseQuote = quotePaylink({ paylink, deliveryZone, brand });
+  const rawOrderItems = Array.isArray(body.value.order_items)
+    ? body.value.order_items
+    : (Array.isArray(body.value.items) ? body.value.items : null);
+
+  let validatedOrderItems = [];
+  let itemsTotal = 0;
+  if (rawOrderItems && rawOrderItems.length > 0) {
+    const checkItems = validateOrderItems(rawOrderItems, paylink.variants, paylink.payable_amount);
+    if (!checkItems.ok) {
+      return jsonError(400, checkItems.error, checkItems.message);
+    }
+    validatedOrderItems = checkItems.items;
+    itemsTotal = checkItems.items_total;
+  }
+
+  // Server-side quote: browser totals/delivery fees are never trusted. A coupon is
+  // re-read from KV and validated against the freshly computed subtotal.
+  const hasCartItems = validatedOrderItems.length > 0;
+  const effectiveProductPrice = hasCartItems ? itemsTotal : paylink.payable_amount;
+  const effectiveAdvanceAmount = paylink.product_type === 'physical_advance'
+    ? (Number(paylink.advance_amount) > 0 ? Number(paylink.advance_amount) : paylink.payable_amount)
+    : 0;
+  const baseQuote = hasCartItems
+    ? computeOrderBreakdown({
+        productCategory: paylink.product_category,
+        productType: paylink.product_type,
+        productPrice: effectiveProductPrice,
+        directAmount: effectiveProductPrice,
+        advanceAmount: effectiveAdvanceAmount,
+        deliveryZone: deliveryZone || paylink.delivery_zone || '',
+        deliveryFees: paylink.delivery_fees || brand?.deliveryFees,
+        coupon: null,
+      })
+    : quotePaylink({ paylink, deliveryZone, brand });
   let couponResult = { ok: false, coupon: null, error: '' };
   if (couponCode && paylink.coupon_enabled !== false) {
     couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
@@ -345,12 +403,23 @@ async function handleInvoiceCreate(request, env) {
       return jsonError(400, couponResult.error || 'invalid_coupon', couponErrorMessage(couponResult.error));
     }
   }
-  const pricing = quotePaylink({
-    paylink,
-    deliveryZone,
-    coupon: couponResult.ok ? couponResult.coupon : null,
-    brand,
-  });
+  const pricing = hasCartItems
+    ? computeOrderBreakdown({
+        productCategory: paylink.product_category,
+        productType: paylink.product_type,
+        productPrice: effectiveProductPrice,
+        directAmount: effectiveProductPrice,
+        advanceAmount: effectiveAdvanceAmount,
+        deliveryZone: deliveryZone || paylink.delivery_zone || '',
+        deliveryFees: paylink.delivery_fees || brand?.deliveryFees,
+        coupon: couponResult.ok ? couponResult.coupon : null,
+      })
+    : quotePaylink({
+        paylink,
+        deliveryZone,
+        coupon: couponResult.ok ? couponResult.coupon : null,
+        brand,
+      });
   const now = new Date().toISOString();
 
   const web = await buildWebUrl(env, env.HMAC_SECRET, {
@@ -382,6 +451,8 @@ async function handleInvoiceCreate(request, env) {
     description: paylink.description || '',
     currency: paylink.currency,
     delivery_fees: paylink.delivery_fees,
+    delivery_charge: pricing.delivery_fee,
+    order_items: validatedOrderItems,
     advance_amount: pricing.product_type === 'physical_advance' ? pricing.payable_amount : 0,
     coupon_enabled: paylink.coupon_enabled !== false,
     customer_name: fields.values.customer_name || '',
@@ -494,6 +565,8 @@ async function handleInvoiceCreate(request, env) {
     product_type: invoice.product_type,
     delivery_zone: invoice.delivery_zone,
     delivery_fee: invoice.delivery_fee,
+    delivery_charge: invoice.delivery_charge ?? invoice.delivery_fee,
+    order_items: invoice.order_items || [],
     coupon_code: invoice.coupon_code,
     coupon_discount: invoice.coupon_discount,
     product_price: invoice.product_price,
@@ -502,7 +575,7 @@ async function handleInvoiceCreate(request, env) {
     cod_due: invoice.cod_due,
     web_url: web.url,
     social_url: social.url,
-  }, 201);
+  }, 201, invoiceCorsHeaders(request, brand));
 }
 
 // ---------- POST /api/invoices/:brand/:invoice_no/quote | /cancel ----------
@@ -754,6 +827,19 @@ async function handleCheckoutPage(request, env, parsed) {
       );
     }
 
+    let prefillItems = [];
+    const rawCart = params.cart ? String(params.cart) : '';
+    if (rawCart && Array.isArray(paylink.variants) && paylink.variants.length > 0) {
+      try {
+        const parsedCart = JSON.parse(rawCart);
+        const checked = validateOrderItems(parsedCart, paylink.variants, paylink.payable_amount);
+        if (checked.ok) prefillItems = checked.items;
+      } catch {
+        prefillItems = [];
+      }
+    }
+    const prefillZone = normalizeDeliveryZone(params.zone || params.delivery_zone || paylink.delivery_zone || '');
+
     const body = renderStep1Page({
       paylink: publicPaylink(paylink),
       brand: brandCtx,
@@ -761,6 +847,8 @@ async function handleCheckoutPage(request, env, parsed) {
       ref: signature.ref,
       login: { required: paylink.require_login === true, url: loginUrl },
       customer: { email: customer.email },
+      prefillItems,
+      prefillZone,
     });
     return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
       'x-checkout-mode': 'pay',
@@ -1663,6 +1751,11 @@ export async function handleRequest(request, env = {}) {
       );
     }
     return handleCheckoutPage(request, env, parsed);
+  }
+
+  if (method === 'OPTIONS' && path === '/api/invoices') {
+    const cors = invoiceCorsHeaders(request, null);
+    return new Response(null, { status: 204, headers: cors });
   }
 
   if (method === 'POST') {
