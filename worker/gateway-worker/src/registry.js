@@ -65,6 +65,31 @@ function readOriginField(record) {
   return '';
 }
 
+function detectExplicitMode(record) {
+  if (!record || typeof record !== 'object') return '';
+  const direct = normalizeMode(record.mode || record.site_mode || record.routing_mode);
+  if (direct) return direct;
+  if (String(record.site_type ?? '').trim().toLowerCase() === 'nocode') return 'nocode';
+  return '';
+}
+
+async function readJsonKey(kv, key) {
+  if (!kv || !key) return null;
+  let raw = null;
+  try {
+    raw = await kv.get(key);
+  } catch {
+    return null;
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readServiceHost(env, hostname) {
   const kv = env?.[SERVICE_KV_BINDING];
   const host = normalizeHostname(hostname);
@@ -76,26 +101,59 @@ export async function readServiceHost(env, hostname) {
   } catch {
     return null;
   }
-  if (!raw) return null;
 
   let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = null;
+  if (raw) {
+    try {
+      const candidate = JSON.parse(raw);
+      if (candidate && typeof candidate === 'object') parsed = candidate;
+    } catch {
+      parsed = null;
+    }
   }
 
-  if (parsed && typeof parsed === 'object') {
+  const explicitMode = detectExplicitMode(parsed);
+  let fallback = null;
+  if (!parsed || !explicitMode) {
+    const candidates = [
+      `section:site:subdomain:${host}`,
+      `section:site:hostname:${host}`,
+    ];
+    const refSub = normalizeHostname(parsed?.subdomain || '');
+    if (refSub && refSub !== host) {
+      candidates.push(`section:site:subdomain:${refSub}`, refSub);
+    }
+    for (const key of candidates) {
+      const hit = await readJsonKey(kv, key);
+      if (!hit) continue;
+      if (!fallback) fallback = hit;
+      if (detectExplicitMode(hit) === 'nocode') {
+        fallback = hit;
+        break;
+      }
+    }
+  }
+
+  if (parsed || fallback) {
+    const merged = fallback ? { ...fallback, ...(parsed || {}) } : parsed;
+    const mode = explicitMode || detectExplicitMode(fallback) || 'external_site';
+    const subdomain = normalizeHostname(merged.subdomain || '');
+    const customDomain = normalizeHostname(merged.custom_domain || '');
+    const clientWorkerUrl = readClientWorkerUrl(merged) || (fallback ? readClientWorkerUrl(fallback) : '');
     return {
       hostname: host,
-      brandUniqueCode: normalizeBrandCode(parsed.brand_unique_code),
-      status: normalizeStatus(parsed.status),
-      mode: normalizeMode(parsed.mode || parsed.site_mode || parsed.routing_mode) || 'external_site',
-      originUrl: readOriginField(parsed),
-      clientWorkerUrl: readClientWorkerUrl(parsed),
-      record: parsed,
+      brandUniqueCode: normalizeBrandCode(merged.brand_unique_code),
+      status: normalizeStatus(merged.status),
+      mode,
+      originUrl: readOriginField(merged),
+      clientWorkerUrl,
+      subdomain,
+      customDomain,
+      record: merged,
     };
   }
+
+  if (!raw) return null;
 
   // Legacy bare brand-code value: `hostname -> "12-000012"`.
   return {
@@ -105,6 +163,8 @@ export async function readServiceHost(env, hostname) {
     mode: 'external_site',
     originUrl: '',
     clientWorkerUrl: '',
+    subdomain: '',
+    customDomain: '',
     record: {},
   };
 }

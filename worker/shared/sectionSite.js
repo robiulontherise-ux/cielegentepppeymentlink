@@ -639,6 +639,8 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const existingSubIsNoCode = String(existingSubBare.mode || existingSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
     || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode';
 
+  const resolvedCustomDomain = host || normalizeHostnameValue(existingSubInternal.custom_domain || existingSubBare.custom_domain || '') || '';
+
   const internal = {
     client_id: clientId,
     brand_id: brandId || '',
@@ -648,6 +650,8 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     mode,
     site_mode: mode,
     hostname: host || subdomain,
+    subdomain: subdomain || '',
+    custom_domain: host || '',
     site_url: siteUrl,
     status: 'on',
     updated_at: stamp,
@@ -661,6 +665,8 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       ...existingSubInternal,
       ...internal,
       hostname: subdomain,
+      subdomain,
+      custom_domain: resolvedCustomDomain,
       mode: (existingSubIsNoCode || mode === 'nocode') ? 'nocode' : mode,
       site_mode: (existingSubIsNoCode || mode === 'nocode') ? 'nocode' : mode,
     };
@@ -694,6 +700,8 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       } else if (clientWorkerUrl) {
         record.mode = 'nocode';
         record.site_mode = 'nocode';
+        record.subdomain = subdomain || normalizeHostnameValue(existing.subdomain || '') || '';
+        record.custom_domain = host;
         record.client_worker_url = clientWorkerUrl;
       }
     } else if (subdomain && hostname === subdomain) {
@@ -703,6 +711,8 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       if (existingSubIsNoCode || mode === 'nocode') {
         record.mode = 'nocode';
         record.site_mode = 'nocode';
+        record.subdomain = subdomain;
+        record.custom_domain = host || normalizeHostnameValue(existing.custom_domain || '') || '';
         if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
       } else {
         record.mode = mode;
@@ -865,7 +875,126 @@ async function listBuilderRows(env, clientId, query, kind) {
   return { ok: true, rows: sortRows(rows), updated_at: scoped.updated_at || shared.updated_at };
 }
 
+const NC_SITE_BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
+
+function resolveMiddleWorkerBase(env) {
+  const configured = String(env?.MIDDLE_WORKER_URL || 'https://nc-middle.socialagent.site').trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.origin;
+  } catch {
+    // fall through to default
+  }
+  return 'https://nc-middle.socialagent.site';
+}
+
+async function assertBrandCodeOwned(env, auth, brandCode) {
+  const kv = BRAND_KV(env);
+  if (!kv || !brandCode) return null;
+  const record = await readKvJson(kv, `brand:${brandCode}`, null);
+  if (!record || typeof record !== 'object') return null;
+  const owner = String(record.client_id || '').trim().toLowerCase();
+  if (owner && auth?.clientId && owner !== auth.clientId) {
+    return jsonError(403, 'cross_tenant_denied', 'This brand belongs to another client.');
+  }
+  return null;
+}
+
+async function forwardToMiddleWorker(env, auth, request, path, { method = 'GET', body } = {}) {
+  const headers = new Headers({
+    accept: 'application/json',
+    'x-requested-with': 'nc-admin',
+  });
+  if (auth?.token) {
+    headers.set('authorization', `Bearer ${auth.token}`);
+  }
+  const cookie = request?.headers?.get('cookie');
+  if (cookie) {
+    headers.set('cookie', cookie);
+  }
+  const init = { method, headers };
+  if (body !== undefined && method !== 'GET' && method !== 'HEAD') {
+    headers.set('content-type', 'application/json');
+    init.body = JSON.stringify(body);
+  }
+
+  const binding = env?.NC_MIDDLE_WORKER;
+  const hasBinding = binding && typeof binding.fetch === 'function';
+  const targetUrl = hasBinding
+    ? `https://nocode-middle-worker${path}`
+    : `${resolveMiddleWorkerBase(env)}${path}`;
+
+  try {
+    const upstream = hasBinding
+      ? await binding.fetch(new Request(targetUrl, init))
+      : await fetch(new Request(targetUrl, init));
+    const text = await upstream.text().catch(() => '');
+    let parsed = null;
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = { ok: upstream.ok, message: text || `Upstream responded with HTTP ${upstream.status}.` };
+    }
+    return { status: upstream.status, body: parsed };
+  } catch (error) {
+    return {
+      status: 502,
+      body: {
+        ok: false,
+        error: 'middle_worker_unreachable',
+        message: `Could not reach the site provisioning service: ${String(error?.message || error).slice(0, 140)}`,
+      },
+    };
+  }
+}
+
+async function createNcSiteProxy({ env, auth, request, body }) {
+  const brandCode = String(body?.brand_unique_code || '').trim();
+  if (!NC_SITE_BRAND_CODE_RE.test(brandCode)) {
+    return jsonError(400, 'invalid_brand_code', 'Valid brand_unique_code is required.');
+  }
+  const denied = await assertBrandCodeOwned(env, auth, brandCode);
+  if (denied) return denied;
+  return forwardToMiddleWorker(env, auth, request, '/api/nc/sites/create', {
+    method: 'POST',
+    body: {
+      brand_unique_code: brandCode,
+      subdomain: String(body?.subdomain || '').trim().toLowerCase(),
+      site_type: body?.site_type,
+      ...(body?.siteName !== undefined ? { siteName: body.siteName } : {}),
+      ...(body?.design && typeof body.design === 'object' ? { design: body.design } : {}),
+      ...(Array.isArray(body?.categories) ? { categories: body.categories } : {}),
+    },
+  });
+}
+
+async function getNcSiteProxy({ env, auth, request, params }) {
+  const brandCode = String(params?.brandCode || '').trim();
+  if (!NC_SITE_BRAND_CODE_RE.test(brandCode)) {
+    return jsonError(400, 'invalid_brand_code', 'Invalid brand code.');
+  }
+  const denied = await assertBrandCodeOwned(env, auth, brandCode);
+  if (denied) return denied;
+  return forwardToMiddleWorker(env, auth, request, `/api/nc/sites/${encodeURIComponent(brandCode)}`, {
+    method: 'GET',
+  });
+}
+
 export const SITE_BUILDER_READ_ROUTES = [
+  {
+    method: 'GET',
+    path: '/nc-sites/:brandCode',
+    match: (pathname) => {
+      const m = /^\/nc-sites\/([^/]+)$/.exec(pathname);
+      if (!m) return null;
+      try {
+        return { brandCode: decodeURIComponent(m[1]) };
+      } catch {
+        return null;
+      }
+    },
+    handler: getNcSiteProxy,
+  },
   {
     method: 'GET',
     path: '/settings',
@@ -1388,6 +1517,7 @@ async function metaAdsDryRunRoute({ env, auth, body }) {
 }
 
 export const SITE_BUILDER_WRITE_ROUTES = [
+  { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
   { method: 'POST', path: '/meta-ads/config', handler: saveMetaAdsSettings },
   { method: 'POST', path: '/meta-ads/disconnect', handler: disconnectMetaAds },
   { method: 'POST', path: '/meta-ads/insights', handler: metaAdsInsightsRoute },

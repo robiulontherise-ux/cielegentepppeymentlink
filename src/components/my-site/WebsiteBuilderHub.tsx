@@ -252,7 +252,7 @@ export default function WebsiteBuilderHub({
     }
 
     const statusLabel = provRes.status ? ` (HTTP ${provRes.status})` : '';
-    const detail = provRes.data?.message || 'Could not provision subdomain on Cloudflare Workers.';
+    const detail = provRes.data?.message || 'Subdomain is saved in settings — click Activate Subdomain to finish launching it.';
     setProvisionState('unprovisioned');
     return {
       ok: false as const,
@@ -565,7 +565,7 @@ export default function WebsiteBuilderHub({
                   )}
                   {provisionState === 'unprovisioned' && (
                     <p className="text-xs text-amber-300 text-center">
-                      Subdomain is saved in settings but not yet provisioned on Cloudflare Workers.
+                      Subdomain is saved in settings — click Activate Subdomain to finish launching it.
                     </p>
                   )}
                 </div>

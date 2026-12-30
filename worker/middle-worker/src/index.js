@@ -375,6 +375,8 @@ export async function upsertServiceHost(env, {
   siteMode,
   clientWorkerUrl,
   originUrl,
+  subdomain,
+  customDomain,
 } = {}) {
   const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   const host = normalizeHostname(hostname);
@@ -402,6 +404,11 @@ export async function upsertServiceHost(env, {
   if (siteMode !== undefined && siteMode) record.site_mode = String(siteMode);
   if (clientWorkerUrl !== undefined && clientWorkerUrl) record.client_worker_url = String(clientWorkerUrl);
   if (originUrl !== undefined && originUrl) record.origin_url = String(originUrl);
+  if (subdomain !== undefined) record.subdomain = normalizeHostname(subdomain) || '';
+  if (customDomain !== undefined) {
+    const cleanCustom = normalizeHostname(customDomain);
+    record.custom_domain = cleanCustom || normalizeHostname(base.custom_domain || '') || '';
+  }
   await kv.put(host, JSON.stringify(record));
   return true;
 }
@@ -429,22 +436,13 @@ async function refreshNoCodeSubdomainRegistry(env, {
   clientWorkerUrl = '',
   siteType = '',
   siteName = '',
+  customDomain = '',
 } = {}) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   const host = normalizeHostname(hostname);
   if (!kv || !host || !BRAND_CODE_RE.test(String(brandCode || ''))) return false;
   const resolvedSiteUrl = siteUrl || `https://${host}`;
   const resolvedWorkerUrl = String(clientWorkerUrl || '').trim() || resolvedSiteUrl;
-
-  await upsertServiceHost(env, {
-    hostname: host,
-    brandCode,
-    status: status === 'off' ? 'off' : 'on',
-    siteUrl: resolvedSiteUrl,
-    mode: 'nocode',
-    siteMode: 'nocode',
-    clientWorkerUrl: resolvedWorkerUrl,
-  });
 
   // Keep the internal subdomain lookup key aligned with the bare gateway key.
   const subKey = `section:site:subdomain:${host}`;
@@ -454,9 +452,25 @@ async function refreshNoCodeSubdomainRegistry(env, {
     try { existingSub = JSON.parse(rawSub); } catch { existingSub = null; }
   }
   const subBase = existingSub && typeof existingSub === 'object' ? existingSub : {};
+  const resolvedCustomDomain = normalizeHostname(customDomain) || normalizeHostname(subBase.custom_domain || '') || '';
+
+  await upsertServiceHost(env, {
+    hostname: host,
+    brandCode,
+    status: status === 'off' ? 'off' : 'on',
+    siteUrl: resolvedSiteUrl,
+    mode: 'nocode',
+    siteMode: 'nocode',
+    subdomain: host,
+    customDomain: resolvedCustomDomain,
+    clientWorkerUrl: resolvedWorkerUrl,
+  });
+
   const subRecord = {
     ...subBase,
     hostname: host,
+    subdomain: host,
+    custom_domain: resolvedCustomDomain,
     brand_unique_code: brandCode,
     status: status === 'off' ? 'off' : 'on',
     mode: 'nocode',
@@ -1639,6 +1653,9 @@ export async function handleCreateSite(request, env) {
     if (existingHost) {
       const existingAccount = findAccountBySlot(env, existing.account_slot);
       const existingWorkerUrl = resolveNoCodeClientWorkerUrl(env, existingAccount, existing, existingHost);
+      const existingCustomDomain = Array.isArray(existing.custom_domains)
+        ? (typeof existing.custom_domains[0] === 'string' ? existing.custom_domains[0] : (existing.custom_domains[0]?.hostname || ''))
+        : '';
       await refreshNoCodeSubdomainRegistry(env, {
         hostname: existingHost,
         brandCode,
@@ -1647,6 +1664,7 @@ export async function handleCreateSite(request, env) {
         clientWorkerUrl: existingWorkerUrl,
         siteType: normalizeSiteType(existing.site_type) || DEFAULT_SITE_TYPE,
         siteName: existing.design_config?.siteName || '',
+        customDomain: existingCustomDomain,
       });
     }
     return json({ message: 'A site already exists for this brand.', site: publicSiteView(existing) }, 409, request, env);
@@ -1782,6 +1800,7 @@ export async function handleCreateSite(request, env) {
       clientWorkerUrl,
       siteType: requestedSiteType,
       siteName: design.siteName,
+      customDomain: '',
     }) : Promise.resolve(true),
   ]);
 

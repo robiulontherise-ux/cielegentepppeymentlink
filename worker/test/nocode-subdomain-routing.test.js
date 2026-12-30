@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { handleCreateSite } from '../middle-worker/src/index.js';
+import { handleCreateSite, handleGetSite } from '../middle-worker/src/index.js';
 import siteWrite from '../site-write-worker/src/index.js';
+import siteRead from '../site-read-worker/src/index.js';
 import { handleRequest } from '../gateway-worker/src/index.js';
 
 const ACCOUNT_1 = 'fb351b8bac2c238f7705938e9ca75f71';
@@ -127,11 +128,15 @@ test('handleCreateSite writes mode: "nocode" and client_worker_url on 201 and re
     const bareRecord = JSON.parse(serviceKv.store.get(SUB_HOST));
     assert.equal(bareRecord.mode, 'nocode');
     assert.equal(bareRecord.site_mode, 'nocode');
+    assert.equal(bareRecord.subdomain, SUB_HOST);
+    assert.equal(bareRecord.custom_domain, '');
     assert.equal(bareRecord.client_worker_url, EXPECTED_WORKER_URL);
 
     const subInternal = JSON.parse(serviceKv.store.get(`section:site:subdomain:${SUB_HOST}`));
     assert.equal(subInternal.mode, 'nocode');
     assert.equal(subInternal.site_mode, 'nocode');
+    assert.equal(subInternal.subdomain, SUB_HOST);
+    assert.equal(subInternal.custom_domain, '');
     assert.equal(subInternal.client_worker_url, EXPECTED_WORKER_URL);
 
     // Simulate a stale bare record missing mode / client_worker_url, then re-run handleCreateSite (409).
@@ -258,6 +263,235 @@ test('gatewayworker routes {sub}.socialagent.site with mode: "nocode" to clientW
     assert.equal(upstream.search, '?ref=test');
     assert.equal(calls[0].headers.get('x-brand-code'), BRAND_CODE);
     assert.equal(calls[0].headers.get('x-forwarded-host'), SUB_HOST);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('POST /api/site/write/nc-sites/create and GET /api/site/read/nc-sites/:brandCode reject 401/403 and accept authenticated session cookie', async () => {
+  const serviceKv = makeKv();
+  const brandKv = makeKv(makeBrandSeed());
+  const poolKv = makeKv();
+  const middleEnv = {
+    NC_POOL_STATE_KV: poolKv,
+    BRAND_KV: brandKv,
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    JWT_Secret: JWT_SECRET,
+    SITE_ROOT_DOMAIN: 'socialagent.site',
+    MAIN_ZONE_ID: ZONE_1,
+    MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+    AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+    CF_ACCOUNT_1_ID: ACCOUNT_1,
+    CF_ACCOUNT_1_TOKEN: TOKEN,
+    CF_WORKERS_DEV_SUBDOMAIN: WORKER_DEV_SUB,
+  };
+  const middleBinding = {
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (req.method === 'POST' && u.pathname === '/api/nc/sites/create') {
+        return handleCreateSite(req, middleEnv);
+      }
+      const m = /^\/api\/nc\/sites\/([^/]+)$/.exec(u.pathname);
+      if (req.method === 'GET' && m) {
+        return handleGetSite(req, middleEnv, decodeURIComponent(m[1]));
+      }
+      return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
+    },
+  };
+  const sectionEnv = {
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    BRAND_KV: brandKv,
+    JWT_Secret: JWT_SECRET,
+    ALLOWED_ORIGINS: 'https://socialagent.site',
+    NC_MIDDLE_WORKER: middleBinding,
+  };
+
+  // Unauthenticated calls must be rejected with HTTP 401.
+  const unauthCreate = await siteWrite.fetch(new Request('https://socialagent.site/api/site/write/nc-sites/create', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-requested-with': 'sa-section',
+      origin: 'https://socialagent.site',
+    },
+    body: JSON.stringify({ brand_unique_code: BRAND_CODE, subdomain: 'rsg', site_type: 'ecommerce' }),
+  }), sectionEnv);
+  assert.equal(unauthCreate.status, 401);
+
+  const unauthGet = await siteRead.fetch(new Request(`https://socialagent.site/api/site/read/nc-sites/${BRAND_CODE}`), sectionEnv);
+  assert.equal(unauthGet.status, 401);
+
+  const unauthMiddle = await handleCreateSite(new Request('https://nc-middle.socialagent.site/api/nc/sites/create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ brand_unique_code: BRAND_CODE, subdomain: 'rsg', site_type: 'ecommerce' }),
+  }), middleEnv);
+  assert.equal(unauthMiddle.status, 401);
+
+  // Cross-tenant authenticated caller must be rejected with HTTP 403.
+  const otherNow = Math.floor(Date.now() / 1000);
+  const otherJwt = signJwt({
+    sub: 'other@example.com',
+    email: 'other@example.com',
+    client_id: 'client-other',
+    iss: 'social-agent',
+    iat: otherNow,
+    exp: otherNow + 3600,
+    jti: 'jti-other',
+  });
+  const crossTenantCreate = await siteWrite.fetch(new Request('https://socialagent.site/api/site/write/nc-sites/create', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-requested-with': 'sa-section',
+      origin: 'https://socialagent.site',
+      cookie: `session=${otherJwt}`,
+    },
+    body: JSON.stringify({ brand_unique_code: BRAND_CODE, subdomain: 'rsg', site_type: 'ecommerce' }),
+  }), sectionEnv);
+  assert.equal(crossTenantCreate.status, 403);
+
+  // Real authenticated same-origin HttpOnly `session=` cookie succeeds (201, then 409 existing, and 200 GET).
+  const ownerJwt = authJwt();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const href = String(url);
+    if (href.includes('/workers/routes')) {
+      return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'route-rsg' } }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
+  };
+  try {
+    const created = await siteWrite.fetch(new Request('https://socialagent.site/api/site/write/nc-sites/create', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-requested-with': 'sa-section',
+        origin: 'https://socialagent.site',
+        cookie: `session=${ownerJwt}`,
+      },
+      body: JSON.stringify({
+        brand_unique_code: BRAND_CODE,
+        subdomain: 'rsg',
+        site_type: 'ecommerce',
+        siteName: 'RSG Store',
+      }),
+    }), sectionEnv);
+    assert.equal(created.status, 201);
+    const createdJson = await created.json();
+    assert.equal(createdJson.ok, true);
+    assert.equal(createdJson.site.subdomain, SUB_HOST);
+
+    const existing = await siteWrite.fetch(new Request('https://socialagent.site/api/site/write/nc-sites/create', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-requested-with': 'sa-section',
+        origin: 'https://socialagent.site',
+        cookie: `session=${ownerJwt}`,
+      },
+      body: JSON.stringify({
+        brand_unique_code: BRAND_CODE,
+        subdomain: 'rsg',
+        site_type: 'ecommerce',
+        siteName: 'RSG Store',
+      }),
+    }), sectionEnv);
+    assert.equal(existing.status, 409);
+    const existingJson = await existing.json();
+    assert.equal(existingJson.site.subdomain, SUB_HOST);
+
+    const fetched = await siteRead.fetch(new Request(`https://socialagent.site/api/site/read/nc-sites/${BRAND_CODE}`, {
+      method: 'GET',
+      headers: { cookie: `session=${ownerJwt}` },
+    }), sectionEnv);
+    assert.equal(fetched.status, 200);
+    const fetchedJson = await fetched.json();
+    assert.equal(fetchedJson.ok, true);
+    assert.equal(fetchedJson.site.brand_unique_code, BRAND_CODE);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('gatewayworker routes nocode custom domains and fallback records to clientWorkerUrl, while external_site without originUrl returns Origin Not Configured', async () => {
+  const CUSTOM_NOCODE = 'store.rsg.example';
+  const STALE_SUB = 'stale.socialagent.site';
+  const SITE_TYPE_ONLY = 'typeonly.socialagent.site';
+  const EXTERNAL_NO_ORIGIN = 'broken-wp.example';
+
+  const serviceKv = makeKv({
+    // No-Code attached custom domain with explicit mode: 'nocode' and no origin_url.
+    [CUSTOM_NOCODE]: JSON.stringify({
+      hostname: CUSTOM_NOCODE,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SUB_HOST,
+      custom_domain: CUSTOM_NOCODE,
+      client_worker_url: EXPECTED_WORKER_URL,
+    }),
+    // Bare subdomain key missing mode, with fallback record at section:site:subdomain:{host}.
+    [STALE_SUB]: JSON.stringify({
+      hostname: STALE_SUB,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+    }),
+    [`section:site:subdomain:${STALE_SUB}`]: JSON.stringify({
+      hostname: STALE_SUB,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: STALE_SUB,
+      custom_domain: '',
+      client_worker_url: EXPECTED_WORKER_URL,
+    }),
+    // Legacy record using site_type: 'nocode' without mode field.
+    [SITE_TYPE_ONLY]: JSON.stringify({
+      hostname: SITE_TYPE_ONLY,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      site_type: 'nocode',
+      client_worker_url: EXPECTED_WORKER_URL,
+    }),
+    // Real external_site missing origin_url -> MUST return 502 Origin Not Configured.
+    [EXTERNAL_NO_ORIGIN]: JSON.stringify({
+      hostname: EXTERNAL_NO_ORIGIN,
+      brand_unique_code: '12-000777',
+      status: 'on',
+      mode: 'external_site',
+    }),
+  });
+  const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv };
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (req) => {
+    calls.push({ url: req.url, headers: new Headers(req.headers) });
+    return new Response('<html><body>No-Code Worker OK</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    });
+  };
+  try {
+    for (const host of [CUSTOM_NOCODE, STALE_SUB, SITE_TYPE_ONLY]) {
+      calls.length = 0;
+      const res = await handleRequest(new Request(`https://${host}/products`), env, {});
+      assert.equal(res.status, 200, `expected 200 for ${host}`);
+      const body = await res.text();
+      assert.match(body, /No-Code Worker OK/);
+      assert.doesNotMatch(body, /Origin Not Configured/);
+      assert.equal(calls.length, 1);
+      assert.equal(new URL(calls[0].url).origin, EXPECTED_WORKER_URL);
+      assert.equal(calls[0].headers.get('x-forwarded-host'), host);
+      assert.equal(calls[0].headers.get('x-brand-code'), BRAND_CODE);
+    }
+
+    calls.length = 0;
+    const extRes = await handleRequest(new Request(`https://${EXTERNAL_NO_ORIGIN}/`), env, {});
+    assert.equal(extRes.status, 502);
+    const extBody = await extRes.text();
+    assert.match(extBody, /Origin Not Configured/);
+    assert.equal(calls.length, 0);
   } finally {
     globalThis.fetch = origFetch;
   }

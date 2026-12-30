@@ -15,6 +15,7 @@ routes = [
 
 [vars]
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
 
 # `section:SCOPE:CLIENT_ID:*` documents + `platform:category-features`.
 [[kv_namespaces]]
@@ -29,6 +30,10 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 [[services]]
 binding = "AUTH_WORKER"
 service = "authworker"
+
+[[services]]
+binding = "NC_MIDDLE_WORKER"
+service = "nocode-middle-worker"
 
 # Web Chat History (dashboard read): guest sessions live in the custom-web-ai-worker's
 # GuestWebChatShardObject DOs. Same-account service binding only — no new KV, no Neon.

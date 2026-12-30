@@ -15,6 +15,7 @@ routes = [
 
 [vars]
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
+MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
 
 # `section:SCOPE:CLIENT_ID:*` documents + `platform:category-features`.
 [[kv_namespaces]]
@@ -34,6 +35,10 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 [[services]]
 binding = "AUTH_WORKER"
 service = "authworker"
+
+[[services]]
+binding = "NC_MIDDLE_WORKER"
+service = "nocode-middle-worker"
 
 # Prompt 6 Designer: durable Workflow on socialagent-ai-worker (4 steps,
 # DeepSeek 20 RPM). Triggered by POST /designer/generate; the Workflow owns

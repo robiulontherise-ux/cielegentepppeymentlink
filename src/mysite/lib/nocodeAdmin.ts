@@ -180,17 +180,20 @@ export interface NcProvisionSiteResult {
   code?: string;
 }
 
+// Provisioning & status checks use the same-origin dashboard routes so the HttpOnly
+// `session` cookie set on socialagent.site is attached automatically and verified
+// before forwarding to the No-Code Middle Worker.
 export async function ncCreateSite(payload: NcProvisionSitePayload): Promise<NcResult<NcProvisionSiteResult>> {
   const token = getNcSessionToken();
   const headers: Record<string, string> = {
     'content-type': 'application/json',
-    'x-requested-with': 'nc-admin',
+    'x-requested-with': 'sa-section',
   };
   if (token) headers.authorization = `Bearer ${token}`;
-  const response = await fetch(`${MIDDLE_WORKER_URL}/api/nc/sites/create`, {
+  const response = await fetch('/api/site/write/nc-sites/create', {
     method: 'POST',
     headers,
-    credentials: 'include',
+    credentials: 'same-origin',
     body: JSON.stringify(payload),
   });
   const data = await response.json().catch(() => ({}));
@@ -204,13 +207,13 @@ export async function ncGetSite(brandCode: string): Promise<NcResult<NcProvision
   }
   const token = getNcSessionToken();
   const headers: Record<string, string> = {
-    'x-requested-with': 'nc-admin',
+    'x-requested-with': 'sa-section',
   };
   if (token) headers.authorization = `Bearer ${token}`;
-  const response = await fetch(`${MIDDLE_WORKER_URL}/api/nc/sites/${encodeURIComponent(cleanCode)}`, {
+  const response = await fetch(`/api/site/read/nc-sites/${encodeURIComponent(cleanCode)}`, {
     method: 'GET',
     headers,
-    credentials: 'include',
+    credentials: 'same-origin',
   });
   const data = await response.json().catch(() => ({}));
   return { ok: response.ok, status: response.status, data: data as NcProvisionSiteResult };
