@@ -315,6 +315,175 @@ export function ncSendToCourier(
   }>('/api/nc/v1/admin/courier/send', { method: 'POST', site, body: { parcel } });
 }
 
+// ---------- EdTech private media & Adaptive Streaming uploads ----------
+
+export interface NcEdtechMediaUploadResult {
+  ok?: boolean;
+  client_id?: string;
+  brand_unique_code?: string;
+  course_id?: string;
+  lesson_id?: string;
+  video_r2_key?: string;
+  thumb_r2_key?: string;
+  video_playback_url?: string;
+  thumb_playback_url?: string;
+  message?: string;
+}
+
+export interface NcStreamDirectUploadResult {
+  ok?: boolean;
+  configured?: boolean;
+  state?: string;
+  code?: string;
+  upload_url?: string;
+  uid?: string;
+  message?: string;
+  quota?: Record<string, any>;
+}
+
+function parseXhrJson(text: string): any {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
+export function ncUploadEdtechMedia(
+  site: NcSiteRef | null,
+  payload: {
+    course_id: string;
+    lesson_id?: string;
+    video?: File | null;
+    thumbnail?: File | null;
+  },
+  onProgress?: (percent: number) => void,
+): Promise<NcResult<NcEdtechMediaUploadResult>> {
+  const token = getNcSessionToken();
+  const siteHeaders = getNcSiteHeaders(site);
+  if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) {
+    return Promise.reject(new Error('This site has no brand code or hostname configured.'));
+  }
+
+  const form = new FormData();
+  form.append('course_id', payload.course_id);
+  if (payload.lesson_id) form.append('lesson_id', payload.lesson_id);
+  if (payload.video) form.append('video', payload.video);
+  if (payload.thumbnail) form.append('thumbnail', payload.thumbnail);
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${MIDDLE_WORKER_URL}/api/nc/v1/admin/edtech/media-upload`, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('x-requested-with', 'nc-admin');
+    for (const [k, v] of Object.entries(siteHeaders)) {
+      xhr.setRequestHeader(k, v);
+    }
+    if (token) xhr.setRequestHeader('authorization', `Bearer ${token}`);
+
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      const data = parseXhrJson(xhr.responseText || '');
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        data: data as NcEdtechMediaUploadResult,
+      });
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading media. Please check your connection and retry.'));
+    };
+    xhr.onabort = () => {
+      reject(new Error('Upload was cancelled.'));
+    };
+    xhr.send(form);
+  });
+}
+
+export function ncStreamDirectUpload(
+  site: NcSiteRef | null,
+  payload: { course_id: string; name?: string; max_duration_seconds?: number },
+) {
+  return ncRequest<NcStreamDirectUploadResult>('/api/nc/v1/admin/stream/direct-upload', {
+    method: 'POST',
+    site,
+    body: payload,
+  });
+}
+
+export function ncUploadToDirectUrl(
+  uploadUrl: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<{ ok: boolean; status: number; message?: string }> {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append('file', file);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', uploadUrl, true);
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ ok: true, status: xhr.status });
+        return;
+      }
+      const data = parseXhrJson(xhr.responseText || '');
+      resolve({
+        ok: false,
+        status: xhr.status,
+        message: data?.errors?.[0]?.message || data?.message || `Upload failed (HTTP ${xhr.status}).`,
+      });
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading video to Adaptive Streaming.'));
+    };
+    xhr.onabort = () => {
+      reject(new Error('Video upload was cancelled.'));
+    };
+    xhr.send(form);
+  });
+}
+
+export async function ncFetchCourseMediaUrl(
+  site: NcSiteRef | null,
+  courseId: string,
+  key: string,
+): Promise<string | null> {
+  if (!courseId || !key) return null;
+  const token = getNcSessionToken();
+  const siteHeaders = getNcSiteHeaders(site);
+  if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) return null;
+  const headers: Record<string, string> = {
+    'x-requested-with': 'nc-admin',
+    ...siteHeaders,
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  try {
+    const response = await fetch(
+      `${MIDDLE_WORKER_URL}/api/nc/v1/account/course/${encodeURIComponent(courseId)}/media?key=${encodeURIComponent(key)}`,
+      { method: 'GET', headers, credentials: 'include' },
+    );
+    if (!response.ok) return null;
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
 export default {
   getNcSessionToken,
   getNcSiteHeaders,
@@ -328,10 +497,15 @@ export default {
   ncListCourses,
   ncSaveCourse,
   ncDeleteCourse,
+  ncUploadEdtechMedia,
+  ncStreamDirectUpload,
+  ncUploadToDirectUrl,
+  ncFetchCourseMediaUrl,
   ncListCoupons,
   ncSaveCoupon,
   ncCourierStatus,
   ncSaveCourierConfig,
   ncSendToCourier,
 };
+
 

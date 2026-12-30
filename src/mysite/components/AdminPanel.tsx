@@ -9,6 +9,7 @@ import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
 import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
+import EdTechCoursesPanel from './EdTechCoursesPanel';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -34,7 +35,8 @@ import {
   HelpCircle,
   X,
   Search,
-  Globe
+  Globe,
+  GraduationCap
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -269,7 +271,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   userEmail,
   disableExternalEffects = false,
 }) => {
-  const [activeTab, setActiveTab] = useState<'posts' | 'pages' | 'categories' | 'new-post' | 'edit-post' | 'site-settings' | 'apps'>('posts');
+  const [activeTab, setActiveTab] = useState<'posts' | 'pages' | 'categories' | 'courses' | 'new-post' | 'edit-post' | 'site-settings' | 'apps'>('posts');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -779,8 +781,13 @@ ${defaultHomeContent}`
     }
   };
   const [postContent, setPostContent] = useState('');
+  const [editorMode, setEditorMode] = useState<'manual' | 'ai' | 'code'>('manual');
   const [isLiveCode, setIsLiveCode] = useState(false);
   const [codeLanguage, setCodeLanguage] = useState('live_html');
+  const switchEditorMode = (nextMode: 'manual' | 'ai' | 'code') => {
+    setEditorMode(nextMode);
+    setIsLiveCode(nextMode === 'code');
+  };
 
   // Prompt 6 — AI Designer state (inside the new-post / edit-post editor).
   // Everything here edits THIS post form; generation lands as a draft in
@@ -1094,6 +1101,7 @@ Write comprehensive lecture notes, problem sets, and key insights here.
 1. Problem statement
 `);
     resetDesignerState();
+    switchEditorMode('manual');
     void loadDesignerBootstrap();
     setActiveTab('new-post');
   };
@@ -1139,6 +1147,7 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     const savedSeo = anyPost.design_seo || anyPost.digital_settings?.design_seo;
     if (savedSeo && typeof savedSeo === 'object') setDesignerSeo(savedSeo);
     if (savedBlocks?.length && p.product_type === 'digital') setDesignerKind('edtech');
+    switchEditorMode(p.format_type === 'code' ? 'code' : (Array.isArray(savedBlocks) && savedBlocks.length ? 'ai' : 'manual'));
     void loadDesignerBootstrap();
     setActiveTab('edit-post');
   };
@@ -1388,6 +1397,50 @@ ${effectiveContent}`
                 <p className="text-xs text-slate-400">
                   Authenticated Admin: <strong className="text-purple-300">{userEmail || ADMIN_EMAIL}</strong>
                 </p>
+                {(() => {
+                  const normalizeHost = (val: any) => String(val || '').trim().toLowerCase().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+                  const rawCustom = normalizeHost((siteSettings as any)?.custom_domain || siteSettings?.domain);
+                  const rawSub = normalizeHost(siteSettings?.subdomain);
+                  const customHost = rawCustom && !rawCustom.includes(' ') ? rawCustom : '';
+                  const subHost = rawSub && !rawSub.includes(' ')
+                    ? (rawSub.includes('.') ? rawSub : `${rawSub}.socialagent.site`)
+                    : '';
+                  if (!customHost && !subHost) return null;
+                  if (customHost) {
+                    return (
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]">
+                        <a
+                          href={`https://${customHost}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-medium text-emerald-300 hover:text-emerald-200 underline-offset-2 hover:underline"
+                        >
+                          <Globe className="w-3.5 h-3.5 shrink-0" />
+                          <span>https://{customHost} &#8599;</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-emerald-400/90">Live</span>
+                        </a>
+                        {subHost && subHost !== customHost && (
+                          <span className="text-slate-500">
+                            Subdomain: {subHost}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="mt-1 text-[11px]">
+                      <a
+                        href={`https://${subHost}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-medium text-cyan-300 hover:text-cyan-200 underline-offset-2 hover:underline"
+                      >
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
+                        <span>https://{subHost} &#8599;</span>
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1426,6 +1479,19 @@ ${effectiveContent}`
               <Layers className="w-3.5 h-3.5" />
               <span>Categories</span>
             </button>
+            {designerSiteKind === 'edtech' && (
+              <button
+                onClick={() => setActiveTab('courses')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                  activeTab === 'courses'
+                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                    : 'bg-slate-800 text-slate-300 hover:text-white'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5" />
+                <span>Courses &amp; Videos</span>
+              </button>
+            )}
             <button
               onClick={() => setActiveTab('site-settings')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
@@ -1844,6 +1910,14 @@ ${effectiveContent}`
               ))}
             </div>
           </div>
+        )}
+
+        {/* TAB: COURSES & VIDEOS (EdTech) */}
+        {activeTab === 'courses' && designerSiteKind === 'edtech' && (
+          <EdTechCoursesPanel
+            siteSettings={siteSettings}
+            onNotice={(msg) => setStatusNotice(msg)}
+          />
         )}
 
                 {/* TAB: APP HOSTING (BaaS) */}
@@ -2452,120 +2526,6 @@ ${effectiveContent}`
               </div>
             </div>
 
-            {/* Prompt 6 — AI Design Command Bar (inside new-post / edit-post).
-                DeepSeek 4-step Workflow (35 credits full / 12 single block)
-                generates the complete structured post as a DRAFT into this
-                form. Never auto-publishes: the merchant clicks Publish. */}
-            <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Sparkles className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-sm font-bold text-white">AI Design Command Bar</h3>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                  {designerSiteKind === 'edtech' ? 'EdTech site' : 'E-commerce site'} · DeepSeek 20 RPM
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  Full generation {DESIGNER_CREDIT_FULL} credits · Single block {DESIGNER_CREDIT_BLOCK} credits · Result lands here as a Draft (never auto-published)
-                </span>
-              </div>
-              <textarea
-                value={designerPrompt}
-                onChange={(e) => setDesignerPrompt(e.target.value)}
-                rows={2}
-                placeholder="Describe the post you want — e.g. “A product page for waterproof smart watch with price, features and FAQ” or “BUET admission math course page with syllabus and enrollment CTA”…"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500"
-              />
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  disabled={designerBusy || Boolean(designerRedAlert)}
-                  onClick={() => void handleDesignerGenerate('')}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-                >
-                  {designerBusy ? 'Working…' : `Generate full post (${DESIGNER_CREDIT_FULL} credits)`}
-                </button>
-                <button
-                  type="button"
-                  disabled={designerBusy || Boolean(designerRedAlert)}
-                  onClick={() => void handleDesignerSaveDraft()}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
-                >
-                  Save Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={designerBusy}
-                  onClick={() => void loadDesignerBootstrap()}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
-                >
-                  Load saved AI draft
-                </button>
-                <button
-                  type="button"
-                  disabled={designerBusy || !designerBootstrap?.has_published}
-                  onClick={() => void handleDesignerRollback()}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
-                >
-                  Rollback
-                </button>
-                {!confirmPublishPost ? (
-                  <button
-                    type="button"
-                    disabled={designerBusy || Boolean(designerRedAlert)}
-                    onClick={() => setConfirmPublishPost(true)}
-                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold disabled:opacity-50 cursor-pointer"
-                  >
-                    Publish AI draft…
-                  </button>
-                ) : (
-                  <>
-                    <span className="text-xs text-slate-300">Publish this AI draft live?</span>
-                    <button
-                      type="button"
-                      disabled={designerBusy}
-                      onClick={() => void handleDesignerPublish()}
-                      className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      Yes, publish
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmPublishPost(false)}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                )}
-              </div>
-              {/* Website-type gating: E-commerce sites = E-commerce only.
-                  EdTech sites = EdTech primary + E-commerce side button. */}
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] text-slate-400">Built-in examples (fully editable):</span>
-                {designerSiteKind === 'edtech' ? (
-                  <>
-                    <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('edtech')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
-                      EdTech example
-                    </button>
-                    <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
-                      E-commerce post
-                    </button>
-                    <span className="text-[11px] text-slate-500">EdTech composer is primary for this site; use the side button for shop-style posts.</span>
-                  </>
-                ) : (
-                  <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
-                    E-commerce example
-                  </button>
-                )}
-              </div>
-              {designerNote && <p className="text-[11px] text-emerald-300">{designerNote}</p>}
-              {designerRedAlert && (
-                <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/50 text-red-300 text-xs">
-                  <strong>Blocked — fix this before Save/Publish:</strong> {designerRedAlert.message}
-                  <span className="block text-[10px] opacity-80 mt-1">Code: {designerRedAlert.code}</span>
-                </div>
-              )}
-            </div>
-
             {/* Basic Info Grid */}
             <div className="grid md:grid-cols-2 gap-4">
               <div>
@@ -2975,110 +2935,309 @@ ${effectiveContent}`
               </div>
             )}
 
-            {/* Content Editor / Preview */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
+            {/* 3-Mode Content Creator */}
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <label className="text-xs font-bold text-slate-200">
-                    Post Format
+                  <label className="text-xs font-bold text-slate-200 block mb-2">
+                    Creation Mode
                   </label>
-                  <div className="mt-2 flex items-center gap-4">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="radio" name="postFormat" checked={!isLiveCode} onChange={() => setIsLiveCode(false)} className="text-indigo-500 bg-slate-900 border-slate-700" />
-                      <span className="text-xs text-slate-300">Normal Post (Rich Text, Color, Size)</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="radio" name="postFormat" checked={isLiveCode} onChange={() => setIsLiveCode(true)} className="text-indigo-500 bg-slate-900 border-slate-700" />
-                      <span className="text-xs text-slate-300">Programming Code (Live HTML / Syntax)</span>
-                    </label>
+                  <div
+                    role="tablist"
+                    aria-label="Post and page creation modes"
+                    className="inline-flex rounded-xl border border-slate-700 bg-slate-900 p-1 gap-1"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === 'manual'}
+                      onClick={() => switchEditorMode('manual')}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        editorMode === 'manual'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Manual (Visual Editor)</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === 'ai'}
+                      onClick={() => switchEditorMode('ai')}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        editorMode === 'ai'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Post by AI</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={editorMode === 'code'}
+                      onClick={() => switchEditorMode('code')}
+                      className={`px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        editorMode === 'code'
+                          ? 'bg-cyan-600 text-white shadow-sm'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
+                      <span>Custom Code (HTML)</span>
+                    </button>
                   </div>
                 </div>
-              </div>
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <label className="text-xs font-bold text-slate-200">
-                    Article & Series Content (Supports full HTML, CSS, JavaScript, 3D Animations & Markdown)
-                  </label>
-                  <p className="text-[11px] text-slate-500">Just paste your code or Markdown here. It will run automatically.</p>
-                </div>
-                <div className="relative">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => handleImageUpload(e, true)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                    disabled={isUploading || disableExternalEffects}
-                  />
-                  <button
-                    type="button"
-                    disabled={isUploading || disableExternalEffects}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1 hover:bg-indigo-600/30 transition-colors"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-                    Insert Image inside Post
-                  </button>
-                </div>
-              </div>
-              {!isLiveCode ? (
-                <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
-                  <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
-                    <span>Visual Rich Text Editor (সরাসরি কালার, ফন্ট ও ইমেজ দিয়ে ফরম্যাট করুন)</span>
-                    <span className="text-[11px] text-slate-500 font-normal">What You See Is What You Get</span>
+                {editorMode !== 'ai' && (
+                  <div className="relative self-start sm:self-end">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleImageUpload(e, true)}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                      disabled={isUploading || disableExternalEffects}
+                    />
+                    <button
+                      type="button"
+                      disabled={isUploading || disableExternalEffects}
+                      className="px-3 py-2 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 text-xs font-bold flex items-center gap-1.5 hover:bg-indigo-600/30 transition-colors"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{isUploading ? 'Uploading...' : 'Insert Image inside Post'}</span>
+                    </button>
                   </div>
-                  <Editor
-                    value={postContent}
-                    onChange={(e) => setPostContent(e.target.value)}
-                    className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[420px]"
-                    style={{ minHeight: '420px' }}
-                  >
-                    <Toolbar>
-                      <BtnBold />
-                      <BtnItalic />
-                      <BtnUnderline />
-                      <BtnStrikeThrough />
-                      <Separator />
-                      <input 
-                        type="color" 
-                        onChange={(e) => document.execCommand('foreColor', false, e.target.value)} 
-                        title="Text Color" 
-                        className="w-6 h-6 p-0 border-0 cursor-pointer bg-transparent" 
-                      />
-                      <Separator />
-                      <select 
-                        onChange={(e) => document.execCommand('fontSize', false, e.target.value)} 
-                        className="text-xs border border-slate-300 rounded px-1 bg-white text-slate-700 h-6"
-                        title="Text Size"
-                      >
-                        <option value="">Size</option>
-                        <option value="2">Small</option>
-                        <option value="3">Normal</option>
-                        <option value="4">Medium</option>
-                        <option value="5">Large</option>
-                        <option value="6">X-Large</option>
-                        <option value="7">Huge</option>
-                      </select>
-                      <Separator />
-                      <BtnNumberedList />
-                      <BtnBulletList />
-                      <BtnLink />
-                      <BtnClearFormatting />
-                      <BtnStyles />
-                    </Toolbar>
-                  </Editor>
+                )}
+              </div>
 
-                  {/* Prompt 6 — Normal/Visual mode structured blocks:
-                      add, drag-and-drop or ↑/↓ reorder, edit, regenerate
-                      single block (12 credits), delete; placement
-                      top/middle/bottom + items-per-row + category. */}
-                  <div className="border-t border-slate-300 bg-white p-4 space-y-3">
+              {/* MODE 1: MANUAL (CLEAN WYSIWYG ONLY) */}
+              {editorMode === 'manual' && (
+                <div className="space-y-2">
+                  <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
+                    <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
+                      <span>Visual Rich Text Editor (সরাসরি কালার, ফন্ট ও ইমেজ দিয়ে ফরম্যাট করুন)</span>
+                      <span className="text-[11px] text-slate-500 font-normal">What You See Is What You Get</span>
+                    </div>
+                    <Editor
+                      value={postContent}
+                      onChange={(e) => setPostContent(e.target.value)}
+                      className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[420px]"
+                      style={{ minHeight: '420px' }}
+                    >
+                      <Toolbar>
+                        <BtnBold />
+                        <BtnItalic />
+                        <BtnUnderline />
+                        <BtnStrikeThrough />
+                        <Separator />
+                        <input
+                          type="color"
+                          onChange={(e) => document.execCommand('foreColor', false, e.target.value)}
+                          title="Text Color"
+                          className="w-6 h-6 p-0 border-0 cursor-pointer bg-transparent"
+                        />
+                        <Separator />
+                        <select
+                          onChange={(e) => document.execCommand('fontSize', false, e.target.value)}
+                          className="text-xs border border-slate-300 rounded px-1 bg-white text-slate-700 h-6"
+                          title="Text Size"
+                        >
+                          <option value="">Size</option>
+                          <option value="2">Small</option>
+                          <option value="3">Normal</option>
+                          <option value="4">Medium</option>
+                          <option value="5">Large</option>
+                          <option value="6">X-Large</option>
+                          <option value="7">Huge</option>
+                        </select>
+                        <Separator />
+                        <BtnNumberedList />
+                        <BtnBulletList />
+                        <BtnLink />
+                        <BtnClearFormatting />
+                        <BtnStyles />
+                      </Toolbar>
+                    </Editor>
+                  </div>
+                </div>
+              )}
+
+              {/* MODE 2: POST BY AI (UNIFIED COMMAND BAR + IMAGE URL + BLOCKS & PREVIEW) */}
+              {editorMode === 'ai' && (
+                <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/90 p-5 space-y-5 shadow-xl">
+                  {/* AI Command Bar */}
+                  <div className="space-y-3">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-700">AI Design Blocks</span>
-                      <span className="text-[10px] text-slate-500">Drag the ⠿ handle or use ↑ ↓ to reorder · placement top / middle / bottom · items-per-row (columns)</span>
-                      <span className="ml-auto flex gap-1.5">
-                        <button type="button" onClick={() => setDesignerPreviewMode('desktop')} className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'desktop' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'}`}>Desktop</button>
-                        <button type="button" onClick={() => setDesignerPreviewMode('mobile')} className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'mobile' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'}`}>Mobile</button>
+                      <Sparkles className="w-4 h-4 text-emerald-400" />
+                      <h3 className="text-sm font-bold text-white">AI Design Command Bar</h3>
+                      <span className="text-[11px] font-medium text-emerald-300">
+                        {designerSiteKind === 'edtech' ? 'EdTech site' : 'E-commerce site'} · DeepSeek 20 RPM
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Full {DESIGNER_CREDIT_FULL} credits · Single block {DESIGNER_CREDIT_BLOCK} credits · Saves as Draft first
                       </span>
                     </div>
+                    <textarea
+                      value={designerPrompt}
+                      onChange={(e) => setDesignerPrompt(e.target.value)}
+                      rows={3}
+                      placeholder="Describe the post you want — e.g. “A product page for waterproof smart watch with price, features and FAQ” or “BUET admission math course page with syllabus and enrollment CTA”…"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={designerBusy || Boolean(designerRedAlert)}
+                        onClick={() => void handleDesignerGenerate('')}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        {designerBusy ? 'Working…' : `Generate full post (${DESIGNER_CREDIT_FULL} credits)`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={designerBusy || Boolean(designerRedAlert)}
+                        onClick={() => void handleDesignerSaveDraft()}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        Save Draft
+                      </button>
+                      <button
+                        type="button"
+                        disabled={designerBusy}
+                        onClick={() => void loadDesignerBootstrap()}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        Load saved AI draft
+                      </button>
+                      <button
+                        type="button"
+                        disabled={designerBusy || !designerBootstrap?.has_published}
+                        onClick={() => void handleDesignerRollback()}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        Rollback
+                      </button>
+                      {!confirmPublishPost ? (
+                        <button
+                          type="button"
+                          disabled={designerBusy || Boolean(designerRedAlert)}
+                          onClick={() => setConfirmPublishPost(true)}
+                          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-900 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          Publish AI draft…
+                        </button>
+                      ) : (
+                        <>
+                          <span className="text-xs text-slate-300">Publish this AI draft live?</span>
+                          <button
+                            type="button"
+                            disabled={designerBusy}
+                            onClick={() => void handleDesignerPublish()}
+                            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                          >
+                            Yes, publish
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmPublishPost(false)}
+                            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] text-slate-400">Built-in examples (fully editable):</span>
+                      {designerSiteKind === 'edtech' ? (
+                        <>
+                          <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('edtech')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                            EdTech example
+                          </button>
+                          <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                            E-commerce post
+                          </button>
+                          <span className="text-[11px] text-slate-500">EdTech composer is primary for this site; use the side button for shop-style posts.</span>
+                        </>
+                      ) : (
+                        <button type="button" disabled={designerBusy} onClick={() => void handleDesignerLoadExample('ecommerce')} className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold disabled:opacity-50 cursor-pointer">
+                          E-commerce example
+                        </button>
+                      )}
+                    </div>
+                    {designerNote && <p className="text-[11px] text-emerald-300">{designerNote}</p>}
+                    {designerRedAlert && (
+                      <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/50 text-red-300 text-xs">
+                        <strong>Blocked — fix this before Save/Publish:</strong> {designerRedAlert.message}
+                        <span className="block text-[10px] opacity-80 mt-1">Code: {designerRedAlert.code}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Image Upload for AI Reference */}
+                  <div className="pt-4 border-t border-slate-800 space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-slate-200">Reference Image (Auto Public URL)</h4>
+                        <p className="text-[11px] text-slate-400">Upload an image to get a public URL you can reference inside your AI prompt or blocks.</p>
+                      </div>
+                      <div className="relative shrink-0">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleImageUpload(e, false)}
+                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                          disabled={isUploading || disableExternalEffects}
+                        />
+                        <button
+                          type="button"
+                          disabled={isUploading || disableExternalEffects}
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-600/30 transition-colors"
+                        >
+                          <UploadCloud className="w-3.5 h-3.5" />
+                          <span>{isUploading ? 'Uploading...' : 'Upload Image'}</span>
+                        </button>
+                      </div>
+                    </div>
+                    {postThumbnail && (
+                      <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={postThumbnail}
+                          className="flex-1 bg-transparent text-xs font-mono text-slate-300 focus:outline-none truncate"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(postThumbnail).catch(() => {});
+                            showNotice('Image URL copied.');
+                          }}
+                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
+                        >
+                          Copy URL
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* AI Design Blocks & Previews */}
+                  <div className="pt-4 border-t border-slate-800 space-y-3">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-bold text-white">AI Design Blocks</span>
+                      <span className="text-[11px] text-slate-400">Drag the ⠿ handle or use ↑ ↓ to reorder · placement top / middle / bottom · items-per-row</span>
+                      <span className="ml-auto flex gap-1.5">
+                        <button type="button" onClick={() => setDesignerPreviewMode('desktop')} className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'desktop' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'}`}>Desktop</button>
+                        <button type="button" onClick={() => setDesignerPreviewMode('mobile')} className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${designerPreviewMode === 'mobile' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'}`}>Mobile</button>
+                      </span>
+                    </div>
+                    {designerBlocks.length === 0 && (
+                      <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-6 text-center text-xs text-slate-400">
+                        No AI blocks yet. Describe your post above and click <strong className="text-emerald-300">Generate full post</strong>, load an example, or click <strong className="text-slate-200">+ Add block</strong>.
+                      </div>
+                    )}
                     {designerBlocks.map((block, index) => (
                       <div
                         key={block.id}
@@ -3100,56 +3259,56 @@ ${effectiveContent}`
                           setDraggedBlockId(null);
                         }}
                         onDragEnd={() => setDraggedBlockId(null)}
-                        className="rounded-xl border border-slate-300 bg-slate-50 p-3 space-y-2"
+                        className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 space-y-3"
                       >
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span title="Drag to reorder" className="cursor-grab text-slate-400 select-none px-1">⠿</span>
-                          <select value={block.type} onChange={(e) => patchDesignerBlock(block.id, { type: e.target.value })} className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-800">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span title="Drag to reorder" className="cursor-grab text-slate-500 select-none px-1">⠿</span>
+                          <select value={block.type} onChange={(e) => patchDesignerBlock(block.id, { type: e.target.value })} className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
                             {DESIGNER_BLOCK_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
                           </select>
-                          <select value={block.placement || 'middle'} onChange={(e) => patchDesignerBlock(block.id, { placement: e.target.value })} className="px-2 py-1.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" aria-label="Block placement">
+                          <select value={block.placement || 'middle'} onChange={(e) => patchDesignerBlock(block.id, { placement: e.target.value })} className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" aria-label="Block placement">
                             <option value="top">top</option><option value="middle">middle</option><option value="bottom">bottom</option>
                           </select>
-                          <label className="text-[11px] text-slate-500">Cols
-                            <input type="number" min="1" max="4" value={block.columns || 3} onChange={(e) => patchDesignerBlock(block.id, { columns: Number(e.target.value) })} className="w-14 ml-1 px-1.5 py-1 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" aria-label="Items per row" />
+                          <label className="text-[11px] text-slate-400">Cols
+                            <input type="number" min="1" max="4" value={block.columns || 3} onChange={(e) => patchDesignerBlock(block.id, { columns: Number(e.target.value) })} className="w-14 ml-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" aria-label="Items per row" />
                           </label>
-                          <label className="text-[11px] text-slate-500">Category
-                            <input value={block.category || 'general'} onChange={(e) => patchDesignerBlock(block.id, { category: e.target.value })} className="w-24 ml-1 px-1.5 py-1 rounded-lg bg-white border border-slate-300 text-xs text-slate-800" />
+                          <label className="text-[11px] text-slate-400">Category
+                            <input value={block.category || 'general'} onChange={(e) => patchDesignerBlock(block.id, { category: e.target.value })} className="w-28 ml-1.5 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
                           </label>
-                          <span className="ml-auto flex gap-1">
-                            <button type="button" onClick={() => moveDesignerBlock(index, -1)} className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer" title="Move up">↑</button>
-                            <button type="button" onClick={() => moveDesignerBlock(index, 1)} className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer" title="Move down">↓</button>
-                            <button type="button" disabled={designerBusy || Boolean(designerRedAlert)} onClick={() => void handleDesignerGenerate(block.id)} className="px-2 py-1 rounded-lg bg-emerald-600/15 border border-emerald-500/40 text-emerald-700 text-xs font-bold disabled:opacity-50 cursor-pointer">Regenerate ({DESIGNER_CREDIT_BLOCK})</button>
-                            <button type="button" onClick={() => setDesignerBlocks((current) => current.filter((entry) => entry.id !== block.id))} className="px-2 py-1 rounded-lg bg-red-500/10 border border-red-300 text-red-600 text-xs font-bold cursor-pointer">Delete</button>
+                          <span className="ml-auto flex gap-1.5">
+                            <button type="button" onClick={() => moveDesignerBlock(index, -1)} className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer hover:bg-slate-700" title="Move up">↑</button>
+                            <button type="button" onClick={() => moveDesignerBlock(index, 1)} className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer hover:bg-slate-700" title="Move down">↓</button>
+                            <button type="button" disabled={designerBusy || Boolean(designerRedAlert)} onClick={() => void handleDesignerGenerate(block.id)} className="px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold disabled:opacity-50 cursor-pointer hover:bg-emerald-600/30">Regenerate ({DESIGNER_CREDIT_BLOCK})</button>
+                            <button type="button" onClick={() => setDesignerBlocks((current) => current.filter((entry) => entry.id !== block.id))} className="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold cursor-pointer hover:bg-red-500/25">Delete</button>
                           </span>
                         </div>
-                        <input value={block.heading || ''} onChange={(e) => patchDesignerBlock(block.id, { heading: e.target.value })} placeholder="Heading" className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900" />
-                        <textarea value={block.body || ''} onChange={(e) => patchDesignerBlock(block.id, { body: e.target.value })} placeholder="Body text (links must be social or internal /…)" rows={3} className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-sm text-slate-900" />
+                        <input value={block.heading || ''} onChange={(e) => patchDesignerBlock(block.id, { heading: e.target.value })} placeholder="Heading" className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none" />
+                        <textarea value={block.body || ''} onChange={(e) => patchDesignerBlock(block.id, { body: e.target.value })} placeholder="Body text (links must be social or internal /…)" rows={3} className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none" />
                         {block.type === 'custom_safe_code' && (
-                          <textarea value={block.code || ''} onChange={(e) => patchDesignerBlock(block.id, { code: e.target.value })} placeholder="Custom HTML/CSS/Tailwind (sandboxed — no script, no on*=, no global CSS)" rows={4} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono text-xs" />
+                          <textarea value={block.code || ''} onChange={(e) => patchDesignerBlock(block.id, { code: e.target.value })} placeholder="Custom HTML/CSS/Tailwind (sandboxed — no script, no on*=, no global CSS)" rows={4} className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 font-mono text-xs focus:border-emerald-500 focus:outline-none" />
                         )}
-                        <div className="grid grid-cols-2 gap-2">
-                          <input value={block.cta_label || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_label: e.target.value })} placeholder="Button label" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
-                          <input value={block.cta_url || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_url: e.target.value })} placeholder="Button link (social or /internal)" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <input value={block.cta_label || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_label: e.target.value })} placeholder="Button label" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
+                          <input value={block.cta_url || ''} onChange={(e) => patchDesignerBlock(block.id, { cta_url: e.target.value })} placeholder="Button link (social or /internal)" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
                         </div>
                         {(block.type === 'product_showcase' || block.type === 'course_showcase') && (
-                          <input value={(block.item_slugs || []).join(', ')} onChange={(e) => patchDesignerBlock(block.id, { item_slugs: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} placeholder="Item slugs (comma separated, from your catalog)" className="w-full px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          <input value={(block.item_slugs || []).join(', ')} onChange={(e) => patchDesignerBlock(block.id, { item_slugs: e.target.value.split(',').map((s) => s.trim()).filter(Boolean) })} placeholder="Item slugs (comma separated, from your catalog)" className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
                         )}
                         {block.type === 'pricing' && (
-                          <div className="grid grid-cols-2 gap-2">
-                            <input type="number" value={block.price || 0} onChange={(e) => patchDesignerBlock(block.id, { price: Number(e.target.value) })} placeholder="Price" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
-                            <input value={block.currency || 'BDT'} onChange={(e) => patchDesignerBlock(block.id, { currency: e.target.value })} placeholder="Currency" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <input type="number" value={block.price || 0} onChange={(e) => patchDesignerBlock(block.id, { price: Number(e.target.value) })} placeholder="Price" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
+                            <input value={block.currency || 'BDT'} onChange={(e) => patchDesignerBlock(block.id, { currency: e.target.value })} placeholder="Currency" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
                           </div>
                         )}
                         {block.type === 'testimonial' && (
-                          <div className="grid grid-cols-3 gap-2">
-                            <input value={block.author || ''} onChange={(e) => patchDesignerBlock(block.id, { author: e.target.value })} placeholder="Author" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
-                            <input value={block.role || ''} onChange={(e) => patchDesignerBlock(block.id, { role: e.target.value })} placeholder="Role" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
-                            <input type="number" min="0" max="5" step="0.5" value={block.rating || 0} onChange={(e) => patchDesignerBlock(block.id, { rating: Number(e.target.value) })} placeholder="Rating 0–5" className="px-2.5 py-2 rounded-lg bg-white border border-slate-300 text-xs text-slate-900" />
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input value={block.author || ''} onChange={(e) => patchDesignerBlock(block.id, { author: e.target.value })} placeholder="Author" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
+                            <input value={block.role || ''} onChange={(e) => patchDesignerBlock(block.id, { role: e.target.value })} placeholder="Role" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
+                            <input type="number" min="0" max="5" step="0.5" value={block.rating || 0} onChange={(e) => patchDesignerBlock(block.id, { rating: Number(e.target.value) })} placeholder="Rating 0–5" className="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:border-emerald-500 focus:outline-none" />
                           </div>
                         )}
                         {/* Per-block live preview (escaped text rendering) */}
-                        <div className={`rounded-lg border border-slate-200 bg-white p-3 ${designerPreviewMode === 'mobile' ? 'max-w-[390px] mx-auto' : ''}`}>
+                        <div className={`rounded-lg border border-slate-200 bg-white p-3.5 ${designerPreviewMode === 'mobile' ? 'max-w-[390px] mx-auto' : ''}`}>
                           {block.image_url && <img src={block.image_url} alt={block.image_alt || block.heading || ''} className="w-full max-h-44 object-cover rounded-lg mb-2" />}
                           {block.heading && <p className="font-bold text-slate-900 text-sm">{block.heading}</p>}
                           {block.body && <p className="text-slate-600 text-xs whitespace-pre-wrap">{block.body}</p>}
@@ -3169,24 +3328,29 @@ ${effectiveContent}`
                         </div>
                       </div>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() => setDesignerBlocks((current) => [...current, designerEmptyBlock()])}
-                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold cursor-pointer"
-                    >
-                      + Add block
-                    </button>
-                    {designerBlocks.length > 0 && (
-                      <p className="text-[11px] text-slate-500">
-                        SEO: {designerSeo?.meta_title || seoTitle || postTitle || '—'} · JSON-LD {designerSeo ? (designerSeo.json_ld_valid ? `valid (${designerSeo.json_ld_type})` : 'pending') : 'generated on publish'}
-                      </p>
-                    )}
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setDesignerBlocks((current) => [...current, designerEmptyBlock()])}
+                        className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold border border-slate-700 cursor-pointer"
+                      >
+                        + Add block
+                      </button>
+                      {designerBlocks.length > 0 && (
+                        <p className="text-[11px] text-slate-400">
+                          SEO: {designerSeo?.meta_title || seoTitle || postTitle || '—'} · JSON-LD {designerSeo ? (designerSeo.json_ld_valid ? `valid (${designerSeo.json_ld_type})` : 'pending') : 'generated on publish'}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
-              ) : (
+              )}
+
+              {/* MODE 3: CUSTOM CODE (HTML + LIVE SANDBOX PREVIEW) */}
+              {editorMode === 'code' && (
                 <div className="space-y-3">
                   <div className="bg-slate-800 p-3.5 rounded-lg border border-slate-700 space-y-1">
-                    <div className="text-xs font-bold text-indigo-300 flex items-center gap-2">
+                    <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
                       All Languages Supported (Live Code Mode)
                     </div>
@@ -3211,7 +3375,7 @@ ${effectiveContent}`
                         value={postContent}
                         onChange={(e) => setPostContent(e.target.value)}
                         placeholder="Paste your HTML, CSS or Tailwind code here (no <script>, no on*= handlers, no non-social external links)..."
-                        className="w-full flex-1 p-4 rounded-b-xl bg-slate-900 border border-slate-800 text-slate-100 font-mono text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500"
+                        className="w-full flex-1 p-4 rounded-b-xl bg-slate-900 border border-slate-800 text-slate-100 font-mono text-xs leading-relaxed focus:ring-2 focus:ring-cyan-500"
                         style={{ minHeight: '420px' }}
                       />
                     </div>
