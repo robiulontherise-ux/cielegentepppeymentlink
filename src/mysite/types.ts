@@ -57,7 +57,15 @@ export interface Post {
     design_blocks?: any[];
     design_seo?: any;
     shape?: any;
+    sync_to_social_agent?: boolean;
+    video_url?: string;
+    video_thumbnail?: string;
+    video_radius?: number;
   };
+  sync_to_social_agent?: boolean;
+  video_url?: string;
+  video_thumbnail?: string;
+  video_radius?: number;
   summary?: string;
   tags?: string[];
   // No-Code Middle Worker KV fields

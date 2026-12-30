@@ -153,6 +153,9 @@ export interface NcPostPayload {
   isHidden?: boolean;
   serial?: number;
   course_id?: string;
+  video_url?: string;
+  video_thumbnail?: string;
+  video_radius?: number;
 }
 
 export interface NcProvisionSitePayload {
@@ -293,6 +296,37 @@ export function ncUploadFile(site: NcSiteRef | null, file: File) {
     '/api/nc/v1/admin/upload',
     { method: 'POST', site, form },
   );
+}
+
+/**
+ * Uploads a public post promo video (MP4/WebM <= 25 MB) to nc-sites/{brand}/videos/
+ * via the existing /api/nc/v1/admin/upload endpoint. Requires either a paired
+ * thumbnail File or a valid https:// thumbnail_url.
+ */
+export function ncUploadPromoVideo(
+  site: NcSiteRef | null,
+  payload: {
+    file: File;
+    thumbnailFile?: File | null;
+    thumbnailUrl?: string;
+  },
+) {
+  const form = new FormData();
+  form.append('file', payload.file);
+  if (payload.thumbnailFile) {
+    form.append('thumbnail', payload.thumbnailFile);
+  } else if (payload.thumbnailUrl && payload.thumbnailUrl.trim()) {
+    form.append('thumbnail_url', payload.thumbnailUrl.trim());
+  }
+  return ncRequest<{
+    ok: boolean;
+    key?: string;
+    url?: string;
+    kind?: string;
+    thumbnail_key?: string;
+    thumbnail_url?: string;
+    message?: string;
+  }>('/api/nc/v1/admin/upload', { method: 'POST', site, form });
 }
 
 export function ncListCourses(site: NcSiteRef | null) {
@@ -590,6 +624,7 @@ export default {
   ncSaveCategories,
   ncSaveDesign,
   ncUploadFile,
+  ncUploadPromoVideo,
   ncListCourses,
   ncSaveCourse,
   ncDeleteCourse,

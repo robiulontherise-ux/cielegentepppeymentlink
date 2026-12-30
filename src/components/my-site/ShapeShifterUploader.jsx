@@ -84,7 +84,9 @@ export default function ShapeShifterUploader({
 
   const metadata = tab === 'circle'
     ? { shape: 'circle', radius_pct: 50 }
-    : { shape: 'round', radius_pct: roundRadiusPct(slider) };
+    : tab === 'square'
+      ? { shape: 'none', radius_pct: 0 }
+      : { shape: 'round', radius_pct: roundRadiusPct(slider) };
 
   const emitShape = useCallback((meta) => {
     if (typeof onShapeChange === 'function') onShapeChange(meta);
@@ -120,7 +122,7 @@ export default function ShapeShifterUploader({
         canvas.width = w;
         canvas.height = h;
         ctx.clearRect(0, 0, w, h);
-        const pct = roundRadiusPct(slider) / 100;
+        const pct = tab === 'square' ? 0 : roundRadiusPct(slider) / 100;
         const radius = pct * Math.min(w, h);
         ctx.save();
         ctx.beginPath();
@@ -186,6 +188,7 @@ export default function ShapeShifterUploader({
   return (
     <div className="ss-root" style={{ border: '1px solid rgba(255,255,255,.12)', borderRadius: 16, padding: 16, background: '#0b0b10' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" style={tabStyle(tab === 'square')} onClick={() => { setTab('square'); setSlider(0); }}>Square</button>
         <button type="button" style={tabStyle(tab === 'round')} onClick={() => setTab('round')}>Round Corners</button>
         <button type="button" style={tabStyle(tab === 'circle')} onClick={() => setTab('circle')}>Circle Crop</button>
         <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} style={{ display: 'none' }} />

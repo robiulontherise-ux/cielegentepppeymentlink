@@ -4,11 +4,12 @@ import ReactMarkdown from 'react-markdown';
 import { Category, Post, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
-import { ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
+import { ncGetSite, ncIsSiteConfigured, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
-import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
+import { clampVideoRadius, isDirectVideoUrl, resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
+import MediaHelper from './MediaHelper';
 import EdTechCoursesPanel from './EdTechCoursesPanel';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
@@ -466,6 +467,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postPrice, setPostPrice] = useState<number>(0);
   const [syncToSocialAgent, setSyncToSocialAgent] = useState(false);
   const [postVideoUrl, setPostVideoUrl] = useState('');
+  const [postVideoThumbnail, setPostVideoThumbnail] = useState('');
+  const [postVideoRadius, setPostVideoRadius] = useState<number>(0);
+  const [provisionedSiteType, setProvisionedSiteType] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
 
@@ -976,12 +980,36 @@ ${defaultHomeContent}`
   // (assertBrandOwned). In the No-Code bridge siteSettings carries the
   // brand's UUID as brand_id; brand_unique_code is the storefront code.
   const designerBrandId = String((siteSettings as any)?.brand_id || '').trim();
-  const designerSiteKind: 'ecommerce' | 'edtech' = (siteSettings as any)?.site_type === 'edtech' ? 'edtech' : 'ecommerce';
+  const designerSiteKind: 'ecommerce' | 'edtech' = resolveSiteKind((siteSettings as any)?.site_type, provisionedSiteType);
   const designerSiteRef = {
     brand_unique_code: (siteSettings as any)?.brand_unique_code || '',
     subdomain: (siteSettings as any)?.subdomain || '',
     domain: (siteSettings as any)?.domain || '',
   };
+
+  // Authoritative site_type lookup from provisioned No-Code site when siteSettings lacks it.
+  useEffect(() => {
+    const brandCode = String((siteSettings as any)?.brand_unique_code || '').trim();
+    const rawType = String((siteSettings as any)?.site_type || '').trim().toLowerCase();
+    if (!brandCode || rawType) return;
+    let active = true;
+    ncGetSite(brandCode)
+      .then((res) => {
+        if (!active) return;
+        const foundType = String(res.data?.site?.site_type || '').trim().toLowerCase();
+        if (res.ok && foundType) setProvisionedSiteType(foundType);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [(siteSettings as any)?.brand_unique_code, (siteSettings as any)?.site_type]);
+
+  // Never leave a pure ecommerce site stranded on the private courses tab.
+  useEffect(() => {
+    if (activeTab === 'courses' && designerSiteKind !== 'edtech') {
+      setActiveTab('posts');
+    }
+  }, [activeTab, designerSiteKind]);
+
   const designerRedAlert = checkDesignerRedAlert(designerBlocks, isLiveCode ? postContent : undefined);
 
   const resetDesignerState = () => {
@@ -1266,6 +1294,8 @@ ${defaultHomeContent}`
     setPostPrice(0);
     setSyncToSocialAgent(false);
     setPostVideoUrl('');
+    setPostVideoThumbnail('');
+    setPostVideoRadius(0);
     setShowSettingsPanel(false);
     setShowSeoPanel(false);
     setShowProductPanel(false);
@@ -1322,6 +1352,8 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     const editAny: any = p as any;
     setSyncToSocialAgent(Boolean(editAny.sync_to_social_agent ?? editAny.digital_settings?.sync_to_social_agent ?? false));
     setPostVideoUrl(String(editAny.video_url ?? editAny.digital_settings?.video_url ?? ''));
+    setPostVideoThumbnail(String(editAny.video_thumbnail ?? editAny.digital_settings?.video_thumbnail ?? ''));
+    setPostVideoRadius(clampVideoRadius(editAny.video_radius ?? editAny.digital_settings?.video_radius ?? 0));
     // Prompt 6: restore structured designer blocks/shape when this post
     // was published by the AI Designer (stored on the Post record).
     const anyPost: any = p as any;
@@ -1373,6 +1405,14 @@ Write comprehensive lecture notes, problem sets, and key insights here.
       showNotice('স্টক (Stock) সংখ্যা দিন — ০ মানে স্টক শেষ, -১ মানে আনলিমিটেড।');
       return;
     }
+    // Uploaded direct MP4/WebM promo videos require a valid https:// thumbnail image.
+    const trimmedVideoUrl = postVideoUrl.trim();
+    const effectiveVideoThumb = safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail);
+    const clampedVideoRadius = clampVideoRadius(postVideoRadius);
+    if (trimmedVideoUrl && isDirectVideoUrl(trimmedVideoUrl) && !effectiveVideoThumb) {
+      showNotice('A thumbnail image URL is required before saving an uploaded promo video.');
+      return;
+    }
 
     // Normal mode with designer blocks: serialize the structured blocks
     // into the post body so every storefront (incl. plain-text fallback)
@@ -1422,11 +1462,15 @@ ${effectiveContent}`
       digital_settings: {
         ...(digitalSettings || { buttons: [] }),
         sync_to_social_agent: syncToSocialAgent,
-        ...(postVideoUrl.trim() ? { video_url: postVideoUrl.trim() } : { video_url: undefined }),
+        ...(trimmedVideoUrl ? { video_url: trimmedVideoUrl } : { video_url: undefined }),
+        ...(effectiveVideoThumb ? { video_thumbnail: effectiveVideoThumb } : { video_thumbnail: undefined }),
+        video_radius: clampedVideoRadius,
       },
-      // Ready-to-wire Social Agent catalog / paylink sync flag + promo video URL metadata.
+      // Ready-to-wire Social Agent catalog / paylink sync flag + promo video metadata.
       sync_to_social_agent: syncToSocialAgent,
-      ...(postVideoUrl.trim() ? { video_url: postVideoUrl.trim() } : {}),
+      ...(trimmedVideoUrl ? { video_url: trimmedVideoUrl } : {}),
+      ...(effectiveVideoThumb && trimmedVideoUrl ? { video_thumbnail: effectiveVideoThumb } : {}),
+      video_radius: clampedVideoRadius,
       // Prompt 6 structured designer fields (same names the backend
       // mirror + storefront renderer consume). Kept as extra keys via
       // the typed cast below so older Post consumers stay untouched.
@@ -1488,6 +1532,9 @@ ${effectiveContent}`
             isHidden: isCustomPage,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim() || undefined,
+            video_url: trimmedVideoUrl || undefined,
+            video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
+            video_radius: clampedVideoRadius,
           },
           editingPost
             ? { category: (editingPost as any).category_slug || categorySlug, slug: editingPost.slug }
@@ -1643,18 +1690,20 @@ ${effectiveContent}`
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             <button
               onClick={() => setActiveTab('posts')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+              title="Public — visible to all visitors, sales pages & promo videos"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'posts'
                   ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
                   : 'bg-slate-800 text-slate-300 hover:text-white'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Posts ({posts.filter(p => !p.is_custom_page).length})</span>
+              <span>Posts &amp; Pages ({posts.filter(p => !p.is_custom_page).length})</span>
             </button>
             <button
               onClick={() => setActiveTab('pages')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+              title="Hidden custom pages accessible via direct link"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'pages'
                   ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
                   : 'bg-slate-800 text-slate-300 hover:text-white'
@@ -1665,7 +1714,7 @@ ${effectiveContent}`
             </button>
             <button
               onClick={() => setActiveTab('categories')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'categories'
                   ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
                   : 'bg-slate-800 text-slate-300 hover:text-white'
@@ -1677,6 +1726,7 @@ ${effectiveContent}`
             {designerSiteKind === 'edtech' && (
               <button
                 onClick={() => setActiveTab('courses')}
+                title="Private — only paid students can access inside /account/courses"
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
                   activeTab === 'courses'
                     ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
@@ -1685,6 +1735,7 @@ ${effectiveContent}`
               >
                 <GraduationCap className="w-3.5 h-3.5" />
                 <span>Courses &amp; Videos</span>
+                <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-black/25 text-emerald-100">Private</span>
               </button>
             )}
             <button
@@ -1725,8 +1776,13 @@ ${effectiveContent}`
           <div>
             <div className="flex items-center justify-between mb-4 flex-wrap gap-4">
               <div>
-                <h2 className="text-lg font-bold text-white">All Published Posts & Series</h2>
-                <p className="text-xs text-slate-400">Manage all articles, question banks, and volumes stored in your library.</p>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <span>Posts &amp; Pages</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Public</span>
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Public — visible to all visitors, sales pages &amp; promo videos.
+                </p>
               </div>
               <button
                 onClick={() => handleStartNewPost(false)}
@@ -3021,12 +3077,28 @@ ${effectiveContent}`
               </div>
             </div>
 
-            {/* 1. COMPACT SYSTEM / ROUTING METADATA BAR */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5 shadow-sm">
-              <div className={`grid gap-3 ${designerSiteKind === 'edtech' ? 'md:grid-cols-12' : 'md:grid-cols-12'}`}>
-                <div className={designerSiteKind === 'edtech' ? 'md:col-span-4' : 'md:col-span-5'}>
+            {/* 1. COMPACT SHARED TOP ROW (Title, Slug, Category, Price, Course ID [EdTech], Sync) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 shadow-sm">
+              <div className="grid gap-3 md:grid-cols-12">
+                <div className="md:col-span-3">
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                    Slug URL <span className="text-rose-400">*</span>
+                    Title
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Smart Watch T500"
+                    value={postTitle}
+                    onChange={(e) => {
+                      setPostTitle(e.target.value);
+                      if (!editingPost) handleAutoSlug(e.target.value || `post-${Date.now()}`);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div className={designerSiteKind === 'edtech' ? 'md:col-span-3' : 'md:col-span-4'}>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Slug <span className="text-rose-400">*</span>
                   </label>
                   <input
                     type="text"
@@ -3052,13 +3124,13 @@ ${effectiveContent}`
                     return (
                       <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Duplicate slug — already used by &ldquo;{duplicate.title || duplicate.slug}&rdquo;.</span>
+                        <span>Duplicate slug — used by &ldquo;{duplicate.title || duplicate.slug}&rdquo;.</span>
                       </p>
                     );
                   })()}
                 </div>
 
-                <div className={designerSiteKind === 'edtech' ? 'md:col-span-3' : 'md:col-span-4'}>
+                <div className="md:col-span-2">
                   <label className="block text-[11px] font-semibold text-slate-300 mb-1">Category</label>
                   <select
                     value={postCategory}
@@ -3073,49 +3145,49 @@ ${effectiveContent}`
                   </select>
                 </div>
 
-                <div className={designerSiteKind === 'edtech' ? 'md:col-span-2' : 'md:col-span-3'}>
-                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Serial</label>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Price (0 = Free)</label>
                   <input
                     type="number"
-                    min="1"
-                    placeholder="auto"
-                    value={postSerial}
-                    onChange={(e) => setPostSerial(e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 1))}
+                    min="0"
+                    step="0.01"
+                    value={postPrice}
+                    onChange={(e) => setPostPrice(Number(e.target.value) || 0)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
 
-                {designerSiteKind === 'edtech' && (
-                  <div className="md:col-span-3">
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Course ID (EdTech)</label>
+                {designerSiteKind === 'edtech' ? (
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Course ID</label>
                     <input
                       type="text"
-                      placeholder="e.g. math-101"
+                      placeholder="math-101"
                       value={courseId}
                       onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
                       className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
+                ) : (
+                  <div className="md:col-span-1">
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Serial</label>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="auto"
+                      value={postSerial}
+                      onChange={(e) => setPostSerial(e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
                 )}
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2 border-t border-slate-800/80">
-                <div className="flex-1">
-                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                    Title (Optional — fallback / link label only; design your visible headline inside the editor)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Smart Watch T500"
-                    value={postTitle}
-                    onChange={(e) => {
-                      setPostTitle(e.target.value);
-                      if (!editingPost) handleAutoSlug(e.target.value || `post-${Date.now()}`);
-                    }}
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-                <label className="sm:mt-5 flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/25 cursor-pointer shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                <span className="text-[11px] text-slate-400">
+                  Public — visible to all visitors, sales pages &amp; promo videos.
+                </span>
+                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/25 cursor-pointer shrink-0">
                   <input
                     type="checkbox"
                     checked={syncToSocialAgent}
@@ -3123,7 +3195,7 @@ ${effectiveContent}`
                     className="w-4 h-4 accent-indigo-500 rounded"
                   />
                   <span className="text-xs font-semibold text-indigo-200 whitespace-nowrap">
-                    Save to Social Agent Catalog &amp; Payment Link
+                    Sync to Social Agent
                   </span>
                 </label>
               </div>
@@ -3477,174 +3549,55 @@ ${effectiveContent}`
               </div>
 
               {(() => {
-                const mediaHelperBar = (accent: 'indigo' | 'emerald' | 'cyan', showInsertBtn = false) => {
-                  const accentClass = accent === 'emerald'
-                    ? 'border-emerald-500/30 bg-emerald-500/5'
-                    : accent === 'cyan'
-                      ? 'border-cyan-500/30 bg-cyan-500/5'
-                      : 'border-indigo-500/30 bg-indigo-500/5';
-                  const hasThumb = Boolean(postThumbnail.trim());
-                  const hasVideo = Boolean(postVideoUrl.trim());
-                  return (
-                    <div className={`rounded-xl border p-3.5 space-y-3 ${accentClass}`}>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h4 className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                            <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
-                            <span>
-                              {accent === 'cyan'
-                                ? 'Media Upload & Copy URL Helper'
-                                : accent === 'emerald'
-                                  ? 'Media Upload & Link Helper (passed with AI prompt)'
-                                  : 'Media Upload & Link Helper'}
-                            </span>
-                          </h4>
-                          <p className="text-[11px] text-slate-400">
-                            {accent === 'cyan'
-                              ? 'Upload an image (or shape with ShapeShifter) and copy clean public URLs before pasting into your HTML.'
-                              : 'Thumbnail / image URL is saved with the post. Add an optional video link below.'}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setShowThumbnailShaper((v) => !v)}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold hover:bg-emerald-600/30 cursor-pointer"
-                          >
-                            {showThumbnailShaper ? 'Hide ShapeShifter' : 'ShapeShifter (Round / Circle)'}
-                          </button>
-                          {showInsertBtn && (
-                            <div className="relative">
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleImageUpload(e, true)}
-                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                                disabled={isUploading || disableExternalEffects}
-                              />
-                              <button
-                                type="button"
-                                disabled={isUploading || disableExternalEffects}
-                                className="px-3 py-1.5 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1.5 hover:bg-indigo-600/30 transition-colors"
-                              >
-                                <ImageIcon className="w-3.5 h-3.5" />
-                                <span>{isUploading ? 'Uploading...' : 'Insert Image in Post'}</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="grid md:grid-cols-2 gap-3">
-                        {/* Thumbnail / Public Image URL */}
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-semibold text-slate-300">
-                            Thumbnail / Public Image URL {hasVideo && <span className="text-amber-400">* (Required for video)</span>}
-                          </label>
-                          <div className="flex gap-1.5">
-                            <input
-                              type="url"
-                              placeholder="Paste image URL or upload..."
-                              value={postThumbnail}
-                              onChange={(e) => setPostThumbnail(e.target.value)}
-                              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                            />
-                            <div className="relative shrink-0">
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleImageUpload(e, false)}
-                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                                disabled={isUploading || disableExternalEffects}
-                              />
-                              <button
-                                type="button"
-                                disabled={isUploading || disableExternalEffects}
-                                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
-                              >
-                                {isUploading ? '…' : 'Upload'}
-                              </button>
-                            </div>
-                            {hasThumb && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(postThumbnail).catch(() => {});
-                                  showNotice('Image URL copied.');
-                                }}
-                                title="Copy Image URL"
-                                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Video Link / Upload Slot */}
-                        <div className="space-y-1.5">
-                          <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
-                            <Video className="w-3.5 h-3.5 text-cyan-400" />
-                            <span>Video Link / Upload Slot (Optional)</span>
-                          </label>
-                          <div className="flex gap-1.5">
-                            <input
-                              type="url"
-                              placeholder="Paste MP4/WebM/YouTube/video URL..."
-                              value={postVideoUrl}
-                              onChange={(e) => setPostVideoUrl(e.target.value)}
-                              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-cyan-500"
-                            />
-                            {hasVideo && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(postVideoUrl).catch(() => {});
-                                  showNotice('Video URL copied.');
-                                }}
-                                title="Copy Video URL"
-                                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                          {hasVideo && !hasThumb ? (
-                            <p className="text-[11px] text-amber-300 flex items-center gap-1">
-                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                              <span>Required: add or upload a public thumbnail image for this video.</span>
-                            </p>
-                          ) : (
-                            <p className="text-[10px] text-slate-500">
-                              {designerSiteKind === 'edtech'
-                                ? 'For private course lessons, use the Courses & Videos tab.'
-                                : 'Direct MP4/WebM public promo upload awaits backend allowlist update; paste a hosted video URL for now.'}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {showThumbnailShaper && (
-                        <div className="pt-2 border-t border-slate-800">
-                          <ShapeShifterUploader
-                            site={designerSiteRef}
-                            folder="posts"
-                            initialShape={designerShape}
-                            onShapeChange={(meta: any) => setDesignerShape(meta)}
-                            onUploaded={({ url }: any) => { if (url && !String(url).startsWith('data:')) setPostThumbnail(url); }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
+                const insertMediaSnippet = (snippet: string, notice: string) => {
+                  if (editorMode === 'code') {
+                    const textarea = document.getElementById('code-editor-textarea') as HTMLTextAreaElement | null;
+                    if (textarea) {
+                      const start = textarea.selectionStart ?? postContent.length;
+                      const end = textarea.selectionEnd ?? postContent.length;
+                      const next = postContent.substring(0, start) + snippet + postContent.substring(end);
+                      setPostContent(next);
+                      window.setTimeout(() => {
+                        textarea.selectionStart = textarea.selectionEnd = start + snippet.length;
+                        textarea.focus();
+                      }, 0);
+                    } else {
+                      setPostContent((prev) => prev + snippet);
+                    }
+                  } else {
+                    setPostContent((prev) => prev + '<br/>' + snippet + '<br/>');
+                  }
+                  showNotice(notice);
                 };
+
+                const unifiedMediaHelper = (accent: 'indigo' | 'emerald' | 'cyan') => (
+                  <MediaHelper
+                    mode={editorMode}
+                    accent={accent}
+                    site={designerSiteRef}
+                    siteKind={designerSiteKind}
+                    disableExternalEffects={disableExternalEffects}
+                    thumbnail={postThumbnail}
+                    onThumbnailChange={setPostThumbnail}
+                    videoUrl={postVideoUrl}
+                    onVideoUrlChange={setPostVideoUrl}
+                    videoThumbnail={postVideoThumbnail}
+                    onVideoThumbnailChange={setPostVideoThumbnail}
+                    videoRadius={postVideoRadius}
+                    onVideoRadiusChange={setPostVideoRadius}
+                    shape={designerShape}
+                    onShapeChange={setDesignerShape}
+                    onInsertHtml={insertMediaSnippet}
+                    onNotice={showNotice}
+                  />
+                );
 
                 return (
                   <>
-                    {/* MODE 1: MANUAL (CLEAN WYSIWYG + MEDIA HELPER) */}
+                    {/* MODE 1: MANUAL (CLEAN WYSIWYG + UNIFIED MEDIA HELPER) */}
                     {editorMode === 'manual' && (
                       <div className="space-y-3">
-                        {mediaHelperBar('indigo', true)}
+                        {unifiedMediaHelper('indigo')}
                         <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
                           <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
                       <span>Visual Rich Text Editor (সরাসরি কালার, ফন্ট ও ইমেজ দিয়ে ফরম্যাট করুন)</span>
@@ -3806,9 +3759,9 @@ ${effectiveContent}`
                     )}
                   </div>
 
-                  {/* Unified Media Upload & Link Helper (ShapeShifter + Image/Video URLs passed with AI prompt) */}
+                  {/* Unified Media Helper (passed with AI prompt) */}
                   <div className="pt-4 border-t border-slate-800">
-                    {mediaHelperBar('emerald', false)}
+                    {unifiedMediaHelper('emerald')}
                   </div>
 
                   {/* AI Design Blocks & Previews */}
@@ -3937,7 +3890,7 @@ ${effectiveContent}`
               {/* MODE 3: CUSTOM CODE (HTML + MEDIA URL HELPER + LIVE SANDBOX PREVIEW) */}
               {editorMode === 'code' && (
                 <div className="space-y-3">
-                  {mediaHelperBar('cyan', false)}
+                  {unifiedMediaHelper('cyan')}
                   <div className="bg-slate-800 p-3.5 rounded-lg border border-slate-700 space-y-1">
                     <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>

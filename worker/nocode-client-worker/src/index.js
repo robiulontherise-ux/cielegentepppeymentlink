@@ -990,6 +990,9 @@ function renderLayout(options) {
     + '.social-link:hover{opacity:1;border-color:var(--primary)}'
     + '.post-box{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);padding:24px;max-width:780px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
     + '.post-cover{width:100%;max-height:380px;object-fit:cover;border-radius:calc(var(--radius-card) / 1.6);margin-bottom:18px}'
+    + '.post-video{width:100%;max-width:100%;display:block;margin-bottom:18px;background:#000}'
+    + '.post-ext-video{margin:0 0 18px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);background:rgba(255,255,255,.03)}'
+    + '.post-ext-video a{color:var(--primary);text-decoration:underline;word-break:break-all}'
     + '.muted{opacity:.7;font-size:.9rem}'
     + '.empty{padding:40px 20px;border:1px dashed rgba(255,255,255,.16);border-radius:var(--radius-card);text-align:center;opacity:.75;animation:nc-fade-in .4s ease both}'
     + 'input,textarea,select{width:100%;background:rgba(255,255,255,.04);color:var(--text);border:1px solid rgba(255,255,255,.15);border-radius:calc(var(--radius-btn) / 1.4);padding:9px 12px;font:inherit}'
@@ -2449,6 +2452,42 @@ async function handleSiteRequest(request, env, ctx) {
           + encodeURIComponent(post.course_id) + '">Buy / Access Course</a></div>'
         : '';
       const thumb = postThumb(post);
+      const clampVideoRadius = (val) => {
+        const n = Number(val);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.min(40, Math.round(n)));
+      };
+      const safeHttpsOnly = (val) => {
+        const raw = String(val === null || val === undefined ? '' : val).trim();
+        if (!raw) return '';
+        try {
+          const parsed = new URL(raw);
+          return parsed.protocol === 'https:' ? parsed.toString() : '';
+        } catch (e) {
+          return '';
+        }
+      };
+      const isDirectVideo = (val) => {
+        if (!val) return false;
+        try {
+          const p = new URL(val).pathname.toLowerCase();
+          return p.endsWith('.mp4') || p.endsWith('.webm') || p.indexOf('/videos/') !== -1;
+        } catch (e) {
+          return false;
+        }
+      };
+      const promoVideoUrl = safeHttpsOnly(post.video_url);
+      const promoIsDirect = isDirectVideo(promoVideoUrl);
+      const promoPoster = safeHttpsOnly(post.video_thumbnail || thumb);
+      const promoRadius = clampVideoRadius(post.video_radius);
+      const promoVideoHtml = promoVideoUrl
+        ? (promoIsDirect
+          ? '<video class="post-video" controls preload="metadata"'
+            + (promoPoster ? ' poster="' + escHtml(promoPoster) + '"' : '')
+            + ' style="border-radius:' + promoRadius + 'px"'
+            + ' src="' + escHtml(promoVideoUrl) + '"></video>'
+          : '<div class="post-ext-video"><a href="' + escHtml(promoVideoUrl) + '" target="_blank" rel="noopener noreferrer">' + escHtml(promoVideoUrl) + '</a></div>')
+        : '';
       // Prompt 6 showcase blocks reference real catalog rows by slug. Resolve
       // them from the public posts index so cards show real title/price/rating
       // (never invented values). Falls back to an empty map on any failure.
@@ -2477,7 +2516,8 @@ async function handleSiteRequest(request, env, ctx) {
         noindex: post.isHidden === true,
         canonical: url.origin + postHref(post),
         body: '<article class="post-box">'
-          + (thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
+          + promoVideoHtml
+          + (!promoIsDirect && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
           + '<h1>' + escHtml(post.title) + '</h1>'
           + authenticityBadge(post)
           + stockBadge(post)

@@ -1293,6 +1293,9 @@ export function normalizePostRow(row = {}) {
     seo_keywords: keywords.slice(0, 20).map((tag) => text(tag, 40)).filter(Boolean),
     og_image: safeUrl(row.og_image),
     format_type: lower(row.format_type, 16) || 'standard',
+    video_url: safeUrl(row.video_url ?? digital.video_url),
+    video_thumbnail: safeUrl(row.video_thumbnail ?? digital.video_thumbnail),
+    video_radius: int(row.video_radius ?? digital.video_radius, 0, 40),
     digital_settings: sanitizeConfig(digital) || {},
     // Prompt 6 Designer structured blocks ride along on the post row (and in
     // digital_settings for older readers). Sanitized by designerCore before

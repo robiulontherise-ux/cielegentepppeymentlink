@@ -732,7 +732,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             <span>Courses &amp; Videos</span>
           </h2>
           <p className="text-xs text-slate-400 mt-1">
-            Upload lesson videos and thumbnails with Social Agent Private Cloud Storage (zero student limit) or Adaptive Streaming.
+            Private — only paid students can access inside /account/courses. Upload lesson videos and thumbnails with Social Agent Private Cloud Storage (zero student limit) or Adaptive Streaming.
           </p>
         </div>
         <div className="flex items-center gap-2">

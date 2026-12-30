@@ -9,7 +9,8 @@ import LazyAuthModal from './components/LazyAuthModal';
 import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
-import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
+import { ncIsSiteConfigured, ncGetSite, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
+import { clampVideoRadius, resolveSiteKind } from './lib/mediaUtils';
 import { resolveFaviconUrl, resolveSiteTabTitle } from './lib/faviconHelper';
 import {
   deleteRow,
@@ -277,13 +278,34 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       }
 
       if (settingsExist && settingsData) {
-        setSiteSettings(settingsData);
+        // Authoritative site_type lookup: if siteSettings omits site_type (or stores legacy 'digital'),
+        // check the provisioned No-Code site record so EdTech sites always show Courses & Videos.
+        let resolvedSettings = settingsData;
+        const brandCodeForType = String(settingsData.brand_unique_code || '').trim();
+        const rawStoredType = String(settingsData.site_type || '').trim().toLowerCase();
+        if (brandCodeForType && !rawStoredType) {
+          try {
+            const provRes = await ncGetSite(brandCodeForType);
+            const provType = provRes.data?.site?.site_type;
+            if (provRes.ok && provType) {
+              resolvedSettings = {
+                ...settingsData,
+                site_type: resolveSiteKind(rawStoredType, provType),
+              };
+            }
+          } catch {
+            // Keep loaded settings if provisioning lookup is unreachable.
+          }
+        } else if (rawStoredType === 'digital') {
+          resolvedSettings = { ...settingsData, site_type: 'edtech' };
+        }
+        setSiteSettings(resolvedSettings);
 
         // Subdomain to Custom Domain 301/Canonical Redirect:
         // If the brand has a custom domain configured and user hits the free subdomain outside iframe:
-        if (settingsData.domain && !builderUser && typeof window !== 'undefined' && window.self === window.top) {
+        if (resolvedSettings.domain && !builderUser && typeof window !== 'undefined' && window.self === window.top) {
           const currentHost = window.location.hostname.toLowerCase().trim();
-          const targetDomain = settingsData.domain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+          const targetDomain = resolvedSettings.domain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
           if (targetDomain && currentHost !== targetDomain && currentHost.endsWith('.socialagent.site')) {
             window.location.replace(`https://${targetDomain}${window.location.pathname}${window.location.search}`);
             return;
@@ -389,7 +411,15 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
               seo_title: p.seoTitle || '',
               seo_description: p.seoDescription || '',
               seo_keywords: Array.isArray(p.seoKeywords) ? p.seoKeywords : [],
-              digital_settings: { buttons: Array.isArray(p.buttons) ? p.buttons : [] },
+              video_url: p.video_url || '',
+              video_thumbnail: p.video_thumbnail || '',
+              video_radius: clampVideoRadius(p.video_radius),
+              digital_settings: {
+                buttons: Array.isArray(p.buttons) ? p.buttons : [],
+                ...(p.video_url ? { video_url: p.video_url } : {}),
+                ...(p.video_thumbnail ? { video_thumbnail: p.video_thumbnail } : {}),
+                video_radius: clampVideoRadius(p.video_radius),
+              },
             })) as Post[]);
           }
         } catch (ncError) {
@@ -612,7 +642,10 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       show_as_landing: !!post.show_as_landing,
       is_custom_page: !!post.is_custom_page,
       summary: post.summary || null,
-      tags: post.tags || []
+      tags: post.tags || [],
+      ...(post.video_url ? { video_url: post.video_url } : { video_url: undefined }),
+      ...(post.video_thumbnail ? { video_thumbnail: post.video_thumbnail } : { video_thumbnail: undefined }),
+      video_radius: clampVideoRadius(post.video_radius),
     };
 
     // The KV post document (section:site:{client}:{brand}:posts row).
@@ -625,6 +658,9 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       category_id: validCategoryId,
       category_slug: slugify((categories.find((c) => c.id === validCategoryId) as any)?.slug || 'general', 'general'),
       thumbnail: post.thumbnail || null,
+      video_url: post.video_url || '',
+      video_thumbnail: post.video_thumbnail || '',
+      video_radius: clampVideoRadius(post.video_radius),
       views_count: typeof post.views_count === 'number' ? post.views_count : 0,
       created_at: post.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
