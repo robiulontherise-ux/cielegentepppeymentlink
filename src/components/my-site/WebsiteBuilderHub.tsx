@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle } from 'lucide-react';
+import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle, RefreshCw, CheckCircle2, ExternalLink } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase } from "./siteBridge";
 import { getSiteSettings, resolveOwnerId, saveSiteSettings } from "../../lib/siteStore";
+import { brandCodeOf } from "../../lib/customHostname";
+import { ncCreateSite, ncGetSite } from "../../mysite/lib/nocodeAdmin";
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -47,11 +49,15 @@ export default function WebsiteBuilderHub({
   };
   const [isLoading, setIsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [isProvisioning, setIsProvisioning] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState('');
 
   // New state for brand logic
   const [brandSiteExists, setBrandSiteExists] = useState(false);
+  const [existingSiteSettings, setExistingSiteSettings] = useState<any>(null);
+  const [provisionState, setProvisionState] = useState<'unknown' | 'checking' | 'provisioned' | 'unprovisioned'>('unknown');
+  const [provisionedUrl, setProvisionedUrl] = useState('');
   const [siteLoadError, setSiteLoadError] = useState('');
   const [createError, setCreateError] = useState('');
   const [subdomain, setSubdomain] = useState('');
@@ -59,14 +65,29 @@ export default function WebsiteBuilderHub({
   const [siteType, setSiteType] = useState<'' | 'ecommerce' | 'edtech'>('');
 
   const normalizedSubdomain = subdomain.trim().toLowerCase();
-  const isValidSubdomain = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizedSubdomain);
+  const isValidSubdomain = /^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])?$/.test(normalizedSubdomain);
   const subdomainError = subdomain.length > 0 && !isValidSubdomain
-    ? 'Use lowercase letters, numbers, or hyphens only (cannot start or end with a hyphen, max 63 characters).'
+    ? 'Use 3–50 lowercase letters, numbers, or hyphens only (cannot start or end with a hyphen).'
     : '';
 
   const ownerId = resolveOwnerId(user, sharedContext);
   const activeBrandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+  const activeBrandObj = brands.find((b: any) => String(b?.id || '') === activeBrandId) || (isSharedMode ? sharedContext?.brand : null);
   const viewStorageKey = ownerId && activeBrandId ? `sa_wb_active_view:${ownerId.toLowerCase()}:${activeBrandId}` : '';
+
+  const extractSubdomainPrefix = (value: any): string => {
+    const raw = String(value || '').trim().toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/:\d+$/, '');
+    if (!raw) return '';
+    return raw.split('.')[0].replace(/[^a-z0-9-]/g, '');
+  };
+
+  const normalizeProvisionSiteType = (value: any): 'ecommerce' | 'edtech' => {
+    const raw = String(value || '').trim().toLowerCase();
+    return raw === 'edtech' || raw === 'digital' ? 'edtech' : 'ecommerce';
+  };
 
   const changeActiveView = (nextView: string) => {
     setActiveView(nextView);
@@ -109,22 +130,56 @@ export default function WebsiteBuilderHub({
     const findExistingSite = async () => {
       if (!activeBrandId || !ownerId) {
         setBrandSiteExists(false);
+        setExistingSiteSettings(null);
+        setProvisionState('unknown');
+        setProvisionedUrl('');
         setSelectedSiteId('');
         setSiteLoadError('');
         return;
       }
 
       setSiteLoadError('');
+      setCreateError('');
       try {
         await verifySharedAccess('view');
         // One KV document per brand (`section:site:{client}:{brand}:settings`). The Worker
         // also falls back to the legacy client-scoped document, so no extra lookup is needed.
         const result = await getSiteSettings({ clientId: ownerId, brandId: activeBrandId });
         if (cancelled) return;
-        setBrandSiteExists(result.exists === true);
-        setSelectedSiteId(result.exists ? String(result.settings?.brand_id || result.settings?.id || activeBrandId) : '');
+        const exists = result.exists === true;
+        setBrandSiteExists(exists);
+        setExistingSiteSettings(exists ? result.settings : null);
+        setSelectedSiteId(exists ? String(result.settings?.brand_id || result.settings?.id || activeBrandId) : '');
 
-        if (result.exists === true && viewStorageKey) {
+        if (exists) {
+          const fallbackBrandCode = brandCodeOf(activeBrandObj, String(result.settings?.brand_unique_code || ''));
+          if (fallbackBrandCode) {
+            setProvisionState('checking');
+            try {
+              const checkRes = await ncGetSite(fallbackBrandCode);
+              if (!cancelled) {
+                if (checkRes.ok && checkRes.data?.site) {
+                  setProvisionState('provisioned');
+                  setProvisionedUrl(String(checkRes.data.site.site_url || (checkRes.data.site.subdomain ? `https://${checkRes.data.site.subdomain}` : '')));
+                } else if (checkRes.status === 404) {
+                  setProvisionState('unprovisioned');
+                  setProvisionedUrl('');
+                } else {
+                  setProvisionState('unknown');
+                }
+              }
+            } catch {
+              if (!cancelled) setProvisionState('unknown');
+            }
+          } else {
+            setProvisionState('unknown');
+          }
+        } else {
+          setProvisionState('unknown');
+          setProvisionedUrl('');
+        }
+
+        if (exists && viewStorageKey) {
           try {
             const savedView = window.sessionStorage.getItem(viewStorageKey);
             if (savedView === 'no_code' || savedView === 'brand_selection') {
@@ -145,7 +200,7 @@ export default function WebsiteBuilderHub({
     return () => {
       cancelled = true;
     };
-  }, [activeBrandId, ownerId, viewStorageKey, sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey, isSharedMode]);
+  }, [activeBrandId, ownerId, viewStorageKey, sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey, isSharedMode, activeBrandObj?.brand_unique_code]);
 
   useEffect(() => {
     if (isSharedMode) {
@@ -162,6 +217,48 @@ export default function WebsiteBuilderHub({
     if (nextBrandId !== selectedBrand) setSelectedBrand(nextBrandId);
     setIsLoading(false);
   }, [activeView, isSharedMode, suppliedBrands, sharedContext?.brandId, selectedBrand]);
+
+  const provisionSiteOnEdge = async ({
+    brandCode,
+    subPrefix,
+    provSiteType,
+    siteName,
+  }: {
+    brandCode: string;
+    subPrefix: string;
+    provSiteType: 'ecommerce' | 'edtech';
+    siteName: string;
+  }) => {
+    const provRes = await ncCreateSite({
+      brand_unique_code: brandCode,
+      subdomain: subPrefix,
+      site_type: provSiteType,
+      siteName,
+    });
+
+    if (provRes.ok) {
+      const site = provRes.data?.site;
+      setProvisionState('provisioned');
+      setProvisionedUrl(String(site?.site_url || (site?.subdomain ? `https://${site.subdomain}` : `https://${subPrefix}.socialagent.site`)));
+      return { ok: true as const, alreadyExists: false, site };
+    }
+
+    // HTTP 409 WITH `site` means this brand is already provisioned in NC_POOL_STATE_KV -> safe to proceed.
+    if (provRes.status === 409 && provRes.data?.site) {
+      const site = provRes.data.site;
+      setProvisionState('provisioned');
+      setProvisionedUrl(String(site?.site_url || (site?.subdomain ? `https://${site.subdomain}` : `https://${subPrefix}.socialagent.site`)));
+      return { ok: true as const, alreadyExists: true, site };
+    }
+
+    const statusLabel = provRes.status ? ` (HTTP ${provRes.status})` : '';
+    const detail = provRes.data?.message || 'Could not provision subdomain on Cloudflare Workers.';
+    setProvisionState('unprovisioned');
+    return {
+      ok: false as const,
+      error: `Site provisioning failed${statusLabel}: ${detail}`,
+    };
+  };
 
   const handleConfirmCreate = async () => {
     setCreateError('');
@@ -185,6 +282,14 @@ export default function WebsiteBuilderHub({
       showToast(msg, 'error');
       return;
     }
+    const selectedBrandObj = brands.find((b: any) => String(b?.id || '') === brandId);
+    const brandCode = brandCodeOf(selectedBrandObj, '');
+    if (!brandCode) {
+      const msg = 'This brand is missing a brand_unique_code. Wait for brand setup to finish before creating a site.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
     if (!siteType) {
       const msg = 'Please select a site type (Ecommerce or EdTech) first.';
       setCreateError(msg);
@@ -198,12 +303,13 @@ export default function WebsiteBuilderHub({
       return;
     }
     if (!isValidSubdomain) {
-      const msg = subdomainError || 'Please enter a valid subdomain prefix (letters, numbers, and hyphens only).';
+      const msg = subdomainError || 'Please enter a valid subdomain prefix (3–50 lowercase letters, numbers, or hyphens).';
       setCreateError(msg);
       showToast(msg, 'error');
       return;
     }
 
+    const siteName = selectedBrandObj?.name || 'My No-Code Site';
     setIsCreating(true);
     try {
       await verifySharedAccess('edit');
@@ -218,26 +324,49 @@ export default function WebsiteBuilderHub({
         console.warn(`Pre-create site lookup failed${statusLabel}; proceeding with create.`, lookupErr);
       }
       if (existingCheck && existingCheck.ok !== false && existingCheck.exists === true && existingCheck.settings) {
+        const saved = existingCheck.settings;
         setBrandSiteExists(true);
-        setSelectedSiteId(String(existingCheck.settings?.brand_id || existingCheck.settings?.id || brandId));
+        setExistingSiteSettings(saved);
+        setSelectedSiteId(String(saved?.brand_id || saved?.id || brandId));
         setSiteLoadError('');
+
+        // Confirm edge provisioning before silently opening a potentially dead subdomain.
+        const existingCode = brandCodeOf(selectedBrandObj, String(saved?.brand_unique_code || ''));
+        const existingSub = extractSubdomainPrefix(saved?.subdomain) || normalizedSubdomain;
+        const existingType = normalizeProvisionSiteType(saved?.site_type || siteType);
+        const provResult = await provisionSiteOnEdge({
+          brandCode: existingCode,
+          subPrefix: existingSub,
+          provSiteType: existingType,
+          siteName: saved?.site_name || siteName,
+        });
+        if (!provResult.ok) {
+          setCreateError(provResult.error);
+          showToast(provResult.error, 'error');
+          return;
+        }
         setCreateError('');
-        showToast("Opened your existing brand website without overwriting saved settings.", "success");
+        showToast(
+          provResult.alreadyExists
+            ? "Opened your existing provisioned website."
+            : "Existing brand settings found and subdomain provisioned successfully!",
+          "success",
+        );
         changeActiveView('no_code');
         return;
       }
 
-      // One KV document per brand — the Worker also mirrors the gatewayworker routing
-      // record and the brand record in BRAND_KV.
+      // 1. Save brand-scoped KV settings (`section:site:{client}:{brand}:settings`).
       const created = await saveSiteSettings({
         id: brandId, // brand_id doubles as the site_settings id (1:1)
         client_id: resolvedOwnerId,
         brand_id: brandId,
+        brand_unique_code: brandCode,
         owner_email: user?.email || null,
         subdomain: `${normalizedSubdomain}.socialagent.site`,
         project_type: 'create',
         site_type: siteType === 'edtech' ? 'digital' : 'ecommerce',
-        site_name: brands.find((b: any) => b.id === brandId)?.name || 'My No-Code Site',
+        site_name: siteName,
         site_logo: '',
         primary_color: '#3b82f6',
         text_size: 'medium',
@@ -248,22 +377,105 @@ export default function WebsiteBuilderHub({
         service_status: 'active'
       }, { brandId, clientId: resolvedOwnerId });
 
+      const savedSettings = created?.settings || {
+        brand_id: brandId,
+        brand_unique_code: brandCode,
+        subdomain: `${normalizedSubdomain}.socialagent.site`,
+        site_type: siteType === 'edtech' ? 'digital' : 'ecommerce',
+        site_name: siteName,
+      };
       setBrandSiteExists(true);
-      setSelectedSiteId(String(created?.settings?.brand_id || created?.settings?.id || brandId));
+      setExistingSiteSettings(savedSettings);
+      setSelectedSiteId(String(savedSettings?.brand_id || savedSettings?.id || brandId));
       setSiteLoadError('');
-      setCreateError('');
 
-      showToast("Website backend initialized successfully!", "success");
+      // 2. Provision the Client Worker, NC_POOL_STATE_KV entry, and zone route via Middle Worker.
+      const provResult = await provisionSiteOnEdge({
+        brandCode,
+        subPrefix: normalizedSubdomain,
+        provSiteType: siteType,
+        siteName,
+      });
+      if (!provResult.ok) {
+        setCreateError(provResult.error);
+        showToast(provResult.error, 'error');
+        return;
+      }
+
+      setCreateError('');
+      showToast(
+        provResult.alreadyExists
+          ? "Website settings saved (subdomain was already provisioned)."
+          : "Website created & subdomain provisioned successfully!",
+        "success",
+      );
       changeActiveView('no_code');
     } catch (error: any) {
-      console.error("Error saving site_settings:", error);
+      console.error("Error creating/provisioning site:", error);
       const statusLabel = error?.status ? ` (HTTP ${error.status})` : '';
-      const serverMsg = error?.message || 'Unknown storage error';
-      const msg = `Failed to create website${statusLabel}: ${serverMsg}`;
+      const serverMsg = error?.message || 'Unknown storage or network error';
+      const msg = `Failed to create & provision website${statusLabel}: ${serverMsg}`;
       setCreateError(msg);
       showToast(msg, "error");
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleRetryProvision = async () => {
+    setCreateError('');
+    if (isSharedMode) {
+      const msg = 'The client must activate this subdomain from their own account.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+    const selectedBrandObj = brands.find((b: any) => String(b?.id || '') === brandId);
+    const brandCode = brandCodeOf(selectedBrandObj, String(existingSiteSettings?.brand_unique_code || ''));
+    const subPrefix = extractSubdomainPrefix(existingSiteSettings?.subdomain) || normalizedSubdomain;
+    const provSiteType = normalizeProvisionSiteType(existingSiteSettings?.site_type || siteType);
+    const siteName = existingSiteSettings?.site_name || selectedBrandObj?.name || brandCode || 'My No-Code Site';
+
+    if (!brandCode) {
+      const msg = 'This brand is missing a brand_unique_code and cannot be provisioned yet.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!/^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])?$/.test(subPrefix)) {
+      const msg = 'Saved subdomain prefix must be 3–50 lowercase letters, numbers, or hyphens before activating.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setIsProvisioning(true);
+    try {
+      const provResult = await provisionSiteOnEdge({
+        brandCode,
+        subPrefix,
+        provSiteType,
+        siteName,
+      });
+      if (!provResult.ok) {
+        setCreateError(provResult.error);
+        showToast(provResult.error, 'error');
+        return;
+      }
+      showToast(
+        provResult.alreadyExists
+          ? `Subdomain ${subPrefix}.socialagent.site is already active!`
+          : `Subdomain ${subPrefix}.socialagent.site activated successfully!`,
+        'success',
+      );
+    } catch (error: any) {
+      const msg = `Provisioning request failed: ${error?.message || 'Network error'}`;
+      setProvisionState('unprovisioned');
+      setCreateError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsProvisioning(false);
     }
   };
 
@@ -335,8 +547,27 @@ export default function WebsiteBuilderHub({
               )}
 
               {selectedBrand && brandSiteExists && (
-                <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-xl mb-4 text-emerald-400 text-sm flex items-center justify-center">
-                  A website is already created for this brand.
+                <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-xl mb-4 text-emerald-400 text-sm flex flex-col gap-2">
+                  <div className="flex items-center justify-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>A website is already created for this brand.</span>
+                  </div>
+                  {provisionState === 'provisioned' && provisionedUrl && (
+                    <a
+                      href={provisionedUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-cyan-300 hover:text-cyan-200 underline inline-flex items-center justify-center gap-1"
+                    >
+                      <span>{provisionedUrl}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {provisionState === 'unprovisioned' && (
+                    <p className="text-xs text-amber-300 text-center">
+                      Subdomain is saved in settings but not yet provisioned on Cloudflare Workers.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -422,12 +653,29 @@ export default function WebsiteBuilderHub({
               )}
 
               {brandSiteExists ? (
-                <button
-                  onClick={handleManageSite}
-                  className="w-full bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
-                >
-                  Manage {brands.find((b: any) => b.id === selectedBrand)?.name || ''} Website
-                </button>
+                <div className="flex flex-col gap-2.5">
+                  {!isSharedMode && provisionState !== 'provisioned' && (
+                    <button
+                      type="button"
+                      disabled={isProvisioning || provisionState === 'checking'}
+                      onClick={handleRetryProvision}
+                      className="w-full bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
+                    >
+                      {isProvisioning || provisionState === 'checking'
+                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                        : <RefreshCw className="w-4 h-4" />}
+                      {isProvisioning
+                        ? 'Provisioning subdomain…'
+                        : 'Retry Provision / Activate Subdomain'}
+                    </button>
+                  )}
+                  <button
+                    onClick={handleManageSite}
+                    className="w-full bg-emerald-600 hover:bg-emerald-500 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
+                  >
+                    Manage {brands.find((b: any) => b.id === selectedBrand)?.name || ''} Website
+                  </button>
+                </div>
               ) : (
                 <button
                   disabled={isCreating || !normalizedSubdomain || !isValidSubdomain}
@@ -436,7 +684,7 @@ export default function WebsiteBuilderHub({
                   className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
                 >
                   {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : (!siteType ? <Lock className="w-4 h-4" /> : null)}
-                  {isCreating ? 'Creating Website...' : 'Create & Open Builder'}
+                  {isCreating ? 'Creating & provisioning your site…' : 'Create & Open Builder'}
                 </button>
               )}
             </div>

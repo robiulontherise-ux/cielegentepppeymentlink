@@ -127,6 +127,9 @@ const ALLOWED_UPLOAD_TYPES = {
 // Exam question papers / handwritten answer scans (metadata only for now, see EDTECH_EXAM_PLAN.md).
 const PDF_UPLOAD_TYPES = { 'application/pdf': 'pdf' };
 const PDF_MAX_BYTES = 10 * 1024 * 1024;
+const PUBLIC_VIDEO_UPLOAD_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
+const PUBLIC_VIDEO_MAX_BYTES = 25 * 1024 * 1024; // 25 MB cap for public post promo videos
+const PUBLIC_VIDEO_FILE_RE = /^[a-zA-Z0-9_-]+\.(?:mp4|webm)$/i;
 
 // 50 Workers are reserved on Account 1, so the first No-Code site serial is 51.
 export const FIRST_SITE_SERIAL = 51;
@@ -2079,8 +2082,16 @@ export function isSafePublicMediaKey(objectKey) {
   if (/[\u0000-\u001f\u007f]/.test(objectKey)) return false;
   const parts = objectKey.split('/');
   if (parts.some((seg) => !seg || seg === '.' || seg === '..' || !SAFE_MEDIA_SEGMENT_RE.test(seg))) return false;
-  // Legacy layout: nc-sites/{brand}/{media|docs}/{file}
-  if (parts[0] === 'nc-sites') return parts.length >= 3;
+  // Legacy layout: nc-sites/{brand}/{media|docs}/{file} and public promo videos: nc-sites/{brand}/videos/{uuid}.{mp4|webm}
+  if (parts[0] === 'nc-sites') {
+    if (parts.length < 3) return false;
+    if (parts[2] === 'videos') {
+      return parts.length === 4
+        && BRAND_CODE_RE.test(parts[1])
+        && PUBLIC_VIDEO_FILE_RE.test(parts[3]);
+    }
+    return true;
+  }
   // Course layout written by handleAdminUpload: {brandCode}/{courseId}/{thumbnails|notes}/{uuid}.{ext}
   if (parts.length === 4) {
     const [brandCode, courseId, kind, file] = parts;
@@ -2528,6 +2539,27 @@ export async function handleAdminReorderPosts(request, env) {
   return json({ ok: true, category, posts: reordered }, 200, request, env);
 }
 
+function isSafePublicThumbnailUrl(rawUrl) {
+  const value = String(rawUrl || '').trim();
+  if (!value || value.length > 1000) return false;
+  if (/[\u0000-\u001f\u007f]/.test(value)) return false;
+  if (value.startsWith('/api/nc/v1/media/')) {
+    let mediaKey = '';
+    try {
+      mediaKey = decodeURIComponent(value.slice('/api/nc/v1/media/'.length));
+    } catch {
+      return false;
+    }
+    return isSafePublicMediaKey(mediaKey);
+  }
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function handleAdminUpload(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
@@ -2536,15 +2568,77 @@ export async function handleAdminUpload(request, env) {
   let form;
   try { form = await request.formData(); } catch { return json({ message: 'Invalid multipart upload.' }, 400, request, env); }
   const file = form.get('file');
-  if (!file || typeof file.arrayBuffer !== 'function') return json({ message: 'Image or PDF file is required.' }, 400, request, env);
+  if (!file || typeof file.arrayBuffer !== 'function') return json({ message: 'Image, promo video, or PDF file is required.' }, 400, request, env);
   const contentType = String(file.type || '').toLowerCase();
   const isPdf = PDF_UPLOAD_TYPES[contentType] === 'pdf';
-  const maxBytes = isPdf ? PDF_MAX_BYTES : UPLOAD_MAX_BYTES;
+  const isVideo = Boolean(PUBLIC_VIDEO_UPLOAD_TYPES[contentType]);
+  const maxBytes = isVideo ? PUBLIC_VIDEO_MAX_BYTES : (isPdf ? PDF_MAX_BYTES : UPLOAD_MAX_BYTES);
   if (file.size <= 0 || file.size > maxBytes) {
-    return json({ message: isPdf ? 'PDF files must be 10 MB or smaller.' : 'Images must be 3 MB or smaller.' }, 413, request, env);
+    const limitMessage = isVideo
+      ? 'Promo videos must be 25 MB or smaller.'
+      : (isPdf ? 'PDF files must be 10 MB or smaller.' : 'Images must be 3 MB or smaller.');
+    return json({ message: limitMessage }, 413, request, env);
   }
-  const ext = isPdf ? PDF_UPLOAD_TYPES[contentType] : ALLOWED_UPLOAD_TYPES[contentType];
-  if (!ext) return json({ message: 'Only JPG, PNG, WebP images and PDF documents are allowed.' }, 415, request, env);
+  const ext = isVideo
+    ? PUBLIC_VIDEO_UPLOAD_TYPES[contentType]
+    : (isPdf ? PDF_UPLOAD_TYPES[contentType] : ALLOWED_UPLOAD_TYPES[contentType]);
+  if (!ext) {
+    return json({ message: 'Only JPG, PNG, WebP images, MP4/WebM promo videos, and PDF documents are allowed.' }, 415, request, env);
+  }
+
+  const publicBase = String(env.SITE_ASSETS_PUBLIC_BASE_URL || '').replace(/\/+$/, '');
+  const fallbackBase = String(env.MIDDLE_WORKER_URL || '').replace(/\/+$/, '');
+  const buildMediaUrl = (key) => (publicBase ? `${publicBase}/${key}` : `${fallbackBase}/api/nc/v1/media/${key}`);
+
+  if (isVideo) {
+    const thumbFile = form.get('thumbnail');
+    const hasThumbFile = thumbFile && typeof thumbFile.arrayBuffer === 'function';
+    const rawThumbUrl = String(form.get('thumbnail_url') || '').trim();
+    let thumbKey = '';
+    let thumbContentType = '';
+    let thumbExt = '';
+
+    if (hasThumbFile) {
+      thumbContentType = String(thumbFile.type || '').toLowerCase();
+      thumbExt = ALLOWED_UPLOAD_TYPES[thumbContentType] || '';
+      if (!thumbExt) {
+        return json({ message: 'Video thumbnail must be a JPG, PNG, or WebP image.' }, 415, request, env);
+      }
+      if (thumbFile.size <= 0 || thumbFile.size > UPLOAD_MAX_BYTES) {
+        return json({ message: 'Video thumbnail must be 3 MB or smaller.' }, 413, request, env);
+      }
+    } else if (!isSafePublicThumbnailUrl(rawThumbUrl)) {
+      return json({
+        message: 'A paired thumbnail image file or valid http(s) thumbnail_url is required when uploading a public post video.',
+      }, 400, request, env);
+    }
+
+    if (hasThumbFile) {
+      thumbKey = `nc-sites/${check.brandCode}/media/${crypto.randomUUID()}.${thumbExt}`;
+      await env.SITE_ASSETS.put(thumbKey, await thumbFile.arrayBuffer(), {
+        httpMetadata: { contentType: thumbContentType, cacheControl: 'public, max-age=31536000, immutable' },
+      });
+    }
+
+    // Public post promo videos are always stored under nc-sites/{brand}/videos/{uuid}.{ext}
+    // (never inside the private {brand}/{courseId}/videos/ course namespace).
+    const videoKey = `nc-sites/${check.brandCode}/videos/${crypto.randomUUID()}.${ext}`;
+    await env.SITE_ASSETS.put(videoKey, await file.arrayBuffer(), {
+      httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
+    });
+
+    const videoUrl = buildMediaUrl(videoKey);
+    const thumbnailUrl = thumbKey ? buildMediaUrl(thumbKey) : rawThumbUrl;
+    return json({
+      ok: true,
+      key: videoKey,
+      url: videoUrl,
+      kind: 'video',
+      thumbnail_key: thumbKey,
+      thumbnail_url: thumbnailUrl,
+      course_id: normalizeCourseId(form.get('course_id')),
+    }, 201, request, env);
+  }
 
   // R2 layout: {brand_unique_code}/{course_id}/thumbnails/... and .../notes/...
   // (legacy posts keep nc-sites/{brand}/{media|docs}/...).
@@ -2558,9 +2652,7 @@ export async function handleAdminUpload(request, env) {
   await env.SITE_ASSETS.put(objectKey, await file.arrayBuffer(), {
     httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
   });
-  const publicBase = String(env.SITE_ASSETS_PUBLIC_BASE_URL || '').replace(/\/+$/, '');
-  const fallbackBase = String(env.MIDDLE_WORKER_URL || '').replace(/\/+$/, '');
-  const mediaUrl = publicBase ? `${publicBase}/${objectKey}` : `${fallbackBase}/api/nc/v1/media/${objectKey}`;
+  const mediaUrl = buildMediaUrl(objectKey);
   return json({
     ok: true,
     key: objectKey,
