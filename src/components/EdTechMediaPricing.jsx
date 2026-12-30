@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Gauge,
+  HardDrive,
   Radio,
   ShieldCheck,
   Tv,
@@ -13,6 +14,7 @@ import {
   CLOUDFLARE_MEDIA_RATES,
   EDTECH_LIVE_MODES,
   EDTECH_PRESET_SCENARIOS,
+  EDTECH_R2_STORAGE_PLANS,
   EDTECH_STORAGE_PACKS,
   USD_TO_BDT_RATE,
   calculateEdTechCosts,
@@ -73,8 +75,51 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
         </div>
       </div>
 
+      {/* Option A: Low-Cost GB-Based Direct Video & Thumbnail Storage */}
+      <div className="mt-5 rounded-xl border border-emerald-500/30 bg-slate-900/70 p-4">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <HardDrive size={16} className="text-emerald-400" />
+              <span>Option A — Low-Cost Direct Video &amp; Thumbnail Storage (GB-based)</span>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Social Agent private cloud storage · Direct course video &amp; thumbnail uploads · Zero student count limit.
+            </p>
+          </div>
+          <span className="text-[11px] font-medium text-emerald-300">Unlimited Students</span>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {EDTECH_R2_STORAGE_PLANS.map((plan) => (
+            <div
+              key={plan.id}
+              className="rounded-lg border border-slate-700/80 bg-slate-950/70 p-3.5 transition hover:border-emerald-400/50"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-bold text-white">{plan.label}</span>
+                <span className="text-[11px] text-slate-400">/ month</span>
+              </div>
+              <div className="mt-2 flex items-baseline gap-2 font-mono">
+                <span className="text-xl font-bold text-emerald-300">{formatBdt(plan.priceBdt)}</span>
+                <span className="text-xs text-slate-400">({formatUsd(plan.priceUsd)})</span>
+              </div>
+              <p className="mt-1.5 text-[11px] leading-snug text-slate-400">
+                Private server storage for videos &amp; thumbnails · No student cap
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Option B: Adaptive Streaming (Watch-minute based) */}
+      <div className="mt-5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
+        <Video size={14} className="text-indigo-400" />
+        <span>Option B — Adaptive Streaming (Watch-minute based) &amp; Live Class</span>
+      </div>
+
       {/* Controls Grid */}
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className="mt-3 grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-7">
           {/* Recorded Storage Packs */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">

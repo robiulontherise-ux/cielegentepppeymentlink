@@ -134,6 +134,47 @@ export const EDTECH_STORAGE_PACKS = [
   { id: 'scale', label: 'Scale Institute', mins: 10000, hours: '166 hrs', cfUsd: 50.0, clientUsd: 85.0 },
 ];
 
+// Low-cost GB-based private cloud storage plans for direct video & thumbnail uploads.
+// Zero student count limit; 1 USD = 125 BDT rounded to plain multiples of 5.
+export const EDTECH_R2_STORAGE_PLANS = [
+  {
+    id: 'edtech_r2_storage_10gb',
+    label: '10 GB',
+    name: 'Private Video & Thumbnail Storage (10 GB)',
+    storageGb: 10,
+    priceUsd: 1.0,
+    priceBdt: usdToBdt(1.0), // ৳125
+    currency: 'BDT',
+    periodDays: 30,
+    studentLimit: null,
+    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+  },
+  {
+    id: 'edtech_r2_storage_50gb',
+    label: '50 GB',
+    name: 'Private Video & Thumbnail Storage (50 GB)',
+    storageGb: 50,
+    priceUsd: 3.0,
+    priceBdt: usdToBdt(3.0), // ৳375
+    currency: 'BDT',
+    periodDays: 30,
+    studentLimit: null,
+    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+  },
+  {
+    id: 'edtech_r2_storage_100gb',
+    label: '100 GB',
+    name: 'Private Video & Thumbnail Storage (100 GB)',
+    storageGb: 100,
+    priceUsd: 5.0,
+    priceBdt: usdToBdt(5.0), // ৳625
+    currency: 'BDT',
+    periodDays: 30,
+    studentLimit: null,
+    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+  },
+];
+
 export const EDTECH_LIVE_MODES = [
   {
     id: 'interactive_av',
@@ -291,6 +332,9 @@ export const PLATFORM_SERVICES = [
   { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, priceUsd: 6.4, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, priceUsd: 3.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, priceUsd: 5.0, currency: 'BDT', category: 'edtech', visible: true },
 ];
 
 // 4 recommended combos (no lock-in). Plain multiples of 5 aligned to 1 USD = 125 BDT.
@@ -349,6 +393,7 @@ export default {
   PRICING_PERIOD_DAYS,
   PLATFORM_SERVICES,
   PLATFORM_COMBOS,
+  EDTECH_R2_STORAGE_PLANS,
   SERVICE_REQUIREMENTS,
   visibleServices,
   findService,

@@ -13,6 +13,7 @@ import {
   usdToBdt,
 } from '../src/pricing-core.js';
 import {
+  EDTECH_R2_STORAGE_PLANS,
   PLATFORM_COMBOS as FE_COMBOS,
   PLATFORM_SERVICES as FE_SERVICES,
   USD_TO_BDT as FE_USD_TO_BDT,
@@ -197,4 +198,49 @@ test('order_mode_full_cod (0 BDT) creates, renders Activate Free Service, and ac
   assert.equal(paid.invoice.status, 'paid');
   const brandState = JSON.parse(await brandKv.get('client:client-1:services'));
   assert.equal(brandState.services.order_mode_full_cod.status, 'on');
+});
+
+test('edtech_r2_storage GB plans match USD/BDT rules, have no student limit, and honor rounded overrides', () => {
+  const expected = [
+    ['edtech_r2_storage_10gb', 10, 1.0, 125],
+    ['edtech_r2_storage_50gb', 50, 3.0, 375],
+    ['edtech_r2_storage_100gb', 100, 5.0, 625],
+  ];
+
+  for (const [id, gb, usd, bdt] of expected) {
+    const plan = EDTECH_R2_STORAGE_PLANS.find((p) => p.id === id);
+    assert.ok(plan, `Missing frontend plan ${id}`);
+    assert.equal(plan.storageGb, gb);
+    assert.equal(plan.priceUsd, usd);
+    assert.equal(plan.priceBdt, bdt);
+    assert.equal(plan.studentLimit, null);
+
+    const feSvc = FE_SERVICES.find((s) => s.id === id);
+    assert.ok(feSvc, `Missing PLATFORM_SERVICES entry ${id}`);
+    assert.equal(feSvc.price, bdt);
+    assert.equal(feSvc.priceUsd, usd);
+
+    const beSvc = UNIFIED_PLATFORM_SERVICES.find((s) => s.id === id);
+    assert.ok(beSvc, `Missing UNIFIED_PLATFORM_SERVICES entry ${id}`);
+    assert.equal(beSvc.price, bdt);
+    assert.equal(beSvc.price_usd, usd);
+    assert.equal(beSvc.price_bdt, bdt);
+    assert.equal(beSvc.currency, 'BDT');
+  }
+
+  const overridden = normalizePricing({
+    currency: 'BDT',
+    services: [
+      { id: 'edtech_r2_storage_10gb', price: 121 },
+      { id: 'edtech_r2_storage_50gb', price_bdt: 372 },
+      { id: 'edtech_r2_storage_100gb', currency: 'USD', price_usd: 5.5 },
+    ],
+  });
+  const byId = Object.fromEntries(overridden.services.map((s) => [s.id, s]));
+  assert.equal(byId.edtech_r2_storage_10gb.price, 125);
+  assert.equal(byId.edtech_r2_storage_10gb.price_bdt, 125);
+  assert.equal(byId.edtech_r2_storage_50gb.price, 375);
+  assert.equal(byId.edtech_r2_storage_50gb.price_bdt, 375);
+  assert.equal(byId.edtech_r2_storage_100gb.price, 690);
+  assert.equal(byId.edtech_r2_storage_100gb.price_usd, 5.5);
 });

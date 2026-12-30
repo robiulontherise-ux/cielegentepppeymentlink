@@ -53,6 +53,9 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   web_ai_agent_widget: 'service',
   ai_ad_guard: 'brand',
   digital_social_base: 'brand',
+  edtech_r2_storage_10gb: 'service',
+  edtech_r2_storage_50gb: 'service',
+  edtech_r2_storage_100gb: 'service',
 });
 
 // PDF rule (enforced server-side, never in the browser):
@@ -159,6 +162,9 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
+  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', available: true, visible: true },
+  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, price_usd: 3.0, price_bdt: 375, currency: 'BDT', category: 'edtech', available: true, visible: true },
+  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, price_usd: 5.0, price_bdt: 625, currency: 'BDT', category: 'edtech', available: true, visible: true },
 ]);
 
 // Legacy service keys retained strictly for backward-compatibility with existing
@@ -216,7 +222,7 @@ function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
   const visible = entry.visible === false ? false : true;
   const targetCurrency = text(catalogueCurrency, 8).toUpperCase() || 'BDT';
   const entryCurrency = text(entry.currency, 8).toUpperCase() || targetCurrency;
-  const rawAmount = entry.price ?? entry.amount ?? 0;
+  const rawAmount = entry.price ?? entry.amount ?? (targetCurrency === 'BDT' ? entry.price_bdt : undefined) ?? 0;
 
   let priceUsd = 0;
   let priceBdt = 0;
@@ -228,10 +234,7 @@ function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
     price = targetCurrency === 'BDT' ? priceBdt : priceUsd;
   } else {
     // BDT (or other local) entries always normalize to plain rounded BDT (multiples of 5).
-    const rawBdt = entry.price_bdt !== undefined && targetCurrency === 'BDT'
-      ? rawAmount
-      : rawAmount;
-    priceBdt = roundPlainBdt(rawBdt);
+    priceBdt = roundPlainBdt(rawAmount);
     priceUsd = entry.price_usd !== undefined && Number.isFinite(Number(entry.price_usd)) && Number(entry.price_usd) >= 0
       ? roundMoney(entry.price_usd)
       : bdtToUsd(priceBdt);
