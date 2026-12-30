@@ -190,151 +190,200 @@ function getHandoffDo(env, codeHash) {
   return binding.get(binding.idFromName(`nc-handoff:${codeHash}`));
 }
 
-// ---------- Hosted login page (white-labeled Sign In / Sign Up + Forgot Password view) ----------
+// ---------- Hosted login page (exact white-labeled replica of mother site .auth-box) ----------
+
+function resolveBackHref(returnTo) {
+  try {
+    const parsed = new URL(String(returnTo || ''));
+    if (parsed.protocol === 'https:') {
+      return parsed.pathname === '/auth/callback' ? `${parsed.origin}/` : parsed.toString();
+    }
+  } catch {
+    // fallback below
+  }
+  return '/';
+}
 
 function renderLoginPage({ brandCode, returnTo, initialTab = 'signin' }) {
   const startTab = initialTab === 'signup' ? 'signup' : (initialTab === 'forgot' ? 'forgot' : 'signin');
-  const activeClass = (name) => (startTab === name ? ' class="active"' : '');
   const hideClass = (name) => (startTab === name ? '' : ' class="hide"');
-  const tabsClass = startTab === 'forgot' ? ' class="tabs hide"' : ' class="tabs"';
   const hideTgBlock = startTab === 'forgot' ? ' class="hide"' : '';
+  const pageTitle = startTab === 'signup' ? 'Sign Up' : (startTab === 'forgot' ? 'Reset Password' : 'Sign In');
+  const formKicker = startTab === 'signup' ? 'Create your account' : (startTab === 'forgot' ? 'Reset password' : 'Welcome back');
+  const formHeading = startTab === 'signup' ? 'Join the platform' : (startTab === 'forgot' ? 'Forgot your password?' : 'Sign in to continue');
+  const formIntro = startTab === 'signup'
+    ? 'Use your email to receive a secure verification code.'
+    : (startTab === 'forgot'
+      ? 'Enter your email to receive a password reset code.'
+      : 'Sign in with your email and password.');
+  const backHref = escHtml(resolveBackHref(returnTo));
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="robots" content="noindex,nofollow" />
-<title>Sign In</title>
+<title>${pageTitle}</title>
 <style>
+:root{font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#fff;background:#061638;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070a10;color:#f4f4f5;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;-webkit-font-smoothing:antialiased}
-.card{width:100%;max-width:400px;background:#11151d;border:1px solid rgba(255,255,255,.11);border-radius:16px;padding:26px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
-.tabs{display:flex;gap:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:4px;margin-bottom:20px}
-.tabs button{flex:1;background:transparent;border:0;color:rgba(244,244,245,.66);font:inherit;font-size:.86rem;font-weight:600;padding:9px 8px;border-radius:9px;cursor:pointer;transition:background .15s ease,color .15s ease}
-.tabs button:hover{color:#f4f4f5}
-.tabs button.active{background:#f4f4f5;color:#090d16}
-.view-head{margin:0 0 16px;font-size:1.25rem;font-weight:700;letter-spacing:-.02em;color:#f4f4f5}
-label{display:block;font-size:.8rem;font-weight:600;color:rgba(244,244,245,.82);margin-bottom:6px}
-input{width:100%;height:43px;background:#0a0e16;color:#f4f4f5;border:1px solid rgba(255,255,255,.14);border-radius:9px;padding:0 12px;font:inherit;font-size:.92rem;margin-bottom:13px;outline:none;transition:border-color .15s ease,box-shadow .15s ease}
-input::placeholder{color:rgba(244,244,245,.34)}
-input:focus{border-color:rgba(244,244,245,.55);box-shadow:0 0 0 3px rgba(244,244,245,.1)}
-button.primary{width:100%;min-height:43px;background:#f4f4f5;color:#090d16;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:.92rem;transition:background .15s ease,transform .15s ease}
-button.primary:hover:not(:disabled){background:#ffffff;transform:translateY(-1px)}
-button.primary:disabled{opacity:.6;cursor:not-allowed}
-.link-row{display:flex;justify-content:center;margin-top:12px}
-button.link{background:none;border:0;color:#cbd5e1;font:inherit;font-size:.82rem;font-weight:600;padding:4px 8px;cursor:pointer;text-decoration:none;transition:color .15s ease}
-button.link:hover{color:#ffffff;text-decoration:underline;text-underline-offset:3px}
-.divider{display:flex;align-items:center;gap:10px;margin:18px 0 14px;font-size:.7rem;text-transform:uppercase;letter-spacing:.1em;color:rgba(244,244,245,.45)}
-.divider::before,.divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.12)}
-button.telegram{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border:1px solid rgba(112,174,255,.45);border-radius:9px;color:#dcebff;background:rgba(112,174,255,.12);font:inherit;font-size:.88rem;font-weight:700;cursor:pointer;transition:background .15s ease}
-button.telegram:hover:not(:disabled){background:rgba(112,174,255,.22)}
-button.telegram:disabled{opacity:.6;cursor:not-allowed}
+body{min-width:320px;min-height:100vh;margin:0}
+button,input{font:inherit}
+button{-webkit-tap-highlight-color:transparent}
+.auth-shell{position:relative;min-height:100vh;overflow:clip;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(circle at 82% 12%,rgba(44,103,211,.3),transparent 24%),linear-gradient(135deg,#061638 0%,#0a2558 48%,#0b3474 100%)}
+.auth-shell::before{content:'';position:absolute;inset:0;opacity:.15;pointer-events:none;background-image:linear-gradient(rgba(130,181,255,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(130,181,255,.12) 1px,transparent 1px);background-size:64px 64px;mask-image:linear-gradient(120deg,transparent 5%,#000 45%,transparent 100%)}
+.auth-shell::after{content:'';position:absolute;width:70vw;height:70vw;max-width:900px;max-height:900px;right:-32vw;bottom:-48vw;border:1px solid rgba(140,194,255,.14);border-radius:50%;box-shadow:0 0 0 70px rgba(140,194,255,.025),0 0 0 140px rgba(140,194,255,.018);pointer-events:none}
+.auth-box{position:relative;z-index:2;width:min(360px,calc(100vw - 32px));padding:18px 20px 20px;border:1px solid rgba(177,211,251,.3);border-radius:10px;background:rgba(5,24,61,.98);box-shadow:0 18px 40px rgba(0,0,0,.35);animation:auth-dropdown-in .18s ease-out;transform-origin:top right}
+.auth-box-topbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.form-kicker{margin:0;color:#9ccaff;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
+.auth-close-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border:1px solid rgba(248,113,113,.72);border-radius:999px;color:#fee2e2;background:linear-gradient(135deg,rgba(220,38,38,.34),rgba(153,27,27,.42));box-shadow:0 0 12px rgba(239,68,68,.28);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;text-decoration:none;cursor:pointer;transition:background .18s,border-color .18s,transform .15s,box-shadow .18s}
+.auth-close-btn::after{content:'';position:absolute;inset:0;background:linear-gradient(110deg,transparent 22%,rgba(255,255,255,.38) 50%,transparent 78%);transform:translateX(-135%);animation:auth-close-shimmer 2.6s ease-in-out infinite;pointer-events:none}
+.auth-close-btn:hover{border-color:#fca5a5;color:#fff;background:linear-gradient(135deg,rgba(239,68,68,.65),rgba(185,28,28,.72));box-shadow:0 0 16px rgba(239,68,68,.5);transform:translateY(-1px)}
+@keyframes auth-close-shimmer{0%,28%{transform:translateX(-135%)}72%,100%{transform:translateX(135%)}}
+@keyframes auth-dropdown-in{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+.auth-box h2{margin:0;color:#f3f8ff;font-size:clamp(23px,3vw,30px);line-height:1.08;letter-spacing:-.04em}
+.form-intro{margin:9px 0 21px;color:#aac3e4;font-size:12px;line-height:1.55}
+.auth-shell form{display:flex;flex-direction:column;gap:10px}
+.auth-shell label{color:#d9e9ff;font-size:12px;font-weight:700}
+.auth-shell input{width:100%;height:43px;border:1px solid rgba(177,211,251,.3);border-radius:8px;padding:0 12px;color:#f3f8ff;background:rgba(4,19,52,.4);outline:none;transition:.15s}
+.auth-shell input::placeholder{color:#7898c2}
+.auth-shell input:focus{border-color:#92c4ff;background:rgba(4,19,52,.62);box-shadow:0 0 0 3px rgba(112,174,255,.15)}
+.primary-button{width:100%;min-height:43px;margin-top:4px;border:0;border-radius:8px;color:#071b45;background:#cde5ff;font-size:12px;font-weight:800;cursor:pointer;transition:.15s}
+.primary-button:hover:not(:disabled){background:#fff;transform:translateY(-1px)}
+.auth-shell button:disabled{opacity:.6;cursor:wait}
+.text-button{align-self:center;margin-top:3px;padding:5px 8px;border:0;color:#abd0fa;background:transparent;font-size:11px;font-weight:700;cursor:pointer;text-decoration:none}
+.text-button:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.telegram-button{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:41px;margin-top:10px;border:1px solid rgba(112,174,255,.45);border-radius:8px;color:#dcebff;background:rgba(112,174,255,.12);font-size:12px;font-weight:800;cursor:pointer;transition:.15s}
+.telegram-button:hover:not(:disabled){background:rgba(112,174,255,.22)}
+.auth-divider{display:flex;align-items:center;gap:8px;margin:14px 0 0;color:#7e9cc4;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.auth-divider::before,.auth-divider::after{content:'';flex:1;height:1px;background:rgba(177,211,251,.22)}
 .tg-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.tg-open{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(112,174,255,.3);border-radius:9px;padding:9px 12px;color:#93c5fd;font-size:.84rem;font-weight:600;text-decoration:none}
-.tg-open:hover{background:rgba(112,174,255,.1)}
-.msg{margin-top:14px;font-size:.84rem;color:#fca5a5;min-height:1.2em;text-align:center}
-.msg.ok{color:#a6e5c7}
-.hide{display:none}
-.step{font-size:.78rem;color:rgba(244,244,245,.58);margin-bottom:12px}
+.tg-open{display:inline-flex;align-items:center;justify-content:center;padding:6px 8px;color:#abd0fa;font-size:11px;font-weight:700;text-decoration:none}
+.tg-open:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.message-area{min-height:22px;margin-top:14px}
+.message{margin:0;font-size:11px;line-height:1.45;text-align:center}
+.message.error{color:#ffadad}
+.message.success{color:#a6e5c7}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){.auth-box,.auth-close-btn::after{animation:none!important;transition:none!important}}
 </style></head><body>
-<main class="card">
-<nav id="tabs"${tabsClass} aria-label="Account access">
-<button type="button" data-tab="signin"${activeClass('signin')}>Sign In</button>
-<button type="button" data-tab="signup"${activeClass('signup')}>Sign Up</button>
-</nav>
+<main class="auth-shell">
+<div class="auth-box">
+<div class="auth-box-topbar">
+<p class="form-kicker" id="formKicker">${formKicker}</p>
+<a class="auth-close-btn" href="${backHref}" aria-label="Back to website"><span>Back</span><span aria-hidden="true">×</span></a>
+</div>
+<h2 id="formHeading">${formHeading}</h2>
+<p class="form-intro" id="formIntro">${formIntro}</p>
 
 <section id="tab-signin"${hideClass('signin')}>
 <form id="signinForm">
-<label for="signinEmail">Email</label>
-<input id="signinEmail" type="email" autocomplete="username" required placeholder="you@example.com" />
+<label for="signinEmail">Email address</label>
+<input id="signinEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@example.com" />
 <label for="signinPassword">Password</label>
-<input id="signinPassword" type="password" autocomplete="current-password" required placeholder="Your password" />
-<button class="primary" type="submit">Sign In</button>
-<div class="link-row"><button class="link" type="button" data-tab="forgot">Forgot password?</button></div>
+<input id="signinPassword" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+<button class="primary-button" type="submit">Sign In</button>
+<button class="text-button" type="button" data-tab="forgot">Forgot password?</button>
 </form>
 </section>
 
 <section id="tab-signup"${hideClass('signup')}>
-<div class="step">Step 1 — confirm your email</div>
 <form id="signupEmailForm">
-<label for="signupEmail">Email</label>
-<input id="signupEmail" type="email" autocomplete="email" required placeholder="you@example.com" />
-<button class="primary" type="submit">Send Verification Code</button>
+<label for="signupEmail">Email address</label>
+<input id="signupEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@example.com" />
+<button class="primary-button" type="submit">Get code</button>
 </form>
 <form id="signupCodeForm" class="hide">
-<div class="step">Step 2 — enter the 6-digit code</div>
 <label for="signupCode">Verification code</label>
-<input id="signupCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
-<button class="primary" type="submit">Verify Code</button>
+<input id="signupCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="000000" />
+<button class="primary-button" type="submit">Verify code</button>
+<button class="text-button" type="button" id="signupDiffEmail">Use a different email</button>
 </form>
 <form id="signupPasswordForm" class="hide">
-<div class="step">Step 3 — choose your password</div>
-<label for="signupPassword">Password (min 8 characters)</label>
-<input id="signupPassword" type="password" autocomplete="new-password" required minlength="8" />
+<label for="signupPassword">Password</label>
+<input id="signupPassword" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
 <label for="signupConfirm">Confirm password</label>
-<input id="signupConfirm" type="password" autocomplete="new-password" required minlength="8" />
-<button class="primary" type="submit">Create Account</button>
+<input id="signupConfirm" type="password" autocomplete="new-password" required minlength="8" placeholder="Re-enter your password" />
+<button class="primary-button" type="submit">Save password &amp; sign in</button>
 </form>
 </section>
 
 <section id="tab-forgot"${hideClass('forgot')}>
-<h1 class="view-head">Reset password</h1>
-<div class="step">Step 1 — confirm your email</div>
 <form id="forgotEmailForm">
-<label for="forgotEmail">Email</label>
-<input id="forgotEmail" type="email" autocomplete="email" required placeholder="you@example.com" />
-<button class="primary" type="submit">Send Reset Code</button>
+<label for="forgotEmail">Email address</label>
+<input id="forgotEmail" type="email" autocomplete="email" inputmode="email" required placeholder="you@example.com" />
+<button class="primary-button" type="submit">Send reset code</button>
+<button class="text-button" type="button" data-tab="signin">Back to Sign In</button>
 </form>
 <form id="forgotCodeForm" class="hide">
-<div class="step">Step 2 — enter the 6-digit code</div>
-<label for="forgotCode">Reset code</label>
-<input id="forgotCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="123456" />
-<button class="primary" type="submit">Verify Code</button>
+<label for="forgotCode">Verification code</label>
+<input id="forgotCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="000000" />
+<button class="primary-button" type="submit">Verify code</button>
+<button class="text-button" type="button" id="forgotDiffEmail">Use a different email</button>
 </form>
 <form id="forgotPasswordForm" class="hide">
-<div class="step">Step 3 — choose a new password</div>
-<label for="forgotPassword">New password (min 8 characters)</label>
-<input id="forgotPassword" type="password" autocomplete="new-password" required minlength="8" />
+<label for="forgotPassword">New password</label>
+<input id="forgotPassword" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
 <label for="forgotConfirm">Confirm new password</label>
-<input id="forgotConfirm" type="password" autocomplete="new-password" required minlength="8" />
-<button class="primary" type="submit">Reset Password</button>
+<input id="forgotConfirm" type="password" autocomplete="new-password" required minlength="8" placeholder="Re-enter your password" />
+<button class="primary-button" type="submit">Update password &amp; sign in</button>
 </form>
-<div class="link-row"><button class="link" type="button" data-tab="signin">Back to Sign In</button></div>
 </section>
 
 <div id="tgBlock"${hideTgBlock}>
-<div class="divider"><span>or</span></div>
-<button id="tgStartBtn" class="telegram" type="button">
-<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
+<div class="auth-divider"><span>or</span></div>
+<button id="tgStartBtn" class="telegram-button" type="button">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
 <span>Continue with Telegram</span>
 </button>
 <div id="tgActions" class="tg-actions hide">
-<a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open Telegram Bot &amp; press Start</a>
-<button id="tgVerifyBtn" class="primary" type="button">Verify and sign in</button>
+<a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open the Telegram bot again</a>
+<button id="tgVerifyBtn" class="primary-button" type="button">Verify and sign in</button>
 </div>
 </div>
 
-<div id="msg" class="msg" role="status" aria-live="polite"></div>
+<div class="message-area" aria-live="polite"><p id="msg" class="message" role="status"></p></div>
+</div>
 </main>
 <script>
 (function () {
   var BRAND = ${JSON.stringify(brandCode)};
   var RETURN_TO = ${JSON.stringify(returnTo)};
   var msg = document.getElementById('msg');
-  var tabsNav = document.getElementById('tabs');
+  var formKicker = document.getElementById('formKicker');
+  var formHeading = document.getElementById('formHeading');
+  var formIntro = document.getElementById('formIntro');
   var tgBlock = document.getElementById('tgBlock');
   var tgStartBtn = document.getElementById('tgStartBtn');
   var tgActions = document.getElementById('tgActions');
   var tgOpenLink = document.getElementById('tgOpenLink');
   var tgVerifyBtn = document.getElementById('tgVerifyBtn');
   var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '' };
+  var COPY = {
+    signin: ['Welcome back', 'Sign in to continue', 'Sign in with your email and password.', 'Sign In'],
+    signup: ['Create your account', 'Join the platform', 'Use your email to receive a secure verification code.', 'Sign Up'],
+    forgot: ['Reset password', 'Forgot your password?', 'Enter your email to receive a password reset code.', 'Reset Password']
+  };
 
   function show(text, ok) {
     msg.textContent = text || '';
-    msg.className = ok ? 'msg ok' : 'msg';
+    msg.className = text ? (ok ? 'message success' : 'message error') : 'message';
+  }
+  function setHeader(kicker, heading, intro, title) {
+    if (formKicker) formKicker.textContent = kicker;
+    if (formHeading) formHeading.textContent = heading;
+    if (formIntro) formIntro.textContent = intro;
+    if (title) document.title = title;
   }
   function showStep(prefix, step) {
     var map = { 1: 'EmailForm', 2: 'CodeForm', 3: 'PasswordForm' };
     for (var i = 1; i <= 3; i += 1) {
       var el = document.getElementById(prefix + map[i]);
       if (el) el.classList.toggle('hide', i !== step);
+    }
+    if (step === 3 && prefix === 'signup') {
+      setHeader('Create your account', 'Set your password', 'Enter and confirm your password to save your account.', 'Sign Up');
+    } else if (step === 3 && prefix === 'forgot') {
+      setHeader('Reset password', 'Set a new password', 'Enter and confirm your new password.', 'Reset Password');
+    } else if (step === 1 && COPY[prefix]) {
+      setHeader(COPY[prefix][0], COPY[prefix][1], COPY[prefix][2], COPY[prefix][3]);
     }
   }
   function resetTelegram() {
@@ -355,14 +404,14 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
       var section = document.getElementById('tab-' + names[i]);
       if (section) section.classList.toggle('hide', names[i] !== name);
     }
-    if (tabsNav) tabsNav.classList.toggle('hide', name === 'forgot');
-    var buttons = document.querySelectorAll('#tabs button');
-    for (var j = 0; j < buttons.length; j += 1) {
-      buttons[j].classList.toggle('active', buttons[j].getAttribute('data-tab') === name);
-    }
+    if (COPY[name]) setHeader(COPY[name][0], COPY[name][1], COPY[name][2], COPY[name][3]);
     if (tgBlock) tgBlock.classList.toggle('hide', name === 'forgot');
     show('', true);
   }
+  var signupDiffEmail = document.getElementById('signupDiffEmail');
+  if (signupDiffEmail) signupDiffEmail.addEventListener('click', function () { showStep('signup', 1); show('', true); });
+  var forgotDiffEmail = document.getElementById('forgotDiffEmail');
+  if (forgotDiffEmail) forgotDiffEmail.addEventListener('click', function () { showStep('forgot', 1); show('', true); });
   function post(path, body) {
     return fetch(path, {
       method: 'POST',

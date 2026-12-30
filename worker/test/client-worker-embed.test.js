@@ -170,9 +170,11 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.match(header, /href="https:\/\/orders\.example\/start"[^>]*>Order Now</);
     assert.doesNotMatch(header, />Home</, 'hardcoded Home button is removed from header');
     assert.doesNotMatch(header, /href="\/shop">Products</, 'hardcoded Products button is removed from header');
-    assert.match(header, /class="btn-auth-in" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
-    assert.match(header, /class="btn-auth-up" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
-    assert.doesNotMatch(header, /class="btn-primary"[^>]*>Sign Up</, 'header Sign Up does not use neon primary fill');
+    assert.match(header, /class="auth-pill-btn" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
+    assert.match(header, /class="auth-pill-btn" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
+    assert.doesNotMatch(header, /class="[^"]*\bactive\b/, 'neither header auth pill is pre-selected by default');
+    assert.match(html, /\.auth-pill-btn\{[^}]*border:1px solid rgba\(179,216,255,\.34\)[^}]*border-radius:999px[^}]*background:rgba\(8,31,75,\.28\)/);
+    assert.match(html, /\.auth-pill-btn:hover[^{]*\{[^}]*background:#cde5ff/);
     assert.doesNotMatch(header, /id="ncAcctBtn"/, 'logged-out header does not show profile icon');
     assert.doesNotMatch(header, /id="ncAcctMenu"/, 'logged-out header does not emit account dropdown');
 

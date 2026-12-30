@@ -218,7 +218,7 @@ async function exchange(env, helpers, redirectUrl) {
 
 // ---------- hosted page & hostname/brand/status gate ----------
 
-test('GET /api/auth/nc/login renders minimal white-labeled Sign In / Sign Up tabs with Forgot password link', async () => {
+test('GET /api/auth/nc/login renders exact white-labeled mother-site Sign In box without inner tabs', async () => {
   const { env, helpers } = makeEnv();
 
   const response = await handleNoCodeAuthRoute(new Request(loginPageUrl()), env, helpers);
@@ -229,19 +229,23 @@ test('GET /api/auth/nc/login renders minimal white-labeled Sign In / Sign Up tab
   assert.match(html, /<title>Sign In<\/title>/);
   assert.doesNotMatch(html, /Social Agent/i, 'no Social Agent branding anywhere on hosted login page');
   assert.doesNotMatch(html, /Brand\s+\d{2}-\d{6}/i, 'no brand code shown in visible UI');
-  assert.doesNotMatch(html, /Sign in to /i, 'no hostname heading shown in visible UI');
-  assert.doesNotMatch(html, /#10b981/i, 'no default bright green accents on hosted login page');
+  assert.doesNotMatch(html, /Sign in to myshop/i, 'no hostname heading shown in visible UI');
+  assert.doesNotMatch(html, /<nav[^>]*id="tabs"/i, 'no inner tab switcher inside the auth box');
 
-  const navMatch = html.match(/<nav[^>]*id="tabs"[^>]*>([\s\S]*?)<\/nav>/);
-  assert.ok(navMatch, 'hosted login renders #tabs nav');
-  const navButtons = navMatch[1].match(/<button\b/g) || [];
-  assert.equal(navButtons.length, 2, 'tabs nav contains ONLY Sign In and Sign Up');
-  assert.match(navMatch[1], /data-tab="signin"[^>]*>Sign In</);
-  assert.match(navMatch[1], /data-tab="signup"[^>]*>Sign Up</);
-  assert.doesNotMatch(navMatch[1], /Forgot Password/i, 'Forgot Password is not a tab');
+  assert.match(html, /class="auth-box"/);
+  assert.match(html, /class="auth-close-btn" href="https:\/\/myshop\.socialagent\.site\/"/);
+  assert.match(html, /@keyframes auth-close-shimmer/);
+  assert.match(html, /@keyframes auth-dropdown-in/);
+  assert.match(html, /rgba\(5,24,61,\.98\)/);
+  assert.match(html, /background:#cde5ff/);
 
-  assert.match(html, /<button class="link" type="button" data-tab="forgot">Forgot password\?<\/button>/);
-  assert.match(html, /<button class="link" type="button" data-tab="signin">Back to Sign In<\/button>/);
+  assert.match(html, /<p class="form-kicker" id="formKicker">Welcome back<\/p>/);
+  assert.match(html, /<h2 id="formHeading">Sign in to continue<\/h2>/);
+  assert.match(html, /<section id="tab-signin">/);
+  assert.match(html, /<section id="tab-signup" class="hide">/);
+  assert.match(html, /<section id="tab-forgot" class="hide">/);
+  assert.match(html, /<button class="text-button" type="button" data-tab="forgot">Forgot password\?<\/button>/);
+  assert.match(html, /<button class="text-button" type="button" data-tab="signin">Back to Sign In<\/button>/);
   assert.match(html, /Continue with Telegram/);
   assert.match(html, /\/api\/auth\/nc\/signup\/request-code/);
   assert.match(html, /\/api\/auth\/nc\/password\/reset/);
@@ -644,11 +648,15 @@ test('GET /api/auth/nc/login respects ?tab=signup, renders Telegram button witho
   );
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /data-tab="signup" class="active"/);
+  assert.match(html, /<title>Sign Up<\/title>/);
+  assert.doesNotMatch(html, /<nav[^>]*id="tabs"/i, 'no inner tab switcher on Sign Up box');
+  assert.match(html, /<p class="form-kicker" id="formKicker">Create your account<\/p>/);
+  assert.match(html, /<h2 id="formHeading">Join the platform<\/h2>/);
   assert.match(html, /<section id="tab-signup">/);
   assert.match(html, /<section id="tab-signin" class="hide">/);
   assert.match(html, /Continue with Telegram/);
-  assert.doesNotMatch(html, /<div id="tgBlock" class="hide"/, 'Telegram block stays visible on Sign Up tab');
+  assert.doesNotMatch(html, /<div id="tgBlock" class="hide"/, 'Telegram block stays visible on Sign Up view');
+  assert.match(html, /class="auth-close-btn" href="https:\/\/myshop\.socialagent\.site\/"/);
   assert.ok(!html.includes('super-secret-bot-token'), 'bot token never reaches rendered HTML');
   assert.doesNotMatch(html, /Social Agent/i, 'no Social Agent text in hosted login HTML');
 

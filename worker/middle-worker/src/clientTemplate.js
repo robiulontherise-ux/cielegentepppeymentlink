@@ -789,8 +789,8 @@ function renderLayout(options) {
       + '<div class="acct-menu-sep" role="separator"></div>'
       + '<a class="acct-menu-item acct-menu-logout" role="menuitem" href="/logout">Logout</a>'
       + '</div></div>'
-    : '<a class="btn-auth-in" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
-      + '<a class="btn-auth-up" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
+    : '<a class="auth-pill-btn" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
+      + '<a class="auth-pill-btn" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
   const authMenuScript = activeUser
     ? '<script>(function(){'
       + 'var w=document.querySelector("[data-acct-menu]");if(!w)return;'
@@ -895,10 +895,9 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.btn-primary:hover{transform:translateY(-1px);filter:brightness(1.06)}'
     + '.btn-ghost{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.16);color:var(--text);border-radius:var(--radius-btn);padding:var(--btn-padding);font-size:var(--btn-font);background:transparent;cursor:pointer;transition:border-color .2s ease,transform .2s ease}'
     + '.btn-ghost:hover{border-color:var(--primary);transform:translateY(-1px)}'
-    + '.btn-auth-in{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 14px;border:1px solid rgba(255,255,255,.24);border-radius:999px;background:transparent;color:var(--text);font-size:.82rem;font-weight:700;white-space:nowrap;cursor:pointer;transition:background .15s ease,border-color .15s ease,transform .15s ease}'
-    + '.btn-auth-in:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.45);transform:translateY(-1px)}'
-    + '.btn-auth-up{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 15px;border:1px solid rgba(255,255,255,.92);border-radius:999px;background:#f4f4f5;color:#090d16;font-size:.82rem;font-weight:700;white-space:nowrap;cursor:pointer;transition:background .15s ease,transform .15s ease}'
-    + '.btn-auth-up:hover{background:#ffffff;transform:translateY(-1px)}'
+    + '.auth-pill-btn{display:inline-flex;align-items:center;justify-content:center;min-width:78px;height:34px;padding:0 14px;border:1px solid rgba(179,216,255,.34);border-radius:999px;color:#d6e7ff;background:rgba(8,31,75,.28);font-size:12px;font-weight:700;transition:.15s;white-space:nowrap;cursor:pointer;text-decoration:none}'
+    + '.auth-pill-btn:hover,.auth-pill-btn:focus-visible{border-color:#a9d0ff;color:#071b45;background:#cde5ff}'
+    + '@media (max-width:600px){.auth-pill-btn{min-width:68px;height:31px;padding:0 11px;font-size:11px}}'
     + '.btn-sm{padding:6px 12px;font-size:.82rem}'
     + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:40px}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
