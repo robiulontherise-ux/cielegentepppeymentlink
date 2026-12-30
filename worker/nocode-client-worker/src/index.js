@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeText":"","noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeBold":false,"noticeFontStyle":"sans","postStyle":"seamless","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -351,6 +351,19 @@ function getThemeDesign(env) {
     const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
     return norm === 'small' || norm === 'large' ? norm : 'normal';
   };
+  const safeFontStyleLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'geometric' || norm === 'display' || norm === 'serif' || norm === 'mono' ? norm : 'sans';
+  };
+  const safePostStyleLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'boxed' ? 'boxed' : 'seamless';
+  };
+  const safeNoticeDirLocal = (val) => (String(val || '').trim().toLowerCase() === 'right' ? 'right' : 'left');
+  const safeNoticeSpeedLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'slow' || norm === 'fast' ? norm : 'normal';
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || ''),
@@ -361,7 +374,10 @@ function getThemeDesign(env) {
     showFavicon: parseBool(d.showFavicon ?? d.show_favicon, true),
     logoPosition: safePosition(d.logoPosition ?? d.logo_position, 'left'),
     accountIconPosition: safePosition(d.accountIconPosition ?? d.account_icon_position, 'right'),
+    accountIconColor: safeOptColor(d.accountIconColor ?? d.account_icon_color),
+    accountIconBgColor: safeOptColor(d.accountIconBgColor ?? d.account_icon_bg_color),
     showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
+    showHeroHeading: parseBool(d.showHeroHeading ?? d.show_hero_heading, false),
     siteNameBold: parseBool(d.siteNameBold ?? d.site_name_bold, true),
     siteNameColor: safeColor(
       typeof (d.siteNameColor ?? d.site_name_color) === 'string'
@@ -379,6 +395,17 @@ function getThemeDesign(env) {
       90
     ),
     siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
+    siteNameFontStyle: safeFontStyleLocal(d.siteNameFontStyle ?? d.site_name_font_style),
+    noticeEnabled: parseBool(d.noticeEnabled ?? d.notice_enabled, false),
+    noticeText: String(d.noticeText ?? d.notice_text ?? '').trim().slice(0, 300),
+    noticeDirection: safeNoticeDirLocal(d.noticeDirection ?? d.notice_direction),
+    noticeSpeed: safeNoticeSpeedLocal(d.noticeSpeed ?? d.notice_speed),
+    noticeBgColor: safeColor(d.noticeBgColor ?? d.notice_bg_color, '#0f172a'),
+    noticeTextColor: safeColor(d.noticeTextColor ?? d.notice_text_color, '#f8fafc'),
+    noticeSize: safeBrandNameSize(d.noticeSize ?? d.notice_size),
+    noticeBold: parseBool(d.noticeBold ?? d.notice_bold, false),
+    noticeFontStyle: safeFontStyleLocal(d.noticeFontStyle ?? d.notice_font_style),
+    postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
@@ -421,7 +448,7 @@ function getThemeDesign(env) {
     textSize: safeSize(d.textSize, 'md'),
     cardSize: safeSize(d.cardSize, 'md'),
     mobileCols: safeCols(d.mobileCols, 2, [1, 2, 3]),
-    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
+    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4, 5, 6]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
     orderAccessEnabled: d.orderAccessEnabled === true,
@@ -432,10 +459,25 @@ function getThemeDesign(env) {
   };
 }
 
+const FONT_STACKS_RUNTIME = {
+  sans: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+  geometric: "'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif",
+  display: "'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif",
+  serif: "Georgia,'Times New Roman',Cambria,serif",
+  mono: "ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace",
+};
+
+function fontStackFor(styleKey) {
+  const k = String(styleKey || 'sans').trim().toLowerCase();
+  return FONT_STACKS_RUNTIME[k] || FONT_STACKS_RUNTIME.sans;
+}
+
 function themeVars(design) {
   const pageBg = buildGradientCssLocal(design.bgMode, design.bgGradientStops, design.bgGradientAngle, design.bgColor) || design.bgColor;
   const headerBg = buildGradientCssLocal(design.headerBgMode, design.headerBgGradientStops, design.headerBgGradientAngle, design.headerBgColor || '') || design.headerBgColor || design.bgColor;
   const footerBg = buildGradientCssLocal(design.footerBgMode, design.footerBgGradientStops, design.footerBgGradientAngle, design.footerBgColor || '') || design.footerBgColor || design.bgColor;
+  const acctColor = HEX_COLOR_RE.test(design.accountIconColor || '') ? design.accountIconColor : '';
+  const acctBg = HEX_COLOR_RE.test(design.accountIconBgColor || '') ? design.accountIconBgColor : '';
   return ':root{'
     + '--primary:' + design.primaryColor + ';'
     + '--bg:' + design.bgColor + ';'
@@ -445,6 +487,8 @@ function themeVars(design) {
     + '--card:' + design.cardBgColor + ';'
     + '--text:' + design.textColor + ';'
     + '--btn-text:' + design.btnTextColor + ';'
+    + (acctColor ? '--acct-icon-color:' + acctColor + ';' : '')
+    + (acctBg ? '--acct-icon-bg:' + acctBg + ';--acct-icon-border:' + acctBg + ';' : '')
     + '--radius-btn:' + design.btnRadius + ';'
     + '--radius-card:' + design.cardRadius + ';'
     + '--btn-padding:' + BUTTON_PADDING[design.btnSize] + ';'
@@ -650,10 +694,11 @@ function postHref(post) {
     + '/' + encodeURIComponent((post && post.slug) || '');
 }
 
-function renderCards(posts, emptyMessage) {
+function renderCards(posts, emptyMessage, design) {
   const list = publicPosts(posts);
   if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
-  return '<div class="grid">' + list.map((post, index) => {
+  const styleClass = (design && design.postStyle === 'boxed') ? 'grid-boxed' : 'grid-seamless';
+  return '<div class="grid ' + styleClass + '">' + list.map((post, index) => {
     const thumb = postThumb(post);
     return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
       + '<div class="thumb">' + (thumb
@@ -769,8 +814,10 @@ function renderLayout(options) {
   const isGradientName = rawNameMode === 'gradient' && nameStops.length >= 2;
   const rawNameSize = String(design.siteNameSize ?? design.site_name_size ?? 'normal').trim().toLowerCase();
   const siteNameFontSize = rawNameSize === 'small' ? '0.95rem' : (rawNameSize === 'large' ? '1.35rem' : '1.1rem');
+  const siteNameFontFamily = fontStackFor(design.siteNameFontStyle ?? design.site_name_font_style);
   const brandNameStyle = 'font-weight:' + (siteNameBold ? '700' : '400')
     + ';font-size:' + siteNameFontSize
+    + ';font-family:' + siteNameFontFamily
     + (isGradientName
       ? ';background:linear-gradient(' + nameAngle + 'deg,' + nameStops.join(',') + ');-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent'
       : (siteNameColor ? ';color:' + siteNameColor : ''));
@@ -893,15 +940,21 @@ function renderLayout(options) {
     + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
-    + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
+    + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
     + 'transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}'
-    + '.card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.28);border-color:var(--primary)}'
+    + '.grid-boxed .card{background:var(--card);border:1px solid rgba(255,255,255,.08)}'
+    + '.grid-boxed .card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.28);border-color:var(--primary)}'
+    + '.grid-seamless .card{background:transparent;border:0;border-radius:0;overflow:visible}'
+    + '.grid-seamless .card:hover{transform:translateY(-3px)}'
+    + '.grid-seamless .card:hover .thumb img{transform:scale(1.03)}'
     + '.thumb{width:100%;aspect-ratio:16/10;overflow:hidden;background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center}'
-    + '.thumb img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.grid-seamless .thumb{border-radius:var(--radius-card)}'
+    + '.thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s ease}'
     + '.thumb-fallback{font-size:2rem;font-weight:700;color:var(--primary);opacity:.6}'
     + '.card img{width:100%;height:100%;object-fit:cover;display:block}'
     + '.card-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}'
+    + '.grid-seamless .card-body{padding:12px 2px 6px}'
     + '.card h3{margin:0;font-size:1.05rem}.price{color:var(--primary);font-weight:700}'
     // Gadget authenticity + stock badges (always visible before checkout).
     + '.auth-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.35)}'
@@ -947,8 +1000,8 @@ function renderLayout(options) {
     + '.acct-btn:hover,.acct-btn.active{border-color:var(--primary);color:var(--primary)}'
     + '.acct-home{opacity:.78;border-style:dashed}'
     + '.acct-menu-wrap{position:relative;display:inline-flex;align-items:center}'
-    + '.acct-icon-btn{width:38px;height:38px;border-radius:999px;border:0;background:transparent;color:var(--text);opacity:.9;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .18s ease,color .18s ease,background .18s ease}'
-    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{opacity:1;color:var(--primary);background:rgba(255,255,255,.06)}'
+    + '.acct-icon-btn{width:38px;height:38px;border-radius:999px;border:1px solid var(--acct-icon-border,transparent);background:var(--acct-icon-bg,transparent);color:var(--acct-icon-color,var(--text));opacity:.95;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .18s ease,color .18s ease,background .18s ease,border-color .18s ease}'
+    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{opacity:1;filter:brightness(1.08)}'
     + '.acct-icon-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}'
     + '.acct-dropdown{position:absolute;top:calc(100% + 10px);right:0;width:min(260px,calc(100vw - 24px));background:var(--card);border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:8px;box-shadow:0 20px 44px rgba(0,0,0,.42);z-index:50;display:flex;flex-direction:column;gap:2px;animation:nc-fade-up .18s ease both}'
     + '.acct-dropdown[hidden]{display:none}'
@@ -979,13 +1032,35 @@ function renderLayout(options) {
     + '.cur-item[draggable="true"]{cursor:grab}'
     + '.cur-lesson{border:1px dashed rgba(255,255,255,.18);border-radius:8px;padding:8px;margin-top:8px}'
     + '.cur-lesson input,.cur-item input{font-size:.82rem}'
+    + '.notice-bar{width:100%;overflow:hidden;white-space:nowrap;border-bottom:1px solid rgba(255,255,255,.08);padding:7px 0;position:relative}'
+    + '.notice-track{display:inline-flex;align-items:center;min-width:100%;will-change:transform}'
+    + '.notice-track.dir-left{animation:nc-marquee-left var(--notice-dur,18s) linear infinite}'
+    + '.notice-track.dir-right{animation:nc-marquee-right var(--notice-dur,18s) linear infinite}'
+    + '.notice-bar:hover .notice-track{animation-play-state:paused}'
+    + '.notice-item{display:inline-block;padding:0 40px}'
+    + '@keyframes nc-marquee-left{from{transform:translateX(0)}to{transform:translateX(-50%)}}'
+    + '@keyframes nc-marquee-right{from{transform:translateX(-50%)}to{transform:translateX(0)}}'
     + '@keyframes nc-fade-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}'
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + customThemeCssBlock(design)
-    + '</style></head><body>'
+    + '</style></head><body class="post-style-' + (design.postStyle === 'boxed' ? 'boxed' : 'seamless') + '">'
     + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
+    + ((() => {
+      const nt = String(design.noticeText || '').trim();
+      if (!design.noticeEnabled || !nt) return '';
+      const dir = design.noticeDirection === 'right' ? 'right' : 'left';
+      const dur = design.noticeSpeed === 'slow' ? '28s' : (design.noticeSpeed === 'fast' ? '10s' : '18s');
+      const nBg = HEX_COLOR_RE.test(design.noticeBgColor || '') ? design.noticeBgColor : '#0f172a';
+      const nColor = HEX_COLOR_RE.test(design.noticeTextColor || '') ? design.noticeTextColor : '#f8fafc';
+      const nSize = design.noticeSize === 'small' ? '0.8rem' : (design.noticeSize === 'large' ? '1.02rem' : '0.9rem');
+      const nWeight = design.noticeBold ? '700' : '500';
+      const nFont = fontStackFor(design.noticeFontStyle);
+      const item = '<span class="notice-item">' + escHtml(nt) + '</span>';
+      return '<div class="notice-bar" role="region" aria-label="Announcement" style="background:' + nBg + ';color:' + nColor + ';font-size:' + nSize + ';font-weight:' + nWeight + ';font-family:' + escHtml(nFont) + ';--notice-dur:' + dur + '">'
+        + '<div class="notice-track dir-' + dir + '">' + item + item + item + item + '</div></div>';
+    })())
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + ((String(design.footerNote || '').trim() || socialHtml)
       ? '<footer><div class="wrap foot">'
@@ -1057,16 +1132,18 @@ function renderAdminHtml(options) {
     + '<span id="lpBrandWrap" style="display:inline-flex;align-items:center;gap:8px">'
     + (design.logoUrl ? '<img id="lpLogo" src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:24px;height:24px;border-radius:6px;object-fit:cover' + (design.showLogo === false ? ';display:none' : '') + '" />' : '')
     + '<span id="lpBrand" style="font-weight:700;font-size:.95rem">' + escHtml(design.siteName || 'Preview') + '</span></span>'
-    + '<span id="lpAcct" style="display:inline-flex;align-items:center" aria-hidden="true">'
-    + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
+    + '<span id="lpAcct" style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:999px" aria-hidden="true">'
+    + '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
     + '</span></div>'
-    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:10px">'
+    + '<div id="lpNotice" style="display:none;padding:5px 12px;font-size:.78rem;white-space:nowrap;overflow:hidden;border-bottom:1px solid rgba(255,255,255,.08)"></div>'
+    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border-radius:10px">'
     + '<div style="font-weight:600;margin-bottom:6px">Live Theme Preview</div>'
     + '<span id="lpBtn" style="display:inline-block;padding:6px 12px;border-radius:8px;font-weight:600;font-size:.82rem">Primary Button</span>'
     + '</div></div>'
     + '<div id="lpFooter" style="padding:8px 14px;font-size:.76rem;opacity:.75;border-top:1px solid rgba(255,255,255,.08)">Footer preview</div></div>'
-    + '<div style="margin-bottom:14px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)">'
-    + '<div style="font-weight:600;margin-bottom:8px">Brand Logo &amp; Favicon (Single Source of Truth)</div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)">'
+    + '<div style="font-weight:600;margin-bottom:8px">1. Logo &amp; Favicon</div>'
     + (design.logoUrl
       ? '<div class="row" style="margin-bottom:8px"><img src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid rgba(255,255,255,.15)" />'
         + '<span class="muted" style="word-break:break-all">' + escHtml(design.logoUrl) + '</span></div>'
@@ -1078,27 +1155,94 @@ function renderAdminHtml(options) {
     + '<div><label>Use Brand Logo as Favicon (Browser Tab &amp; Google Search)</label><select name="showFavicon">'
     + '<option value="true"' + (design.showFavicon !== false ? ' selected' : '') + '>ON — Used as favicon</option>'
     + '<option value="false"' + (design.showFavicon === false ? ' selected' : '') + '>OFF — Do not emit favicon</option></select></div>'
+    + '<div><label>Logo Position</label><select name="logoPosition">'
+    + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
+    + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px"><label>Theme Preset</label><div class="row" id="themePresets">'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">2. Website Name</div><div class="grid2">'
+    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
+    + '<div><label>Show Website Name</label><select name="showSiteName">'
+    + '<option value="true"' + (design.showSiteName !== false ? ' selected' : '') + '>Shown</option>'
+    + '<option value="false"' + (design.showSiteName === false ? ' selected' : '') + '>Hidden</option></select></div>'
+    + '<div><label>Text Mode</label><select name="siteNameMode">'
+    + '<option value="solid"' + (design.siteNameMode !== 'gradient' ? ' selected' : '') + '>Solid Color</option>'
+    + '<option value="gradient"' + (design.siteNameMode === 'gradient' ? ' selected' : '') + '>Gradient Text</option></select></div>'
+    + adminColorRow('siteNameColor', 'Solid Color', design.siteNameColor || design.textColor || '#ffffff')
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="siteNameGradientStops" value="' + escHtml((Array.isArray(design.siteNameGradientStops) ? design.siteNameGradientStops : []).join(', ')) + '" placeholder="#34d399, #38bdf8" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="siteNameGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.siteNameGradientAngle ?? 90) + '" /></div>'
+    + '<div><label>Bold</label><select name="siteNameBold">'
+    + '<option value="true"' + (design.siteNameBold !== false ? ' selected' : '') + '>Bold</option>'
+    + '<option value="false"' + (design.siteNameBold === false ? ' selected' : '') + '>Normal</option></select></div>'
+    + '<div><label>Text Size</label><select name="siteNameSize">'
+    + '<option value="small"' + (design.siteNameSize === 'small' ? ' selected' : '') + '>Small</option>'
+    + '<option value="normal"' + (design.siteNameSize !== 'small' && design.siteNameSize !== 'large' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="large"' + (design.siteNameSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
+    + '<div><label>Font Style</label><select name="siteNameFontStyle">'
+    + ['sans', 'geometric', 'display', 'serif', 'mono'].map((fs) => '<option value="' + fs + '"' + ((design.siteNameFontStyle || 'sans') === fs ? ' selected' : '') + '>' + fs.charAt(0).toUpperCase() + fs.slice(1) + '</option>').join('')
+    + '</select></div>'
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">3. Account Icon</div><div class="grid2">'
+    + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
+    + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
+    + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="left"' + (design.accountIconPosition === 'left' ? ' selected' : '') + '>Left</option></select></div>'
+    + adminColorRow('accountIconColor', 'Icon Color', design.accountIconColor || design.textColor || '#f4f4f5')
+    + adminColorRow('accountIconBgColor', 'Border / Background Color', design.accountIconBgColor || '')
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Notice / Marquee Bar</div><div class="grid2">'
+    + '<div><label>Enable Notice Bar</label><select name="noticeEnabled">'
+    + '<option value="false"' + (design.noticeEnabled !== true ? ' selected' : '') + '>OFF (Hidden)</option>'
+    + '<option value="true"' + (design.noticeEnabled === true ? ' selected' : '') + '>ON (Below Header)</option></select></div>'
+    + '<div><label>Notice Text <button type="button" class="btn-ghost" data-clear-input="noticeText" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="noticeText" value="' + escHtml(design.noticeText || '') + '" placeholder="Empty = bar hidden" /></div>'
+    + '<div><label>Direction</label><select name="noticeDirection">'
+    + '<option value="left"' + (design.noticeDirection !== 'right' ? ' selected' : '') + '>Right &rarr; Left</option>'
+    + '<option value="right"' + (design.noticeDirection === 'right' ? ' selected' : '') + '>Left &rarr; Right</option></select></div>'
+    + '<div><label>Speed</label><select name="noticeSpeed">'
+    + '<option value="slow"' + (design.noticeSpeed === 'slow' ? ' selected' : '') + '>Slow</option>'
+    + '<option value="normal"' + (design.noticeSpeed !== 'slow' && design.noticeSpeed !== 'fast' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="fast"' + (design.noticeSpeed === 'fast' ? ' selected' : '') + '>Fast</option></select></div>'
+    + adminColorRow('noticeBgColor', 'Background Color', design.noticeBgColor || '#0f172a')
+    + adminColorRow('noticeTextColor', 'Text Color', design.noticeTextColor || '#f8fafc')
+    + '<div><label>Size</label><select name="noticeSize">'
+    + '<option value="small"' + (design.noticeSize === 'small' ? ' selected' : '') + '>Small</option>'
+    + '<option value="normal"' + (design.noticeSize !== 'small' && design.noticeSize !== 'large' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="large"' + (design.noticeSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
+    + '<div><label>Bold</label><select name="noticeBold">'
+    + '<option value="false"' + (design.noticeBold !== true ? ' selected' : '') + '>Normal</option>'
+    + '<option value="true"' + (design.noticeBold === true ? ' selected' : '') + '>Bold</option></select></div>'
+    + '<div><label>Font Style</label><select name="noticeFontStyle">'
+    + ['sans', 'geometric', 'display', 'serif', 'mono'].map((fs) => '<option value="' + fs + '"' + ((design.noticeFontStyle || 'sans') === fs ? ' selected' : '') + '>' + fs.charAt(0).toUpperCase() + fs.slice(1) + '</option>').join('')
+    + '</select></div>'
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Layout &amp; Theme</div>'
+    + '<div style="margin-bottom:10px"><label>Theme Preset</label><div class="row" id="themePresets">'
     + '<button type="button" class="btn-ghost" data-preset="dark-emerald">Dark Emerald</button>'
     + '<button type="button" class="btn-ghost" data-preset="midnight-ocean">Midnight Ocean</button>'
     + '<button type="button" class="btn-ghost" data-preset="royal-purple">Royal Purple</button>'
     + '<button type="button" class="btn-ghost" data-preset="warm-sunset">Warm Sunset</button>'
     + '<button type="button" class="btn-ghost" data-preset="clean-light">Clean Light</button>'
     + '</div></div>'
-    + '<div class="grid2" style="margin-bottom:12px">'
-    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
+    + '<div class="grid2" style="margin-bottom:10px">'
+    + '<div><label>Post Style</label><select name="postStyle">'
+    + '<option value="seamless"' + (design.postStyle !== 'boxed' ? ' selected' : '') + '>Seamless (Flat &amp; Borderless)</option>'
+    + '<option value="boxed"' + (design.postStyle === 'boxed' ? ' selected' : '') + '>Boxed (Card Frame)</option></select></div>'
+    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
+    + [2, 3, 4, 5, 6].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
+    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Show Hero Heading on Home</label><select name="showHeroHeading">'
+    + '<option value="false"' + (design.showHeroHeading !== true ? ' selected' : '') + '>OFF (No duplicate heading)</option>'
+    + '<option value="true"' + (design.showHeroHeading === true ? ' selected' : '') + '>ON (Show site name hero)</option></select></div>'
     + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
-    + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
-    + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
-    + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
-    + '<option value="left"' + (design.accountIconPosition === 'left' ? ' selected' : '') + '>Left</option></select></div>'
-    + '<div><label>Logo Position</label><select name="logoPosition">'
-    + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
-    + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
-    + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
     + '</div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">1. Full Page Background</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Full Page Background</div><div class="grid2">'
     + '<div><label>Mode</label><select name="bgMode">'
     + '<option value="solid"' + (design.bgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.bgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
@@ -1107,7 +1251,7 @@ function renderAdminHtml(options) {
     + '<div><label>Gradient Stops (2–3 hex)</label><input name="bgGradientStops" value="' + escHtml(bgStops.join(', ')) + '" placeholder="#050505, #0f172a, #1e293b" /></div>'
     + '<div><label>Gradient Angle (deg)</label><input name="bgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.bgGradientAngle ?? 135) + '" /></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">2. Header Bar</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Header Bar</div><div class="grid2">'
     + '<div><label>Mode</label><select name="headerBgMode">'
     + '<option value="solid"' + (design.headerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.headerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
@@ -1116,39 +1260,11 @@ function renderAdminHtml(options) {
     + '<div><label>Gradient Stops (2–3 hex)</label><input name="headerBgGradientStops" value="' + escHtml(headerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
     + '<div><label>Gradient Angle (deg)</label><input name="headerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.headerBgGradientAngle ?? 90) + '" /></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">3. Website Name Text</div><div class="grid2">'
-    + '<div><label>Show Website Name</label><select name="showSiteName">'
-    + '<option value="true"' + (design.showSiteName !== false ? ' selected' : '') + '>Shown</option>'
-    + '<option value="false"' + (design.showSiteName === false ? ' selected' : '') + '>Hidden</option></select></div>'
-    + '<div><label>Bold</label><select name="siteNameBold">'
-    + '<option value="true"' + (design.siteNameBold !== false ? ' selected' : '') + '>Bold</option>'
-    + '<option value="false"' + (design.siteNameBold === false ? ' selected' : '') + '>Normal</option></select></div>'
-    + '<div><label>Text Size</label><select name="siteNameSize">'
-    + '<option value="small"' + (design.siteNameSize === 'small' ? ' selected' : '') + '>Small</option>'
-    + '<option value="normal"' + (design.siteNameSize !== 'small' && design.siteNameSize !== 'large' ? ' selected' : '') + '>Normal</option>'
-    + '<option value="large"' + (design.siteNameSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
-    + '<div><label>Text Mode</label><select name="siteNameMode">'
-    + '<option value="solid"' + (design.siteNameMode !== 'gradient' ? ' selected' : '') + '>Solid Color</option>'
-    + '<option value="gradient"' + (design.siteNameMode === 'gradient' ? ' selected' : '') + '>Gradient Text</option></select></div>'
-    + adminColorRow('siteNameColor', 'Solid Color', design.siteNameColor || design.textColor || '#ffffff')
-    + '<div><label>Gradient Stops (2–3 hex)</label><input name="siteNameGradientStops" value="' + escHtml((Array.isArray(design.siteNameGradientStops) ? design.siteNameGradientStops : []).join(', ')) + '" placeholder="#34d399, #38bdf8" /></div>'
-    + '<div><label>Gradient Angle (deg)</label><input name="siteNameGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.siteNameGradientAngle ?? 90) + '" /></div>'
-    + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Cards &amp; Accents</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Cards &amp; Accents</div><div class="grid2">'
     + adminColorRow('cardBgColor', 'Card Solid Background', design.cardBgColor)
     + adminColorRow('primaryColor', 'Primary Accent', design.primaryColor)
     + adminColorRow('textColor', 'Body Text Color', design.textColor)
     + adminColorRow('btnTextColor', 'Button Text Color', design.btnTextColor)
-    + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Footer Bar</div><div class="grid2">'
-    + '<div><label>Mode</label><select name="footerBgMode">'
-    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
-    + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
-    + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
-    + adminColorRow('footerBgColor', 'Solid Colour', design.footerBgColor || design.bgColor)
-    + '<div><label>Gradient Stops (2–3 hex)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
-    + '<div><label>Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
-    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
     + '</div></div>'
     + '<div class="grid2">'
     + '<div><label>Button radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
@@ -1156,21 +1272,27 @@ function renderAdminHtml(options) {
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
     + adminSizeSelect('textSize', 'Text size', design.textSize)
     + adminSizeSelect('cardSize', 'Card size', design.cardSize)
-    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
-    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
-    + '</select></div>'
-    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
-    + [2, 3, 4].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
-    + '</select></div>'
     + '<div><label>Order Access label</label><input name="orderAccessLabel" value="' + escHtml(design.orderAccessLabel) + '" /></div>'
     + '<div><label>Order Access URL</label><input name="orderAccessUrl" value="' + escHtml(design.orderAccessUrl) + '" placeholder="https://..." /></div>'
     + '<div><label>Order Access button</label><select name="orderAccessEnabled">'
     + '<option value="true"' + (design.orderAccessEnabled ? ' selected' : '') + '>Shown</option>'
     + '<option value="false"' + (design.orderAccessEnabled ? '' : ' selected') + '>Hidden</option></select></div>'
     + '</div>'
-    + '<div style="margin-top:12px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
+    + '<div style="margin-top:10px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
     + '<textarea name="customThemeCss" rows="3" placeholder="--primary:#22c55e; --radius-card:18px;">' + escHtml(design.customThemeCss || '') + '</textarea>'
     + '<p class="hint" style="margin:4px 0 0">Strictly sanitized: script/HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.</p></div>'
+    + '</div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">6. Footer Bar</div><div class="grid2">'
+    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
+    + '<div><label>Mode</label><select name="footerBgMode">'
+    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
+    + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
+    + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
+    + adminColorRow('footerBgColor', 'Solid Colour', design.footerBgColor || design.bgColor)
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
+    + '</div></div>'
     + '<div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
     + '<div class="msg" id="designMsg"></div></div></form></div>'
 
@@ -1234,7 +1356,7 @@ function renderAdminHtml(options) {
 }
 
 // The two admin script halves are injected at build time as JSON string literals.
-const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('headerBgColor', 'headerBgColor');\nbindColor('footerBgColor', 'footerBgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nvar PRESETS = {\n  'dark-emerald': { primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid', bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },\n  'midnight-ocean': { primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear', bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },\n  'royal-purple': { primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial', bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },\n  'warm-sunset': { primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear', bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },\n  'clean-light': { primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid', bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 }\n};\n\nfunction gradCss(mode, stopsRaw, angle, fallbackHex) {\n  var stops = String(stopsRaw || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^#[0-9a-fA-F]{3,8}$/.test(s); }).slice(0, 3);\n  var deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));\n  if (mode === 'linear' && stops.length >= 2) return 'linear-gradient(' + deg + 'deg, ' + stops.join(', ') + ')';\n  if (mode === 'radial' && stops.length >= 2) return 'radial-gradient(circle at center, ' + stops.join(', ') + ')';\n  return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';\n}\n\nfunction updateThemePreview() {\n  var form = document.getElementById('designForm');\n  if (!form) return;\n  var lpBody = document.getElementById('lpBody');\n  var lpHeader = document.getElementById('lpHeader');\n  var lpFooter = document.getElementById('lpFooter');\n  var lpCard = document.getElementById('lpCard');\n  var lpBtn = document.getElementById('lpBtn');\n  var lpBrand = document.getElementById('lpBrand');\n  var lpAcct = document.getElementById('lpAcct');\n  var bgPaint = gradCss(form.bgMode.value, form.bgGradientStops.value, form.bgGradientAngle.value, form.bgColor.value);\n  var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);\n  var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);\n  if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }\n  if (lpHeader) {\n    lpHeader.style.background = hdrPaint;\n    lpHeader.style.color = form.textColor.value || '#f4f4f5';\n    lpHeader.style.position = 'relative';\n    lpHeader.style.justifyContent = 'space-between';\n    var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';\n    if (lpAcct) {\n      if (acctPos === 'center') {\n        lpAcct.style.order = '0';\n        lpAcct.style.position = 'absolute';\n        lpAcct.style.left = '50%';\n        lpAcct.style.transform = 'translateX(-50%)';\n      } else {\n        lpAcct.style.position = 'static';\n        lpAcct.style.left = '';\n        lpAcct.style.transform = '';\n        lpAcct.style.order = acctPos === 'left' ? '-1' : '0';\n      }\n    }\n  }\n  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; }\n  if (lpCard) { lpCard.style.background = form.cardBgColor.value || '#111113'; lpCard.style.borderRadius = form.cardRadius.value || '10px'; }\n  if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }\n  if (lpBrand) {\n    lpBrand.textContent = form.siteName.value.trim() || 'Preview';\n    lpBrand.style.display = (form.showSiteName && form.showSiteName.value === 'false') ? 'none' : '';\n    lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';\n    var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';\n    lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');\n    if (form.siteNameMode && form.siteNameMode.value === 'gradient') {\n      var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');\n      if (nGrad.indexOf('gradient') >= 0) {\n        lpBrand.style.backgroundImage = nGrad;\n        lpBrand.style.webkitBackgroundClip = 'text';\n        lpBrand.style.backgroundClip = 'text';\n        lpBrand.style.webkitTextFillColor = 'transparent';\n        lpBrand.style.color = 'transparent';\n      } else {\n        lpBrand.style.backgroundImage = '';\n        lpBrand.style.webkitTextFillColor = '';\n        lpBrand.style.color = form.siteNameColor ? form.siteNameColor.value : '#ffffff';\n      }\n    } else {\n      lpBrand.style.backgroundImage = '';\n      lpBrand.style.webkitTextFillColor = '';\n      lpBrand.style.color = (form.siteNameColor && form.siteNameColor.value) ? form.siteNameColor.value : (form.textColor.value || '#ffffff');\n    }\n  }\n  var lpLogo = document.getElementById('lpLogo');\n  if (lpLogo && form.showLogo) {\n    lpLogo.style.display = form.showLogo.value === 'false' ? 'none' : '';\n  }\n}\n\ndocument.querySelectorAll('[data-preset]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var p = PRESETS[btn.getAttribute('data-preset')];\n    var form = document.getElementById('designForm');\n    if (!p || !form) return;\n    Object.keys(p).forEach(function (k) {\n      if (form[k]) form[k].value = p[k];\n      var pick = document.querySelector('[data-pick=\"' + k + '\"]');\n      if (pick && /^#[0-9a-fA-F]{6}$/.test(String(p[k]))) pick.value = p[k];\n    });\n    updateThemePreview();\n  });\n});\n\nvar df = document.getElementById('designForm');\nif (df) {\n  df.addEventListener('input', updateThemePreview);\n  df.addEventListener('change', updateThemePreview);\n  updateThemePreview();\n}\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  payload.showLogo = payload.showLogo !== 'false';\n  payload.showFavicon = payload.showFavicon !== 'false';\n  payload.showSiteName = payload.showSiteName !== 'false';\n  payload.siteNameBold = payload.siteNameBold !== 'false';\n  payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;\n  payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.bgGradientAngle = Number(payload.bgGradientAngle) || 0;\n  payload.headerBgGradientAngle = Number(payload.headerBgGradientAngle) || 0;\n  payload.footerBgGradientAngle = Number(payload.footerBgGradientAngle) || 0;\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
+const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('headerBgColor', 'headerBgColor');\nbindColor('footerBgColor', 'footerBgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nvar PRESETS = {\n  'dark-emerald': { primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid', bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },\n  'midnight-ocean': { primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear', bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },\n  'royal-purple': { primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial', bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },\n  'warm-sunset': { primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear', bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },\n  'clean-light': { primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid', bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 }\n};\n\nfunction gradCss(mode, stopsRaw, angle, fallbackHex) {\n  var stops = String(stopsRaw || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^#[0-9a-fA-F]{3,8}$/.test(s); }).slice(0, 3);\n  var deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));\n  if (mode === 'linear' && stops.length >= 2) return 'linear-gradient(' + deg + 'deg, ' + stops.join(', ') + ')';\n  if (mode === 'radial' && stops.length >= 2) return 'radial-gradient(circle at center, ' + stops.join(', ') + ')';\n  return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';\n}\n\nfunction updateThemePreview() {\n  var form = document.getElementById('designForm');\n  if (!form) return;\n  var lpBody = document.getElementById('lpBody');\n  var lpHeader = document.getElementById('lpHeader');\n  var lpFooter = document.getElementById('lpFooter');\n  var lpCard = document.getElementById('lpCard');\n  var lpBtn = document.getElementById('lpBtn');\n  var lpBrand = document.getElementById('lpBrand');\n  var lpAcct = document.getElementById('lpAcct');\n  var bgPaint = gradCss(form.bgMode.value, form.bgGradientStops.value, form.bgGradientAngle.value, form.bgColor.value);\n  var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);\n  var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);\n  if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }\n  var lpFonts = {\n    sans: \"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\",\n    geometric: \"'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif\",\n    display: \"'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif\",\n    serif: \"Georgia,'Times New Roman',Cambria,serif\",\n    mono: \"ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace\"\n  };\n  if (lpHeader) {\n    lpHeader.style.background = hdrPaint;\n    lpHeader.style.color = form.textColor.value || '#f4f4f5';\n    lpHeader.style.position = 'relative';\n    lpHeader.style.justifyContent = 'space-between';\n    var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';\n    if (lpAcct) {\n      if (form.accountIconColor && form.accountIconColor.value) lpAcct.style.color = form.accountIconColor.value;\n      else lpAcct.style.color = form.textColor.value || '#f4f4f5';\n      if (form.accountIconBgColor && form.accountIconBgColor.value) {\n        lpAcct.style.background = form.accountIconBgColor.value;\n        lpAcct.style.border = '1px solid ' + form.accountIconBgColor.value;\n      } else {\n        lpAcct.style.background = 'transparent';\n        lpAcct.style.border = '1px solid transparent';\n      }\n      if (acctPos === 'center') {\n        lpAcct.style.order = '0';\n        lpAcct.style.position = 'absolute';\n        lpAcct.style.left = '50%';\n        lpAcct.style.transform = 'translateX(-50%)';\n      } else {\n        lpAcct.style.position = 'static';\n        lpAcct.style.left = '';\n        lpAcct.style.transform = '';\n        lpAcct.style.order = acctPos === 'left' ? '-1' : '0';\n      }\n    }\n  }\n  var lpNotice = document.getElementById('lpNotice');\n  if (lpNotice) {\n    var nt = form.noticeText ? form.noticeText.value.trim() : '';\n    var ne = form.noticeEnabled && form.noticeEnabled.value === 'true';\n    if (ne && nt) {\n      lpNotice.style.display = 'block';\n      lpNotice.textContent = nt;\n      lpNotice.style.background = (form.noticeBgColor && form.noticeBgColor.value) || '#0f172a';\n      lpNotice.style.color = (form.noticeTextColor && form.noticeTextColor.value) || '#f8fafc';\n      lpNotice.style.fontWeight = (form.noticeBold && form.noticeBold.value === 'true') ? '700' : '500';\n      var nsz = form.noticeSize ? form.noticeSize.value : 'normal';\n      lpNotice.style.fontSize = nsz === 'small' ? '.72rem' : (nsz === 'large' ? '.88rem' : '.78rem');\n      lpNotice.style.fontFamily = lpFonts[(form.noticeFontStyle && form.noticeFontStyle.value) || 'sans'] || lpFonts.sans;\n    } else {\n      lpNotice.style.display = 'none';\n    }\n  }\n  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; lpFooter.textContent = (form.footerNote && form.footerNote.value.trim()) || 'Footer preview'; }\n  if (lpCard) {\n    var pStyle = form.postStyle ? form.postStyle.value : 'seamless';\n    if (pStyle === 'boxed') {\n      lpCard.style.background = form.cardBgColor.value || '#111113';\n      lpCard.style.border = '1px solid rgba(255,255,255,.12)';\n      lpCard.style.borderRadius = form.cardRadius.value || '10px';\n    } else {\n      lpCard.style.background = 'transparent';\n      lpCard.style.border = '0';\n      lpCard.style.borderRadius = '0';\n    }\n  }\n  if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }\n  if (lpBrand) {\n    lpBrand.textContent = form.siteName.value.trim() || 'Preview';\n    lpBrand.style.display = (form.showSiteName && form.showSiteName.value === 'false') ? 'none' : '';\n    lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';\n    var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';\n    lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');\n    lpBrand.style.fontFamily = lpFonts[(form.siteNameFontStyle && form.siteNameFontStyle.value) || 'sans'] || lpFonts.sans;\n    if (form.siteNameMode && form.siteNameMode.value === 'gradient') {\n      var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');\n      if (nGrad.indexOf('gradient') >= 0) {\n        lpBrand.style.backgroundImage = nGrad;\n        lpBrand.style.webkitBackgroundClip = 'text';\n        lpBrand.style.backgroundClip = 'text';\n        lpBrand.style.webkitTextFillColor = 'transparent';\n        lpBrand.style.color = 'transparent';\n      } else {\n        lpBrand.style.backgroundImage = '';\n        lpBrand.style.webkitTextFillColor = '';\n        lpBrand.style.color = form.siteNameColor ? form.siteNameColor.value : '#ffffff';\n      }\n    } else {\n      lpBrand.style.backgroundImage = '';\n      lpBrand.style.webkitTextFillColor = '';\n      lpBrand.style.color = (form.siteNameColor && form.siteNameColor.value) ? form.siteNameColor.value : (form.textColor.value || '#ffffff');\n    }\n  }\n  var lpLogo = document.getElementById('lpLogo');\n  if (lpLogo && form.showLogo) {\n    lpLogo.style.display = form.showLogo.value === 'false' ? 'none' : '';\n  }\n}\n\ndocument.querySelectorAll('[data-preset]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var p = PRESETS[btn.getAttribute('data-preset')];\n    var form = document.getElementById('designForm');\n    if (!p || !form) return;\n    Object.keys(p).forEach(function (k) {\n      if (form[k]) form[k].value = p[k];\n      var pick = document.querySelector('[data-pick=\"' + k + '\"]');\n      if (pick && /^#[0-9a-fA-F]{6}$/.test(String(p[k]))) pick.value = p[k];\n    });\n    updateThemePreview();\n  });\n});\n\nvar df = document.getElementById('designForm');\nif (df) {\n  df.addEventListener('input', updateThemePreview);\n  df.addEventListener('change', updateThemePreview);\n  updateThemePreview();\n}\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  payload.showLogo = payload.showLogo !== 'false';\n  payload.showFavicon = payload.showFavicon !== 'false';\n  payload.showSiteName = payload.showSiteName !== 'false';\n  payload.showHeroHeading = payload.showHeroHeading === 'true';\n  payload.siteNameBold = payload.siteNameBold !== 'false';\n  payload.noticeEnabled = payload.noticeEnabled === 'true';\n  payload.noticeBold = payload.noticeBold === 'true';\n  payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;\n  payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.bgGradientAngle = Number(payload.bgGradientAngle) || 0;\n  payload.headerBgGradientAngle = Number(payload.headerBgGradientAngle) || 0;\n  payload.footerBgGradientAngle = Number(payload.footerBgGradientAngle) || 0;\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
 
 function buildAdminScript(design, posts) {
   return (ADMIN_PARTS[0] + ADMIN_PARTS[1])
@@ -2265,7 +2387,7 @@ async function handleSiteRequest(request, env, ctx) {
       const trimmedTag = String(design.tagline || '').trim();
       const heading = isShop
         ? 'Products'
-        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : trimmedSite);
+        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : (design.showHeroHeading === true ? trimmedSite : ''));
       const hero = (heading || trimmedTag)
         ? '<section class="hero">'
           + (heading ? '<h1>' + escHtml(heading) + '</h1>' : '')
@@ -2286,7 +2408,7 @@ async function handleSiteRequest(request, env, ctx) {
         activeCat: selectedCat,
         siteType: siteType,
         canonical: url.origin + url.pathname,
-        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : ''),
+        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design),
       }));
     }
 

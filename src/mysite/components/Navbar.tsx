@@ -105,6 +105,23 @@ export const Navbar: React.FC<NavbarProps> = ({
     : 90;
   const useGradientName = siteSettings?.site_name_mode === 'gradient' && nameStops.length >= 2;
 
+  const FONT_STACKS: Record<string, string> = {
+    sans: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+    geometric: "'Avenir Next', 'Montserrat', 'Century Gothic', 'Trebuchet MS', sans-serif",
+    display: "'Impact', 'Arial Black', 'Franklin Gothic Heavy', system-ui, sans-serif",
+    serif: "Georgia, 'Times New Roman', Cambria, serif",
+    mono: "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace",
+  };
+  const siteNameFont = FONT_STACKS[siteSettings?.site_name_font_style || 'sans'] || FONT_STACKS.sans;
+  const acctColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.account_icon_color || '') ? siteSettings!.account_icon_color! : '';
+  const acctBg = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.account_icon_bg_color || '') ? siteSettings!.account_icon_bg_color! : '';
+  const noticeText = (siteSettings?.notice_text || '').trim();
+  const showNotice = siteSettings?.notice_enabled === true && Boolean(noticeText);
+  const noticeBg = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.notice_bg_color || '') ? siteSettings!.notice_bg_color! : '#0f172a';
+  const noticeColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.notice_text_color || '') ? siteSettings!.notice_text_color! : '#f8fafc';
+  const noticeFont = FONT_STACKS[siteSettings?.notice_font_style || 'sans'] || FONT_STACKS.sans;
+  const noticeSizeCls = siteSettings?.notice_size === 'small' ? 'text-xs' : siteSettings?.notice_size === 'large' ? 'text-base' : 'text-sm';
+
   const brandNode = (showLogo || showSiteName) ? (
     <div
       className={`flex items-center gap-2 cursor-pointer select-none shrink-0 ${
@@ -130,12 +147,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               'text-base sm:text-lg'
             }`}
             style={useGradientName ? {
+              fontFamily: siteNameFont,
               backgroundImage: `linear-gradient(${nameAngle}deg, ${nameStops.join(', ')})`,
               WebkitBackgroundClip: 'text',
               backgroundClip: 'text',
               WebkitTextFillColor: 'transparent',
               color: 'transparent',
             } : {
+              fontFamily: siteNameFont,
               color: siteSettings?.site_name_color || '#ffffff',
             }}
           >
@@ -165,7 +184,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         aria-label="Account menu"
         aria-expanded={userDropdownOpen}
         title="Account"
-        className="w-9 h-9 rounded-full flex items-center justify-center text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
+        style={{
+          color: acctColor || undefined,
+          backgroundColor: acctBg || undefined,
+          borderColor: acctBg || 'transparent',
+        }}
+        className="w-9 h-9 rounded-full border flex items-center justify-center text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
       >
         <svg
           width="24"
@@ -468,6 +492,18 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </div>
       </div>
+      {showNotice && (
+        <div
+          role="region"
+          aria-label="Announcement"
+          style={{ backgroundColor: noticeBg, color: noticeColor, fontFamily: noticeFont }}
+          className={`w-full overflow-hidden whitespace-nowrap border-t border-white/10 py-1.5 ${noticeSizeCls} ${siteSettings?.notice_bold ? 'font-bold' : 'font-medium'}`}
+        >
+          <div className="flex items-center gap-12 px-4 overflow-x-auto no-scrollbar">
+            <span>{noticeText}</span>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

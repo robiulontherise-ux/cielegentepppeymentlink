@@ -301,6 +301,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ? siteSettings.account_icon_position
       : 'right'
   );
+  const [accountIconColor, setAccountIconColor] = useState(siteSettings?.account_icon_color || '');
+  const [accountIconBgColor, setAccountIconBgColor] = useState(siteSettings?.account_icon_bg_color || '');
+  const [showHeroHeading, setShowHeroHeading] = useState<boolean>(siteSettings?.show_hero_heading === true);
   const [siteNameBold, setSiteNameBold] = useState<boolean>(siteSettings?.site_name_bold !== false);
   const [showSiteName, setShowSiteName] = useState<boolean>(siteSettings?.show_site_name !== false);
   const [siteNameMode, setSiteNameMode] = useState<'solid' | 'gradient'>(
@@ -313,6 +316,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   );
   const [siteNameGradientAngle, setSiteNameGradientAngle] = useState<number>(
     Number(siteSettings?.site_name_gradient?.angle ?? 90)
+  );
+  const [siteNameFontStyle, setSiteNameFontStyle] = useState<'sans' | 'geometric' | 'display' | 'serif' | 'mono'>(
+    siteSettings?.site_name_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.site_name_font_style)
+      ? siteSettings.site_name_font_style
+      : 'sans'
+  );
+  const [noticeEnabled, setNoticeEnabled] = useState<boolean>(siteSettings?.notice_enabled === true);
+  const [noticeText, setNoticeText] = useState(siteSettings?.notice_text || '');
+  const [noticeDirection, setNoticeDirection] = useState<'left' | 'right'>(
+    siteSettings?.notice_direction === 'right' ? 'right' : 'left'
+  );
+  const [noticeSpeed, setNoticeSpeed] = useState<'slow' | 'normal' | 'fast'>(
+    siteSettings?.notice_speed === 'slow' || siteSettings?.notice_speed === 'fast' ? siteSettings.notice_speed : 'normal'
+  );
+  const [noticeBgColor, setNoticeBgColor] = useState(siteSettings?.notice_bg_color || '#0f172a');
+  const [noticeTextColor, setNoticeTextColor] = useState(siteSettings?.notice_text_color || '#f8fafc');
+  const [noticeSize, setNoticeSize] = useState(siteSettings?.notice_size || 'normal');
+  const [noticeBold, setNoticeBold] = useState<boolean>(siteSettings?.notice_bold === true);
+  const [noticeFontStyle, setNoticeFontStyle] = useState<'sans' | 'geometric' | 'display' | 'serif' | 'mono'>(
+    siteSettings?.notice_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.notice_font_style)
+      ? siteSettings.notice_font_style
+      : 'sans'
+  );
+  const [postStyle, setPostStyle] = useState<'seamless' | 'boxed'>(
+    siteSettings?.post_style === 'boxed' ? 'boxed' : 'seamless'
   );
   const [footerNote, setFooterNote] = useState(siteSettings?.footer_note || '');
   const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#10b981');
@@ -569,6 +597,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           ? siteSettings.account_icon_position
           : 'right'
       );
+      setAccountIconColor(siteSettings.account_icon_color || '');
+      setAccountIconBgColor(siteSettings.account_icon_bg_color || '');
+      setShowHeroHeading(siteSettings.show_hero_heading === true);
       setSiteNameBold(siteSettings.site_name_bold !== false);
       setShowSiteName(siteSettings.show_site_name !== false);
       setSiteNameMode(siteSettings.site_name_mode === 'gradient' ? 'gradient' : 'solid');
@@ -578,6 +609,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           : '#34d399, #38bdf8'
       );
       setSiteNameGradientAngle(Number(siteSettings.site_name_gradient?.angle ?? 90));
+      setSiteNameFontStyle(
+        siteSettings.site_name_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.site_name_font_style)
+          ? siteSettings.site_name_font_style
+          : 'sans'
+      );
+      setNoticeEnabled(siteSettings.notice_enabled === true);
+      setNoticeText(siteSettings.notice_text || '');
+      setNoticeDirection(siteSettings.notice_direction === 'right' ? 'right' : 'left');
+      setNoticeSpeed(siteSettings.notice_speed === 'slow' || siteSettings.notice_speed === 'fast' ? siteSettings.notice_speed : 'normal');
+      setNoticeBgColor(siteSettings.notice_bg_color || '#0f172a');
+      setNoticeTextColor(siteSettings.notice_text_color || '#f8fafc');
+      setNoticeSize(siteSettings.notice_size || 'normal');
+      setNoticeBold(siteSettings.notice_bold === true);
+      setNoticeFontStyle(
+        siteSettings.notice_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.notice_font_style)
+          ? siteSettings.notice_font_style
+          : 'sans'
+      );
+      setPostStyle(siteSettings.post_style === 'boxed' ? 'boxed' : 'seamless');
       setFooterNote(siteSettings.footer_note || '');
       setPrimaryColor(siteSettings.primary_color || '#10b981');
       setBgColor(siteSettings.bg_color || '#050505');
@@ -643,12 +693,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       show_favicon: showFavicon,
       logo_position: logoPosition,
       account_icon_position: accountIconPosition,
+      account_icon_color: accountIconColor.trim(),
+      account_icon_bg_color: accountIconBgColor.trim(),
       site_name_bold: siteNameBold,
       show_site_name: showSiteName,
+      show_hero_heading: showHeroHeading,
       site_name_color: siteNameColor,
       site_name_mode: siteNameMode,
       site_name_gradient: { stops: parsedNameStops, angle: parsedNameAngle },
       site_name_size: siteNameSize,
+      site_name_font_style: siteNameFontStyle,
+      notice_enabled: noticeEnabled,
+      notice_text: noticeText.trim(),
+      notice_direction: noticeDirection,
+      notice_speed: noticeSpeed,
+      notice_bg_color: noticeBgColor,
+      notice_text_color: noticeTextColor,
+      notice_size: noticeSize,
+      notice_bold: noticeBold,
+      notice_font_style: noticeFontStyle,
+      post_style: postStyle,
       primary_color: primaryColor,
       bg_color: bgColor,
       page_bg_mode: bgMode,
@@ -674,7 +738,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       social_links: resolvedSocialLinks,
       text_size: textSize,
       mobile_cols: mobileCols as 1 | 2 | 3,
-      desktop_cols: desktopCols as 2 | 3 | 4,
+      desktop_cols: desktopCols as 2 | 3 | 4 | 5 | 6,
       show_default_home: showDefaultHome,
       default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:')
         ? `<!-- CODE:live_html -->
@@ -2064,20 +2128,27 @@ ${effectiveContent}`
           const previewNameGradient = siteNameMode === 'gradient' && nameStopsList.length >= 2
             ? `linear-gradient(${Math.max(0, Math.min(360, Math.round(Number(siteNameGradientAngle) || 0)))}deg, ${nameStopsList.join(', ')})`
             : '';
+          const PREVIEW_FONTS: Record<string, string> = {
+            sans: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+            geometric: "'Avenir Next', 'Montserrat', 'Century Gothic', 'Trebuchet MS', sans-serif",
+            display: "'Impact', 'Arial Black', 'Franklin Gothic Heavy', system-ui, sans-serif",
+            serif: "Georgia, 'Times New Roman', Cambria, serif",
+            mono: "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace",
+          };
           return (
           <div className="grid lg:grid-cols-2 gap-6">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-5">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-4">
               <div>
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
                   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-indigo-400"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                   Site Design &amp; Settings
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">Brand logo auto-syncs from Brands. Preview every section live before saving.</p>
+                <p className="text-xs text-slate-400 mt-1">Ordered top-to-bottom as your site renders. Preview every change live before saving.</p>
               </div>
 
-              {/* LIVE MINIATURE SITE PREVIEW (top of panel) */}
+              {/* LIVE MINIATURE SITE PREVIEW */}
               <div className="space-y-1.5">
-                <span className="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300">Live Site Preview (Updates Instantly)</span>
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300">Live Site Preview</span>
                 <div className="rounded-xl overflow-hidden border border-slate-700/80 shadow-xl">
                   <div
                     className={`relative flex items-center justify-between h-12 px-3 border-b border-white/10 ${
@@ -2102,34 +2173,57 @@ ${effectiveContent}`
                             siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
                           }`}
                           style={previewNameGradient ? {
+                            fontFamily: PREVIEW_FONTS[siteNameFontStyle] || PREVIEW_FONTS.sans,
                             backgroundImage: previewNameGradient,
                             WebkitBackgroundClip: 'text',
                             backgroundClip: 'text',
                             WebkitTextFillColor: 'transparent',
                             color: 'transparent',
-                          } : { color: siteNameColor || textColor }}
+                          } : {
+                            fontFamily: PREVIEW_FONTS[siteNameFontStyle] || PREVIEW_FONTS.sans,
+                            color: siteNameColor || textColor,
+                          }}
                         >
                           {siteName.trim() || 'Preview'}
                         </span>
                       )}
                     </div>
                     <div
-                      className={`flex items-center ${
+                      className={`w-7 h-7 rounded-full border flex items-center justify-center ${
                         accountIconPosition === 'center'
                           ? 'absolute left-1/2 -translate-x-1/2'
                           : accountIconPosition === 'left'
                             ? 'order-first mr-auto'
                             : 'ml-auto'
                       }`}
+                      style={{
+                        color: accountIconColor || textColor,
+                        backgroundColor: accountIconBgColor || 'transparent',
+                        borderColor: accountIconBgColor || 'transparent',
+                      }}
                       title="Account"
                     >
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                         <circle cx="12" cy="12" r="10" />
                         <circle cx="12" cy="9.2" r="3.2" />
                         <path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0" />
                       </svg>
                     </div>
                   </div>
+                  {noticeEnabled && noticeText.trim() && (
+                    <div
+                      className={`px-3 py-1 whitespace-nowrap overflow-hidden border-b border-white/10 ${
+                        noticeBold ? 'font-bold' : 'font-medium'
+                      } ${noticeSize === 'small' ? 'text-[10px]' : noticeSize === 'large' ? 'text-xs' : 'text-[11px]'}`}
+                      style={{
+                        backgroundColor: noticeBgColor || '#0f172a',
+                        color: noticeTextColor || '#f8fafc',
+                        fontFamily: PREVIEW_FONTS[noticeFontStyle] || PREVIEW_FONTS.sans,
+                      }}
+                    >
+                      {noticeText.trim()}
+                    </div>
+                  )}
                   <div
                     className="p-3.5"
                     style={{
@@ -2138,15 +2232,18 @@ ${effectiveContent}`
                     }}
                   >
                     <div
-                      className="rounded-lg p-3 border border-white/10"
-                      style={{ background: cardBgColor }}
+                      className={postStyle === 'boxed' ? 'rounded-lg p-3 border border-white/10' : 'p-1'}
+                      style={{ background: postStyle === 'boxed' ? cardBgColor : 'transparent' }}
                     >
-                      <div className="text-xs font-semibold mb-2">Sample Product Card</div>
+                      <div className="h-10 rounded-lg bg-white/10 mb-2" />
+                      <div className="text-xs font-semibold mb-1.5">
+                        {postStyle === 'boxed' ? 'Boxed Card Post' : 'Seamless Flat Post'} ({desktopCols} cols)
+                      </div>
                       <span
                         className="inline-block px-3 py-1 rounded-md text-[11px] font-bold"
                         style={{ background: primaryColor, color: btnTextColor }}
                       >
-                        Primary Action
+                        View Details
                       </span>
                     </div>
                   </div>
@@ -2162,18 +2259,14 @@ ${effectiveContent}`
                 </div>
               </div>
 
-              {/* SINGLE SOURCE OF TRUTH: BRAND LOGO & FAVICON */}
+              {/* 1. LOGO */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="text-xs font-semibold text-white">Brand Logo &amp; Favicon</div>
+                <div className="text-xs font-bold text-white">1. Logo</div>
                 {effectiveBrandLogo ? (
                   <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-900/70 border border-slate-700/70">
-                    <img
-                      src={effectiveBrandLogo}
-                      alt="Brand logo"
-                      className="w-12 h-12 rounded-lg object-cover border border-slate-700 shrink-0"
-                    />
+                    <img src={effectiveBrandLogo} alt="Brand logo" className="w-11 h-11 rounded-lg object-cover border border-slate-700 shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-medium text-emerald-300">Using your single Brand logo</p>
+                      <p className="text-xs font-medium text-emerald-300">Single Brand logo synced</p>
                       <p className="text-[11px] text-slate-400 truncate">{effectiveBrandLogo}</p>
                     </div>
                   </div>
@@ -2193,100 +2286,26 @@ ${effectiveContent}`
                     )}
                   </div>
                 )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <div>
-                      <span className="block text-xs font-medium text-slate-200">Show Logo on Website Header</span>
-                      <span className="block text-[10px] text-slate-400">Independent from favicon</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={showLogo}
-                      onChange={(e) => setShowLogo(e.target.checked)}
-                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer shrink-0"
-                    />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <span className="text-xs text-slate-200">Show Logo</span>
+                    <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
                   </label>
-
-                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <div>
-                      <span className="block text-xs font-medium text-slate-200">Use Brand Logo as Favicon</span>
-                      <span className="block text-[10px] text-slate-400">Browser Tab &amp; Google Search</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={showFavicon}
-                      onChange={(e) => setShowFavicon(e.target.checked)}
-                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer shrink-0"
-                    />
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <span className="text-xs text-slate-200">Use as Favicon</span>
+                    <input type="checkbox" checked={showFavicon} onChange={(e) => setShowFavicon(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
                   </label>
                 </div>
-              </div>
-
-              {/* Website Name & Placement */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Website Name</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={siteName}
-                      onChange={(e) => setSiteName(e.target.value)}
-                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                      placeholder="Independent from Brand name"
-                    />
-                    {siteName && (
-                      <button
-                        type="button"
-                        onClick={() => setSiteName('')}
-                        className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Tagline (Optional)</label>
-                  <input
-                    type="text"
-                    value={tagline}
-                    onChange={(e) => setTagline(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                    placeholder="Short site subtitle"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Header Logo Placement</label>
+                  <label className="block text-[10px] text-slate-400 mb-1">Logo Position</label>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(['left', 'center', 'right'] as const).map((pos) => (
                       <button
                         key={pos}
                         type="button"
                         onClick={() => setLogoPosition(pos)}
-                        className={`px-2 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
-                          logoPosition === pos
-                            ? 'bg-indigo-600 text-white border-indigo-400'
-                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
-                        }`}
-                      >
-                        {pos}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Account Icon Position</label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['left', 'center', 'right'] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => setAccountIconPosition(pos)}
-                        className={`px-2 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
-                          accountIconPosition === pos
-                            ? 'bg-indigo-600 text-white border-indigo-400'
-                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        className={`px-2 py-1.5 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                          logoPosition === pos ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
                         }`}
                       >
                         {pos}
@@ -2296,101 +2315,36 @@ ${effectiveContent}`
                 </div>
               </div>
 
-              {/* Curated Theme Presets */}
-              <div className="space-y-2 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <label className="block text-xs font-medium text-slate-300">Quick Theme Presets</label>
-                <div className="flex flex-wrap gap-2">
-                  {THEME_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => applyThemePreset(preset)}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-indigo-400 text-[11px] font-medium text-slate-200 transition-colors"
-                    >
-                      <span className="w-3 h-3 rounded-full border border-white/20" style={{ background: preset.primaryColor }} />
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* BOX 1: Full Page Background */}
+              {/* 2. WEBSITE NAME */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">1. Full Page Background</span>
-                  <div className="flex gap-1">
-                    {(['solid', 'linear', 'radial'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setBgMode(m)}
-                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${bgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
-                      >
-                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {bgMode === 'solid' ? (
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(bgColor) ? bgColor : '#050505'} onChange={(e) => setBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
-                    <input type="text" value={bgColor} onChange={(e) => setBgColor(e.target.value)} placeholder="#050505" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <input type="text" value={bgGradientStops} onChange={(e) => setBgGradientStops(e.target.value)} placeholder="#050505, #0f172a, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                    <input type="number" min={0} max={360} value={bgGradientAngle} onChange={(e) => setBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
-                  </div>
-                )}
-              </div>
-
-              {/* BOX 2: Header Bar */}
-              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">2. Header Bar</span>
-                  <div className="flex gap-1">
-                    {(['solid', 'linear', 'radial'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setHeaderBgMode(m)}
-                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${headerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
-                      >
-                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {headerBgMode === 'solid' ? (
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(headerBgColor) ? headerBgColor : (bgColor || '#050505')} onChange={(e) => setHeaderBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
-                    <input type="text" value={headerBgColor} onChange={(e) => setHeaderBgColor(e.target.value)} placeholder="Inherits page bg" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                    {headerBgColor && <button type="button" onClick={() => setHeaderBgColor('')} className="text-[10px] text-slate-400 hover:text-white px-1.5">Clear</button>}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <input type="text" value={headerBgGradientStops} onChange={(e) => setHeaderBgGradientStops(e.target.value)} placeholder="#0b1120, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                    <input type="number" min={0} max={360} value={headerBgGradientAngle} onChange={(e) => setHeaderBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
-                  </div>
-                )}
-              </div>
-
-              {/* BOX 3: Website Name Text */}
-              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">3. Website Name Text</span>
+                  <span className="text-xs font-bold text-white">2. Website Name</span>
                   <div className="flex gap-1">
                     {(['solid', 'gradient'] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setSiteNameMode(m)}
-                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${siteNameMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
+                        className={`px-2 py-1 rounded text-[10px] font-semibold border ${siteNameMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
                       >
-                        {m === 'solid' ? 'Solid Color' : 'Gradient Text'}
+                        {m === 'solid' ? 'Solid' : 'Gradient'}
                       </button>
                     ))}
                   </div>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={siteName}
+                    onChange={(e) => setSiteName(e.target.value)}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs"
+                    placeholder="Independent from Brand name"
+                  />
+                  {siteName && (
+                    <button type="button" onClick={() => setSiteName('')} className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700">
+                      Clear
+                    </button>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
@@ -2398,45 +2352,277 @@ ${effectiveContent}`
                     <input type="checkbox" checked={showSiteName} onChange={(e) => setShowSiteName(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
                   </label>
                   <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer ${!showSiteName ? 'opacity-50' : ''}`}>
-                    <span className="text-xs text-slate-200">Bold Text</span>
+                    <span className="text-xs text-slate-200">Bold</span>
                     <input type="checkbox" checked={siteNameBold} onChange={(e) => setSiteNameBold(e.target.checked)} disabled={!showSiteName} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
                   </label>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Text Size</label>
+                    <label className="block text-[10px] text-slate-400 mb-1">Size</label>
                     <select value={siteNameSize} onChange={(e) => setSiteNameSize(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
                       <option value="small">Small</option>
                       <option value="normal">Normal</option>
                       <option value="large">Large</option>
                     </select>
                   </div>
-                  {siteNameMode === 'solid' ? (
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Solid Text Color</label>
-                      <div className="flex items-center gap-2">
-                        <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(siteNameColor) ? siteNameColor : '#ffffff'} onChange={(e) => setSiteNameColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
-                        <input type="text" value={siteNameColor} onChange={(e) => setSiteNameColor(e.target.value)} placeholder="#ffffff" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                      </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Font Style</label>
+                    <select value={siteNameFontStyle} onChange={(e) => setSiteNameFontStyle(e.target.value as any)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="sans">Sans</option>
+                      <option value="geometric">Geometric</option>
+                      <option value="display">Display</option>
+                      <option value="serif">Serif</option>
+                      <option value="mono">Mono</option>
+                    </select>
+                  </div>
+                </div>
+                {siteNameMode === 'solid' ? (
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Solid Text Color</label>
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(siteNameColor) ? siteNameColor : '#ffffff'} onChange={(e) => setSiteNameColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={siteNameColor} onChange={(e) => setSiteNameColor(e.target.value)} placeholder="#ffffff" className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
                     </div>
-                  ) : (
-                    <div>
-                      <label className="block text-[10px] text-slate-400 mb-1">Gradient Stops + Angle</label>
-                      <div className="flex gap-1.5">
-                        <input type="text" value={siteNameGradientStops} onChange={(e) => setSiteNameGradientStops(e.target.value)} placeholder="#34d399, #38bdf8" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
-                        <input type="number" min={0} max={360} value={siteNameGradientAngle} onChange={(e) => setSiteNameGradientAngle(Number(e.target.value))} className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
-                      </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input type="text" value={siteNameGradientStops} onChange={(e) => setSiteNameGradientStops(e.target.value)} placeholder="#34d399, #38bdf8" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    <input type="number" min={0} max={360} value={siteNameGradientAngle} onChange={(e) => setSiteNameGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                  </div>
+                )}
+              </div>
+
+              {/* 3. ACCOUNT ICON */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="text-xs font-bold text-white">3. Account Icon</div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Position</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['left', 'center', 'right'] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => setAccountIconPosition(pos)}
+                        className={`px-2 py-1.5 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                          accountIconPosition === pos ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                        }`}
+                      >
+                        {pos}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Icon Color</label>
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(accountIconColor) ? accountIconColor : (textColor || '#f4f4f5')} onChange={(e) => setAccountIconColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={accountIconColor} onChange={(e) => setAccountIconColor(e.target.value)} placeholder="Inherits text" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      {accountIconColor && <button type="button" onClick={() => setAccountIconColor('')} className="text-[10px] text-slate-400 hover:text-white">×</button>}
                     </div>
-                  )}
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Border / Background Color</label>
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(accountIconBgColor) ? accountIconBgColor : '#1e293b'} onChange={(e) => setAccountIconBgColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={accountIconBgColor} onChange={(e) => setAccountIconBgColor(e.target.value)} placeholder="Transparent" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      {accountIconBgColor && <button type="button" onClick={() => setAccountIconBgColor('')} className="text-[10px] text-slate-400 hover:text-white">×</button>}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* BOX 4: Cards & Accents */}
+              {/* 4. NOTICE / MARQUEE BAR */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="text-xs font-bold text-white">4. Cards</div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">4. Notice / Marquee Bar</span>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <span className="text-[11px] text-slate-300">{noticeEnabled ? 'ON' : 'OFF'}</span>
+                    <input type="checkbox" checked={noticeEnabled} onChange={(e) => setNoticeEnabled(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                  </label>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={noticeText}
+                    onChange={(e) => setNoticeText(e.target.value)}
+                    placeholder="Announcement text (empty = hidden)"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                  />
+                  {noticeText && (
+                    <button type="button" onClick={() => setNoticeText('')} className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700">
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Direction</label>
+                    <select value={noticeDirection} onChange={(e) => setNoticeDirection(e.target.value as 'left' | 'right')} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="left">Right &rarr; Left</option>
+                      <option value="right">Left &rarr; Right</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Speed</label>
+                    <select value={noticeSpeed} onChange={(e) => setNoticeSpeed(e.target.value as 'slow' | 'normal' | 'fast')} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="slow">Slow</option>
+                      <option value="normal">Normal</option>
+                      <option value="fast">Fast</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Size</label>
+                    <select value={noticeSize} onChange={(e) => setNoticeSize(e.target.value)} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="small">Small</option>
+                      <option value="normal">Normal</option>
+                      <option value="large">Large</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Background Color</label>
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(noticeBgColor) ? noticeBgColor : '#0f172a'} onChange={(e) => setNoticeBgColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={noticeBgColor} onChange={(e) => setNoticeBgColor(e.target.value)} placeholder="#0f172a" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Text Color</label>
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(noticeTextColor) ? noticeTextColor : '#f8fafc'} onChange={(e) => setNoticeTextColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={noticeTextColor} onChange={(e) => setNoticeTextColor(e.target.value)} placeholder="#f8fafc" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <span className="text-xs text-slate-200">Bold Text</span>
+                    <input type="checkbox" checked={noticeBold} onChange={(e) => setNoticeBold(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                  </label>
+                  <select value={noticeFontStyle} onChange={(e) => setNoticeFontStyle(e.target.value as any)} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                    <option value="sans">Font: Sans</option>
+                    <option value="geometric">Font: Geometric</option>
+                    <option value="display">Font: Display</option>
+                    <option value="serif">Font: Serif</option>
+                    <option value="mono">Font: Mono</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* 5. LAYOUT & THEME */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="text-xs font-bold text-white">5. Layout &amp; Theme</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Post Style</label>
+                    <select value={postStyle} onChange={(e) => setPostStyle(e.target.value as 'seamless' | 'boxed')} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="seamless">Seamless (Flat)</option>
+                      <option value="boxed">Boxed (Card)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Desktop Columns</label>
+                    <select value={desktopCols} onChange={(e) => setDesktopCols(Number(e.target.value))} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n} / row</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Mobile Columns</label>
+                    <select value={mobileCols} onChange={(e) => setMobileCols(Number(e.target.value))} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      {[1, 2, 3].map((n) => <option key={n} value={n}>{n} / row</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <span className="text-xs text-slate-200">Show Hero Heading on Home</span>
+                    <input type="checkbox" checked={showHeroHeading} onChange={(e) => setShowHeroHeading(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                  </label>
+                  <div>
+                    <select value={textSize} onChange={(e) => setTextSize(e.target.value)} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="small">Text Size: Small</option>
+                      <option value="normal">Text Size: Normal</option>
+                      <option value="large">Text Size: Large</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Tagline (Optional subtitle under header)</label>
+                  <input type="text" value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="Leave blank for clean feed" className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                </div>
+
+                {/* Quick Theme Presets */}
+                <div className="flex flex-wrap gap-1.5">
+                  {THEME_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyThemePreset(preset)}
+                      className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 hover:border-indigo-400 text-[11px] font-medium text-slate-200"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full border border-white/20" style={{ background: preset.primaryColor }} />
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Full Page Background */}
+                <div className="space-y-2 pt-1 border-t border-slate-700/50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-200">Full Page Background</span>
+                    <div className="flex gap-1">
+                      {(['solid', 'linear', 'radial'] as const).map((m) => (
+                        <button key={m} type="button" onClick={() => setBgMode(m)} className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${bgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}>
+                          {m === 'solid' ? 'Solid' : m === 'linear' ? 'Linear' : 'Radial'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {bgMode === 'solid' ? (
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(bgColor) ? bgColor : '#050505'} onChange={(e) => setBgColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={bgColor} onChange={(e) => setBgColor(e.target.value)} placeholder="#050505" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input type="text" value={bgGradientStops} onChange={(e) => setBgGradientStops(e.target.value)} placeholder="#050505, #0f172a, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      <input type="number" min={0} max={360} value={bgGradientAngle} onChange={(e) => setBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Header Bar */}
+                <div className="space-y-2 pt-2 border-t border-slate-700/50">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-200">Header Bar</span>
+                    <div className="flex gap-1">
+                      {(['solid', 'linear', 'radial'] as const).map((m) => (
+                        <button key={m} type="button" onClick={() => setHeaderBgMode(m)} className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${headerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}>
+                          {m === 'solid' ? 'Solid' : m === 'linear' ? 'Linear' : 'Radial'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {headerBgMode === 'solid' ? (
+                    <div className="flex items-center gap-2">
+                      <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(headerBgColor) ? headerBgColor : (bgColor || '#050505')} onChange={(e) => setHeaderBgColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                      <input type="text" value={headerBgColor} onChange={(e) => setHeaderBgColor(e.target.value)} placeholder="Inherits page bg" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      {headerBgColor && <button type="button" onClick={() => setHeaderBgColor('')} className="text-[10px] text-slate-400 hover:text-white px-1.5">Clear</button>}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input type="text" value={headerBgGradientStops} onChange={(e) => setHeaderBgGradientStops(e.target.value)} placeholder="#0b1120, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      <input type="number" min={0} max={360} value={headerBgGradientAngle} onChange={(e) => setHeaderBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                    </div>
+                  )}
+                </div>
+
+                {/* Cards & Accent Colors */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-700/50">
                   {[
-                    { label: 'Card Solid Background', val: cardBgColor, set: setCardBgColor, fallback: '#111113' },
+                    { label: 'Boxed Card Background', val: cardBgColor, set: setCardBgColor, fallback: '#111113' },
                     { label: 'Primary Accent Color', val: primaryColor, set: setPrimaryColor, fallback: '#10b981' },
                     { label: 'Body Text Color', val: textColor, set: setTextColor, fallback: '#f4f4f5' },
                     { label: 'Button Text Color', val: btnTextColor, set: setBtnTextColor, fallback: '#050505' },
@@ -2445,33 +2631,47 @@ ${effectiveContent}`
                       <label className="block text-[10px] text-slate-400 mb-1">{item.label}</label>
                       <div className="flex items-center gap-2">
                         <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(item.val) ? item.val : item.fallback} onChange={(e) => item.set(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
-                        <input type="text" value={item.val} onChange={(e) => item.set(e.target.value)} placeholder={item.fallback} className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                        <input type="text" value={item.val} onChange={(e) => item.set(e.target.value)} placeholder={item.fallback} className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
                       </div>
                     </div>
                   ))}
                 </div>
+
+                {/* Safe Custom Theme Code */}
+                <div className="pt-2 border-t border-slate-700/50">
+                  <label className="block text-[10px] text-slate-400 mb-1">Custom Theme Code (Safe CSS Overrides)</label>
+                  <textarea
+                    rows={2}
+                    value={customThemeCss}
+                    onChange={(e) => setCustomThemeCss(e.target.value)}
+                    placeholder="--primary:#22c55e; --radius-card:18px;"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
+                  />
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Strictly sanitized: HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.
+                  </p>
+                </div>
               </div>
 
-              {/* BOX 5: Footer Bar */}
+              {/* 6. FOOTER */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">5. Footer Bar</span>
+                  <span className="text-xs font-bold text-white">6. Footer</span>
                   <div className="flex gap-1">
                     {(['solid', 'linear', 'radial'] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setFooterBgMode(m)}
-                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${footerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
-                      >
-                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
+                      <button key={m} type="button" onClick={() => setFooterBgMode(m)} className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${footerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}>
+                        {m === 'solid' ? 'Solid' : m === 'linear' ? 'Linear' : 'Radial'}
                       </button>
                     ))}
                   </div>
                 </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Footer Text / Note</label>
+                  <input type="text" value={footerNote} onChange={(e) => setFooterNote(e.target.value)} placeholder="© Your Brand" className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                </div>
                 {footerBgMode === 'solid' ? (
                   <div className="flex items-center gap-2">
-                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(footerBgColor) ? footerBgColor : (bgColor || '#050505')} onChange={(e) => setFooterBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(footerBgColor) ? footerBgColor : (bgColor || '#050505')} onChange={(e) => setFooterBgColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
                     <input type="text" value={footerBgColor} onChange={(e) => setFooterBgColor(e.target.value)} placeholder="Inherits page bg" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
                     {footerBgColor && <button type="button" onClick={() => setFooterBgColor('')} className="text-[10px] text-slate-400 hover:text-white px-1.5">Clear</button>}
                   </div>
@@ -2481,52 +2681,6 @@ ${effectiveContent}`
                     <input type="number" min={0} max={360} value={footerBgGradientAngle} onChange={(e) => setFooterBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
                   </div>
                 )}
-                <div>
-                  <label className="block text-[10px] text-slate-400 mb-1">Footer Note (Optional)</label>
-                  <input type="text" value={footerNote} onChange={(e) => setFooterNote(e.target.value)} placeholder="© Your Brand" className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
-                </div>
-              </div>
-
-              {/* Safe Custom Theme Code */}
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Custom Theme Code (Safe CSS Overrides)</label>
-                <textarea
-                  rows={3}
-                  value={customThemeCss}
-                  onChange={(e) => setCustomThemeCss(e.target.value)}
-                  placeholder="--primary:#22c55e; --radius-card:18px;"
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-mono text-slate-100 focus:ring-2 focus:ring-indigo-500"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Strictly sanitized on save and render: HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Text Size</label>
-                  <select value={textSize} onChange={(e) => setTextSize(e.target.value)} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
-                    <option value="small">Small</option>
-                    <option value="normal">Normal</option>
-                    <option value="large">Large</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Mobile Grid</label>
-                  <select value={mobileCols} onChange={(e) => setMobileCols(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
-                    <option value={1}>1 / row</option>
-                    <option value={2}>2 / row</option>
-                    <option value={3}>3 / row</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Desktop Grid</label>
-                  <select value={desktopCols} onChange={(e) => setDesktopCols(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
-                    <option value={2}>2 / row</option>
-                    <option value={3}>3 / row</option>
-                    <option value={4}>4 / row</option>
-                  </select>
-                </div>
               </div>
 
               {saveFeedback && (

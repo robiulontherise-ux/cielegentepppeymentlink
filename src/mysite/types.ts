@@ -135,12 +135,26 @@ export interface SiteSettings {
   show_favicon?: boolean;
   logo_position?: 'left' | 'center' | 'right';
   account_icon_position?: 'left' | 'center' | 'right';
+  account_icon_color?: string;
+  account_icon_bg_color?: string;
   site_name_bold?: boolean;
   show_site_name?: boolean;
+  show_hero_heading?: boolean;
   site_name_color?: string;
   site_name_mode?: 'solid' | 'gradient';
   site_name_gradient?: { stops: string[]; angle: number };
   site_name_size?: string;
+  site_name_font_style?: 'sans' | 'geometric' | 'display' | 'serif' | 'mono';
+  notice_enabled?: boolean;
+  notice_text?: string;
+  notice_direction?: 'left' | 'right';
+  notice_speed?: 'slow' | 'normal' | 'fast';
+  notice_bg_color?: string;
+  notice_text_color?: string;
+  notice_size?: string;
+  notice_bold?: boolean;
+  notice_font_style?: 'sans' | 'geometric' | 'display' | 'serif' | 'mono';
+  post_style?: 'seamless' | 'boxed';
   primary_color: string;
   bg_color?: string;
   page_bg_mode?: 'solid' | 'linear' | 'radial';
@@ -165,9 +179,9 @@ export interface SiteSettings {
   footer_note?: string;
   social_links?: Array<{ label: string; url: string }>;
   text_size: string;
-  // Product / course grid columns. Mobile 1-3 (default 2), Desktop 2-4 (default 3).
+  // Product / course grid columns. Mobile 1-3 (default 2), Desktop 2-6 (default 3).
   mobile_cols?: 1 | 2 | 3;
-  desktop_cols?: 2 | 3 | 4;
+  desktop_cols?: 2 | 3 | 4 | 5 | 6;
   show_default_home: boolean;
   default_home_content: string;
   default_home_format_type?: 'standard' | 'code';

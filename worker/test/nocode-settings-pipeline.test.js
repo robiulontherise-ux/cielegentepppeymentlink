@@ -152,6 +152,21 @@ test('saveSettingsDocument persists across reload, pulls live brand logo without
       page_gradient: { stops: ['#061638', '#0a2558'], angle: 145 },
       footer_note: 'All rights reserved',
       custom_theme_css: '--accent: #38bdf8;',
+      site_name_font_style: 'geometric',
+      show_hero_heading: true,
+      account_icon_color: '#38bdf8',
+      account_icon_bg_color: '#0f172a',
+      notice_enabled: true,
+      notice_text: 'Free shipping today',
+      notice_direction: 'right',
+      notice_speed: 'fast',
+      notice_bg_color: '#1e293b',
+      notice_text_color: '#fef08a',
+      notice_size: 'large',
+      notice_bold: true,
+      notice_font_style: 'serif',
+      post_style: 'seamless',
+      desktop_cols: 6,
     },
   });
 
@@ -163,6 +178,13 @@ test('saveSettingsDocument persists across reload, pulls live brand logo without
   assert.equal(saveResult.settings.site_logo, logoUrl);
   assert.equal(saveResult.settings.show_logo, false);
   assert.equal(saveResult.settings.show_favicon, true);
+  assert.equal(saveResult.settings.desktop_cols, 6);
+  assert.equal(saveResult.settings.post_style, 'seamless');
+  assert.equal(saveResult.settings.site_name_font_style, 'geometric');
+  assert.equal(saveResult.settings.account_icon_color, '#38bdf8');
+  assert.equal(saveResult.settings.account_icon_bg_color, '#0f172a');
+  assert.equal(saveResult.settings.notice_enabled, true);
+  assert.equal(saveResult.settings.notice_text, 'Free shipping today');
 
   assert.equal(redeployCalls.length, 1);
   assert.equal(redeployCalls[0].path, '/api/nc/sites/12-000012/redeploy');
@@ -171,6 +193,17 @@ test('saveSettingsDocument persists across reload, pulls live brand logo without
   assert.equal(redeployCalls[0].body.design.showFavicon, true);
   assert.equal(redeployCalls[0].body.design.siteName, '');
   assert.equal(redeployCalls[0].body.design.siteNameMode, 'gradient');
+  assert.equal(redeployCalls[0].body.design.desktopCols, 6);
+  assert.equal(redeployCalls[0].body.design.postStyle, 'seamless');
+  assert.equal(redeployCalls[0].body.design.siteNameFontStyle, 'geometric');
+  assert.equal(redeployCalls[0].body.design.showHeroHeading, true);
+  assert.equal(redeployCalls[0].body.design.accountIconColor, '#38bdf8');
+  assert.equal(redeployCalls[0].body.design.accountIconBgColor, '#0f172a');
+  assert.equal(redeployCalls[0].body.design.noticeEnabled, true);
+  assert.equal(redeployCalls[0].body.design.noticeText, 'Free shipping today');
+  assert.equal(redeployCalls[0].body.design.noticeDirection, 'right');
+  assert.equal(redeployCalls[0].body.design.noticeSpeed, 'fast');
+  assert.equal(redeployCalls[0].body.design.noticeFontStyle, 'serif');
 
   const reloaded = await getHandler({
     env,
@@ -185,6 +218,17 @@ test('saveSettingsDocument persists across reload, pulls live brand logo without
   assert.equal(reloaded.settings.site_name_mode, 'gradient');
   assert.equal(reloaded.settings.footer_note, 'All rights reserved');
   assert.equal(reloaded.settings.custom_theme_css, '--accent: #38bdf8');
+  assert.equal(reloaded.settings.desktop_cols, 6);
+  assert.equal(reloaded.settings.post_style, 'seamless');
+  assert.equal(reloaded.settings.site_name_font_style, 'geometric');
+  assert.equal(reloaded.settings.show_hero_heading, true);
+  assert.equal(reloaded.settings.account_icon_color, '#38bdf8');
+  assert.equal(reloaded.settings.account_icon_bg_color, '#0f172a');
+  assert.equal(reloaded.settings.notice_enabled, true);
+  assert.equal(reloaded.settings.notice_text, 'Free shipping today');
+  assert.equal(reloaded.settings.notice_direction, 'right');
+  assert.equal(reloaded.settings.notice_speed, 'fast');
+  assert.equal(reloaded.settings.notice_font_style, 'serif');
 });
 
 test('saveSettingsDocument reports redeployed: false and honest redeploy_error when NC_MIDDLE_WORKER fails', async () => {

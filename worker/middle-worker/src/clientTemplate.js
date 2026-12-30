@@ -24,13 +24,27 @@ export const DEFAULT_DESIGN = Object.freeze({
   showFavicon: true,
   logoPosition: 'left',
   accountIconPosition: 'right',
+  accountIconColor: '',
+  accountIconBgColor: '',
   showSiteName: true,
+  showHeroHeading: false,
   siteNameBold: true,
   siteNameColor: '',
   siteNameMode: 'solid',
   siteNameGradientStops: [],
   siteNameGradientAngle: 90,
   siteNameSize: 'normal',
+  siteNameFontStyle: 'sans',
+  noticeEnabled: false,
+  noticeText: '',
+  noticeDirection: 'left',
+  noticeSpeed: 'normal',
+  noticeBgColor: '#0f172a',
+  noticeTextColor: '#f8fafc',
+  noticeSize: 'normal',
+  noticeBold: false,
+  noticeFontStyle: 'sans',
+  postStyle: 'seamless',
   footerNote: '',
   primaryColor: '#10b981',
   bgColor: '#050505',
@@ -54,7 +68,7 @@ export const DEFAULT_DESIGN = Object.freeze({
   btnSize: 'md',
   textSize: 'md',
   cardSize: 'md',
-  // Product grid columns: mobile 1-3 (default 2), desktop 2-4 (default 3).
+  // Product grid columns: mobile 1-3 (default 2), desktop 2-6 (default 3).
   mobileCols: 2,
   desktopCols: 3,
   orderAccessLabel: 'Order Access',
@@ -68,6 +82,18 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const RADIUS_RE = /^\d{1,2}px$/;
 const SIZE_VALUES = new Set(['sm', 'md', 'lg']);
 const BG_MODE_VALUES = new Set(['solid', 'linear', 'radial']);
+const FONT_STYLE_STACKS = Object.freeze({
+  sans: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+  geometric: "'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif",
+  display: "'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif",
+  serif: "Georgia,'Times New Roman',Cambria,serif",
+  mono: "ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace",
+});
+const NOTICE_SPEED_SECONDS = Object.freeze({
+  slow: '28s',
+  normal: '18s',
+  fast: '10s',
+});
 const CATEGORY_ID_RE = /^[a-z0-9_-]{1,40}$/;
 const UNSAFE_CSS_RE = /(@import\b|@charset\b|@namespace\b|@document\b|javascript\s*:|vbscript\s*:|expression\s*\(|-moz-binding\s*:|behavior\s*:|progid\s*:|data\s*:\s*(?:text\/html|application\/))/i;
 
@@ -331,6 +357,27 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
   const rawCustomCss = pickBranding('custom_theme_css', 'customThemeCss');
   const rawBgMode = input.page_bg_mode !== undefined ? input.page_bg_mode : pickBranding('bg_mode', 'bgMode');
 
+  const safeFontStyle = (val, fb = 'sans') => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return Object.prototype.hasOwnProperty.call(FONT_STYLE_STACKS, norm) ? norm : fb;
+  };
+  const safePostStyle = (val, fb = 'seamless') => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'boxed' || norm === 'seamless' ? norm : fb;
+  };
+  const safeNoticeDir = (val, fb = 'left') => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'right' || norm === 'left' ? norm : fb;
+  };
+  const safeNoticeSpeed = (val, fb = 'normal') => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'slow' || norm === 'fast' || norm === 'normal' ? norm : fb;
+  };
+  const rawAcctColor = pickBranding('account_icon_color', 'accountIconColor');
+  const nextAcctColor = rawAcctColor === '' ? '' : safeHex(rawAcctColor, fallback.accountIconColor || '');
+  const rawAcctBg = pickBranding('account_icon_bg_color', 'accountIconBgColor');
+  const nextAcctBg = rawAcctBg === '' ? '' : safeHex(rawAcctBg, fallback.accountIconBgColor || '');
+
   return {
     siteName: safeClearableText(input.siteName, fallback.siteName, 80),
     tagline: safeClearableText(input.tagline, fallback.tagline, 160),
@@ -343,13 +390,27 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
       pickBranding('account_icon_position', 'accountIconPosition'),
       fallback.accountIconPosition || 'right',
     ),
+    accountIconColor: nextAcctColor,
+    accountIconBgColor: nextAcctBg,
     showSiteName: parseBool(pickBranding('show_site_name', 'showSiteName'), fallback.showSiteName !== false),
+    showHeroHeading: parseBool(pickBranding('show_hero_heading', 'showHeroHeading'), fallback.showHeroHeading === true),
     siteNameBold: parseBool(pickBranding('site_name_bold', 'siteNameBold'), fallback.siteNameBold !== false),
     siteNameColor: nextNameColor,
     siteNameMode: safeNameMode(pickBranding('site_name_mode', 'siteNameMode'), fallback.siteNameMode || 'solid'),
     siteNameGradientStops: pickGradientStops(rawNameSpec, 'site_name_gradient_stops', 'siteNameGradientStops', fallback.siteNameGradientStops || []),
     siteNameGradientAngle: pickGradientAngle(rawNameSpec, 'site_name_gradient_angle', 'siteNameGradientAngle', fallback.siteNameGradientAngle ?? 90),
     siteNameSize: safeBrandNameSize(pickBranding('site_name_size', 'siteNameSize'), fallback.siteNameSize || 'normal'),
+    siteNameFontStyle: safeFontStyle(pickBranding('site_name_font_style', 'siteNameFontStyle'), fallback.siteNameFontStyle || 'sans'),
+    noticeEnabled: parseBool(pickBranding('notice_enabled', 'noticeEnabled'), fallback.noticeEnabled === true),
+    noticeText: safeClearableText(pickBranding('notice_text', 'noticeText'), fallback.noticeText || '', 300),
+    noticeDirection: safeNoticeDir(pickBranding('notice_direction', 'noticeDirection'), fallback.noticeDirection || 'left'),
+    noticeSpeed: safeNoticeSpeed(pickBranding('notice_speed', 'noticeSpeed'), fallback.noticeSpeed || 'normal'),
+    noticeBgColor: safeHex(pickBranding('notice_bg_color', 'noticeBgColor'), fallback.noticeBgColor || '#0f172a'),
+    noticeTextColor: safeHex(pickBranding('notice_text_color', 'noticeTextColor'), fallback.noticeTextColor || '#f8fafc'),
+    noticeSize: safeBrandNameSize(pickBranding('notice_size', 'noticeSize'), fallback.noticeSize || 'normal'),
+    noticeBold: parseBool(pickBranding('notice_bold', 'noticeBold'), fallback.noticeBold === true),
+    noticeFontStyle: safeFontStyle(pickBranding('notice_font_style', 'noticeFontStyle'), fallback.noticeFontStyle || 'sans'),
+    postStyle: safePostStyle(pickBranding('post_style', 'postStyle'), fallback.postStyle || 'seamless'),
     footerNote: safeClearableText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(pickBranding('primary_color', 'primaryColor'), fallback.primaryColor),
     bgColor: safeHex(pickBranding('bg_color', 'bgColor'), fallback.bgColor),
@@ -376,7 +437,7 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     textSize: safeSize(input.textSize, fallback.textSize),
     cardSize: safeSize(input.cardSize, fallback.cardSize),
     mobileCols: safeCols(input.mobileCols, fallback.mobileCols || 2, [1, 2, 3]),
-    desktopCols: safeCols(input.desktopCols, fallback.desktopCols || 3, [2, 3, 4]),
+    desktopCols: safeCols(input.desktopCols, fallback.desktopCols || 3, [2, 3, 4, 5, 6]),
     orderAccessLabel: safeClearableText(input.orderAccessLabel, fallback.orderAccessLabel, 40),
     orderAccessUrl: safeHref(input.orderAccessUrl ?? fallback.orderAccessUrl),
     orderAccessEnabled: input.orderAccessEnabled === undefined
@@ -753,6 +814,19 @@ function getThemeDesign(env) {
     const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
     return norm === 'small' || norm === 'large' ? norm : 'normal';
   };
+  const safeFontStyleLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'geometric' || norm === 'display' || norm === 'serif' || norm === 'mono' ? norm : 'sans';
+  };
+  const safePostStyleLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'boxed' ? 'boxed' : 'seamless';
+  };
+  const safeNoticeDirLocal = (val) => (String(val || '').trim().toLowerCase() === 'right' ? 'right' : 'left');
+  const safeNoticeSpeedLocal = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'slow' || norm === 'fast' ? norm : 'normal';
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || ''),
@@ -763,7 +837,10 @@ function getThemeDesign(env) {
     showFavicon: parseBool(d.showFavicon ?? d.show_favicon, true),
     logoPosition: safePosition(d.logoPosition ?? d.logo_position, 'left'),
     accountIconPosition: safePosition(d.accountIconPosition ?? d.account_icon_position, 'right'),
+    accountIconColor: safeOptColor(d.accountIconColor ?? d.account_icon_color),
+    accountIconBgColor: safeOptColor(d.accountIconBgColor ?? d.account_icon_bg_color),
     showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
+    showHeroHeading: parseBool(d.showHeroHeading ?? d.show_hero_heading, false),
     siteNameBold: parseBool(d.siteNameBold ?? d.site_name_bold, true),
     siteNameColor: safeColor(
       typeof (d.siteNameColor ?? d.site_name_color) === 'string'
@@ -781,6 +858,17 @@ function getThemeDesign(env) {
       90
     ),
     siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
+    siteNameFontStyle: safeFontStyleLocal(d.siteNameFontStyle ?? d.site_name_font_style),
+    noticeEnabled: parseBool(d.noticeEnabled ?? d.notice_enabled, false),
+    noticeText: String(d.noticeText ?? d.notice_text ?? '').trim().slice(0, 300),
+    noticeDirection: safeNoticeDirLocal(d.noticeDirection ?? d.notice_direction),
+    noticeSpeed: safeNoticeSpeedLocal(d.noticeSpeed ?? d.notice_speed),
+    noticeBgColor: safeColor(d.noticeBgColor ?? d.notice_bg_color, '#0f172a'),
+    noticeTextColor: safeColor(d.noticeTextColor ?? d.notice_text_color, '#f8fafc'),
+    noticeSize: safeBrandNameSize(d.noticeSize ?? d.notice_size),
+    noticeBold: parseBool(d.noticeBold ?? d.notice_bold, false),
+    noticeFontStyle: safeFontStyleLocal(d.noticeFontStyle ?? d.notice_font_style),
+    postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
@@ -823,7 +911,7 @@ function getThemeDesign(env) {
     textSize: safeSize(d.textSize, 'md'),
     cardSize: safeSize(d.cardSize, 'md'),
     mobileCols: safeCols(d.mobileCols, 2, [1, 2, 3]),
-    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
+    desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4, 5, 6]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
     orderAccessEnabled: d.orderAccessEnabled === true,
@@ -834,10 +922,25 @@ function getThemeDesign(env) {
   };
 }
 
+const FONT_STACKS_RUNTIME = {
+  sans: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+  geometric: "'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif",
+  display: "'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif",
+  serif: "Georgia,'Times New Roman',Cambria,serif",
+  mono: "ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace",
+};
+
+function fontStackFor(styleKey) {
+  const k = String(styleKey || 'sans').trim().toLowerCase();
+  return FONT_STACKS_RUNTIME[k] || FONT_STACKS_RUNTIME.sans;
+}
+
 function themeVars(design) {
   const pageBg = buildGradientCssLocal(design.bgMode, design.bgGradientStops, design.bgGradientAngle, design.bgColor) || design.bgColor;
   const headerBg = buildGradientCssLocal(design.headerBgMode, design.headerBgGradientStops, design.headerBgGradientAngle, design.headerBgColor || '') || design.headerBgColor || design.bgColor;
   const footerBg = buildGradientCssLocal(design.footerBgMode, design.footerBgGradientStops, design.footerBgGradientAngle, design.footerBgColor || '') || design.footerBgColor || design.bgColor;
+  const acctColor = HEX_COLOR_RE.test(design.accountIconColor || '') ? design.accountIconColor : '';
+  const acctBg = HEX_COLOR_RE.test(design.accountIconBgColor || '') ? design.accountIconBgColor : '';
   return ':root{'
     + '--primary:' + design.primaryColor + ';'
     + '--bg:' + design.bgColor + ';'
@@ -847,6 +950,8 @@ function themeVars(design) {
     + '--card:' + design.cardBgColor + ';'
     + '--text:' + design.textColor + ';'
     + '--btn-text:' + design.btnTextColor + ';'
+    + (acctColor ? '--acct-icon-color:' + acctColor + ';' : '')
+    + (acctBg ? '--acct-icon-bg:' + acctBg + ';--acct-icon-border:' + acctBg + ';' : '')
     + '--radius-btn:' + design.btnRadius + ';'
     + '--radius-card:' + design.cardRadius + ';'
     + '--btn-padding:' + BUTTON_PADDING[design.btnSize] + ';'
@@ -1053,10 +1158,11 @@ function postHref(post) {
     + '/' + encodeURIComponent((post && post.slug) || '');
 }
 
-function renderCards(posts, emptyMessage) {
+function renderCards(posts, emptyMessage, design) {
   const list = publicPosts(posts);
   if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
-  return '<div class="grid">' + list.map((post, index) => {
+  const styleClass = (design && design.postStyle === 'boxed') ? 'grid-boxed' : 'grid-seamless';
+  return '<div class="grid ' + styleClass + '">' + list.map((post, index) => {
     const thumb = postThumb(post);
     return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
       + '<div class="thumb">' + (thumb
@@ -1175,8 +1281,10 @@ function renderLayout(options) {
   const isGradientName = rawNameMode === 'gradient' && nameStops.length >= 2;
   const rawNameSize = String(design.siteNameSize ?? design.site_name_size ?? 'normal').trim().toLowerCase();
   const siteNameFontSize = rawNameSize === 'small' ? '0.95rem' : (rawNameSize === 'large' ? '1.35rem' : '1.1rem');
+  const siteNameFontFamily = fontStackFor(design.siteNameFontStyle ?? design.site_name_font_style);
   const brandNameStyle = 'font-weight:' + (siteNameBold ? '700' : '400')
     + ';font-size:' + siteNameFontSize
+    + ';font-family:' + siteNameFontFamily
     + (isGradientName
       ? ';background:linear-gradient(' + nameAngle + 'deg,' + nameStops.join(',') + ');-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent'
       : (siteNameColor ? ';color:' + siteNameColor : ''));
@@ -1299,15 +1407,21 @@ function renderLayout(options) {
     + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
-    + '.card{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
+    + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
     + 'transition:transform .25s ease,box-shadow .25s ease,border-color .25s ease}'
-    + '.card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.28);border-color:var(--primary)}'
+    + '.grid-boxed .card{background:var(--card);border:1px solid rgba(255,255,255,.08)}'
+    + '.grid-boxed .card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.28);border-color:var(--primary)}'
+    + '.grid-seamless .card{background:transparent;border:0;border-radius:0;overflow:visible}'
+    + '.grid-seamless .card:hover{transform:translateY(-3px)}'
+    + '.grid-seamless .card:hover .thumb img{transform:scale(1.03)}'
     + '.thumb{width:100%;aspect-ratio:16/10;overflow:hidden;background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center}'
-    + '.thumb img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.grid-seamless .thumb{border-radius:var(--radius-card)}'
+    + '.thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s ease}'
     + '.thumb-fallback{font-size:2rem;font-weight:700;color:var(--primary);opacity:.6}'
     + '.card img{width:100%;height:100%;object-fit:cover;display:block}'
     + '.card-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}'
+    + '.grid-seamless .card-body{padding:12px 2px 6px}'
     + '.card h3{margin:0;font-size:1.05rem}.price{color:var(--primary);font-weight:700}'
     // Gadget authenticity + stock badges (always visible before checkout).
     + '.auth-badge{align-self:flex-start;display:inline-block;font-size:.68rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:rgba(245,158,11,.16);color:#fbbf24;border:1px solid rgba(245,158,11,.35)}'
@@ -1355,8 +1469,8 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.acct-btn:hover,.acct-btn.active{border-color:var(--primary);color:var(--primary)}'
     + '.acct-home{opacity:.78;border-style:dashed}'
     + '.acct-menu-wrap{position:relative;display:inline-flex;align-items:center}'
-    + '.acct-icon-btn{width:38px;height:38px;border-radius:999px;border:0;background:transparent;color:var(--text);opacity:.9;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .18s ease,color .18s ease,background .18s ease}'
-    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{opacity:1;color:var(--primary);background:rgba(255,255,255,.06)}'
+    + '.acct-icon-btn{width:38px;height:38px;border-radius:999px;border:1px solid var(--acct-icon-border,transparent);background:var(--acct-icon-bg,transparent);color:var(--acct-icon-color,var(--text));opacity:.95;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .18s ease,color .18s ease,background .18s ease,border-color .18s ease}'
+    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{opacity:1;filter:brightness(1.08)}'
     + '.acct-icon-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}'
     + '.acct-dropdown{position:absolute;top:calc(100% + 10px);right:0;width:min(260px,calc(100vw - 24px));background:var(--card);border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:8px;box-shadow:0 20px 44px rgba(0,0,0,.42);z-index:50;display:flex;flex-direction:column;gap:2px;animation:nc-fade-up .18s ease both}'
     + '.acct-dropdown[hidden]{display:none}'
@@ -1387,13 +1501,35 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.cur-item[draggable="true"]{cursor:grab}'
     + '.cur-lesson{border:1px dashed rgba(255,255,255,.18);border-radius:8px;padding:8px;margin-top:8px}'
     + '.cur-lesson input,.cur-item input{font-size:.82rem}'
+    + '.notice-bar{width:100%;overflow:hidden;white-space:nowrap;border-bottom:1px solid rgba(255,255,255,.08);padding:7px 0;position:relative}'
+    + '.notice-track{display:inline-flex;align-items:center;min-width:100%;will-change:transform}'
+    + '.notice-track.dir-left{animation:nc-marquee-left var(--notice-dur,18s) linear infinite}'
+    + '.notice-track.dir-right{animation:nc-marquee-right var(--notice-dur,18s) linear infinite}'
+    + '.notice-bar:hover .notice-track{animation-play-state:paused}'
+    + '.notice-item{display:inline-block;padding:0 40px}'
+    + '@keyframes nc-marquee-left{from{transform:translateX(0)}to{transform:translateX(-50%)}}'
+    + '@keyframes nc-marquee-right{from{transform:translateX(-50%)}to{transform:translateX(0)}}'
     + '@keyframes nc-fade-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}'
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + customThemeCssBlock(design)
-    + '</style></head><body>'
+    + '</style></head><body class="post-style-' + (design.postStyle === 'boxed' ? 'boxed' : 'seamless') + '">'
     + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
+    + ((() => {
+      const nt = String(design.noticeText || '').trim();
+      if (!design.noticeEnabled || !nt) return '';
+      const dir = design.noticeDirection === 'right' ? 'right' : 'left';
+      const dur = design.noticeSpeed === 'slow' ? '28s' : (design.noticeSpeed === 'fast' ? '10s' : '18s');
+      const nBg = HEX_COLOR_RE.test(design.noticeBgColor || '') ? design.noticeBgColor : '#0f172a';
+      const nColor = HEX_COLOR_RE.test(design.noticeTextColor || '') ? design.noticeTextColor : '#f8fafc';
+      const nSize = design.noticeSize === 'small' ? '0.8rem' : (design.noticeSize === 'large' ? '1.02rem' : '0.9rem');
+      const nWeight = design.noticeBold ? '700' : '500';
+      const nFont = fontStackFor(design.noticeFontStyle);
+      const item = '<span class="notice-item">' + escHtml(nt) + '</span>';
+      return '<div class="notice-bar" role="region" aria-label="Announcement" style="background:' + nBg + ';color:' + nColor + ';font-size:' + nSize + ';font-weight:' + nWeight + ';font-family:' + escHtml(nFont) + ';--notice-dur:' + dur + '">'
+        + '<div class="notice-track dir-' + dir + '">' + item + item + item + item + '</div></div>';
+    })())
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + ((String(design.footerNote || '').trim() || socialHtml)
       ? '<footer><div class="wrap foot">'
@@ -1469,16 +1605,18 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<span id="lpBrandWrap" style="display:inline-flex;align-items:center;gap:8px">'
     + (design.logoUrl ? '<img id="lpLogo" src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:24px;height:24px;border-radius:6px;object-fit:cover' + (design.showLogo === false ? ';display:none' : '') + '" />' : '')
     + '<span id="lpBrand" style="font-weight:700;font-size:.95rem">' + escHtml(design.siteName || 'Preview') + '</span></span>'
-    + '<span id="lpAcct" style="display:inline-flex;align-items:center" aria-hidden="true">'
-    + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
+    + '<span id="lpAcct" style="display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:999px" aria-hidden="true">'
+    + '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
     + '</span></div>'
-    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:10px">'
+    + '<div id="lpNotice" style="display:none;padding:5px 12px;font-size:.78rem;white-space:nowrap;overflow:hidden;border-bottom:1px solid rgba(255,255,255,.08)"></div>'
+    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border-radius:10px">'
     + '<div style="font-weight:600;margin-bottom:6px">Live Theme Preview</div>'
     + '<span id="lpBtn" style="display:inline-block;padding:6px 12px;border-radius:8px;font-weight:600;font-size:.82rem">Primary Button</span>'
     + '</div></div>'
     + '<div id="lpFooter" style="padding:8px 14px;font-size:.76rem;opacity:.75;border-top:1px solid rgba(255,255,255,.08)">Footer preview</div></div>'
-    + '<div style="margin-bottom:14px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)">'
-    + '<div style="font-weight:600;margin-bottom:8px">Brand Logo &amp; Favicon (Single Source of Truth)</div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)">'
+    + '<div style="font-weight:600;margin-bottom:8px">1. Logo &amp; Favicon</div>'
     + (design.logoUrl
       ? '<div class="row" style="margin-bottom:8px"><img src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid rgba(255,255,255,.15)" />'
         + '<span class="muted" style="word-break:break-all">' + escHtml(design.logoUrl) + '</span></div>'
@@ -1490,27 +1628,94 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div><label>Use Brand Logo as Favicon (Browser Tab &amp; Google Search)</label><select name="showFavicon">'
     + '<option value="true"' + (design.showFavicon !== false ? ' selected' : '') + '>ON — Used as favicon</option>'
     + '<option value="false"' + (design.showFavicon === false ? ' selected' : '') + '>OFF — Do not emit favicon</option></select></div>'
+    + '<div><label>Logo Position</label><select name="logoPosition">'
+    + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
+    + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px"><label>Theme Preset</label><div class="row" id="themePresets">'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">2. Website Name</div><div class="grid2">'
+    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
+    + '<div><label>Show Website Name</label><select name="showSiteName">'
+    + '<option value="true"' + (design.showSiteName !== false ? ' selected' : '') + '>Shown</option>'
+    + '<option value="false"' + (design.showSiteName === false ? ' selected' : '') + '>Hidden</option></select></div>'
+    + '<div><label>Text Mode</label><select name="siteNameMode">'
+    + '<option value="solid"' + (design.siteNameMode !== 'gradient' ? ' selected' : '') + '>Solid Color</option>'
+    + '<option value="gradient"' + (design.siteNameMode === 'gradient' ? ' selected' : '') + '>Gradient Text</option></select></div>'
+    + adminColorRow('siteNameColor', 'Solid Color', design.siteNameColor || design.textColor || '#ffffff')
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="siteNameGradientStops" value="' + escHtml((Array.isArray(design.siteNameGradientStops) ? design.siteNameGradientStops : []).join(', ')) + '" placeholder="#34d399, #38bdf8" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="siteNameGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.siteNameGradientAngle ?? 90) + '" /></div>'
+    + '<div><label>Bold</label><select name="siteNameBold">'
+    + '<option value="true"' + (design.siteNameBold !== false ? ' selected' : '') + '>Bold</option>'
+    + '<option value="false"' + (design.siteNameBold === false ? ' selected' : '') + '>Normal</option></select></div>'
+    + '<div><label>Text Size</label><select name="siteNameSize">'
+    + '<option value="small"' + (design.siteNameSize === 'small' ? ' selected' : '') + '>Small</option>'
+    + '<option value="normal"' + (design.siteNameSize !== 'small' && design.siteNameSize !== 'large' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="large"' + (design.siteNameSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
+    + '<div><label>Font Style</label><select name="siteNameFontStyle">'
+    + ['sans', 'geometric', 'display', 'serif', 'mono'].map((fs) => '<option value="' + fs + '"' + ((design.siteNameFontStyle || 'sans') === fs ? ' selected' : '') + '>' + fs.charAt(0).toUpperCase() + fs.slice(1) + '</option>').join('')
+    + '</select></div>'
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">3. Account Icon</div><div class="grid2">'
+    + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
+    + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
+    + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="left"' + (design.accountIconPosition === 'left' ? ' selected' : '') + '>Left</option></select></div>'
+    + adminColorRow('accountIconColor', 'Icon Color', design.accountIconColor || design.textColor || '#f4f4f5')
+    + adminColorRow('accountIconBgColor', 'Border / Background Color', design.accountIconBgColor || '')
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Notice / Marquee Bar</div><div class="grid2">'
+    + '<div><label>Enable Notice Bar</label><select name="noticeEnabled">'
+    + '<option value="false"' + (design.noticeEnabled !== true ? ' selected' : '') + '>OFF (Hidden)</option>'
+    + '<option value="true"' + (design.noticeEnabled === true ? ' selected' : '') + '>ON (Below Header)</option></select></div>'
+    + '<div><label>Notice Text <button type="button" class="btn-ghost" data-clear-input="noticeText" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="noticeText" value="' + escHtml(design.noticeText || '') + '" placeholder="Empty = bar hidden" /></div>'
+    + '<div><label>Direction</label><select name="noticeDirection">'
+    + '<option value="left"' + (design.noticeDirection !== 'right' ? ' selected' : '') + '>Right &rarr; Left</option>'
+    + '<option value="right"' + (design.noticeDirection === 'right' ? ' selected' : '') + '>Left &rarr; Right</option></select></div>'
+    + '<div><label>Speed</label><select name="noticeSpeed">'
+    + '<option value="slow"' + (design.noticeSpeed === 'slow' ? ' selected' : '') + '>Slow</option>'
+    + '<option value="normal"' + (design.noticeSpeed !== 'slow' && design.noticeSpeed !== 'fast' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="fast"' + (design.noticeSpeed === 'fast' ? ' selected' : '') + '>Fast</option></select></div>'
+    + adminColorRow('noticeBgColor', 'Background Color', design.noticeBgColor || '#0f172a')
+    + adminColorRow('noticeTextColor', 'Text Color', design.noticeTextColor || '#f8fafc')
+    + '<div><label>Size</label><select name="noticeSize">'
+    + '<option value="small"' + (design.noticeSize === 'small' ? ' selected' : '') + '>Small</option>'
+    + '<option value="normal"' + (design.noticeSize !== 'small' && design.noticeSize !== 'large' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="large"' + (design.noticeSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
+    + '<div><label>Bold</label><select name="noticeBold">'
+    + '<option value="false"' + (design.noticeBold !== true ? ' selected' : '') + '>Normal</option>'
+    + '<option value="true"' + (design.noticeBold === true ? ' selected' : '') + '>Bold</option></select></div>'
+    + '<div><label>Font Style</label><select name="noticeFontStyle">'
+    + ['sans', 'geometric', 'display', 'serif', 'mono'].map((fs) => '<option value="' + fs + '"' + ((design.noticeFontStyle || 'sans') === fs ? ' selected' : '') + '>' + fs.charAt(0).toUpperCase() + fs.slice(1) + '</option>').join('')
+    + '</select></div>'
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Layout &amp; Theme</div>'
+    + '<div style="margin-bottom:10px"><label>Theme Preset</label><div class="row" id="themePresets">'
     + '<button type="button" class="btn-ghost" data-preset="dark-emerald">Dark Emerald</button>'
     + '<button type="button" class="btn-ghost" data-preset="midnight-ocean">Midnight Ocean</button>'
     + '<button type="button" class="btn-ghost" data-preset="royal-purple">Royal Purple</button>'
     + '<button type="button" class="btn-ghost" data-preset="warm-sunset">Warm Sunset</button>'
     + '<button type="button" class="btn-ghost" data-preset="clean-light">Clean Light</button>'
     + '</div></div>'
-    + '<div class="grid2" style="margin-bottom:12px">'
-    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
+    + '<div class="grid2" style="margin-bottom:10px">'
+    + '<div><label>Post Style</label><select name="postStyle">'
+    + '<option value="seamless"' + (design.postStyle !== 'boxed' ? ' selected' : '') + '>Seamless (Flat &amp; Borderless)</option>'
+    + '<option value="boxed"' + (design.postStyle === 'boxed' ? ' selected' : '') + '>Boxed (Card Frame)</option></select></div>'
+    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
+    + [2, 3, 4, 5, 6].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
+    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
+    + '</select></div>'
+    + '<div><label>Show Hero Heading on Home</label><select name="showHeroHeading">'
+    + '<option value="false"' + (design.showHeroHeading !== true ? ' selected' : '') + '>OFF (No duplicate heading)</option>'
+    + '<option value="true"' + (design.showHeroHeading === true ? ' selected' : '') + '>ON (Show site name hero)</option></select></div>'
     + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
-    + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
-    + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
-    + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
-    + '<option value="left"' + (design.accountIconPosition === 'left' ? ' selected' : '') + '>Left</option></select></div>'
-    + '<div><label>Logo Position</label><select name="logoPosition">'
-    + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
-    + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
-    + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
     + '</div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">1. Full Page Background</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Full Page Background</div><div class="grid2">'
     + '<div><label>Mode</label><select name="bgMode">'
     + '<option value="solid"' + (design.bgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.bgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
@@ -1519,7 +1724,7 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div><label>Gradient Stops (2–3 hex)</label><input name="bgGradientStops" value="' + escHtml(bgStops.join(', ')) + '" placeholder="#050505, #0f172a, #1e293b" /></div>'
     + '<div><label>Gradient Angle (deg)</label><input name="bgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.bgGradientAngle ?? 135) + '" /></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">2. Header Bar</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Header Bar</div><div class="grid2">'
     + '<div><label>Mode</label><select name="headerBgMode">'
     + '<option value="solid"' + (design.headerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.headerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
@@ -1528,39 +1733,11 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div><label>Gradient Stops (2–3 hex)</label><input name="headerBgGradientStops" value="' + escHtml(headerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
     + '<div><label>Gradient Angle (deg)</label><input name="headerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.headerBgGradientAngle ?? 90) + '" /></div>'
     + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">3. Website Name Text</div><div class="grid2">'
-    + '<div><label>Show Website Name</label><select name="showSiteName">'
-    + '<option value="true"' + (design.showSiteName !== false ? ' selected' : '') + '>Shown</option>'
-    + '<option value="false"' + (design.showSiteName === false ? ' selected' : '') + '>Hidden</option></select></div>'
-    + '<div><label>Bold</label><select name="siteNameBold">'
-    + '<option value="true"' + (design.siteNameBold !== false ? ' selected' : '') + '>Bold</option>'
-    + '<option value="false"' + (design.siteNameBold === false ? ' selected' : '') + '>Normal</option></select></div>'
-    + '<div><label>Text Size</label><select name="siteNameSize">'
-    + '<option value="small"' + (design.siteNameSize === 'small' ? ' selected' : '') + '>Small</option>'
-    + '<option value="normal"' + (design.siteNameSize !== 'small' && design.siteNameSize !== 'large' ? ' selected' : '') + '>Normal</option>'
-    + '<option value="large"' + (design.siteNameSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
-    + '<div><label>Text Mode</label><select name="siteNameMode">'
-    + '<option value="solid"' + (design.siteNameMode !== 'gradient' ? ' selected' : '') + '>Solid Color</option>'
-    + '<option value="gradient"' + (design.siteNameMode === 'gradient' ? ' selected' : '') + '>Gradient Text</option></select></div>'
-    + adminColorRow('siteNameColor', 'Solid Color', design.siteNameColor || design.textColor || '#ffffff')
-    + '<div><label>Gradient Stops (2–3 hex)</label><input name="siteNameGradientStops" value="' + escHtml((Array.isArray(design.siteNameGradientStops) ? design.siteNameGradientStops : []).join(', ')) + '" placeholder="#34d399, #38bdf8" /></div>'
-    + '<div><label>Gradient Angle (deg)</label><input name="siteNameGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.siteNameGradientAngle ?? 90) + '" /></div>'
-    + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Cards &amp; Accents</div><div class="grid2">'
+    + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Cards &amp; Accents</div><div class="grid2">'
     + adminColorRow('cardBgColor', 'Card Solid Background', design.cardBgColor)
     + adminColorRow('primaryColor', 'Primary Accent', design.primaryColor)
     + adminColorRow('textColor', 'Body Text Color', design.textColor)
     + adminColorRow('btnTextColor', 'Button Text Color', design.btnTextColor)
-    + '</div></div>'
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Footer Bar</div><div class="grid2">'
-    + '<div><label>Mode</label><select name="footerBgMode">'
-    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
-    + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
-    + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
-    + adminColorRow('footerBgColor', 'Solid Colour', design.footerBgColor || design.bgColor)
-    + '<div><label>Gradient Stops (2–3 hex)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
-    + '<div><label>Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
-    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
     + '</div></div>'
     + '<div class="grid2">'
     + '<div><label>Button radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
@@ -1568,21 +1745,27 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
     + adminSizeSelect('textSize', 'Text size', design.textSize)
     + adminSizeSelect('cardSize', 'Card size', design.cardSize)
-    + '<div><label>Grid columns — mobile</label><select name="mobileCols">'
-    + [1, 2, 3].map((cols) => '<option value="' + cols + '"' + (design.mobileCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
-    + '</select></div>'
-    + '<div><label>Grid columns — desktop</label><select name="desktopCols">'
-    + [2, 3, 4].map((cols) => '<option value="' + cols + '"' + (design.desktopCols === cols ? ' selected' : '') + '>' + cols + ' per row</option>').join('')
-    + '</select></div>'
     + '<div><label>Order Access label</label><input name="orderAccessLabel" value="' + escHtml(design.orderAccessLabel) + '" /></div>'
     + '<div><label>Order Access URL</label><input name="orderAccessUrl" value="' + escHtml(design.orderAccessUrl) + '" placeholder="https://..." /></div>'
     + '<div><label>Order Access button</label><select name="orderAccessEnabled">'
     + '<option value="true"' + (design.orderAccessEnabled ? ' selected' : '') + '>Shown</option>'
     + '<option value="false"' + (design.orderAccessEnabled ? '' : ' selected') + '>Hidden</option></select></div>'
     + '</div>'
-    + '<div style="margin-top:12px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
+    + '<div style="margin-top:10px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
     + '<textarea name="customThemeCss" rows="3" placeholder="--primary:#22c55e; --radius-card:18px;">' + escHtml(design.customThemeCss || '') + '</textarea>'
     + '<p class="hint" style="margin:4px 0 0">Strictly sanitized: script/HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.</p></div>'
+    + '</div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">6. Footer Bar</div><div class="grid2">'
+    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
+    + '<div><label>Mode</label><select name="footerBgMode">'
+    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
+    + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
+    + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
+    + adminColorRow('footerBgColor', 'Solid Colour', design.footerBgColor || design.bgColor)
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
+    + '</div></div>'
     + '<div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
     + '<div class="msg" id="designMsg"></div></div></form></div>'
 
@@ -1721,6 +1904,13 @@ function updateThemePreview() {
   var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);
   var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);
   if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }
+  var lpFonts = {
+    sans: "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif",
+    geometric: "'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif",
+    display: "'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif",
+    serif: "Georgia,'Times New Roman',Cambria,serif",
+    mono: "ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace"
+  };
   if (lpHeader) {
     lpHeader.style.background = hdrPaint;
     lpHeader.style.color = form.textColor.value || '#f4f4f5';
@@ -1728,6 +1918,15 @@ function updateThemePreview() {
     lpHeader.style.justifyContent = 'space-between';
     var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';
     if (lpAcct) {
+      if (form.accountIconColor && form.accountIconColor.value) lpAcct.style.color = form.accountIconColor.value;
+      else lpAcct.style.color = form.textColor.value || '#f4f4f5';
+      if (form.accountIconBgColor && form.accountIconBgColor.value) {
+        lpAcct.style.background = form.accountIconBgColor.value;
+        lpAcct.style.border = '1px solid ' + form.accountIconBgColor.value;
+      } else {
+        lpAcct.style.background = 'transparent';
+        lpAcct.style.border = '1px solid transparent';
+      }
       if (acctPos === 'center') {
         lpAcct.style.order = '0';
         lpAcct.style.position = 'absolute';
@@ -1741,8 +1940,36 @@ function updateThemePreview() {
       }
     }
   }
-  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; }
-  if (lpCard) { lpCard.style.background = form.cardBgColor.value || '#111113'; lpCard.style.borderRadius = form.cardRadius.value || '10px'; }
+  var lpNotice = document.getElementById('lpNotice');
+  if (lpNotice) {
+    var nt = form.noticeText ? form.noticeText.value.trim() : '';
+    var ne = form.noticeEnabled && form.noticeEnabled.value === 'true';
+    if (ne && nt) {
+      lpNotice.style.display = 'block';
+      lpNotice.textContent = nt;
+      lpNotice.style.background = (form.noticeBgColor && form.noticeBgColor.value) || '#0f172a';
+      lpNotice.style.color = (form.noticeTextColor && form.noticeTextColor.value) || '#f8fafc';
+      lpNotice.style.fontWeight = (form.noticeBold && form.noticeBold.value === 'true') ? '700' : '500';
+      var nsz = form.noticeSize ? form.noticeSize.value : 'normal';
+      lpNotice.style.fontSize = nsz === 'small' ? '.72rem' : (nsz === 'large' ? '.88rem' : '.78rem');
+      lpNotice.style.fontFamily = lpFonts[(form.noticeFontStyle && form.noticeFontStyle.value) || 'sans'] || lpFonts.sans;
+    } else {
+      lpNotice.style.display = 'none';
+    }
+  }
+  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; lpFooter.textContent = (form.footerNote && form.footerNote.value.trim()) || 'Footer preview'; }
+  if (lpCard) {
+    var pStyle = form.postStyle ? form.postStyle.value : 'seamless';
+    if (pStyle === 'boxed') {
+      lpCard.style.background = form.cardBgColor.value || '#111113';
+      lpCard.style.border = '1px solid rgba(255,255,255,.12)';
+      lpCard.style.borderRadius = form.cardRadius.value || '10px';
+    } else {
+      lpCard.style.background = 'transparent';
+      lpCard.style.border = '0';
+      lpCard.style.borderRadius = '0';
+    }
+  }
   if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }
   if (lpBrand) {
     lpBrand.textContent = form.siteName.value.trim() || 'Preview';
@@ -1750,6 +1977,7 @@ function updateThemePreview() {
     lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';
     var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';
     lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');
+    lpBrand.style.fontFamily = lpFonts[(form.siteNameFontStyle && form.siteNameFontStyle.value) || 'sans'] || lpFonts.sans;
     if (form.siteNameMode && form.siteNameMode.value === 'gradient') {
       var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');
       if (nGrad.indexOf('gradient') >= 0) {
@@ -1923,7 +2151,10 @@ document.getElementById('designForm').addEventListener('submit', function (event
   payload.showLogo = payload.showLogo !== 'false';
   payload.showFavicon = payload.showFavicon !== 'false';
   payload.showSiteName = payload.showSiteName !== 'false';
+  payload.showHeroHeading = payload.showHeroHeading === 'true';
   payload.siteNameBold = payload.siteNameBold !== 'false';
+  payload.noticeEnabled = payload.noticeEnabled === 'true';
+  payload.noticeBold = payload.noticeBold === 'true';
   payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
   payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;
   payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
@@ -3025,7 +3256,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       const trimmedTag = String(design.tagline || '').trim();
       const heading = isShop
         ? 'Products'
-        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : trimmedSite);
+        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : (design.showHeroHeading === true ? trimmedSite : ''));
       const hero = (heading || trimmedTag)
         ? '<section class="hero">'
           + (heading ? '<h1>' + escHtml(heading) + '</h1>' : '')
@@ -3046,7 +3277,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         activeCat: selectedCat,
         siteType: siteType,
         canonical: url.origin + url.pathname,
-        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : ''),
+        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design),
       }));
     }
 

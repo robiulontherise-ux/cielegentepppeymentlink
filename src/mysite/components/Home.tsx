@@ -161,14 +161,15 @@ const Home: React.FC<HomeProps> = ({
               const standardPosts = filteredPosts.filter(p => !p.show_as_landing);
               if (standardPosts.length === 0) return null;
 
-              // Grid columns come from site_settings (`mobile_cols` 1-3 / `desktop_cols` 2-4).
+              // Grid columns come from site_settings (`mobile_cols` 1-3 / `desktop_cols` 2-6).
               // Tailwind needs literal class names, so every combination is listed here.
               const mobileCols = [1, 2, 3].includes(Number(siteSettings?.mobile_cols))
                 ? Number(siteSettings?.mobile_cols)
                 : 2;
-              const desktopCols = [2, 3, 4].includes(Number(siteSettings?.desktop_cols))
+              const desktopCols = [2, 3, 4, 5, 6].includes(Number(siteSettings?.desktop_cols))
                 ? Number(siteSettings?.desktop_cols)
                 : 3;
+              const isBoxed = siteSettings?.post_style === 'boxed';
               const MOBILE_GRID: Record<number, string> = {
                 1: 'grid-cols-1',
                 2: 'grid-cols-2',
@@ -178,6 +179,8 @@ const Home: React.FC<HomeProps> = ({
                 2: 'lg:grid-cols-2',
                 3: 'lg:grid-cols-3',
                 4: 'lg:grid-cols-4',
+                5: 'lg:grid-cols-5',
+                6: 'lg:grid-cols-6',
               };
               const gridClasses = standardPosts.length === 1
                 ? "max-w-md mx-auto"
@@ -189,10 +192,12 @@ const Home: React.FC<HomeProps> = ({
                     <div 
                       key={post.id}
                       onClick={() => onSelectPost(post)}
-                      className="group flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-indigo-500/50 transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10"
+                      className={isBoxed
+                        ? "group flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-indigo-500/50 transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10"
+                        : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}
                     >
                       {(post.show_thumbnail !== false) && (
-                        <div className="relative aspect-video overflow-hidden bg-slate-800">
+                        <div className={`relative aspect-video overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>
                           {post.thumbnail ? (
                             <img 
                               src={post.thumbnail} 

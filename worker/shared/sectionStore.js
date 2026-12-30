@@ -896,7 +896,11 @@ function sizeValue(value, fallback = 'medium') {
 // Product / course grid columns. Mobile: 1-3 (default 2), Desktop: 2-4 (default 3).
 // Only these exact integers are stored, so a KV document can never inject a CSS class.
 const MOBILE_GRID_COLS = Object.freeze([1, 2, 3]);
-const DESKTOP_GRID_COLS = Object.freeze([2, 3, 4]);
+const DESKTOP_GRID_COLS = Object.freeze([2, 3, 4, 5, 6]);
+const FONT_STYLE_VALUES = Object.freeze(['sans', 'geometric', 'display', 'serif', 'mono']);
+const POST_STYLE_VALUES = Object.freeze(['seamless', 'boxed']);
+const NOTICE_DIRECTION_VALUES = Object.freeze(['left', 'right']);
+const NOTICE_SPEED_VALUES = Object.freeze(['slow', 'normal', 'fast']);
 
 function gridCols(value, allowed, fallback) {
   const numeric = Math.trunc(Number(value));
@@ -955,6 +959,26 @@ function nameSizeValue(value, fallback = 'normal') {
   const raw = lower(value, 12);
   if (raw === 'medium') return 'normal';
   return NAME_SIZE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function fontStyleValue(value, fallback = 'sans') {
+  const raw = lower(value, 16);
+  return FONT_STYLE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function postStyleValue(value, fallback = 'seamless') {
+  const raw = lower(value, 16);
+  return POST_STYLE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function noticeDirectionValue(value, fallback = 'left') {
+  const raw = lower(value, 12);
+  return NOTICE_DIRECTION_VALUES.includes(raw) ? raw : fallback;
+}
+
+function noticeSpeedValue(value, fallback = 'normal') {
+  const raw = lower(value, 12);
+  return NOTICE_SPEED_VALUES.includes(raw) ? raw : fallback;
 }
 
 function safeAngle(value, fallback = 135) {
@@ -1109,13 +1133,27 @@ export function normalizeSiteSettings(row = {}) {
     show_logo: flag(source.show_logo ?? source.showLogo, true),
     show_favicon: flag(source.show_favicon ?? source.showFavicon, true),
     show_site_name: flag(source.show_site_name ?? source.showSiteName, true),
+    show_hero_heading: flag(source.show_hero_heading ?? source.showHeroHeading, false),
     logo_position: positionValue(source.logo_position ?? source.logoPosition, 'left'),
     account_icon_position: positionValue(source.account_icon_position ?? source.accountIconPosition, 'right'),
+    account_icon_color: optionalHexColor(source.account_icon_color ?? source.accountIconColor, ''),
+    account_icon_bg_color: optionalHexColor(source.account_icon_bg_color ?? source.accountIconBgColor, ''),
     site_name_color: optionalHexColor(source.site_name_color ?? source.siteNameColor, '#ffffff'),
     site_name_mode: siteNameMode,
     site_name_gradient: siteNameGradient,
     site_name_size: nameSizeValue(source.site_name_size ?? source.siteNameSize, 'normal'),
     site_name_bold: flag(source.site_name_bold ?? source.siteNameBold, true),
+    site_name_font_style: fontStyleValue(source.site_name_font_style ?? source.siteNameFontStyle, 'sans'),
+    notice_enabled: flag(source.notice_enabled ?? source.noticeEnabled, false),
+    notice_text: text(source.notice_text ?? source.noticeText, 300),
+    notice_direction: noticeDirectionValue(source.notice_direction ?? source.noticeDirection, 'left'),
+    notice_speed: noticeSpeedValue(source.notice_speed ?? source.noticeSpeed, 'normal'),
+    notice_bg_color: hexColor(source.notice_bg_color ?? source.noticeBgColor, '#0f172a'),
+    notice_text_color: hexColor(source.notice_text_color ?? source.noticeTextColor, '#f8fafc'),
+    notice_size: nameSizeValue(source.notice_size ?? source.noticeSize, 'normal'),
+    notice_bold: flag(source.notice_bold ?? source.noticeBold, false),
+    notice_font_style: fontStyleValue(source.notice_font_style ?? source.noticeFontStyle, 'sans'),
+    post_style: postStyleValue(source.post_style ?? source.postStyle, 'seamless'),
     primary_color: hexColor(source.primary_color ?? source.primaryColor, '#10b981'),
     bg_color: hexColor(source.bg_color ?? source.bgColor, '#050505'),
     page_bg_mode: pageBgMode,
@@ -1175,13 +1213,27 @@ export function publicSiteSettings(row = {}) {
     show_logo: settings.show_logo,
     show_favicon: settings.show_favicon,
     show_site_name: settings.show_site_name,
+    show_hero_heading: settings.show_hero_heading,
     logo_position: settings.logo_position,
     account_icon_position: settings.account_icon_position,
+    account_icon_color: settings.account_icon_color,
+    account_icon_bg_color: settings.account_icon_bg_color,
     site_name_color: settings.site_name_color,
     site_name_mode: settings.site_name_mode,
     site_name_gradient: settings.site_name_gradient,
     site_name_size: settings.site_name_size,
     site_name_bold: settings.site_name_bold,
+    site_name_font_style: settings.site_name_font_style,
+    notice_enabled: settings.notice_enabled,
+    notice_text: settings.notice_text,
+    notice_direction: settings.notice_direction,
+    notice_speed: settings.notice_speed,
+    notice_bg_color: settings.notice_bg_color,
+    notice_text_color: settings.notice_text_color,
+    notice_size: settings.notice_size,
+    notice_bold: settings.notice_bold,
+    notice_font_style: settings.notice_font_style,
+    post_style: settings.post_style,
     primary_color: settings.primary_color,
     bg_color: settings.bg_color,
     page_bg_mode: settings.page_bg_mode,

@@ -209,7 +209,7 @@ test('header applies logo_position, show_site_name, site_name_bold, site_name_co
     site_name_size: 'large',
   });
   assert.match(centerHtml, /class="wrap nav nav-center"/);
-  assert.match(centerHtml, /font-weight:400;font-size:1\.35rem;color:#38bdf8/);
+  assert.match(centerHtml, /font-weight:400;font-size:1\.35rem;font-family:[^"]+;color:#38bdf8/);
   assert.match(centerHtml, />Center Brand</);
 
   const rightLogoOnlyHtml = await fetchHomeHtml({
@@ -233,7 +233,7 @@ test('header applies logo_position, show_site_name, site_name_bold, site_name_co
   });
   assert.match(smallNameHtml, /class="wrap nav"/);
   assert.doesNotMatch(smallNameHtml, /class="wrap nav (?:nav-center|nav-right)"/);
-  assert.match(smallNameHtml, /style="font-weight:700;font-size:0\.95rem"/);
+  assert.match(smallNameHtml, /style="font-weight:700;font-size:0\.95rem;font-family:[^"]+"/);
   assert.match(smallNameHtml, /Small &lt;Brand&gt;/);
   assert.doesNotMatch(smallNameHtml, /invalid-color/);
 });
@@ -273,7 +273,7 @@ test('undefined branding fields preserve clean legacy defaults', async () => {
   assert.match(legacyHtml, /<div class="wrap nav">/);
   assert.doesNotMatch(legacyHtml, /rel="icon"/);
   assert.doesNotMatch(legacyHtml, /brand-dot/, 'no fake brand-dot on legacy sites without a logo');
-  assert.match(legacyHtml, /<span class="brand-name" style="font-weight:700;font-size:1\.1rem">Legacy Shop<\/span>/);
+  assert.match(legacyHtml, /<span class="brand-name" style="font-weight:700;font-size:1\.1rem;font-family:[^"]+">Legacy Shop<\/span>/);
 });
 
 test('showLogo: true with showFavicon: false renders header logo while omitting favicon and logo og:image fallback', async () => {
@@ -324,7 +324,7 @@ test('siteNameMode gradient renders clipped gradient text and rejects unsafe sto
   assert.doesNotMatch(html, /body\{display:none\}/);
 });
 
-test('embedded /admin design panel places live preview before inputs, uses Brand logo notice, and shows 5 labeled section boxes', async () => {
+test('embedded /admin design panel places live preview before inputs, uses Brand logo notice, and shows 6 serial sections', async () => {
   const source = buildClientWorkerSource({ design: { ...DEFAULT_DESIGN, siteName: 'Demo' } });
   const previewIdx = source.indexOf('id="themeLivePreview"');
   const firstInputIdx = source.indexOf('name="siteName"', source.indexOf('id="designForm"'));
@@ -332,13 +332,102 @@ test('embedded /admin design panel places live preview before inputs, uses Brand
   assert.ok(firstInputIdx > 0, 'embedded /admin should contain design form inputs');
   assert.ok(previewIdx < firstInputIdx, 'live preview should appear before the form inputs');
   assert.match(source, /Please upload your logo in My Section &rarr; Brands/);
-  assert.match(source, /Show Logo on Website Header/);
-  assert.match(source, /Use Brand Logo as Favicon/);
-  assert.match(source, /1\. Full Page Background/);
-  assert.match(source, /2\. Header Bar/);
-  assert.match(source, /3\. Website Name Text/);
-  assert.match(source, /4\. Cards &amp; Accents/);
-  assert.match(source, /5\. Footer Bar/);
+  assert.match(source, /1\. Logo &amp; Favicon/);
+  assert.match(source, /2\. Website Name/);
+  assert.match(source, /3\. Account Icon/);
+  assert.match(source, /4\. Notice \/ Marquee Bar/);
+  assert.match(source, /5\. Layout &amp; Theme/);
+  assert.match(source, /6\. Footer Bar/);
   assert.doesNotMatch(source, /name="site_favicon"/, 'duplicate favicon input must be removed');
 });
+
+test('home page does NOT render duplicate h1 siteName hero by default; honors showHeroHeading and tagline', async () => {
+  const defaultHome = await fetchHomeHtml({ ...DEFAULT_DESIGN, siteName: 'NoDup Brand', tagline: '' });
+  assert.doesNotMatch(defaultHome, /<section class="hero">/i);
+  assert.doesNotMatch(defaultHome, /<h1>NoDup Brand<\/h1>/i);
+  assert.match(defaultHome, /<span class="brand-name"[^>]*>NoDup Brand<\/span>/);
+
+  const taglineHome = await fetchHomeHtml({ ...DEFAULT_DESIGN, siteName: 'NoDup Brand', tagline: 'Fresh drops daily' });
+  assert.match(taglineHome, /<section class="hero"><p>Fresh drops daily<\/p><\/section>/);
+  assert.doesNotMatch(taglineHome, /<h1>NoDup Brand<\/h1>/i);
+
+  const heroEnabled = await fetchHomeHtml({ ...DEFAULT_DESIGN, siteName: 'Hero Brand', showHeroHeading: true });
+  assert.match(heroEnabled, /<section class="hero"><h1>Hero Brand<\/h1><\/section>/);
+});
+
+test('desktopCols supports 2-6 and postStyle defaults to seamless flat layout', async () => {
+  for (const cols of [2, 3, 4, 5, 6]) {
+    const clean = sanitizeDesign({ ...DEFAULT_DESIGN, desktopCols: cols });
+    assert.equal(clean.desktopCols, cols);
+    const html = await fetchHomeHtml(clean);
+    assert.match(html, new RegExp(`--cols-desktop:${cols};`));
+  }
+  assert.equal(sanitizeDesign({ ...DEFAULT_DESIGN, desktopCols: 9 }).desktopCols, 3);
+  assert.equal(sanitizeDesign({ ...DEFAULT_DESIGN }).postStyle, 'seamless');
+  assert.equal(sanitizeDesign({ ...DEFAULT_DESIGN, postStyle: 'boxed' }).postStyle, 'boxed');
+  assert.equal(sanitizeDesign({ ...DEFAULT_DESIGN, postStyle: 'weird' }).postStyle, 'seamless');
+
+  const seamlessHtml = await fetchHomeHtml({ ...DEFAULT_DESIGN, postStyle: 'seamless' });
+  assert.match(seamlessHtml, /class="post-style-seamless"/);
+  assert.match(seamlessHtml, /\.grid-seamless \.card\{background:transparent;border:0/);
+
+  const boxedHtml = await fetchHomeHtml({ ...DEFAULT_DESIGN, postStyle: 'boxed' });
+  assert.match(boxedHtml, /class="post-style-boxed"/);
+});
+
+test('siteNameFontStyle, account icon colors, and marquee notice bar render and sanitize safely', async () => {
+  const dirty = sanitizeDesign({
+    ...DEFAULT_DESIGN,
+    siteName: 'Styled Brand',
+    siteNameFontStyle: 'evil-font',
+    accountIconColor: 'javascript:alert(1)',
+    accountIconBgColor: '#1e293b',
+    noticeEnabled: true,
+    noticeText: '  <b>Big Sale</b>  ',
+    noticeDirection: 'diagonal',
+    noticeSpeed: 'warp',
+    noticeBgColor: '#111827',
+    noticeTextColor: '#fde047',
+    noticeFontStyle: 'serif',
+    noticeBold: true,
+  });
+  assert.equal(dirty.siteNameFontStyle, 'sans');
+  assert.equal(dirty.accountIconColor, '');
+  assert.equal(dirty.accountIconBgColor, '#1e293b');
+  assert.equal(dirty.noticeDirection, 'left');
+  assert.equal(dirty.noticeSpeed, 'normal');
+  assert.equal(dirty.noticeFontStyle, 'serif');
+
+  const valid = sanitizeDesign({
+    ...DEFAULT_DESIGN,
+    siteName: 'Mono Brand',
+    siteNameFontStyle: 'mono',
+    accountIconColor: '#38bdf8',
+    accountIconBgColor: '#0f172a',
+    noticeEnabled: true,
+    noticeText: 'Flash Sale <Now>',
+    noticeDirection: 'right',
+    noticeSpeed: 'fast',
+    noticeBgColor: '#0f172a',
+    noticeTextColor: '#fde047',
+    noticeSize: 'large',
+    noticeBold: true,
+    noticeFontStyle: 'display',
+  });
+  const html = await fetchHomeHtml(valid);
+  assert.match(html, /--acct-icon-color:#38bdf8;/);
+  assert.match(html, /--acct-icon-bg:#0f172a;/);
+  assert.match(html, /ui-monospace/);
+  assert.match(html, /class="notice-bar"/);
+  assert.match(html, /class="notice-track dir-right"/);
+  assert.match(html, /--notice-dur:10s/);
+  assert.match(html, /Flash Sale &lt;Now&gt;/);
+  assert.match(html, /prefers-reduced-motion: reduce/);
+
+  const emptyNotice = await fetchHomeHtml({ ...valid, noticeText: '   ' });
+  assert.doesNotMatch(emptyNotice, /class="notice-bar"/);
+  const disabledNotice = await fetchHomeHtml({ ...valid, noticeEnabled: false });
+  assert.doesNotMatch(disabledNotice, /class="notice-bar"/);
+});
+
 
