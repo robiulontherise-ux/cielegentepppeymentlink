@@ -626,6 +626,19 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const stamp = new Date().toISOString();
   const mode = settings.site_mode === 'external_site' ? 'external_site' : 'nocode';
   const siteUrl = host ? `https://${host}` : (subdomain ? `https://${subdomain}` : '');
+
+  const existingSubBare = subdomain ? ((await readKvJson(kv, subdomain, null)) || {}) : {};
+  const existingSubInternal = subdomain ? ((await readKvJson(kv, subdomainRegistryKey(subdomain), null)) || {}) : {};
+  const subdomainWorkerUrl = String(
+    existingSubBare.client_worker_url
+    || existingSubBare.worker_url
+    || existingSubInternal.client_worker_url
+    || existingSubInternal.worker_url
+    || (subdomain ? `https://${subdomain}` : ''),
+  ).trim();
+  const existingSubIsNoCode = String(existingSubBare.mode || existingSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
+    || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode';
+
   const internal = {
     client_id: clientId,
     brand_id: brandId || '',
@@ -633,13 +646,27 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     site_name: settings.site_name,
     site_type: settings.site_type,
     mode,
+    site_mode: mode,
     hostname: host || subdomain,
     site_url: siteUrl,
     status: 'on',
     updated_at: stamp,
   };
+  if (mode === 'nocode' && subdomainWorkerUrl) {
+    internal.client_worker_url = subdomainWorkerUrl;
+  }
   if (host) await writeKvJson(kv, hostRegistryKey(host), internal);
-  if (subdomain) await writeKvJson(kv, subdomainRegistryKey(subdomain), internal);
+  if (subdomain) {
+    const subInternal = {
+      ...existingSubInternal,
+      ...internal,
+      hostname: subdomain,
+      mode: (existingSubIsNoCode || mode === 'nocode') ? 'nocode' : mode,
+      site_mode: (existingSubIsNoCode || mode === 'nocode') ? 'nocode' : mode,
+    };
+    if (subdomainWorkerUrl) subInternal.client_worker_url = subdomainWorkerUrl;
+    await writeKvJson(kv, subdomainRegistryKey(subdomain), subInternal);
+  }
 
   for (const hostname of [host, subdomain].filter(Boolean)) {
     if (!code) continue;
@@ -656,11 +683,10 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       updated_at: stamp,
     };
     if (siteUrl) record.site_url = siteUrl;
-    // Only the public custom hostname carries the routing mode. The free subdomain keeps
-    // its own Worker route (written by nocode-middle-worker), so it never self-loops.
+    const existingWorkerUrl = String(existing.client_worker_url || existing.worker_url || '').trim();
+    const clientWorkerUrl = existingWorkerUrl || subdomainWorkerUrl;
+
     if (host && hostname === host) {
-      const clientWorkerUrl = String(existing.client_worker_url || '').trim()
-        || (subdomain ? `https://${subdomain}` : '');
       if (mode === 'external_site') {
         record.mode = 'external_site';
         record.site_mode = 'external_site';
@@ -669,6 +695,19 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
         record.mode = 'nocode';
         record.site_mode = 'nocode';
         record.client_worker_url = clientWorkerUrl;
+      }
+    } else if (subdomain && hostname === subdomain) {
+      // Never omit mode/client_worker_url on the bare free subdomain key
+      // (gatewayworker/src/registry.js defaults missing mode to "external_site").
+      // Never clobber an existing nocode subdomain back to external_site.
+      if (existingSubIsNoCode || mode === 'nocode') {
+        record.mode = 'nocode';
+        record.site_mode = 'nocode';
+        if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
+      } else {
+        record.mode = mode;
+        record.site_mode = mode;
+        if (settings.origin_url) record.origin_url = settings.origin_url;
       }
     }
     await writeKvJson(kv, hostname, record);
