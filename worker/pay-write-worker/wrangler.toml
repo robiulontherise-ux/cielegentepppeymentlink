@@ -15,7 +15,7 @@ routes = [
 
 [vars]
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
-SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+SITE_ASSETS_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
 
 # `section:SCOPE:CLIENT_ID:*` documents + `platform:category-features`.
 [[kv_namespaces]]

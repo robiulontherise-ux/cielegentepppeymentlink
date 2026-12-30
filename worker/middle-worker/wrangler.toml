@@ -20,7 +20,7 @@ MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
 # Main authworker No-Code login endpoint (every Client Worker Login button links here)
 AUTH_LOGIN_URL = "https://socialagent.site/api/auth/nc/login"
 # Public base URL for uploaded R2 media assets
-SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+SITE_ASSETS_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
 # Comma-separated dashboard origins allowed to call this Worker with credentials
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 # billingworker URL used for EdTech Video / Live Class top-up invoices

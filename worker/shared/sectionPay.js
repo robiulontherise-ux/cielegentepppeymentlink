@@ -373,32 +373,106 @@ export const PAY_WRITE_ROUTES = [
   {
     method: 'POST',
     path: '/payment-links',
-    handler: async ({ env, auth, clientId, body }) => {
+    handler: async ({ env, auth, clientId, body, request }) => {
       const op = String(body?.op || 'upsert').toLowerCase();
       const brandId = String(body?.brand_id || body?.row?.brand_id || '').trim();
-      const denied = await requireBrand(env, auth, brandId);
-      if (denied) return denied;
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
+      const brandCode = trimStr(owned.brand?.brand_unique_code || body?.brand_unique_code || '', 40);
       const documentKey = key(clientId, 'payment_links');
       if (op === 'delete') {
         const id = String(body?.id || '').trim();
         if (!id) return jsonError(400, 'missing_id', 'A payment link id is required.');
+        const existingDoc = await listDocumentRows(PAY_KV(env), documentKey);
+        const existingRow = existingDoc.rows.find((item) => String(item.id || '') === id);
         const result = await deleteDocumentRow(PAY_KV(env), documentKey, id);
         if (!result.removed) return jsonError(404, 'row_not_found', 'This payment link does not exist.');
+        const linkId = trimStr(existingRow?.link_id || id, 64);
+        const targetBrandCode = trimStr(existingRow?.brand_unique_code || brandCode, 40);
+        if (targetBrandCode && linkId) {
+          await callCheckout(env, '/internal/section/paylinks/delete', {
+            request,
+            body: { client_id: clientId, brand_unique_code: targetBrandCode, link_id: linkId },
+          });
+        }
         // Past invoices keep their history; only the link reference is cleared.
         await callCheckout(env, '/internal/section/invoices/unlink', {
+          request,
           body: { client_id: clientId, brand_id: brandId, payment_link_id: id },
         });
         return { ok: true, deleted: id };
       }
-      const source = { ...(body?.row || body), brand_id: brandId, client_id: clientId };
-      const row = normalizePaymentLink({
+      const source = { ...(body?.row || body), brand_id: brandId, client_id: clientId, brand_unique_code: brandCode };
+      const normalized = normalizePaymentLink({
         ...source,
+        currency: source.currency || owned.brand?.currency || 'BDT',
+        product_category: source.product_category || (owned.brand?.site_type === 'edtech' ? 'edtech' : 'ecommerce'),
         slug: source.slug || paymentLinkSlug(source.product_name || source.title),
       });
-      if (!row.product_name) return jsonError(400, 'missing_product_name', 'A product name is required.');
-      if (!row.price) return jsonError(400, 'invalid_price', 'A price greater than zero is required.');
-      const saved = await upsertDocumentRow(PAY_KV(env), documentKey, row);
-      return { ok: true, row: saved };
+      if (!normalized.product_name) return jsonError(400, 'missing_product_name', 'A product name is required.');
+      if (!normalized.price) return jsonError(400, 'invalid_price', 'A price greater than zero is required.');
+
+      const checkoutFields = normalized.custom_fields.map((field) => {
+        const cleanName = field.name.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';
+        return {
+          name: cleanName,
+          label: field.name,
+          type: field.type,
+          required: field.required === true,
+          placeholder: '',
+          options: [],
+        };
+      });
+
+      const paylinkPayload = {
+        link_id: normalized.link_id || normalized.id,
+        title: normalized.product_name,
+        description: normalized.description || normalized.payment_note || '',
+        image_url: normalized.product_image || '',
+        payable_amount: normalized.price,
+        currency: normalized.currency,
+        product_category: normalized.product_category,
+        product_type: normalized.product_type,
+        delivery_zone: normalized.delivery_zone || '',
+        delivery_fees: normalized.delivery_fees || owned.brand?.delivery_fees,
+        coupon_enabled: normalized.coupon_enabled !== false,
+        fields: checkoutFields.length ? checkoutFields : undefined,
+        require_login: normalized.require_login === true,
+        verify_phone: normalized.verify_phone === true,
+        verify_trx_id: normalized.verify_trx_id === true,
+        course_id: normalized.course_id || '',
+        success_url: normalized.success_url || normalized.redirect_link || '',
+      };
+
+      let rowToSave = normalized;
+      if (brandCode) {
+        const synced = await callCheckout(env, '/internal/section/paylinks/upsert', {
+          request,
+          body: {
+            client_id: clientId,
+            brand_unique_code: brandCode,
+            paylink: paylinkPayload,
+          },
+        });
+        if (!synced.ok) {
+          return jsonError(
+            synced.status || 502,
+            synced.error || 'paylink_sync_failed',
+            synced.data?.message || 'Could not sync and sign this payment link for checkout.',
+          );
+        }
+        rowToSave = normalizePaymentLink({
+          ...normalized,
+          link_id: synced.data.link_id || normalized.link_id,
+          brand_unique_code: synced.data.brand_unique_code || brandCode,
+          pay_url: synced.data.pay_url || '',
+          sig: synced.data.sig || '',
+          ts: String(synced.data.ts || ''),
+        });
+      }
+
+      const saved = await upsertDocumentRow(PAY_KV(env), documentKey, rowToSave);
+      return { ok: true, row: saved, pay_url: saved.pay_url || '', link_id: saved.link_id || '' };
     },
   },
   {

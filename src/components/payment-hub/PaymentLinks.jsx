@@ -11,8 +11,14 @@ import {
   isBrandProcessing,
 } from "../../lib/brandSelection";
 import { Copy, ExternalLink, Edit, Trash2, Plus, X } from "lucide-react";
-// Payment links live in KV `section:pay:{client}:payment_links` and are served by
-// `/api/pay/read|write/payment-links` — no Supabase, no Neon.
+// Payment links live in KV `section:pay:{client}:payment_links` and sync to
+// canonical `BRAND_KV` `paylink:{brand_unique_code}:{link_id}` with HMAC-signed URLs.
+const PRODUCT_TYPE_LABELS = {
+  digital: "Digital / Course",
+  physical_cod: "Physical (COD)",
+  physical_advance: "Physical (Advance)",
+  physical_full_payment: "Physical (Full Payment)",
+};
 export default function PaymentLinks({ brands, sharedContext }) {
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -20,12 +26,19 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const [errorMessage, setErrorMessage] = useState("");
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions.includes("edit"));
   const [editId, setEditId] = useState("");
+  const [linkId, setLinkId] = useState("");
   const [title, setTitle] = useState("");
   const [amount, setAmount] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [selectedBrandId, setSelectedBrandId] = useState("");
   const [redirectLink, setRedirectLink] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
+  const [productType, setProductType] = useState("digital");
+  const [productCategory, setProductCategory] = useState("ecommerce");
+  const [courseId, setCourseId] = useState("");
+  const [requireLogin, setRequireLogin] = useState(false);
+  const [verifyPhone, setVerifyPhone] = useState(false);
+  const [verifyTrxId, setVerifyTrxId] = useState(false);
   const [customFields, setCustomFields] = useState([
     { name: "Name", type: "text", required: true },
     { name: "Email", type: "email", required: true },
@@ -97,12 +110,21 @@ export default function PaymentLinks({ brands, sharedContext }) {
       const brandId = sharedContext?.brandId || selectedBrandId;
       const payload = {
         id: editId || undefined,
+        link_id: linkId || undefined,
         brand_id: brandId,
         product_name: title,
         price: parseFloat(amount),
         product_image: imageUrl || "https://i.postimg.cc/qqKpCcqV/BCO-3cfd8d70-7be6-4f9d-bcbe-c113f06c17da.png",
         redirect_link: redirectLink,
+        success_url: redirectLink,
         payment_note: paymentNote,
+        description: paymentNote,
+        product_type: productType,
+        product_category: productCategory,
+        course_id: courseId.trim(),
+        require_login: requireLogin,
+        verify_phone: verifyPhone,
+        verify_trx_id: verifyTrxId,
         custom_fields: customFields
       };
       if (editId) {
@@ -125,12 +147,20 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const openCreateForm = () => {
     setIsCreating(true);
     setEditId("");
+    setLinkId("");
     setTitle("");
     setAmount("");
     setImageUrl("");
     setRedirectLink("");
     setPaymentNote("");
-    if (brands.length > 0) setSelectedBrandId(brands[0].id);
+    setProductType("digital");
+    const defaultBrand = brands.find((b) => b.id === (sharedContext?.brandId || brands[0]?.id));
+    setProductCategory(defaultBrand?.site_type === "edtech" ? "edtech" : "ecommerce");
+    setCourseId("");
+    setRequireLogin(false);
+    setVerifyPhone(false);
+    setVerifyTrxId(false);
+    if (brands.length > 0) setSelectedBrandId(sharedContext?.brandId || brands[0].id);
     setCustomFields([
       { name: "Name", type: "text", required: true },
       { name: "Email", type: "email", required: true },
@@ -140,12 +170,19 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const handleEditClick = (link) => {
     setIsCreating(true);
     setEditId(link.id);
+    setLinkId(link.link_id || link.id || "");
     setTitle(link.product_name);
     setAmount(link.price.toString());
     setImageUrl(link.product_image || "");
     setSelectedBrandId(link.brand_id);
-    setRedirectLink(link.redirect_link || "");
-    setPaymentNote(link.payment_note || "");
+    setRedirectLink(link.redirect_link || link.success_url || "");
+    setPaymentNote(link.payment_note || link.description || "");
+    setProductType(link.product_type || "digital");
+    setProductCategory(link.product_category || "ecommerce");
+    setCourseId(link.course_id || "");
+    setRequireLogin(Boolean(link.require_login));
+    setVerifyPhone(Boolean(link.verify_phone));
+    setVerifyTrxId(Boolean(link.verify_trx_id));
     if (link.custom_fields && Array.isArray(link.custom_fields) && link.custom_fields.length > 0) {
       setCustomFields(link.custom_fields);
     } else {
@@ -168,8 +205,19 @@ export default function PaymentLinks({ brands, sharedContext }) {
     updated.splice(index, 1);
     setCustomFields(updated);
   };
-  const copyToClipboard = (slug) => {
-    const url = `${window.location.origin}/pay/${slug}`;
+  const getCheckoutUrl = (link) => link?.pay_url || `${window.location.origin}/pay/${link?.slug || ""}`;
+  const getDisplayPath = (link) => {
+    if (link?.pay_url) {
+      try {
+        return new URL(link.pay_url).pathname;
+      } catch {
+        return `/pay/${link.brand_unique_code || ""}/${link.link_id || link.slug || ""}`.replace(/\/+/g, "/");
+      }
+    }
+    return `/${link?.slug || ""}`;
+  };
+  const copyToClipboard = (link) => {
+    const url = getCheckoutUrl(link);
     navigator.clipboard.writeText(url);
     showToast("Copied!", "success");
   };
@@ -235,11 +283,17 @@ export default function PaymentLinks({ brands, sharedContext }) {
                     </td>
                   </tr> : links.map((link) => {
     const brandObj = brands.find((b) => b.id === link.brand_id);
+    const checkoutUrl = getCheckoutUrl(link);
+    const displayPath = getDisplayPath(link);
+    const typeLabel = PRODUCT_TYPE_LABELS[link.product_type] || PRODUCT_TYPE_LABELS.digital;
     return <tr key={link.id} className="hover:bg-slate-800/30 transition-colors">
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-4">
                             {link.product_image && link.product_image.trim() !== "" ? <img src={link.product_image} alt={link.product_name} className="w-10 h-10 rounded-lg object-cover bg-slate-800" /> : <img src="https://i.postimg.cc/qqKpCcqV/BCO-3cfd8d70-7be6-4f9d-bcbe-c113f06c17da.png" alt="Default Product" className="w-10 h-10 rounded-lg object-cover bg-slate-800" />}
-                            <div className="font-bold text-white text-base truncate max-w-[120px] sm:max-w-[200px] md:max-w-xs">{link.product_name}</div>
+                            <div>
+                              <div className="font-bold text-white text-base truncate max-w-[120px] sm:max-w-[200px] md:max-w-xs">{link.product_name}</div>
+                              <div className="text-xs text-slate-500 mt-0.5">{typeLabel}{link.course_id ? ` · ${link.course_id}` : ""}</div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-6 py-4 text-slate-400">
@@ -247,25 +301,28 @@ export default function PaymentLinks({ brands, sharedContext }) {
                         </td>
                         <td className="px-6 py-4">
                           <div className="text-emerald-400 font-bold mb-1">৳ {link.price}</div>
-                          <div className="text-xs text-slate-500 font-mono bg-slate-900 px-2 py-1 rounded inline-block">
-                            /{link.slug}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs text-slate-400 font-mono bg-slate-900 px-2 py-1 rounded inline-block truncate max-w-[220px]" title={checkoutUrl}>
+                              {displayPath}
+                            </span>
+                            {link.pay_url && <span className="text-[11px] font-medium text-emerald-300/90">Signed</span>}
                           </div>
                         </td>
                         <td className="px-6 py-4 text-right">
                           <div className="flex justify-end gap-2">
                             <button
-      onClick={() => copyToClipboard(link.slug)}
+      onClick={() => copyToClipboard(link)}
       className="p-2 text-slate-400 hover:text-blue-400 transition-colors"
-      title="Copy Link"
+      title={link.pay_url ? "Copy Signed Checkout Link" : "Copy Link"}
     >
                               <Copy className="w-4 h-4" />
                             </button>
                             <a
-      href={`/pay/${link.slug}`}
+      href={checkoutUrl}
       target="_blank"
       rel="noreferrer"
       className="p-2 text-slate-400 hover:text-emerald-400 transition-colors"
-      title="Open Link"
+      title={link.pay_url ? "Open Signed Checkout Link" : "Open Link"}
     >
                               <ExternalLink className="w-4 h-4" />
                             </a>
@@ -349,6 +406,75 @@ export default function PaymentLinks({ brands, sharedContext }) {
     onChange={(e) => setPaymentNote(e.target.value)}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none placeholder-slate-600 resize-none"
   />
+              </div>
+
+              <div className="pt-4 border-t border-slate-800 space-y-4">
+                <h4 className="text-[#0ea5e9] font-bold">Checkout Options (Optional)</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm text-slate-300 mb-1">Product Type</label>
+                    <select
+    value={productType}
+    onChange={(e) => setProductType(e.target.value)}
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
+  >
+                      <option value="digital">Digital / Course</option>
+                      <option value="physical_cod">Physical (COD)</option>
+                      <option value="physical_advance">Physical (Advance)</option>
+                      <option value="physical_full_payment">Physical (Full Payment)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm text-slate-300 mb-1">Category</label>
+                    <select
+    value={productCategory}
+    onChange={(e) => setProductCategory(e.target.value)}
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
+  >
+                      <option value="ecommerce">E-commerce</option>
+                      <option value="edtech">EdTech</option>
+                    </select>
+                  </div>
+                </div>
+                {productCategory === "edtech" && <div>
+                    <label className="block text-sm text-slate-300 mb-1">Course ID (optional)</label>
+                    <input
+    type="text"
+    value={courseId}
+    onChange={(e) => setCourseId(e.target.value)}
+    placeholder="e.g. course_101"
+    className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none placeholder-slate-600"
+  />
+                  </div>}
+                <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
+                  <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+                    <input
+    type="checkbox"
+    checked={requireLogin}
+    onChange={(e) => setRequireLogin(e.target.checked)}
+    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500"
+  />
+                    Require customer login
+                  </label>
+                  <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+                    <input
+    type="checkbox"
+    checked={verifyPhone}
+    onChange={(e) => setVerifyPhone(e.target.checked)}
+    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500"
+  />
+                    Verify phone (10 min)
+                  </label>
+                  <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+                    <input
+    type="checkbox"
+    checked={verifyTrxId}
+    onChange={(e) => setVerifyTrxId(e.target.checked)}
+    className="rounded border-slate-600 bg-slate-900 text-blue-500 focus:ring-blue-500"
+  />
+                    Verify TrxID (24 hr)
+                  </label>
+                </div>
               </div>
 
               <div className="pt-4 border-t border-slate-800">

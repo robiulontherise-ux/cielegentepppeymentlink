@@ -852,6 +852,7 @@ async function handleStartPaymentSession(request, env) {
     account_id: methodConfig.account_id || '',
     copy_address: Boolean(methodConfig.address || methodConfig.account_id),
     copy_amount: true,
+    download_qr: method !== 'rizon',
     method_label: methodConfig.label || method,
   }, 201);
 }
@@ -872,6 +873,7 @@ async function handlePaymentSessionStatus(request, env, sessionId) {
     account_id: methodConfig.account_id || '',
     copy_address: Boolean(methodConfig.address || methodConfig.account_id),
     copy_amount: true,
+    download_qr: session.method !== 'rizon',
     method_label: methodConfig.label || session.method,
   });
 }

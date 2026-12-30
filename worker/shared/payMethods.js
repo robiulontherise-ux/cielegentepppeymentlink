@@ -1,7 +1,8 @@
 // Shared payment-method configuration (`platform:pay-methods` KV).
 //
-// - bangla_qr / nagad : QR image only (scan or Download QR). NO address copy button.
-// - rizon / redotpay  : QR image + Download QR + Address/ID copy + Copy Amount.
+// - bangla_qr / nagad : QR image + Download QR (NO address copy button).
+// - rizon             : QR image + Address/ID copy + Copy Amount (NO Download QR button).
+// - redotpay          : QR image + Download QR + Address/ID copy + Copy Amount.
 //
 // Used by accessmaintainworker (admin upload/config) and billingworker (invoice
 // page rendering). The QR binary lives in R2 `SITE_ASSETS`; only its public URL
@@ -14,7 +15,7 @@ export const PAY_METHOD_KEYS = Object.freeze(['bangla_qr', 'nagad', 'rizon', 're
 export const QR_ONLY_METHODS = Object.freeze(['bangla_qr', 'nagad']);
 export const ADDRESS_METHODS = Object.freeze(['rizon', 'redotpay']);
 export const DEFAULT_QR_MAX_BYTES = 300 * 1024;
-export const DEFAULT_SITE_ASSETS_BASE = 'https://site-assets.socialagent.site';
+export const DEFAULT_SITE_ASSETS_BASE = 'https://brand-assets.socialagent.site';
 
 const DEFAULT_LABELS = Object.freeze({
   bangla_qr: 'Bangla QR',
@@ -95,7 +96,7 @@ export function publicPayMethods(raw) {
       account_id: ADDRESS_METHODS.includes(method) ? entry.account_id : '',
       copy_address: ADDRESS_METHODS.includes(method) && Boolean(entry.address || entry.account_id),
       copy_amount: true,
-      download_qr: true,
+      download_qr: method !== 'rizon',
       // Guide copy for the payment page (Bangla QR editable, Rizon/RedotPay hardcoded).
       guide: guides[method] || null,
     };

@@ -18,6 +18,9 @@ import { clientIdFromPayload } from './jwt.js';
 import { readShardRecords, writeShardRecord, deleteShardRecords } from './shard-registry.js';
 import { syncInvoiceStatus } from './invoice-sync.js';
 import { customerObjectName, isValidCustomerIdentity } from './customer-state-core.js';
+import { readBrandRecord, normalizeBrandCode } from '../../shared/brandStore.js';
+import { buildPayUrl, currentTimestamp } from './signature.js';
+import { paylinkKey, savePaylink, validatePaylinkPayload } from './paylink.js';
 
 export const SECTION_BRIDGE_PREFIX = '/internal/section/';
 
@@ -367,6 +370,68 @@ async function handleCustomerClaim(env, session, body) {
 
 
 // ---------------------------------------------------------------------------
+// Payment Link sync (canonical BRAND_KV `paylink:{brand_unique_code}:{link_id}`)
+// ---------------------------------------------------------------------------
+
+async function resolveOwnedBrand(env, session, body) {
+  const brandCode = normalizeBrandCode(body?.brand_unique_code || '');
+  if (!brandCode) return { error: json({ ok: false, error: 'missing_brand_unique_code', message: 'brand_unique_code is required.' }, 400) };
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered) return { error: json({ ok: false, error: 'unknown_brand', message: 'This brand is not registered.' }, 404) };
+  if (brand.clientId && String(brand.clientId).toLowerCase() !== session.clientId.toLowerCase()) {
+    return { error: json({ ok: false, error: 'cross_tenant_denied', message: 'This brand belongs to another client.' }, 403) };
+  }
+  return { brandCode, brand };
+}
+
+async function handlePaylinkUpsert(env, session, body) {
+  const mismatch = tenantMismatch(session, body);
+  if (mismatch) return mismatch;
+  const resolved = await resolveOwnedBrand(env, session, body);
+  if (resolved.error) return resolved.error;
+  if (!env?.HMAC_SECRET) {
+    return json({ ok: false, error: 'hmac_secret_not_configured', message: 'HMAC_SECRET is not configured.' }, 503);
+  }
+
+  const input = body?.paylink && typeof body.paylink === 'object' ? body.paylink : body;
+  const validated = validatePaylinkPayload(input, resolved.brand, env);
+  if (!validated.ok) {
+    return json({ ok: false, error: validated.error.code, message: validated.error.message }, validated.error.status);
+  }
+  const saved = await savePaylink(env, validated.paylink);
+  if (!saved.ok) {
+    return json({ ok: false, error: saved.error, message: 'Paylink storage is not configured.' }, 503);
+  }
+  const signed = await buildPayUrl(env, env.HMAC_SECRET, {
+    brandUniqueCode: resolved.brandCode,
+    linkId: validated.paylink.link_id,
+    payableAmount: validated.paylink.payable_amount,
+    ts: currentTimestamp(),
+  });
+  return json({
+    ok: true,
+    link_id: validated.paylink.link_id,
+    brand_unique_code: resolved.brandCode,
+    pay_url: signed.url,
+    sig: signed.sig,
+    ts: signed.ts,
+    paylink: validated.paylink,
+  });
+}
+
+async function handlePaylinkDelete(env, session, body) {
+  const mismatch = tenantMismatch(session, body);
+  if (mismatch) return mismatch;
+  const resolved = await resolveOwnedBrand(env, session, body);
+  if (resolved.error) return resolved.error;
+  const linkId = text(body?.link_id, 64);
+  if (!linkId) return json({ ok: false, error: 'missing_link_id', message: 'link_id is required.' }, 400);
+  if (!env?.BRAND_KV) return json({ ok: false, error: 'brand_kv_not_configured' }, 503);
+  await env.BRAND_KV.delete(paylinkKey(resolved.brandCode, linkId));
+  return json({ ok: true, deleted: linkId, brand_unique_code: resolved.brandCode });
+}
+
+// ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
 
@@ -380,6 +445,8 @@ const ROUTES = Object.freeze({
   '/internal/section/inventory/put': { handler: handleInventoryPut, clientScoped: true },
   '/internal/section/mfs/status': { handler: handleMfsStatus, clientScoped: true },
   '/internal/section/brand-invoices/list': { handler: handleBrandInvoices, clientScoped: true },
+  '/internal/section/paylinks/upsert': { handler: handlePaylinkUpsert, clientScoped: true },
+  '/internal/section/paylinks/delete': { handler: handlePaylinkDelete, clientScoped: true },
   '/internal/section/customer/orders': { handler: handleCustomerOrders, clientScoped: false },
   '/internal/section/customer/order': { handler: handleCustomerOrderCreate, clientScoped: false },
   '/internal/section/customer/cancel': { handler: handleCustomerCancel, clientScoped: false },

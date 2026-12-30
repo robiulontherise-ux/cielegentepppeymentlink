@@ -134,7 +134,7 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
            <div class="row2">
              <button id="emailCopyAddress" type="button" hidden>Copy address</button>
              <button id="emailCopy" type="button">Copy amount</button>
-             <button id="emailDownload" type="button">Download QR</button>
+             <button id="emailDownload" type="button" hidden>Download QR</button>
            </div>
            <p id="emailTimer" class="timer"></p>
          </div>
@@ -326,7 +326,14 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
                 }
               }
               document.getElementById('emailCopy').onclick = function () { copyAmount(session.copy_amount, this); };
-              document.getElementById('emailDownload').onclick = function () { downloadQr('emailQr', method + '-qr.png'); };
+              var emailDownload = document.getElementById('emailDownload');
+              if (emailDownload) {
+                var allowDownload = method !== 'rizon' && json.download_qr !== false;
+                emailDownload.hidden = !allowDownload;
+                emailDownload.onclick = allowDownload
+                  ? function () { downloadQr('emailQr', method + '-qr.png'); }
+                  : null;
+              }
               countdown(document.getElementById('emailTimer'), session.expires_at);
               pollSession(session.session_id);
             }).catch(function (err) { payFail(err.message || 'Could not start the email session.'); })

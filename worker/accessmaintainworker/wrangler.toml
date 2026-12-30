@@ -20,8 +20,8 @@ ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site"
 # 1-click guest link: /api/nc/v1/live/join?token=...).
 MIDDLE_WORKER_URL = "https://nc-middle.socialagent.site"
 # Public base for the QR images uploaded to R2 `SITE_ASSETS` (pay-methods/<method>/qr.png).
-SITE_ASSETS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
-PAY_METHODS_PUBLIC_BASE_URL = "https://site-assets.socialagent.site"
+SITE_ASSETS_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
+PAY_METHODS_PUBLIC_BASE_URL = "https://brand-assets.socialagent.site"
 
 # Existing live Hyperdrive config `accessmaintain` (neondb). Never create a duplicate.
 [[hyperdrive]]

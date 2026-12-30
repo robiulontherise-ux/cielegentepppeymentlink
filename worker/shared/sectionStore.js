@@ -262,16 +262,47 @@ export function normalizePaymentLink(row = {}) {
       required: flag(field?.required, true),
     }))
     .filter((field) => field.name);
+  const allowedProductTypes = ['digital', 'physical_advance', 'physical_full_payment', 'physical_cod'];
+  const rawProductType = lower(row.product_type, 32);
+  const productType = allowedProductTypes.includes(rawProductType) ? rawProductType : 'digital';
+  const rawCategory = lower(row.product_category, 16);
+  const productCategory = rawCategory === 'edtech' ? 'edtech' : 'ecommerce';
+  const rawZone = lower(row.delivery_zone, 24);
+  const allowedZones = ['inside_dhaka', 'sub_dhaka', 'outside_dhaka', 'free'];
+  const deliveryZone = allowedZones.includes(rawZone) ? rawZone : '';
+  const rawLinkId = text(row.link_id, 64);
+  const safeLinkId = /^[A-Za-z0-9_-]{4,64}$/.test(rawLinkId) ? rawLinkId : '';
+  const id = normalizeRowId(row.id) || newRowId('pl');
+  const effectiveLinkId = safeLinkId || (/^[A-Za-z0-9_-]{4,64}$/.test(id) ? id : '');
+  const description = text(row.description || row.payment_note, 1000);
+  const successUrl = safeUrl(row.success_url || row.redirect_link);
+
   return {
-    id: normalizeRowId(row.id) || newRowId('pl'),
+    id,
+    link_id: effectiveLinkId,
     brand_id: text(row.brand_id, 120),
+    brand_unique_code: text(row.brand_unique_code, 40),
     client_id: text(row.client_id, 120),
     product_name: text(row.product_name || row.title, 160),
-    price: money(row.price),
+    description,
+    price: money(row.price ?? row.payable_amount),
     currency: text(row.currency, 8).toUpperCase() || 'BDT',
-    product_image: safeUrl(row.product_image),
-    redirect_link: safeUrl(row.redirect_link),
-    payment_note: text(row.payment_note, 500),
+    product_image: safeUrl(row.product_image || row.image_url),
+    redirect_link: successUrl,
+    success_url: successUrl,
+    payment_note: text(row.payment_note || row.description, 500),
+    product_category: productCategory,
+    product_type: productType,
+    delivery_zone: deliveryZone,
+    delivery_fees: row.delivery_fees && typeof row.delivery_fees === 'object' ? row.delivery_fees : undefined,
+    coupon_enabled: flag(row.coupon_enabled, true),
+    require_login: flag(row.require_login, false),
+    verify_phone: flag(row.verify_phone, false),
+    verify_trx_id: flag(row.verify_trx_id, false),
+    course_id: lower(row.course_id, 60),
+    pay_url: safeUrl(row.pay_url),
+    sig: text(row.sig, 200),
+    ts: text(row.ts, 32),
     custom_fields: fields,
     slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : paymentLinkSlug(row.product_name || row.title),
     active: flag(row.active, true),
