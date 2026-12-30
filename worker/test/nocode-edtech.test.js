@@ -209,9 +209,10 @@ test('category slugs / serial helpers normalise safely', () => {
     {
       slug: 'a', title: 'A', category: 'c', serial: 3, thumb_url: 'https://x/y.png', type: 'physical',
       product_category: 'ecommerce', price: 5, isHidden: true, course_id: 'k',
-      // Inventory (3 ON/OFF controls) + gadget authenticity summary.
+      // Inventory (3 ON/OFF controls) + gadget authenticity summary + Social Agent sync flag.
       stock: -1, out_of_stock: false, stock_blocked: false, low_stock: false,
       authenticity_type: '', authenticity_label: '',
+      sync_to_social_agent: true,
     },
   );
   // A gadget summary always carries its authenticity label.

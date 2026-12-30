@@ -97,11 +97,30 @@ test('payload-text helpers sign webhook / SMS bodies', async () => {
 });
 
 test('createSignedQuery returns { sig, ts } for URL building', async () => {
+  const fixed = await createSignedQuery(
+    { channel: 'pay', brandUniqueCode: BRAND, recordId: 'pl_1', payableAmount: 10, ts: TS },
+    SECRET,
+  );
+  assert.equal(fixed.ts, TS);
+  assert.match(fixed.sig, /^[0-9a-f]{64}$/);
+  assert.equal(
+    await verifyCheckoutSignature(
+      { channel: 'pay', brandUniqueCode: BRAND, recordId: 'pl_1', payableAmount: 10, ts: fixed.ts },
+      fixed.sig,
+      SECRET,
+      { maxAgeSeconds: 0 },
+    ),
+    true,
+  );
+
+  const before = Number(currentTimestamp());
   const { sig, ts } = await createSignedQuery(
     { channel: 'pay', brandUniqueCode: BRAND, recordId: 'pl_1', payableAmount: 10 },
     SECRET,
   );
-  assert.equal(ts, currentTimestamp());
+  const after = Number(currentTimestamp());
+  assert.match(ts, /^[0-9]+$/);
+  assert.ok(Number(ts) >= before && Number(ts) <= after, `expected ${ts} to be within [${before}, ${after}]`);
   assert.match(sig, /^[0-9a-f]{64}$/);
   assert.equal(
     await verifyCheckoutSignature(
