@@ -837,7 +837,10 @@ test('Dashboard sidebar has NO standalone Designer tab — the Designer lives in
   assert.match(admin, /AI Design Command Bar/);
   assert.match(admin, /handleDesignerGenerate/);
   assert.match(admin, /designerRedAlert/);
-  assert.match(admin, /ShapeShifterUploader/);
+  assert.match(admin, /import MediaHelper from '\.\/MediaHelper'/);
+  assert.match(admin, /<MediaHelper/);
+  const mediaHelper = await readFile(path.join(ROOT, 'src', 'mysite', 'components', 'MediaHelper.tsx'), 'utf8');
+  assert.match(mediaHelper, /ShapeShifterUploader/);
   assert.match(admin, /\/api\/site\/write\/designer/);
 });
 
