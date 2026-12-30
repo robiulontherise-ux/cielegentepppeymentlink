@@ -7,6 +7,7 @@ import {
   CreditCard,
   Globe,
   Layers,
+  LayoutTemplate,
   ReceiptText,
   RefreshCw,
   ShieldCheck,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
 import {
+  NOCODE_WEBSITE_FEATURES,
   PLATFORM_SERVICES,
   SOCIAL_AGENT_PLANS,
   USD_TO_BDT,
@@ -51,6 +53,7 @@ const SERVICE_ICONS = {
   extra_ai_credits_3k: Zap,
   ai_ad_guard: ShieldCheck,
   site_payment: CreditCard,
+  nocode_website: LayoutTemplate,
   web_ai_agent_widget: Bot,
   cname_edge_cache: Globe,
   site_capi: TrendingUp,
@@ -61,13 +64,13 @@ const CATEGORY_ADDONS = {
     baseId: 'social_bot_base',
     orderModeIds: ['order_mode_full_cod', 'order_mode_payment_link'],
     socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
-    siteAddonIds: ['site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
   },
   digital: {
     baseId: 'digital_social_base',
     orderModeIds: [],
     socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
-    siteAddonIds: ['site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
   },
 };
 
@@ -80,10 +83,15 @@ const SERVICE_COPY = {
   extra_channel: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
   extra_ai_credits_3k: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
   ai_ad_guard: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
+  nocode_website: 'Embedded fast storefront with free subdomain, custom domain readiness & built-in CMS',
   site_payment: 'Payment Link বা API, Personal MFS ও local gateway flow',
   web_ai_agent_widget: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
   cname_edge_cache: 'Custom domain caching ও দ্রুত page load',
   site_capi: 'Website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+};
+
+const SERVICE_FEATURES = {
+  nocode_website: NOCODE_WEBSITE_FEATURES,
 };
 
 function formatDate(iso) {
@@ -391,6 +399,7 @@ export default function ServiceBillingTab({
     const item = resolvedCatalog[serviceId];
     if (!item) return null;
     const Icon = SERVICE_ICONS[serviceId] || Zap;
+    const features = SERVICE_FEATURES[serviceId] || null;
     const selected = item.available && selectedAddonIds.includes(serviceId);
     return (
       <button
@@ -399,6 +408,8 @@ export default function ServiceBillingTab({
         disabled={!item.available}
         onClick={() => toggleAddon(serviceId)}
         className={`group flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all ${
+          features ? 'sm:col-span-2' : ''
+        } ${
           !item.available
             ? 'cursor-not-allowed border-slate-800/70 bg-slate-950/40 opacity-50'
             : selected
@@ -442,7 +453,18 @@ export default function ServiceBillingTab({
               )}
             </div>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{item.description}</p>
+          {features ? (
+            <ul className="mt-2.5 grid list-none grid-cols-1 gap-1.5 p-0 sm:grid-cols-2">
+              {features.map((feat) => (
+                <li key={feat} className="flex items-center gap-1.5 text-xs text-slate-300">
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>{feat}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{item.description}</p>
+          )}
         </div>
       </button>
     );

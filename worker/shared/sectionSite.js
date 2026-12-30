@@ -1006,15 +1006,21 @@ async function getNcSiteProxy({ env, auth, request, params }) {
   });
 }
 
-async function redeployNcSiteProxy({ env, auth, request, params }) {
+async function redeployNcSiteProxy({ env, auth, request, params, body }) {
   const brandCode = String(params?.brandCode || '').trim();
   if (!NC_SITE_BRAND_CODE_RE.test(brandCode)) {
     return jsonError(400, 'invalid_brand_code', 'Invalid brand code.');
   }
   const denied = await assertBrandCodeOwned(env, auth, brandCode);
   if (denied) return denied;
+  let parsed = body && typeof body === 'object' ? body : null;
+  if (!parsed && request?.bodyUsed === false) {
+    parsed = await request.json().catch(() => null);
+  }
+  const clearBranding = parsed?.clear_branding === true || parsed?.clearBranding === true;
   return forwardToMiddleWorker(env, auth, request, `/api/nc/sites/${encodeURIComponent(brandCode)}/redeploy`, {
     method: 'POST',
+    ...(clearBranding ? { body: { clear_branding: true } } : {}),
   });
 }
 

@@ -50,6 +50,14 @@ export function formatUsd(amount) {
 
 export const EXTRA_CHANNEL_PRICE_USD = 1.6; // $1.60 * 125 = ৳200
 
+export const NOCODE_WEBSITE_FEATURES = Object.freeze([
+  'Unlimited Visitors',
+  'Unlimited Authentication (Email + Telegram Login)',
+  'Unlimited Posts',
+  'Free Subdomain & Custom Domain Ready',
+  'Built-in CMS (embedded fast storefront)',
+]);
+
 export const SOCIAL_AGENT_PLANS = {
   ecommerce: {
     label: 'F & E-Commerce',
@@ -67,6 +75,7 @@ export const SOCIAL_AGENT_PLANS = {
     ],
     options: [
       ['socialCapi', 'Social Server-Side CAPI', 'Paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI', 'Website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
@@ -74,7 +83,7 @@ export const SOCIAL_AGENT_PLANS = {
     ],
     sections: [
       ['Social Section', 'Social AI Bot, Order Mode, Social CAPI, Add Platform ও Extra Credits'],
-      ['Site Section', 'Site Payment, CNAME Edge Cache ও Site CAPI'],
+      ['Site Section', 'No-Code Website, Site Payment, CNAME Edge Cache ও Site CAPI'],
     ],
   },
   digital: {
@@ -90,6 +99,7 @@ export const SOCIAL_AGENT_PLANS = {
     orderModes: null,
     options: [
       ['socialCapi', 'Social Server-Side CAPI', 'Course বা digital product purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI', 'Website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
@@ -97,7 +107,7 @@ export const SOCIAL_AGENT_PLANS = {
     ],
     sections: [
       ['Social Section', 'Digital Social Agent, Social CAPI, Add Platform ও Extra Credits'],
-      ['Site Section', 'Site Payment, Telegram Anti-Piracy, CNAME Edge Cache ও Site CAPI'],
+      ['Site Section', 'No-Code Website, Site Payment, Telegram Anti-Piracy, CNAME Edge Cache ও Site CAPI'],
     ],
   },
 };
@@ -327,6 +337,7 @@ export const PLATFORM_SERVICES = [
   { id: 'extra_channel', name: 'Extra Channel', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'site_payment', name: 'Site Payment', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'nocode_website', name: 'No-Code Website', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true, features: [...NOCODE_WEBSITE_FEATURES] },
   { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
@@ -393,6 +404,7 @@ export default {
   PRICING_PERIOD_DAYS,
   PLATFORM_SERVICES,
   PLATFORM_COMBOS,
+  NOCODE_WEBSITE_FEATURES,
   EDTECH_R2_STORAGE_PLANS,
   SERVICE_REQUIREMENTS,
   visibleServices,

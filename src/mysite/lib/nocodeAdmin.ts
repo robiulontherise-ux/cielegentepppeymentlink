@@ -219,7 +219,10 @@ export async function ncGetSite(brandCode: string): Promise<NcResult<NcProvision
   return { ok: response.ok, status: response.status, data: data as NcProvisionSiteResult };
 }
 
-export async function ncRedeploySite(brandCode: string): Promise<NcResult<NcProvisionSiteResult>> {
+export async function ncRedeploySite(
+  brandCode: string,
+  options?: { clearBranding?: boolean },
+): Promise<NcResult<NcProvisionSiteResult>> {
   const cleanCode = String(brandCode || '').trim();
   if (!BRAND_CODE_RE.test(cleanCode)) {
     return { ok: false, status: 400, data: { ok: false, message: 'Invalid brand_unique_code.' } };
@@ -234,6 +237,7 @@ export async function ncRedeploySite(brandCode: string): Promise<NcResult<NcProv
     method: 'POST',
     headers,
     credentials: 'same-origin',
+    ...(options?.clearBranding ? { body: JSON.stringify({ clear_branding: true }) } : {}),
   });
   const data = await response.json().catch(() => ({}));
   return { ok: response.ok, status: response.status, data: data as NcProvisionSiteResult };

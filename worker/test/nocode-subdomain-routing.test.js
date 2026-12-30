@@ -823,6 +823,54 @@ test('handleCreateSite 409 retry and POST /api/site/write/nc-sites/:brandCode/re
     assert.equal(saved.client_worker_url, EXPECTED_WORKER_URL);
     assert.deepEqual(saved.custom_domains, ['academy.rsg.example']);
     assert.equal(saved.design_config.siteName, 'RSG Academy');
+
+    // 6. Redeploy with clear_branding wipes branding & footer while preserving categories/colors/config.
+    const dirtyRecord = {
+      ...saved,
+      design_config: {
+        ...saved.design_config,
+        siteName: 'Old Store',
+        tagline: 'Old Tagline',
+        logoUrl: 'https://cdn.example/logo.png',
+        faviconUrl: 'https://cdn.example/fav.png',
+        siteNameColor: '#ff0000',
+        footerNote: 'Old Footer',
+        socialLinks: [{ label: 'Support', url: 'https://example.com/support' }],
+        orderAccessEnabled: true,
+        orderAccessUrl: 'https://example.com/orders',
+        primaryColor: '#10b981',
+        categories: [{ id: 'courses', name: 'Courses' }],
+      },
+    };
+    await poolKv.put(`nc:pool:site:${BRAND_CODE}`, JSON.stringify(dirtyRecord));
+
+    const clearRes = await siteWrite.fetch(new Request(`https://socialagent.site/api/site/write/nc-sites/${BRAND_CODE}/redeploy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-requested-with': 'sa-section', origin: 'https://socialagent.site', cookie: `session=${ownerJwt}` },
+      body: JSON.stringify({ clear_branding: true }),
+    }), sectionEnv);
+    assert.equal(clearRes.status, 200);
+    const clearData = await clearRes.json();
+    assert.equal(clearData.ok, true);
+    assert.equal(clearData.cleared_branding, true);
+    assert.equal(uploads.length, 3);
+
+    const cleared = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND_CODE}`));
+    assert.equal(cleared.design_config.siteName, '');
+    assert.equal(cleared.design_config.tagline, '');
+    assert.equal(cleared.design_config.logoUrl, '');
+    assert.equal(cleared.design_config.faviconUrl, '');
+    assert.equal(cleared.design_config.siteNameColor, '');
+    assert.equal(cleared.design_config.footerNote, '');
+    assert.deepEqual(cleared.design_config.socialLinks, []);
+    assert.equal(cleared.design_config.orderAccessUrl, '');
+    assert.equal(cleared.design_config.orderAccessEnabled, false);
+    assert.equal(cleared.design_config.primaryColor, '#10b981');
+    assert.deepEqual(cleared.design_config.categories, [{ id: 'courses', name: 'Courses' }]);
+    assert.equal(cleared.worker_key, 'existing-secret-worker-key');
+    assert.deepEqual(cleared.custom_domains, ['academy.rsg.example']);
+    assert.equal(cleared.site_type, 'edtech');
+    assert.equal(cleared.status, 'on');
   } finally {
     globalThis.fetch = origFetch;
   }

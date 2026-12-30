@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   DEFAULT_PLATFORM_PRICING,
   LEGACY_PLATFORM_SERVICES,
+  SERVICE_KV_TARGETS,
   UNIFIED_PLATFORM_SERVICES,
   USD_TO_BDT,
   bdtToUsd,
@@ -14,13 +16,16 @@ import {
 } from '../src/pricing-core.js';
 import {
   EDTECH_R2_STORAGE_PLANS,
+  NOCODE_WEBSITE_FEATURES,
   PLATFORM_COMBOS as FE_COMBOS,
   PLATFORM_SERVICES as FE_SERVICES,
+  SOCIAL_AGENT_PLANS,
   USD_TO_BDT as FE_USD_TO_BDT,
   bdtToUsd as feBdtToUsd,
   roundPlainBdt as feRoundPlainBdt,
   usdToBdt as feUsdToBdt,
 } from '../../../src/lib/pricingCatalog.js';
+import { DEFAULT_SERVICES as ACCESS_DEFAULT_SERVICES, SERVICE_IDS as ACCESS_SERVICE_IDS } from '../../accessmaintainworker/src/pricing.js';
 import { invoicePage } from '../src/pages.js';
 import { handleRequest } from '../src/index.js';
 import { authToken, makeEnv } from './payment-helpers.js';
@@ -244,3 +249,49 @@ test('edtech_r2_storage GB plans match USD/BDT rules, have no student limit, and
   assert.equal(byId.edtech_r2_storage_100gb.price, 690);
   assert.equal(byId.edtech_r2_storage_100gb.price_usd, 5.5);
 });
+
+test('nocode_website ($4.00 / ৳500) is synced across pricingCatalog, accessmaintainworker, seed JSON, and billing-worker', () => {
+  const feSvc = FE_SERVICES.find((s) => s.id === 'nocode_website');
+  assert.ok(feSvc);
+  assert.equal(feSvc.name, 'No-Code Website');
+  assert.equal(feSvc.price, 500);
+  assert.equal(feSvc.priceUsd, 4.0);
+  assert.equal(feSvc.visible, true);
+  assert.equal(NOCODE_WEBSITE_FEATURES.length, 5);
+  assert.deepEqual(feSvc.features, [...NOCODE_WEBSITE_FEATURES]);
+
+  for (const catKey of ['ecommerce', 'digital']) {
+    const plan = SOCIAL_AGENT_PLANS[catKey];
+    const siteOptions = plan.options.slice(1, -1);
+    const nocodeOpt = siteOptions.find(([key]) => key === 'nocodeWebsite');
+    assert.ok(nocodeOpt, `${catKey} Site Section must include nocodeWebsite`);
+    assert.equal(nocodeOpt[1], 'No-Code Website');
+    assert.equal(nocodeOpt[3], 4.0);
+    const siteSectionMeta = plan.sections.find(([title]) => title === 'Site Section');
+    assert.match(siteSectionMeta[1], /No-Code Website/);
+  }
+
+  assert.ok(ACCESS_SERVICE_IDS.includes('nocode_website'));
+  const accessSvc = ACCESS_DEFAULT_SERVICES.find((s) => s.id === 'nocode_website');
+  assert.ok(accessSvc);
+  assert.equal(accessSvc.price, 500);
+  assert.equal(accessSvc.available, true);
+  assert.equal(accessSvc.visible, true);
+
+  const seedRaw = JSON.parse(fs.readFileSync(new URL('../../docs/platform-pricing.seed.json', import.meta.url), 'utf8'));
+  const seedSvc = seedRaw.services.find((s) => s.id === 'nocode_website');
+  assert.ok(seedSvc);
+  assert.equal(seedSvc.price, 500);
+  assert.equal(seedSvc.available, true);
+  assert.equal(seedSvc.visible, true);
+
+  assert.equal(SERVICE_KV_TARGETS.nocode_website, 'service');
+  assert.equal(SERVICE_KV_TARGETS['no-code-website'], 'service');
+  const beSvc = UNIFIED_PLATFORM_SERVICES.find((s) => s.id === 'nocode_website');
+  assert.ok(beSvc);
+  assert.equal(beSvc.price, 500);
+  assert.equal(beSvc.price_bdt, 500);
+  assert.equal(beSvc.price_usd, 4.0);
+  assert.equal(beSvc.currency, 'BDT');
+});
+

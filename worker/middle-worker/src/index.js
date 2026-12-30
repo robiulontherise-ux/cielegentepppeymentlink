@@ -2022,11 +2022,30 @@ export async function handleRedeploySite(request, env, brandCode) {
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
   if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
 
-  const design = sanitizeDesign(site.design_config || {}, DEFAULT_DESIGN);
+  const body = request.method === 'POST'
+    ? await request.json().catch(() => ({}))
+    : {};
+  const clearBranding = body?.clear_branding === true || body?.clearBranding === true;
+  const rawDesign = site.design_config && typeof site.design_config === 'object' ? site.design_config : {};
+  const designInput = clearBranding
+    ? {
+        ...rawDesign,
+        siteName: '',
+        tagline: '',
+        logoUrl: '',
+        faviconUrl: '',
+        siteNameColor: '',
+        footerNote: '',
+        socialLinks: [],
+        orderAccessUrl: '',
+        orderAccessEnabled: false,
+      }
+    : rawDesign;
+  const design = sanitizeDesign(designInput, DEFAULT_DESIGN);
   try {
     const saved = await redeploySite(env, site, design, site.status);
     await purgeClientWorkerCache(saved, env);
-    return json({ ok: true, brand_unique_code: brandCode, site: publicSiteView(saved) }, 200, request, env);
+    return json({ ok: true, brand_unique_code: brandCode, cleared_branding: clearBranding, site: publicSiteView(saved) }, 200, request, env);
   } catch (error) {
     return json({ message: `Redeploy failed: ${error.message}` }, 503, request, env);
   }

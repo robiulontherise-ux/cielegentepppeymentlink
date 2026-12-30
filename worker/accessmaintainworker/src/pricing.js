@@ -29,6 +29,7 @@ export const SERVICE_IDS = Object.freeze([
   'site_capi',
   'ai_ad_guard',
   'digital_social_base',
+  'nocode_website',
 ]);
 
 export const DEFAULT_SERVICES = Object.freeze([
@@ -44,6 +45,7 @@ export const DEFAULT_SERVICES = Object.freeze([
   { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, available: true, visible: true, category: 'ecommerce', serial: 10 },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, available: true, visible: true, category: 'ecommerce', serial: 11 },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, available: true, visible: true, category: 'edtech', serial: 12 },
+  { id: 'nocode_website', name: 'No-Code Website', price: 500, available: true, visible: true, category: 'ecommerce', serial: 13 },
 ]);
 
 export const DEFAULT_COMBOS = Object.freeze([

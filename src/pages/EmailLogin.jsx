@@ -4,6 +4,7 @@ import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 import EdTechMediaPricing from '../components/EdTechMediaPricing.jsx';
 import {
   EXTRA_CHANNEL_PRICE_USD,
+  NOCODE_WEBSITE_FEATURES,
   SOCIAL_AGENT_PLANS,
   USD_TO_BDT,
   formatBdt,
@@ -82,7 +83,7 @@ export default function EmailLogin() {
   const [tgStatus, setTgStatus] = useState('');
   const [orderMode, setOrderMode] = useState('cod');
   const [extraChannels, setExtraChannels] = useState(0);
-  const [enabled, setEnabled] = useState({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
+  const [enabled, setEnabled] = useState({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
   const activeCatalog = serviceCatalog[category];
 
   useEffect(() => {
@@ -187,7 +188,7 @@ export default function EmailLogin() {
     setError('');
     setNotice('');
   }
-  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
+  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
   async function signInWithPassword(event) {
@@ -469,7 +470,7 @@ export default function EmailLogin() {
               <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description="FB, IG বা Telegram-এর অতিরিক্ত channel" price={EXTRA_CHANNEL_PRICE_USD} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
               {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
             </div>
-            <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}</div>
+            <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} features={key === 'nocodeWebsite' ? NOCODE_WEBSITE_FEATURES : undefined} />)}</div>
             <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
             <button type="button" className="continue-button" onClick={() => { try { window.localStorage.setItem(PENDING_BILLING_KEY, '1'); } catch { /* ignore */ } openAuth('signup'); }}>এই setup দিয়ে শুরু করুন · {formatBdt(totalBdt)} ({formatUsd(totalUsd)}) / মাস</button>
           </div>
@@ -491,6 +492,27 @@ export default function EmailLogin() {
   );
 }
 
-function BuilderToggle({ active, onClick, title, description, price, suffix }) {
-  return <button type="button" className={`builder-row toggle-row ${active ? 'selected' : ''}`} onClick={onClick}><span className={`tick ${active ? 'checked' : ''}`}>{active ? '✓' : ''}</span><span className="builder-label"><strong>{title}</strong><small>{description}</small></span>{suffix || <b>+ {money(price)} <small>({formatUsd(price)})</small></b>}</button>;
+function BuilderToggle({ active, onClick, title, description, price, suffix, features }) {
+  const hasFeatures = Array.isArray(features) && features.length > 0;
+  return (
+    <button type="button" className={`builder-row toggle-row ${active ? 'selected' : ''}`} onClick={onClick}>
+      <span className={`tick ${active ? 'checked' : ''}`}>{active ? '✓' : ''}</span>
+      <span className="builder-label">
+        <strong>{title}</strong>
+        {hasFeatures ? (
+          <span className="mt-1.5 grid grid-cols-1 gap-1 sm:grid-cols-2">
+            {features.map((feat) => (
+              <span key={feat} className="flex items-center gap-1.5 text-[11.5px] font-medium leading-snug text-sky-200/90">
+                <span aria-hidden="true" className="text-emerald-400">✓</span>
+                <span>{feat}</span>
+              </span>
+            ))}
+          </span>
+        ) : (
+          <small>{description}</small>
+        )}
+      </span>
+      {suffix || <b>+ {money(price)} <small>({formatUsd(price)})</small></b>}
+    </button>
+  );
 }

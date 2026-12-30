@@ -14,7 +14,8 @@
     { "id": "cname_edge_cache", "name": "CNAME Edge Cache", "price": 300, "category": "ecommerce", "available": true, "visible": true },
     { "id": "site_capi", "name": "Site CAPI (requires CNAME Edge Cache)", "price": 600, "category": "ecommerce", "available": true, "visible": true },
     { "id": "ai_ad_guard", "name": "AI Ad Guard (6-hr audit + Telegram alert)", "price": 300, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "digital_social_base", "name": "Digital & Course Social Bot Base", "price": 800, "category": "edtech", "available": true, "visible": true }
+    { "id": "digital_social_base", "name": "Digital & Course Social Bot Base", "price": 800, "category": "edtech", "available": true, "visible": true },
+    { "id": "nocode_website", "name": "No-Code Website", "price": 500, "category": "ecommerce", "available": true, "visible": true }
   ],
   "combos": [
     { "id": "ecom_recommended", "name": "E-Com Recommended", "price": 2600, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
