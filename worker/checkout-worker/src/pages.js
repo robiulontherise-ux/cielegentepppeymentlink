@@ -18,6 +18,7 @@ import {
   PRODUCT_TYPE_LABELS,
 } from './product.js';
 import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
+import { buildReportUrl, normalizeSuccessPage } from '../../shared/successPage.js';
 
 const SEAL_GREEN = '#10b981';
 
@@ -138,10 +139,30 @@ const STYLES = `
       .courier-slip h2 { margin:0 0 .5rem; font-size:.9rem; text-transform:uppercase; letter-spacing:.05em; }
       .slip-cod { margin-top:.55rem; padding:.45rem .65rem; border-radius:.5rem; font-weight:800; font-size:.92rem; background:rgba(251,191,36,.12); color:#fbbf24; }
       .slip-cod.prepaid { background:rgba(16,185,129,.12); color:#10b981; }
+      .sp-card { --sp-accent:${SEAL_GREEN}; --sp-text:#e2e8f0; }
+      .sp-brand { display:flex; align-items:center; gap:.55rem; margin-bottom:.65rem; font-size:.86rem; font-weight:700; color:var(--sp-text); }
+      .sp-brand img { width:30px; height:30px; object-fit:cover; border-radius:.45rem; border:1px solid var(--sa-border); background:#fff; }
+      .sp-heading { color:var(--sp-accent); }
+      .sp-message { color:var(--sp-text); margin:.45rem 0 .9rem; font-size:.92rem; line-height:1.55; }
+      .sp-bold { font-weight:700; }
+      .sp-btn-primary { background:var(--sp-accent) !important; border-color:var(--sp-accent) !important; color:#04140c !important; }
+      .btn-report { display:inline-flex; align-items:center; justify-content:center; flex:1; text-decoration:none;
+        border-radius:.7rem; border:1px solid var(--sa-border); background:#16233d; color:var(--sa-text); padding:.7rem 1rem; font-weight:600; font-size:.9rem; }
+      .btn-report:hover { border-color:var(--sa-accent); }
+      .report-footer-link { color:var(--sa-accent); text-decoration:underline; margin-left:.4rem; }
+      @keyframes sp-fade { from { opacity:0; } to { opacity:1; } }
+      @keyframes sp-slide { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:translateY(0); } }
+      @keyframes sp-celebrate { 0% { opacity:0; transform:scale(.94); } 65% { opacity:1; transform:scale(1.02); } 100% { opacity:1; transform:scale(1); } }
+      .sp-anim-fade { animation:sp-fade .45s ease both; }
+      .sp-anim-slide { animation:sp-slide .45s ease-out both; }
+      .sp-anim-celebrate { animation:sp-celebrate .55s ease-out both; }
+      @media (prefers-reduced-motion: reduce) {
+        .sp-anim-fade, .sp-anim-slide, .sp-anim-celebrate { animation:none !important; }
+      }
       @media print {
         body { background:#fff; color:#000; padding:0; display:block; }
         main { border:0; background:#fff; color:#000; max-width:none; padding:.5rem; }
-        .steps, #sa-pdf, #sa-print-slip, footer, .links { display:none !important; }
+        .steps, #sa-pdf, #sa-print-slip, .btn-report, footer, .links { display:none !important; }
         .courier-slip, .order-items, .breakdown { border-color:#cbd5e1; background:#fff; color:#000; }
         .order-item-name, .order-item-price, .breakdown-row strong { color:#000; }
         .order-item-sub, p, dt { color:#334155; }
@@ -282,7 +303,7 @@ function renderField(field) {
 }
 
 // Step 1 — /pay/:brand/:link_id (custom info form, optional ?ref= preserved).
-export function renderStep1Page({ paylink, brand, signature, ref, login, customer, prefillItems = [], prefillZone = '' }) {
+export function renderStep1Page({ paylink, brand, signature, ref, login, customer, prefillItems = [], prefillZone = '', reportOrigin = 'https://socialagent.site' }) {
   const fields = Array.isArray(paylink.fields) ? paylink.fields : [];
   const items = Array.isArray(prefillItems) ? prefillItems : [];
   const effectiveAmount = items.length > 0
@@ -333,7 +354,7 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
         <button id="sa-submit" class="primary" type="submit">Checkout</button>
       </form>
       <p id="sa-error" class="error" hidden></p>
-      <footer>Secured by Social Agent · ${escapeHtml(brand.public?.name || brand.brandUniqueCode || '')}</footer>
+      <footer>Secured by Social Agent · ${escapeHtml(brand.public?.name || brand.brandUniqueCode || '')} · <a class="report-footer-link" href="${escapeHtml(buildReportUrl('', reportOrigin))}">Report an Issue</a></footer>
     </main>
     <script>
       (function () {
@@ -648,7 +669,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
         <a href="${escapeHtml(webUrl || '#')}">Web checkout</a> ·
         <a href="${escapeHtml(socialUrl || '#')}">Social checkout</a>
       </p>
-      <footer>Secured by Social Agent · this page never stores card data.</footer>
+      <footer>Secured by Social Agent · this page never stores card data. · <a class="report-footer-link" href="${escapeHtml(buildReportUrl(publicData.invoice_no, support?.report_origin || 'https://socialagent.site'))}">Report an Issue</a></footer>
     </main>
     <script>
       (function () {
@@ -1063,7 +1084,7 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
 // client-side PDF download, then the right post-payment destination:
 //   - No-Code EdTech -> /account/course/:course_id on the brand hostname
 //   - external       -> the client's success/drive URL or the 1-time Telegram invite
-export function renderPaidPage({ invoice, brand }) {
+export function renderPaidPage({ invoice, brand, reportOrigin = 'https://socialagent.site' }) {
   const publicData = invoice.public;
   const delivery = invoice.delivery || {};
   const invite = String(delivery.telegram_invite_link || '').trim();
@@ -1071,11 +1092,19 @@ export function renderPaidPage({ invoice, brand }) {
   const courseUrl = String(invoice.course_url || '').trim();
   const redirectUrl = String(invoice.redirect_url || courseUrl || '').trim();
   const successUrl = String(publicData.success_url || '').trim();
+  const reportUrl = buildReportUrl(publicData.invoice_no, reportOrigin);
+  const sp = normalizeSuccessPage(publicData.success_page || brand.public?.success_page);
+  const brandLogoUrl = safeHttpsImg(brand.public?.logo_url);
+  const brandName = String(brand.public?.name || brand.brandUniqueCode || '').trim();
+  const pdfPayload = { ...publicData, report_url: reportUrl };
+  const animClass = sp.animation && sp.animation !== 'none' ? ` sp-anim-${sp.animation}` : '';
   const data = {
     step: 3,
     initial_step: 'paid',
     brand: brand.public,
-    invoice: publicData,
+    invoice: pdfPayload,
+    success_page: sp,
+    report_url: reportUrl,
     delivery: { telegram_invite_link: invite, drive_url: drive },
     course_url: courseUrl,
     redirect_url: redirectUrl,
@@ -1084,7 +1113,7 @@ export function renderPaidPage({ invoice, brand }) {
   const deliveryHtml = [
     invite ? `<p>Telegram one-time invite: <a href="${escapeHtml(invite)}">Join now</a></p>` : '',
     drive ? `<p>Digital delivery: <a href="${escapeHtml(drive)}">Open your files</a></p>` : '',
-    courseUrl ? `<p><a class="btn-primary" style="display:inline-block;margin-top:.6rem;padding:.6rem 1rem;border-radius:.6rem;background:${SEAL_GREEN};color:#04140c;text-decoration:none;font-weight:700" href="${escapeHtml(courseUrl)}">Open your course</a></p>` : '',
+    courseUrl ? `<p><a class="btn-primary" style="display:inline-block;margin-top:.6rem;padding:.6rem 1rem;border-radius:.6rem;background:${sp.accent_color};color:#04140c;text-decoration:none;font-weight:700" href="${escapeHtml(courseUrl)}">Open your course</a></p>` : '',
     successUrl ? `<p><a href="${escapeHtml(successUrl)}">Return to the merchant site</a></p>` : '',
   ].filter(Boolean).join('');
 
@@ -1113,26 +1142,34 @@ export function renderPaidPage({ invoice, brand }) {
       </section>`
     : '';
 
-  const body = `<main>
+  const brandHeaderHtml = sp.show_brand_info && (brandLogoUrl || brandName)
+    ? `<div class="sp-brand" data-brand-info="1">${brandLogoUrl ? `<img src="${escapeHtml(brandLogoUrl)}" alt="${escapeHtml(brandName || 'Brand')}" />` : ''}${brandName ? `<span>${escapeHtml(brandName)}</span>` : ''}</div>`
+    : '';
+
+  const body = `<main class="sp-card${animClass}" style="--sp-accent:${sp.accent_color};--sp-text:${sp.text_color}">
       ${renderSeal(brand.public?.badge_enabled === true)}
       ${stepBar(3)}
-      <h1>${escapeHtml(publicData.product_name || 'Payment complete')}</h1>
-      <div class="paid-badge"><span aria-hidden="true">✓</span> Paid! <span class="complete-badge">Complete</span></div>
+      ${brandHeaderHtml}
+      <h1 class="sp-heading">${escapeHtml(sp.heading || publicData.product_name || 'Payment complete')}</h1>
+      <p class="sp-message${sp.bold ? ' sp-bold' : ''}">${escapeHtml(sp.message)}</p>
+      <div class="paid-badge" style="color:${sp.accent_color}"><span aria-hidden="true">✓</span> Paid! <span class="complete-badge" style="border-color:${sp.accent_color}">Complete</span></div>
       ${renderOrderItems(publicData.order_items, publicData.currency)}
       ${renderBreakdown(publicData)}
       <dl>
+        <dt>Product</dt><dd>${escapeHtml(publicData.product_name || '')}</dd>
         <dt>Invoice ID</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
         <dt>Amount paid</dt><dd>${money(publicData.currency, publicData.payable_amount)}</dd>
-        ${codDueNum > 0 ? `<dt>Remaining COD due</dt><dd>${money(publicData.currency, codDueNum)}</dd>` : ''}
+        <dt>Remaining COD due</dt><dd>${money(publicData.currency, codDueNum)}${codDueNum === 0 ? ' (Prepaid)' : ''}</dd>
         <dt>Paid at</dt><dd>${escapeHtml(publicData.paid_at || '')}</dd>
       </dl>
       <div class="actions">
-        <button id="sa-pdf" type="button" class="primary" style="margin-top:0">Download Invoice PDF</button>
-        ${courierSlipHtml ? '<button id="sa-print-slip" type="button">Print Courier Slip</button>' : ''}
+        <button id="sa-pdf" type="button" class="primary sp-btn-primary" style="margin-top:0">Download Invoice (PDF)</button>
+        <a id="sa-report-link" class="btn-report" href="${escapeHtml(reportUrl)}">Report an Issue</a>
       </div>
+      ${courierSlipHtml ? `<div class="actions" style="margin-top:.6rem"><button id="sa-print-slip" type="button">Print Courier Slip</button></div>` : ''}
       ${courierSlipHtml}
       ${deliveryHtml}
-      <footer>Thank you — Secured by Social Agent.</footer>
+      <footer>Thank you — Secured by Social Agent. · <a class="report-footer-link" href="${escapeHtml(reportUrl)}">Report an Issue</a></footer>
     </main>
     <script>${INVOICE_PDF_SCRIPT}</script>
     <script>
@@ -1140,7 +1177,7 @@ export function renderPaidPage({ invoice, brand }) {
         var button = document.getElementById('sa-pdf');
         if (button) {
           button.addEventListener('click', function () {
-            window.saDownloadInvoicePdf(${serializeJsonForScript(publicData)});
+            window.saDownloadInvoicePdf(${serializeJsonForScript(pdfPayload)});
           });
         }
         var printBtn = document.getElementById('sa-print-slip');
@@ -1153,9 +1190,10 @@ export function renderPaidPage({ invoice, brand }) {
 }
 
 // Cancelled / expired invoice view (the 15-minute cancel button or the DO alarm).
-export function renderClosedPage({ invoice, brand }) {
+export function renderClosedPage({ invoice, brand, reportOrigin = 'https://socialagent.site' }) {
   const publicData = invoice.public;
   const cancelled = publicData.status === 'cancelled';
+  const reportUrl = buildReportUrl(publicData.invoice_no, reportOrigin);
   const data = {
     step: 2,
     initial_step: 'closed',
@@ -1175,7 +1213,7 @@ export function renderClosedPage({ invoice, brand }) {
         <dt>Status</dt><dd>${escapeHtml(publicData.status)}</dd>
       </dl>
       <p>You can close this page or ask the merchant for a new payment link.</p>
-      <footer>Secured by Social Agent.</footer>
+      <footer>Secured by Social Agent. · <a class="report-footer-link" href="${escapeHtml(reportUrl)}">Report an Issue</a></footer>
     </main>`;
   return pageShell({ title: `${cancelled ? 'Cancelled' : 'Expired'} ${publicData.invoice_no} — Social Agent`, body, data });
 }

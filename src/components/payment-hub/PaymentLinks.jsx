@@ -24,6 +24,21 @@ const DEFAULT_CUSTOMER_FIELDS = [
   { name: "Phone", type: "tel", required: true },
   { name: "Address", type: "textarea", required: true }
 ];
+const DEFAULT_SUCCESS_PAGE = {
+  show_brand_info: true,
+  heading: "Payment successful!",
+  message: "Thank you for your order. Your invoice is ready to download below.",
+  accent_color: "#10b981",
+  text_color: "#e2e8f0",
+  bold: false,
+  animation: "fade",
+};
+const SUCCESS_ANIMATION_OPTIONS = [
+  { value: "none", label: "None" },
+  { value: "fade", label: "Fade" },
+  { value: "slide", label: "Slide" },
+  { value: "celebrate", label: "Celebrate" },
+];
 export default function PaymentLinks({ brands, sharedContext }) {
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -46,6 +61,8 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const [verifyTrxId, setVerifyTrxId] = useState(false);
   const [syncToSocialAgent, setSyncToSocialAgent] = useState(true);
   const [customFields, setCustomFields] = useState(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
+  const [showSuccessDesigner, setShowSuccessDesigner] = useState(false);
+  const [successPage, setSuccessPage] = useState({ ...DEFAULT_SUCCESS_PAGE });
   const verifySharedAccess = async (action) => {
     if (!sharedContext) return;
     const { data, error } = await supabase.rpc("has_dashboard_page_access", {
@@ -129,7 +146,16 @@ export default function PaymentLinks({ brands, sharedContext }) {
         verify_phone: verifyPhone,
         verify_trx_id: verifyTrxId,
         sync_to_social_agent: syncToSocialAgent,
-        custom_fields: customFields
+        custom_fields: customFields,
+        success_page: showSuccessDesigner ? {
+          show_brand_info: successPage.show_brand_info !== false,
+          heading: String(successPage.heading || "").trim().slice(0, 120) || DEFAULT_SUCCESS_PAGE.heading,
+          message: String(successPage.message || "").trim().slice(0, 500) || DEFAULT_SUCCESS_PAGE.message,
+          accent_color: /^#[0-9a-fA-F]{6}$/.test(successPage.accent_color || "") ? successPage.accent_color : DEFAULT_SUCCESS_PAGE.accent_color,
+          text_color: /^#[0-9a-fA-F]{6}$/.test(successPage.text_color || "") ? successPage.text_color : DEFAULT_SUCCESS_PAGE.text_color,
+          bold: Boolean(successPage.bold),
+          animation: ["none", "fade", "slide", "celebrate"].includes(successPage.animation) ? successPage.animation : "none",
+        } : undefined
       };
       if (editId) {
         await payApi.savePaymentLink(payload);
@@ -167,6 +193,8 @@ export default function PaymentLinks({ brands, sharedContext }) {
     setSyncToSocialAgent(true);
     if (brands.length > 0) setSelectedBrandId(sharedContext?.brandId || brands[0].id);
     setCustomFields(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
+    setShowSuccessDesigner(false);
+    setSuccessPage({ ...DEFAULT_SUCCESS_PAGE });
   };
   const handleEditClick = (link) => {
     setIsCreating(true);
@@ -189,6 +217,18 @@ export default function PaymentLinks({ brands, sharedContext }) {
       setCustomFields(link.custom_fields.map((f) => ({ ...f })));
     } else {
       setCustomFields(DEFAULT_CUSTOMER_FIELDS.map((f) => ({ ...f })));
+    }
+    if (link.success_page && typeof link.success_page === "object") {
+      setShowSuccessDesigner(true);
+      setSuccessPage({
+        ...DEFAULT_SUCCESS_PAGE,
+        ...link.success_page,
+        show_brand_info: link.success_page.show_brand_info !== false,
+        bold: Boolean(link.success_page.bold),
+      });
+    } else {
+      setShowSuccessDesigner(false);
+      setSuccessPage({ ...DEFAULT_SUCCESS_PAGE });
     }
   };
   const addPresetField = (preset) => {
@@ -625,6 +665,150 @@ export default function PaymentLinks({ brands, sharedContext }) {
     onChange={(e) => setRedirectLink(e.target.value)}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none placeholder-slate-600"
   />
+              </div>
+
+              <div className="pt-4 border-t border-slate-800 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-[#0ea5e9] font-bold">Success Page Designer (Optional)</h4>
+                    <p className="text-xs text-slate-400">Customize the paid confirmation screen, invoice download, and issue report link.</p>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={showSuccessDesigner}
+                      onChange={(e) => setShowSuccessDesigner(e.target.checked)}
+                      className="rounded border-slate-600 bg-slate-900 text-emerald-500"
+                    />
+                    Customize
+                  </label>
+                </div>
+
+                {showSuccessDesigner && <div className="rounded-xl border border-slate-700/80 bg-slate-900/60 p-4 space-y-4">
+                  <div className="flex flex-wrap gap-x-6 gap-y-2">
+                    <label className="flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={successPage.show_brand_info !== false}
+                        onChange={(e) => setSuccessPage((prev) => ({ ...prev, show_brand_info: e.target.checked }))}
+                        className="rounded border-slate-600 bg-slate-900 text-emerald-500"
+                      />
+                      Show brand logo &amp; name
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(successPage.bold)}
+                        onChange={(e) => setSuccessPage((prev) => ({ ...prev, bold: e.target.checked }))}
+                        className="rounded border-slate-600 bg-slate-900 text-emerald-500"
+                      />
+                      Bold message text
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm text-slate-300 mb-1">Heading (max 120 chars)</label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={successPage.heading}
+                      onChange={(e) => setSuccessPage((prev) => ({ ...prev, heading: e.target.value }))}
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-3.5 py-2 focus:border-emerald-500 focus:outline-none text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm text-slate-300 mb-1">Message (max 500 chars)</label>
+                    <textarea
+                      rows={2}
+                      maxLength={500}
+                      value={successPage.message}
+                      onChange={(e) => setSuccessPage((prev) => ({ ...prev, message: e.target.value }))}
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-3.5 py-2 focus:border-emerald-500 focus:outline-none text-sm resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-300 mb-1">Accent Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={/^#[0-9a-fA-F]{6}$/.test(successPage.accent_color || "") ? successPage.accent_color : "#10b981"}
+                          onChange={(e) => setSuccessPage((prev) => ({ ...prev, accent_color: e.target.value }))}
+                          className="h-9 w-10 rounded border border-slate-700 bg-slate-950 p-0.5 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={successPage.accent_color}
+                          onChange={(e) => setSuccessPage((prev) => ({ ...prev, accent_color: e.target.value }))}
+                          className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-300 mb-1">Text Color</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={/^#[0-9a-fA-F]{6}$/.test(successPage.text_color || "") ? successPage.text_color : "#e2e8f0"}
+                          onChange={(e) => setSuccessPage((prev) => ({ ...prev, text_color: e.target.value }))}
+                          className="h-9 w-10 rounded border border-slate-700 bg-slate-950 p-0.5 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={successPage.text_color}
+                          onChange={(e) => setSuccessPage((prev) => ({ ...prev, text_color: e.target.value }))}
+                          className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-300 mb-1">Entrance Animation</label>
+                      <select
+                        value={successPage.animation}
+                        onChange={(e) => setSuccessPage((prev) => ({ ...prev, animation: e.target.value }))}
+                        className="w-full bg-slate-950 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm"
+                      >
+                        {SUCCESS_ANIMATION_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-slate-800 bg-[#0b1120] p-4 space-y-2">
+                    <div className="text-[11px] uppercase tracking-wider text-slate-500">Live Preview</div>
+                    {successPage.show_brand_info !== false && (
+                      <div className="text-xs font-semibold text-slate-300">
+                        {brands.find((b) => b.id === selectedBrandId)?.name || "Your Brand"}
+                      </div>
+                    )}
+                    <div
+                      className="text-base font-bold"
+                      style={{ color: /^#[0-9a-fA-F]{6}$/.test(successPage.accent_color || "") ? successPage.accent_color : "#10b981" }}
+                    >
+                      {successPage.heading || DEFAULT_SUCCESS_PAGE.heading}
+                    </div>
+                    <p
+                      className={`text-sm ${successPage.bold ? "font-bold" : "font-normal"}`}
+                      style={{ color: /^#[0-9a-fA-F]{6}$/.test(successPage.text_color || "") ? successPage.text_color : "#e2e8f0" }}
+                    >
+                      {successPage.message || DEFAULT_SUCCESS_PAGE.message}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <span
+                        className="px-3 py-1.5 rounded-md text-xs font-bold text-slate-950"
+                        style={{ backgroundColor: /^#[0-9a-fA-F]{6}$/.test(successPage.accent_color || "") ? successPage.accent_color : "#10b981" }}
+                      >
+                        Download Invoice (PDF)
+                      </span>
+                      <span className="px-3 py-1.5 rounded-md text-xs font-semibold border border-slate-700 text-slate-200">
+                        Report an Issue
+                      </span>
+                    </div>
+                  </div>
+                </div>}
               </div>
 
               <div className="flex justify-end gap-3 pt-6 border-t border-slate-800">

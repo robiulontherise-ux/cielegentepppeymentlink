@@ -13,6 +13,7 @@ import {
   readKvJson,
   writeKvJson,
 } from './sectionRuntime.js';
+import { normalizeSuccessPage } from './successPage.js';
 import {
   courierSettingsView,
   deleteDocumentRow,
@@ -77,6 +78,9 @@ function brandOf(record, brandId) {
     auto_courier_on_advance: record?.auto_courier_on_advance === true,
     whatsapp_notifications_enabled: record?.whatsapp_notifications_enabled === true,
     whatsapp_social_agent_enabled: record?.whatsapp_social_agent_enabled !== false,
+    ...(record?.success_page && typeof record.success_page === 'object'
+      ? { success_page: normalizeSuccessPage(record.success_page) }
+      : {}),
   };
 }
 
@@ -468,6 +472,7 @@ export const PAY_WRITE_ROUTES = [
         verify_trx_id: normalized.verify_trx_id === true,
         course_id: normalized.course_id || '',
         success_url: normalized.success_url || normalized.redirect_link || '',
+        ...(normalized.success_page ? { success_page: normalized.success_page } : {}),
       };
 
       let rowToSave = normalized;
@@ -796,6 +801,7 @@ const BRAND_SETTING_KEYS = Object.freeze([
   'verify_trx_id',
   'site_mode',
   'site_type',
+  'success_page',
 ]);
 
 export const PAY_BRAND_SETTINGS_ROUTE = {
@@ -826,6 +832,8 @@ export const PAY_BRAND_SETTINGS_ROUTE = {
         patch[key] = sanitizeMerchantConfigWrite(incoming, existingCfg, { removeProvider });
       } else if (key === 'merchant_provider') {
         patch[key] = String(body[key] || '').trim().toLowerCase().slice(0, 32);
+      } else if (key === 'success_page') {
+        patch[key] = normalizeSuccessPage(body[key]);
       } else {
         patch[key] = body[key] === true || body[key] === 'true';
       }

@@ -102,6 +102,7 @@ import {
   renderStep1Page,
   renderStep2Page,
 } from './pages.js';
+import { renderReportPage } from '../../shared/reportPage.js';
 
 const HTML_HEADERS = {
   'content-type': 'text/html; charset=utf-8',
@@ -503,6 +504,10 @@ async function handleInvoiceCreate(request, env) {
     customer_token: paylink.require_login === true ? customer.token : '',
     webhook_url: paylink.webhook_url || '',
     success_url: paylink.success_url || '',
+    ...(paylink.success_page && typeof paylink.success_page === 'object'
+      ? { success_page: paylink.success_page }
+      : {}),
+    report_origin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
     telegram_chat_id: paylink.telegram_chat_id || '',
     drive_url: paylink.drive_url || '',
     links: { telegram_link: '', facebook_group_link: '', google_drive_link: paylink.drive_url || '' },
@@ -851,6 +856,7 @@ async function handleCheckoutPage(request, env, parsed) {
       customer: { email: customer.email },
       prefillItems,
       prefillZone,
+      reportOrigin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
     });
     return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
       'x-checkout-mode': 'pay',
@@ -914,6 +920,7 @@ async function handleCheckoutPage(request, env, parsed) {
         redirect_url: redirectUrl,
       },
       brand: brandCtx,
+      reportOrigin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
     });
     return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
       'x-checkout-mode': parsed.channel,
@@ -926,6 +933,7 @@ async function handleCheckoutPage(request, env, parsed) {
     const body = renderClosedPage({
       invoice: { ...invoice, public: publicInvoice(invoice) },
       brand: brandCtx,
+      reportOrigin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
     });
     return htmlResponse(request.method === 'HEAD' ? '' : body, 200, {
       'x-checkout-mode': parsed.channel,
@@ -962,6 +970,7 @@ async function handleCheckoutPage(request, env, parsed) {
     action: { channel: parsed.channel, sig: signature.sig, ts: signature.ts },
     guides: buildPaymentGuides(payMethodDoc),
     support: {
+      report_origin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
       report_url: supportBase(env, '/api/support/report'),
       call_page_url: supportBase(env, `/api/support-call/page?invoice_id=${encodeURIComponent(invoice.invoice_no)}`),
     },
@@ -1916,6 +1925,18 @@ export async function handleRequest(request, env = {}, ctx = null) {
   if (method === 'GET' || method === 'HEAD') {
     if (path === '/health') {
       return jsonResponse({ ok: true, service: 'checkoutworker', host: String(env.CHECKOUT_HOST || 'checkout.socialagent.site') });
+    }
+    if (path === '/report') {
+      const supportOrigin = String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, '');
+      return htmlResponse(
+        renderReportPage({
+          prefillInvoice: url.searchParams.get('invoice') || url.searchParams.get('invoice_id') || '',
+          supportBaseUrl: supportOrigin,
+          lookupUrl: `${supportOrigin}/api/support/lookup`,
+          reportUrl: `${supportOrigin}/api/support/report`,
+        }),
+        200,
+      );
     }
     if (path === '/api/session') return handleSession(request, env);
     if (path.startsWith('/api/invoice/')) return handleInvoiceStatus(request, env);

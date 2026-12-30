@@ -16,6 +16,7 @@
 
 export const SECTION_ROW_LIMIT = 500;
 export const CATEGORY_FEATURES_KEY = 'platform:category-features';
+import { normalizeSuccessPage } from './successPage.js';
 
 export const SECTION_SCOPES = Object.freeze(['my', 'pay', 'site', 'customer']);
 
@@ -306,6 +307,9 @@ export function normalizePaymentLink(row = {}) {
     ts: text(row.ts, 32),
     custom_fields: fields,
     slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : paymentLinkSlug(row.product_name || row.title),
+    ...(row.success_page && typeof row.success_page === 'object'
+      ? { success_page: normalizeSuccessPage(row.success_page) }
+      : {}),
     active: flag(row.active, true),
     created_at: text(row.created_at, 40),
     updated_at: text(row.updated_at, 40),

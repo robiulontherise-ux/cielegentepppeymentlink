@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import EmailLogin from './pages/EmailLogin.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import LegalPages from './pages/LegalPages.jsx';
+import ReportPage from './pages/ReportPage.jsx';
 import './tailwind.css';
 import './styles.css';
 
@@ -14,6 +15,7 @@ const router = createBrowserRouter([
   { path: '/privacy', element: <LegalPages page="privacy" /> },
   { path: '/terms', element: <LegalPages page="terms" /> },
   { path: '/data-deletion', element: <LegalPages page="data-deletion" /> },
+  { path: '/report', element: <ReportPage /> },
   { path: '*', element: <Navigate to="/login" replace /> },
 ]);
 

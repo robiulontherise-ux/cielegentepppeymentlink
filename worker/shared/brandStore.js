@@ -13,6 +13,7 @@
 
 export const BRAND_KEY_PREFIX = 'brand:';
 import { configuredLocalGatewayIds } from './localGateways.js';
+import { normalizeSuccessPage } from './successPage.js';
 export const BRAND_INDEX_TTL_MS = 60 * 1000;
 export const BRAND_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
 
@@ -199,6 +200,7 @@ export function normalizeBrandRecord(record, expectedCode = '') {
     verifyPhone: truthy(raw.verify_phone) || truthy(raw.verifyPhone) || truthy(raw?.mfs?.verify_phone),
     verifyTrxId: truthy(raw.verify_trx_id) || truthy(raw.verifyTrxId) || truthy(raw?.mfs?.verify_trx_id),
     mfs: raw.mfs && typeof raw.mfs === 'object' ? raw.mfs : {},
+    successPage: raw.success_page && typeof raw.success_page === 'object' ? normalizeSuccessPage(raw.success_page) : null,
     raw,
   };
 }
@@ -220,6 +222,7 @@ function emptyBrand(code) {
     verifyPhone: false,
     verifyTrxId: false,
     mfs: {},
+    successPage: null,
     raw: {},
   };
 }
@@ -325,6 +328,7 @@ export function publicBrand(brand, { assetsBaseUrl = '' } = {}) {
     currency: brand?.currency || '',
     hostname: brand?.hostname || '',
     active_gateways: gateways,
+    ...(brand?.successPage ? { success_page: brand.successPage } : {}),
   };
 }
 

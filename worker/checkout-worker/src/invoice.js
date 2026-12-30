@@ -16,6 +16,7 @@ import { incrementCouponUsage } from '../../shared/coupons.js';
 import { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey } from './invoice-keys.js';
 import { markBrandInvoicePaid, clientMfsStub, syncBrandInvoice } from './brand-invoices.js';
 import { queuePurchaseCapi } from './purchase-capi.js';
+import { buildReportUrl, normalizeSuccessPage } from '../../shared/successPage.js';
 
 export { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey };
 
@@ -203,6 +204,10 @@ export function publicInvoice(invoice) {
     cod_due: Number(invoice.cod_due ?? 0),
     requires_payment: invoice.requires_payment !== false,
     success_url: invoice.success_url || '',
+    ...(invoice.success_page && typeof invoice.success_page === 'object'
+      ? { success_page: normalizeSuccessPage(invoice.success_page) }
+      : {}),
+    report_url: buildReportUrl(invoice.invoice_no, invoice.report_origin || 'https://socialagent.site'),
     course_id: invoice.course_id || '',
     cancel_deadline: new Date(cancelDeadline(invoice)).toISOString(),
     customer_name: invoice.customer_name || '',

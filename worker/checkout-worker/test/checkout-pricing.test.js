@@ -235,7 +235,7 @@ test('the Complete page shows the invoice id, green Complete badge, PDF button a
   const body = await response.text();
   assert.match(body, /Complete/);
   assert.match(body, /Invoice ID/);
-  assert.match(body, /Download Invoice PDF/);
+  assert.match(body, /Download Invoice \(PDF\)/);
   assert.match(body, /saDownloadInvoicePdf/);
   assert.match(body, /https:\/\/shop\.example\.com\/account\/course\/math-101/);
   assert.match(body, /window\.location\.replace/);

@@ -18,6 +18,7 @@ import {
   DEFAULT_VARIANT_DELIVERY_ZONES,
   normalizeVariantConfig,
 } from '../../shared/productVariants.js';
+import { normalizeSuccessPage } from '../../shared/successPage.js';
 
 const LINK_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
 const FIELD_NAME_RE = /^[a-z0-9_]{1,40}$/;
@@ -204,6 +205,9 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
       success_url: safeUrl(body.success_url ?? body.successUrl),
       telegram_chat_id: telegramChatId,
       drive_url: safeUrl(body.drive_url ?? body.driveUrl),
+      ...(body.success_page && typeof body.success_page === 'object'
+        ? { success_page: normalizeSuccessPage(body.success_page) }
+        : {}),
       status: 'active',
       created_at: now,
       updated_at: now,
@@ -271,6 +275,9 @@ export function publicPaylink(paylink) {
       order_instructions: paylink.order_instructions || '',
       order_video_url: paylink.order_video_url || '',
     } : {}),
+    ...(paylink.success_page && typeof paylink.success_page === 'object'
+      ? { success_page: normalizeSuccessPage(paylink.success_page) }
+      : {}),
   };
 }
 

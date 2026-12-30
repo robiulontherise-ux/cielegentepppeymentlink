@@ -25,6 +25,8 @@ import { normalizeBrandCode } from '../../shared/brandStore.js';
 import { PAYMENT_PAUSED_MESSAGE } from '../../shared/brandPause.js';
 import { normalizeInvoiceId } from './report-core.js';
 import { MAX_PROOF_BYTES, parseProofDataUrl, proofErrorMessage, proofKey, safeProofName } from './proofs.js';
+import { isPaidInvoiceStatus, renderReportPage } from '../../shared/reportPage.js';
+import { sanitizeReportOrigin, sanitizeSupportContact } from '../../shared/successPage.js';
 
 // NOTE: the Durable Object classes are exported by `src/worker-entry.js`, so this
 // router stays importable from plain `node --test` (no `cloudflare:workers` import).
@@ -32,6 +34,55 @@ import { MAX_PROOF_BYTES, parseProofDataUrl, proofErrorMessage, proofKey, safePr
 const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const ADMIN_VIEW_PERMISSIONS = ['invoices.view', 'invoices.audit', 'support_calls.manage'];
 const SUPPORT_PERMISSION = 'support_calls.manage';
+const LOOKUP_LOCKED_MESSAGE = 'Report submission and priority live support are available only for verified paid invoices.';
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX_LOOKUP = 20;
+const RATE_LIMIT_MAX_SUBMIT = 10;
+const rateBuckets = new Map();
+
+export function resetReportRateLimits() {
+  rateBuckets.clear();
+}
+
+function clientIp(request) {
+  const cf = request.headers.get('cf-connecting-ip');
+  if (cf) return String(cf).trim().slice(0, 64);
+  const fwd = request.headers.get('x-forwarded-for');
+  if (fwd) return String(fwd).split(',')[0].trim().slice(0, 64);
+  return 'unknown';
+}
+
+function checkRateLimit(bucket, ip, maxRequests, now = Date.now()) {
+  const key = `${bucket}:${ip}`;
+  const cutoff = now - RATE_LIMIT_WINDOW_MS;
+  const list = (rateBuckets.get(key) || []).filter((ts) => ts > cutoff);
+  if (list.length >= maxRequests) {
+    const retryAfter = Math.max(1, Math.ceil((list[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    rateBuckets.set(key, list);
+    return { allowed: false, retryAfter };
+  }
+  list.push(now);
+  rateBuckets.set(key, list);
+  if (rateBuckets.size > 2000) {
+    for (const [k, vals] of rateBuckets.entries()) {
+      if (!vals.some((ts) => ts > cutoff)) rateBuckets.delete(k);
+    }
+  }
+  return { allowed: true, retryAfter: 0 };
+}
+
+async function readMerchantSupportContact(env, brandCode) {
+  const kv = env?.BRAND_KV;
+  if (!kv || !brandCode || typeof kv.get !== 'function') return { phone: '', whatsapp: '', live_call_url: '' };
+  try {
+    const raw = await kv.get(`brand:${brandCode}`);
+    if (!raw) return { phone: '', whatsapp: '', live_call_url: '' };
+    const parsed = JSON.parse(raw);
+    return sanitizeSupportContact(parsed);
+  } catch {
+    return { phone: '', whatsapp: '', live_call_url: '' };
+  }
+}
 
 function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
@@ -205,6 +256,14 @@ async function checkInternalSignature(env, body, signingText) {
 // ---------- public: submit a report ----------
 
 async function handleReportSubmit(request, env) {
+  const limit = checkRateLimit('submit', clientIp(request), RATE_LIMIT_MAX_SUBMIT);
+  if (!limit.allowed) {
+    return jsonResponse(
+      { ok: false, error: 'rate_limited', message: 'Too many report attempts. Please wait a minute and try again.' },
+      429,
+      { 'retry-after': String(limit.retryAfter) },
+    );
+  }
   const body = await readJsonBody(request);
   if (!body.ok) {
     const status = body.error === 'payload_too_large' ? 413 : 400;
@@ -221,9 +280,12 @@ async function handleReportSubmit(request, env) {
   const resolved = await resolveInvoice(env, invoiceId, value.brand_unique_code);
   if (!resolved.ok) {
     if (resolved.error === 'invoice_not_found') {
-      return jsonError(404, 'invoice_not_found', 'This invoice id does not exist.');
+      return jsonError(403, 'invoice_not_eligible', LOOKUP_LOCKED_MESSAGE);
     }
     return jsonError(503, resolved.error, 'The invoice store is not configured.');
+  }
+  if (!isPaidInvoiceStatus(resolved.invoice?.status)) {
+    return jsonError(403, 'invoice_not_paid', LOOKUP_LOCKED_MESSAGE);
   }
   const brand = resolved.brand_unique_code;
 
@@ -307,6 +369,73 @@ async function handleReportSubmit(request, env) {
     live_call: { eligible: true, url: callPageUrl(env, invoiceId) },
     message: 'Your report is saved. You can start a live audio call with support.',
   }, 201);
+}
+
+// ---------- public: invoice-ID-gated lookup (zero PII) ----------
+
+async function handleInvoiceLookup(request, env, url) {
+  const limit = checkRateLimit('lookup', clientIp(request), RATE_LIMIT_MAX_LOOKUP);
+  if (!limit.allowed) {
+    return jsonResponse(
+      { ok: false, error: 'rate_limited', message: 'Too many verification attempts. Please wait a minute and try again.' },
+      429,
+      { 'retry-after': String(limit.retryAfter) },
+    );
+  }
+  const rawId = url.searchParams.get('invoice_id') || url.searchParams.get('invoice') || '';
+  const invoiceId = normalizeInvoiceId(rawId);
+  if (!invoiceId) {
+    return jsonResponse({
+      ok: true,
+      eligible: false,
+      status: 'locked',
+      live_call: { eligible: false, url: '' },
+      message: LOOKUP_LOCKED_MESSAGE,
+    });
+  }
+  const resolved = await resolveInvoice(env, invoiceId);
+  if (!resolved.ok) {
+    if (resolved.error === 'brand_kv_not_configured') {
+      return jsonError(503, resolved.error, 'The invoice store is not configured.');
+    }
+    return jsonResponse({
+      ok: true,
+      eligible: false,
+      status: 'locked',
+      live_call: { eligible: false, url: '' },
+      message: LOOKUP_LOCKED_MESSAGE,
+    });
+  }
+  if (!isPaidInvoiceStatus(resolved.invoice?.status)) {
+    return jsonResponse({
+      ok: true,
+      eligible: false,
+      status: 'locked',
+      live_call: { eligible: false, url: '' },
+      message: LOOKUP_LOCKED_MESSAGE,
+    });
+  }
+
+  let existingReport = null;
+  if (env?.REPORT_INDEX && typeof env.REPORT_INDEX.idFromName === 'function') {
+    try {
+      const res = await indexStub(env).reportForInvoice({ invoiceId });
+      if (res?.ok && res.report) existingReport = res.report;
+    } catch {
+      existingReport = null;
+    }
+  }
+  const supportContact = await readMerchantSupportContact(env, resolved.brand_unique_code);
+  return jsonResponse({
+    ok: true,
+    eligible: true,
+    status: 'paid',
+    invoice_id: invoiceId,
+    already_reported: Boolean(existingReport),
+    report_id: existingReport?.report_id || '',
+    live_call: { eligible: true, url: callPageUrl(env, invoiceId) },
+    support_contact: supportContact,
+  });
 }
 
 // ---------- public: report status (no proof, no description) ----------
@@ -472,6 +601,28 @@ export async function handleRequest(request, env = {}) {
       jwt_secret: Boolean(env.JWT_Secret),
       hmac_secret: Boolean(env.HMAC_SECRET),
     });
+  } else if (method === 'GET' && path === '/report') {
+    const base = sanitizeReportOrigin(env?.SUPPORT_BASE_URL || url.origin);
+    response = new Response(
+      renderReportPage({
+        prefillInvoice: url.searchParams.get('invoice') || url.searchParams.get('invoice_id') || '',
+        supportBaseUrl: base,
+        lookupUrl: `${base}/api/support/lookup`,
+        reportUrl: `${base}/api/support/report`,
+      }),
+      {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'strict-origin-when-cross-origin',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      },
+    );
+  } else if (method === 'GET' && path === '/api/support/lookup') {
+    response = await handleInvoiceLookup(request, env, url);
   } else if (method === 'POST' && path === '/api/support/report') {
     response = await handleReportSubmit(request, env);
   } else if (method === 'POST' && path === '/api/support/internal/report-status') {
