@@ -275,3 +275,70 @@ test('undefined branding fields preserve clean legacy defaults', async () => {
   assert.doesNotMatch(legacyHtml, /brand-dot/, 'no fake brand-dot on legacy sites without a logo');
   assert.match(legacyHtml, /<span class="brand-name" style="font-weight:700;font-size:1\.1rem">Legacy Shop<\/span>/);
 });
+
+test('showLogo: true with showFavicon: false renders header logo while omitting favicon and logo og:image fallback', async () => {
+  const html = await fetchHomeHtml({
+    ...DEFAULT_DESIGN,
+    siteName: 'Header Only Logo',
+    site_logo: 'https://brand-assets.socialagent.site/12-000012/logo.png',
+    showLogo: true,
+    showFavicon: false,
+  });
+  const header = html.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+  assert.match(header, /<img src="https:\/\/brand-assets\.socialagent\.site\/12-000012\/logo\.png"/);
+  assert.doesNotMatch(html, /<link rel="icon"/i);
+  assert.doesNotMatch(html, /<link rel="shortcut icon"/i);
+  assert.doesNotMatch(html, /<link rel="apple-touch-icon"/i);
+  assert.doesNotMatch(html, /property="og:image" content="https:\/\/brand-assets\.socialagent\.site\/12-000012\/logo\.png"/);
+});
+
+test('showLogo: false with showFavicon: true hides header logo while keeping absolute favicon', async () => {
+  const html = await fetchHomeHtml({
+    ...DEFAULT_DESIGN,
+    siteName: 'Favicon Only Brand',
+    site_logo: 'https://brand-assets.socialagent.site/12-000012/logo.png',
+    showLogo: false,
+    showFavicon: true,
+  });
+  const header = html.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+  assert.doesNotMatch(header, /<img\b/i);
+  assert.match(html, /<link rel="icon" href="https:\/\/brand-assets\.socialagent\.site\/12-000012\/logo\.png" \/>/);
+});
+
+test('siteNameMode gradient renders clipped gradient text and rejects unsafe stops', async () => {
+  const clean = sanitizeDesign({
+    ...DEFAULT_DESIGN,
+    siteName: 'Gradient Brand',
+    siteNameMode: 'gradient',
+    siteNameGradientStops: ['#38bdf8', '#a855f7', 'red;}body{display:none}'],
+    siteNameGradientAngle: 120,
+  });
+  assert.equal(clean.siteNameMode, 'gradient');
+  assert.deepEqual(clean.siteNameGradientStops, ['#38bdf8', '#a855f7']);
+  assert.equal(clean.siteNameGradientAngle, 120);
+
+  const html = await fetchHomeHtml(clean);
+  assert.match(html, /background:linear-gradient\(120deg,#38bdf8,#a855f7\)/);
+  assert.match(html, /-webkit-background-clip:text/);
+  assert.match(html, /-webkit-text-fill-color:transparent/);
+  assert.doesNotMatch(html, /body\{display:none\}/);
+});
+
+test('embedded /admin design panel places live preview before inputs, uses Brand logo notice, and shows 5 labeled section boxes', async () => {
+  const source = buildClientWorkerSource({ design: { ...DEFAULT_DESIGN, siteName: 'Demo' } });
+  const previewIdx = source.indexOf('id="themeLivePreview"');
+  const firstInputIdx = source.indexOf('name="siteName"', source.indexOf('id="designForm"'));
+  assert.ok(previewIdx > 0, 'embedded /admin should contain #themeLivePreview');
+  assert.ok(firstInputIdx > 0, 'embedded /admin should contain design form inputs');
+  assert.ok(previewIdx < firstInputIdx, 'live preview should appear before the form inputs');
+  assert.match(source, /Please upload your logo in My Section &rarr; Brands/);
+  assert.match(source, /Show Logo on Website Header/);
+  assert.match(source, /Use Brand Logo as Favicon/);
+  assert.match(source, /1\. Full Page Background/);
+  assert.match(source, /2\. Header Bar/);
+  assert.match(source, /3\. Website Name Text/);
+  assert.match(source, /4\. Cards &amp; Accents/);
+  assert.match(source, /5\. Footer Bar/);
+  assert.doesNotMatch(source, /name="site_favicon"/, 'duplicate favicon input must be removed');
+});
+

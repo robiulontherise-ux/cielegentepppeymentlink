@@ -21,11 +21,15 @@ export const DEFAULT_DESIGN = Object.freeze({
   logoUrl: '',
   faviconUrl: '',
   showLogo: true,
+  showFavicon: true,
   logoPosition: 'left',
   accountIconPosition: 'right',
   showSiteName: true,
   siteNameBold: true,
   siteNameColor: '',
+  siteNameMode: 'solid',
+  siteNameGradientStops: [],
+  siteNameGradientAngle: 90,
   siteNameSize: 'normal',
   footerNote: '',
   primaryColor: '#10b981',
@@ -300,12 +304,32 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
   const pickBranding = (snakeKey, camelKey) => (
     input[snakeKey] !== undefined ? input[snakeKey] : input[camelKey]
   );
+  const safeNameMode = (val, fb) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'gradient' || norm === 'solid' ? norm : (fb === 'gradient' ? 'gradient' : 'solid');
+  };
+  const pickGradientStops = (specObj, snakeKey, camelKey, fb) => {
+    const direct = pickBranding(snakeKey, camelKey);
+    if (direct !== undefined) return sanitizeGradientStops(direct, []);
+    if (specObj && typeof specObj === 'object' && specObj.stops !== undefined) {
+      return sanitizeGradientStops(specObj.stops, []);
+    }
+    return sanitizeGradientStops(fb, []);
+  };
+  const pickGradientAngle = (specObj, snakeKey, camelKey, fb) => {
+    const direct = pickBranding(snakeKey, camelKey);
+    if (direct !== undefined && direct !== null && direct !== '') return safeAngle(direct, fb);
+    if (specObj && typeof specObj === 'object' && specObj.angle !== undefined) return safeAngle(specObj.angle, fb);
+    return safeAngle(undefined, fb);
+  };
   const rawNameColor = pickBranding('site_name_color', 'siteNameColor');
   const nextNameColor = rawNameColor === '' ? '' : safeHex(rawNameColor, fallback.siteNameColor || '');
-  const rawBgStops = pickBranding('bg_gradient_stops', 'bgGradientStops');
-  const rawHeaderStops = pickBranding('header_bg_gradient_stops', 'headerBgGradientStops');
-  const rawFooterStops = pickBranding('footer_bg_gradient_stops', 'footerBgGradientStops');
+  const rawBgSpec = input.page_gradient ?? input.bg_gradient;
+  const rawHeaderSpec = input.header_gradient ?? input.header_bg_gradient;
+  const rawFooterSpec = input.footer_gradient ?? input.footer_bg_gradient;
+  const rawNameSpec = input.site_name_gradient ?? input.siteNameGradient;
   const rawCustomCss = pickBranding('custom_theme_css', 'customThemeCss');
+  const rawBgMode = input.page_bg_mode !== undefined ? input.page_bg_mode : pickBranding('bg_mode', 'bgMode');
 
   return {
     siteName: safeClearableText(input.siteName, fallback.siteName, 80),
@@ -313,6 +337,7 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     logoUrl: safeAssetUrl(pickBranding('site_logo', 'logoUrl') ?? fallback.logoUrl),
     faviconUrl: safeAssetUrl(pickBranding('site_favicon', 'faviconUrl') ?? fallback.faviconUrl),
     showLogo: parseBool(pickBranding('show_logo', 'showLogo'), fallback.showLogo !== false),
+    showFavicon: parseBool(pickBranding('show_favicon', 'showFavicon'), fallback.showFavicon !== false),
     logoPosition: safePosition(pickBranding('logo_position', 'logoPosition'), fallback.logoPosition || 'left'),
     accountIconPosition: safePosition(
       pickBranding('account_icon_position', 'accountIconPosition'),
@@ -321,6 +346,9 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     showSiteName: parseBool(pickBranding('show_site_name', 'showSiteName'), fallback.showSiteName !== false),
     siteNameBold: parseBool(pickBranding('site_name_bold', 'siteNameBold'), fallback.siteNameBold !== false),
     siteNameColor: nextNameColor,
+    siteNameMode: safeNameMode(pickBranding('site_name_mode', 'siteNameMode'), fallback.siteNameMode || 'solid'),
+    siteNameGradientStops: pickGradientStops(rawNameSpec, 'site_name_gradient_stops', 'siteNameGradientStops', fallback.siteNameGradientStops || []),
+    siteNameGradientAngle: pickGradientAngle(rawNameSpec, 'site_name_gradient_angle', 'siteNameGradientAngle', fallback.siteNameGradientAngle ?? 90),
     siteNameSize: safeBrandNameSize(pickBranding('site_name_size', 'siteNameSize'), fallback.siteNameSize || 'normal'),
     footerNote: safeClearableText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(pickBranding('primary_color', 'primaryColor'), fallback.primaryColor),
@@ -330,21 +358,15 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     cardBgColor: safeHex(pickBranding('card_bg_color', 'cardBgColor'), fallback.cardBgColor),
     textColor: safeHex(pickBranding('text_color', 'textColor'), fallback.textColor),
     btnTextColor: safeHex(pickBranding('btn_text_color', 'btnTextColor'), fallback.btnTextColor),
-    bgMode: safeMode(pickBranding('bg_mode', 'bgMode'), fallback.bgMode || 'solid'),
-    bgGradientStops: rawBgStops !== undefined
-      ? sanitizeGradientStops(rawBgStops, [])
-      : sanitizeGradientStops(fallback.bgGradientStops, ['#050505', '#0f172a']),
-    bgGradientAngle: safeAngle(pickBranding('bg_gradient_angle', 'bgGradientAngle'), fallback.bgGradientAngle ?? 135),
-    headerBgMode: safeMode(pickBranding('header_bg_mode', 'headerBgMode'), fallback.headerBgMode || 'solid'),
-    headerBgGradientStops: rawHeaderStops !== undefined
-      ? sanitizeGradientStops(rawHeaderStops, [])
-      : sanitizeGradientStops(fallback.headerBgGradientStops, []),
-    headerBgGradientAngle: safeAngle(pickBranding('header_bg_gradient_angle', 'headerBgGradientAngle'), fallback.headerBgGradientAngle ?? 90),
-    footerBgMode: safeMode(pickBranding('footer_bg_mode', 'footerBgMode'), fallback.footerBgMode || 'solid'),
-    footerBgGradientStops: rawFooterStops !== undefined
-      ? sanitizeGradientStops(rawFooterStops, [])
-      : sanitizeGradientStops(fallback.footerBgGradientStops, []),
-    footerBgGradientAngle: safeAngle(pickBranding('footer_bg_gradient_angle', 'footerBgGradientAngle'), fallback.footerBgGradientAngle ?? 90),
+    bgMode: safeMode(rawBgMode === 'gradient' ? 'linear' : rawBgMode, fallback.bgMode || 'solid'),
+    bgGradientStops: pickGradientStops(rawBgSpec, 'bg_gradient_stops', 'bgGradientStops', fallback.bgGradientStops || ['#050505', '#0f172a']),
+    bgGradientAngle: pickGradientAngle(rawBgSpec, 'bg_gradient_angle', 'bgGradientAngle', fallback.bgGradientAngle ?? 135),
+    headerBgMode: safeMode((pickBranding('header_bg_mode', 'headerBgMode') === 'gradient') ? 'linear' : pickBranding('header_bg_mode', 'headerBgMode'), fallback.headerBgMode || 'solid'),
+    headerBgGradientStops: pickGradientStops(rawHeaderSpec, 'header_bg_gradient_stops', 'headerBgGradientStops', fallback.headerBgGradientStops || []),
+    headerBgGradientAngle: pickGradientAngle(rawHeaderSpec, 'header_bg_gradient_angle', 'headerBgGradientAngle', fallback.headerBgGradientAngle ?? 90),
+    footerBgMode: safeMode((pickBranding('footer_bg_mode', 'footerBgMode') === 'gradient') ? 'linear' : pickBranding('footer_bg_mode', 'footerBgMode'), fallback.footerBgMode || 'solid'),
+    footerBgGradientStops: pickGradientStops(rawFooterSpec, 'footer_bg_gradient_stops', 'footerBgGradientStops', fallback.footerBgGradientStops || []),
+    footerBgGradientAngle: pickGradientAngle(rawFooterSpec, 'footer_bg_gradient_angle', 'footerBgGradientAngle', fallback.footerBgGradientAngle ?? 90),
     customThemeCss: rawCustomCss !== undefined
       ? sanitizeCustomThemeCss(rawCustomCss)
       : sanitizeCustomThemeCss(fallback.customThemeCss || ''),
@@ -738,6 +760,7 @@ function getThemeDesign(env) {
     logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
     faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
     showLogo: parseBool(d.showLogo ?? d.show_logo, true),
+    showFavicon: parseBool(d.showFavicon ?? d.show_favicon, true),
     logoPosition: safePosition(d.logoPosition ?? d.logo_position, 'left'),
     accountIconPosition: safePosition(d.accountIconPosition ?? d.account_icon_position, 'right'),
     showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
@@ -748,6 +771,15 @@ function getThemeDesign(env) {
         : '',
       ''
     ),
+    siteNameMode: String(d.siteNameMode ?? d.site_name_mode ?? 'solid').trim().toLowerCase() === 'gradient' ? 'gradient' : 'solid',
+    siteNameGradientStops: sanitizeGradientStopsLocal(
+      d.siteNameGradientStops ?? d.site_name_gradient_stops ?? (d.siteNameGradient && d.siteNameGradient.stops) ?? (d.site_name_gradient && d.site_name_gradient.stops),
+      []
+    ),
+    siteNameGradientAngle: safeAngle(
+      d.siteNameGradientAngle ?? d.site_name_gradient_angle ?? (d.siteNameGradient && d.siteNameGradient.angle) ?? (d.site_name_gradient && d.site_name_gradient.angle),
+      90
+    ),
     siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
@@ -757,15 +789,33 @@ function getThemeDesign(env) {
     cardBgColor: safeColor(d.cardBgColor, '#111113'),
     textColor: safeColor(d.textColor, '#f4f4f5'),
     btnTextColor: safeColor(d.btnTextColor, '#050505'),
-    bgMode: safeMode(d.bgMode ?? d.bg_mode),
-    bgGradientStops: sanitizeGradientStopsLocal(d.bgGradientStops ?? d.bg_gradient_stops, ['#050505', '#0f172a']),
-    bgGradientAngle: safeAngle(d.bgGradientAngle ?? d.bg_gradient_angle, 135),
+    bgMode: safeMode(d.bgMode ?? d.bg_mode ?? d.page_bg_mode),
+    bgGradientStops: sanitizeGradientStopsLocal(
+      d.bgGradientStops ?? d.bg_gradient_stops ?? (d.page_gradient && d.page_gradient.stops),
+      ['#050505', '#0f172a']
+    ),
+    bgGradientAngle: safeAngle(
+      d.bgGradientAngle ?? d.bg_gradient_angle ?? (d.page_gradient && d.page_gradient.angle),
+      135
+    ),
     headerBgMode: safeMode(d.headerBgMode ?? d.header_bg_mode),
-    headerBgGradientStops: sanitizeGradientStopsLocal(d.headerBgGradientStops ?? d.header_bg_gradient_stops, []),
-    headerBgGradientAngle: safeAngle(d.headerBgGradientAngle ?? d.header_bg_gradient_angle, 90),
+    headerBgGradientStops: sanitizeGradientStopsLocal(
+      d.headerBgGradientStops ?? d.header_bg_gradient_stops ?? (d.header_gradient && d.header_gradient.stops),
+      []
+    ),
+    headerBgGradientAngle: safeAngle(
+      d.headerBgGradientAngle ?? d.header_bg_gradient_angle ?? (d.header_gradient && d.header_gradient.angle),
+      90
+    ),
     footerBgMode: safeMode(d.footerBgMode ?? d.footer_bg_mode),
-    footerBgGradientStops: sanitizeGradientStopsLocal(d.footerBgGradientStops ?? d.footer_bg_gradient_stops, []),
-    footerBgGradientAngle: safeAngle(d.footerBgGradientAngle ?? d.footer_bg_gradient_angle, 90),
+    footerBgGradientStops: sanitizeGradientStopsLocal(
+      d.footerBgGradientStops ?? d.footer_bg_gradient_stops ?? (d.footer_gradient && d.footer_gradient.stops),
+      []
+    ),
+    footerBgGradientAngle: safeAngle(
+      d.footerBgGradientAngle ?? d.footer_bg_gradient_angle ?? (d.footer_gradient && d.footer_gradient.angle),
+      90
+    ),
     customThemeCss: sanitizeCustomThemeCssLocal(d.customThemeCss ?? d.custom_theme_css ?? ''),
     btnRadius: safeRadius(d.btnRadius, '10px'),
     cardRadius: safeRadius(d.cardRadius, '14px'),
@@ -1054,7 +1104,11 @@ function buildMeta(options) {
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
     : String(options.keywords || (post && Array.isArray(post.seoKeywords) ? post.seoKeywords.join(', ') : '') || '').slice(0, 240);
-  const fallbackLogo = resolveAbsoluteFaviconUrl(design.logoUrl || design.site_logo || '', options.origin || options.hostname || '');
+  const rawShowFav = design.showFavicon ?? design.show_favicon;
+  const allowFavicon = !(rawShowFav === false || rawShowFav === 'false' || rawShowFav === 0 || rawShowFav === '0');
+  const fallbackLogo = allowFavicon
+    ? resolveAbsoluteFaviconUrl(design.logoUrl || design.site_logo || '', options.origin || options.hostname || '')
+    : '';
   const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || fallbackLogo || '';
   return {
     title: title,
@@ -1094,9 +1148,11 @@ function renderLayout(options) {
   const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
   const rawShowLogo = design.showLogo ?? design.show_logo;
   const showLogo = !(rawShowLogo === false || rawShowLogo === 'false' || rawShowLogo === 0 || rawShowLogo === '0');
+  const rawShowFavicon = design.showFavicon ?? design.show_favicon;
+  const showFavicon = !(rawShowFavicon === false || rawShowFavicon === 'false' || rawShowFavicon === 0 || rawShowFavicon === '0');
   const faviconOrigin = options.origin || options.hostname || '';
   const rawFavicon = safeHttpOrRelativeUrl(design.faviconUrl || design.site_favicon || '') || safeLogoUrl || '';
-  const faviconUrl = resolveAbsoluteFaviconUrl(rawFavicon, faviconOrigin);
+  const faviconUrl = showFavicon ? resolveAbsoluteFaviconUrl(rawFavicon, faviconOrigin) : '';
   const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
   const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
   const rawAcctPos = String(design.accountIconPosition ?? design.account_icon_position ?? 'right').trim().toLowerCase();
@@ -1111,11 +1167,19 @@ function renderLayout(options) {
   const siteNameBold = !(rawBold === false || rawBold === 'false' || rawBold === 0 || rawBold === '0');
   const rawNameColor = String(design.siteNameColor ?? design.site_name_color ?? '').trim();
   const siteNameColor = HEX_COLOR_RE.test(rawNameColor) ? rawNameColor : '';
+  const rawNameMode = String(design.siteNameMode ?? design.site_name_mode ?? 'solid').trim().toLowerCase();
+  const nameStops = sanitizeGradientStopsLocal(design.siteNameGradientStops ?? design.site_name_gradient_stops, []);
+  const nameAngle = Number.isFinite(Number(design.siteNameGradientAngle ?? design.site_name_gradient_angle))
+    ? Math.max(0, Math.min(360, Math.round(Number(design.siteNameGradientAngle ?? design.site_name_gradient_angle))))
+    : 90;
+  const isGradientName = rawNameMode === 'gradient' && nameStops.length >= 2;
   const rawNameSize = String(design.siteNameSize ?? design.site_name_size ?? 'normal').trim().toLowerCase();
   const siteNameFontSize = rawNameSize === 'small' ? '0.95rem' : (rawNameSize === 'large' ? '1.35rem' : '1.1rem');
   const brandNameStyle = 'font-weight:' + (siteNameBold ? '700' : '400')
     + ';font-size:' + siteNameFontSize
-    + (siteNameColor ? ';color:' + siteNameColor : '');
+    + (isGradientName
+      ? ';background:linear-gradient(' + nameAngle + 'deg,' + nameStops.join(',') + ');-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent'
+      : (siteNameColor ? ';color:' + siteNameColor : ''));
 
   const logoHtml = (safeLogoUrl && showLogo)
     ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(trimmedSiteName) + '" class="brand-logo" />'
@@ -1399,7 +1463,34 @@ function renderAdminHtml(options) {
 `;
 
 const RUNTIME_SOURCE_ADMIN_B = String.raw`
-    + '<div class="panel"><h2>Design, Theme, Gradient &amp; Code</h2><form id="designForm">'
+    + '<div class="panel"><h2>Site Settings, Branding &amp; Theme</h2><form id="designForm">'
+    + '<div id="themeLivePreview" style="margin-bottom:14px;border:1px solid rgba(255,255,255,.16);border-radius:12px;overflow:hidden">'
+    + '<div id="lpHeader" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08)">'
+    + '<span id="lpBrandWrap" style="display:inline-flex;align-items:center;gap:8px">'
+    + (design.logoUrl ? '<img id="lpLogo" src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:24px;height:24px;border-radius:6px;object-fit:cover' + (design.showLogo === false ? ';display:none' : '') + '" />' : '')
+    + '<span id="lpBrand" style="font-weight:700;font-size:.95rem">' + escHtml(design.siteName || 'Preview') + '</span></span>'
+    + '<span id="lpAcct" style="display:inline-flex;align-items:center" aria-hidden="true">'
+    + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
+    + '</span></div>'
+    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:10px">'
+    + '<div style="font-weight:600;margin-bottom:6px">Live Theme Preview</div>'
+    + '<span id="lpBtn" style="display:inline-block;padding:6px 12px;border-radius:8px;font-weight:600;font-size:.82rem">Primary Button</span>'
+    + '</div></div>'
+    + '<div id="lpFooter" style="padding:8px 14px;font-size:.76rem;opacity:.75;border-top:1px solid rgba(255,255,255,.08)">Footer preview</div></div>'
+    + '<div style="margin-bottom:14px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.03)">'
+    + '<div style="font-weight:600;margin-bottom:8px">Brand Logo &amp; Favicon (Single Source of Truth)</div>'
+    + (design.logoUrl
+      ? '<div class="row" style="margin-bottom:8px"><img src="' + escHtml(design.logoUrl) + '" alt="Brand logo" style="width:44px;height:44px;border-radius:8px;object-fit:cover;border:1px solid rgba(255,255,255,.15)" />'
+        + '<span class="muted" style="word-break:break-all">' + escHtml(design.logoUrl) + '</span></div>'
+      : '<p class="hint" style="color:#fcd34d;opacity:1;margin:0 0 8px">Please upload your logo in My Section &rarr; Brands. That single logo is used automatically on Checkout, your website header, and as your browser/Google Search favicon.</p>')
+    + '<div class="grid2">'
+    + '<div><label>Show Logo on Website Header</label><select name="showLogo">'
+    + '<option value="true"' + (design.showLogo !== false ? ' selected' : '') + '>ON — Shown in header</option>'
+    + '<option value="false"' + (design.showLogo === false ? ' selected' : '') + '>OFF — Hidden in header</option></select></div>'
+    + '<div><label>Use Brand Logo as Favicon (Browser Tab &amp; Google Search)</label><select name="showFavicon">'
+    + '<option value="true"' + (design.showFavicon !== false ? ' selected' : '') + '>ON — Used as favicon</option>'
+    + '<option value="false"' + (design.showFavicon === false ? ' selected' : '') + '>OFF — Do not emit favicon</option></select></div>'
+    + '</div></div>'
     + '<div style="margin-bottom:12px"><label>Theme Preset</label><div class="row" id="themePresets">'
     + '<button type="button" class="btn-ghost" data-preset="dark-emerald">Dark Emerald</button>'
     + '<button type="button" class="btn-ghost" data-preset="midnight-ocean">Midnight Ocean</button>'
@@ -1407,15 +1498,9 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<button type="button" class="btn-ghost" data-preset="warm-sunset">Warm Sunset</button>'
     + '<button type="button" class="btn-ghost" data-preset="clean-light">Clean Light</button>'
     + '</div></div>'
-    + '<div class="grid2">'
+    + '<div class="grid2" style="margin-bottom:12px">'
     + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
     + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
-    + '<div><label>Logo URL <button type="button" class="btn-ghost" data-clear-input="logoUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." />'
-    + '<p class="hint" style="margin:4px 0 0">This logo is also used as your browser tab &amp; Google Search favicon. If you hide it on your site header, it will still be used as your favicon.</p></div>'
-    + '<div><label>Show Logo in Header</label><select name="showLogo">'
-    + '<option value="true"' + (design.showLogo !== false ? ' selected' : '') + '>Shown</option>'
-    + '<option value="false"' + (design.showLogo === false ? ' selected' : '') + '>Hidden (keep as favicon)</option></select></div>'
-    + '<div><label>Favicon Override URL <button type="button" class="btn-ghost" data-clear-input="faviconUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="faviconUrl" value="' + escHtml(design.faviconUrl || '') + '" placeholder="Optional — falls back to Logo URL" /></div>'
     + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
     + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
     + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
@@ -1424,32 +1509,60 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
     + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
     + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
-    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
-    + adminColorRow('primaryColor', 'Primary colour', design.primaryColor)
-    + adminColorRow('bgColor', 'Page background colour', design.bgColor)
-    + adminColorRow('headerBgColor', 'Header background colour', design.headerBgColor || design.bgColor)
-    + adminColorRow('cardBgColor', 'Card colour', design.cardBgColor)
-    + adminColorRow('footerBgColor', 'Footer background colour', design.footerBgColor || design.bgColor)
-    + adminColorRow('textColor', 'Text colour', design.textColor)
-    + adminColorRow('btnTextColor', 'Button text colour', design.btnTextColor)
-    + '<div><label>Page Background Mode</label><select name="bgMode">'
+    + '</div>'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">1. Full Page Background</div><div class="grid2">'
+    + '<div><label>Mode</label><select name="bgMode">'
     + '<option value="solid"' + (design.bgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.bgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
     + '<option value="radial"' + (design.bgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
-    + '<div><label>Page Gradient Stops (comma hex, 2–3)</label><input name="bgGradientStops" value="' + escHtml(bgStops.join(', ')) + '" placeholder="#050505, #0f172a, #1e293b" /></div>'
-    + '<div><label>Page Gradient Angle (deg)</label><input name="bgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.bgGradientAngle ?? 135) + '" /></div>'
-    + '<div><label>Header Background Mode</label><select name="headerBgMode">'
-    + '<option value="solid"' + (design.headerBgMode === 'solid' ? ' selected' : '') + '>Solid</option>'
+    + adminColorRow('bgColor', 'Solid Colour', design.bgColor)
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="bgGradientStops" value="' + escHtml(bgStops.join(', ')) + '" placeholder="#050505, #0f172a, #1e293b" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="bgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.bgGradientAngle ?? 135) + '" /></div>'
+    + '</div></div>'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">2. Header Bar</div><div class="grid2">'
+    + '<div><label>Mode</label><select name="headerBgMode">'
+    + '<option value="solid"' + (design.headerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.headerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
     + '<option value="radial"' + (design.headerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
-    + '<div><label>Header Gradient Stops (optional)</label><input name="headerBgGradientStops" value="' + escHtml(headerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
-    + '<div><label>Header Gradient Angle (deg)</label><input name="headerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.headerBgGradientAngle ?? 90) + '" /></div>'
-    + '<div><label>Footer Background Mode</label><select name="footerBgMode">'
-    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid</option>'
+    + adminColorRow('headerBgColor', 'Solid Colour', design.headerBgColor || design.bgColor)
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="headerBgGradientStops" value="' + escHtml(headerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="headerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.headerBgGradientAngle ?? 90) + '" /></div>'
+    + '</div></div>'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">3. Website Name Text</div><div class="grid2">'
+    + '<div><label>Show Website Name</label><select name="showSiteName">'
+    + '<option value="true"' + (design.showSiteName !== false ? ' selected' : '') + '>Shown</option>'
+    + '<option value="false"' + (design.showSiteName === false ? ' selected' : '') + '>Hidden</option></select></div>'
+    + '<div><label>Bold</label><select name="siteNameBold">'
+    + '<option value="true"' + (design.siteNameBold !== false ? ' selected' : '') + '>Bold</option>'
+    + '<option value="false"' + (design.siteNameBold === false ? ' selected' : '') + '>Normal</option></select></div>'
+    + '<div><label>Text Size</label><select name="siteNameSize">'
+    + '<option value="small"' + (design.siteNameSize === 'small' ? ' selected' : '') + '>Small</option>'
+    + '<option value="normal"' + (design.siteNameSize !== 'small' && design.siteNameSize !== 'large' ? ' selected' : '') + '>Normal</option>'
+    + '<option value="large"' + (design.siteNameSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
+    + '<div><label>Text Mode</label><select name="siteNameMode">'
+    + '<option value="solid"' + (design.siteNameMode !== 'gradient' ? ' selected' : '') + '>Solid Color</option>'
+    + '<option value="gradient"' + (design.siteNameMode === 'gradient' ? ' selected' : '') + '>Gradient Text</option></select></div>'
+    + adminColorRow('siteNameColor', 'Solid Color', design.siteNameColor || design.textColor || '#ffffff')
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="siteNameGradientStops" value="' + escHtml((Array.isArray(design.siteNameGradientStops) ? design.siteNameGradientStops : []).join(', ')) + '" placeholder="#34d399, #38bdf8" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="siteNameGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.siteNameGradientAngle ?? 90) + '" /></div>'
+    + '</div></div>'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Cards &amp; Accents</div><div class="grid2">'
+    + adminColorRow('cardBgColor', 'Card Solid Background', design.cardBgColor)
+    + adminColorRow('primaryColor', 'Primary Accent', design.primaryColor)
+    + adminColorRow('textColor', 'Body Text Color', design.textColor)
+    + adminColorRow('btnTextColor', 'Button Text Color', design.btnTextColor)
+    + '</div></div>'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Footer Bar</div><div class="grid2">'
+    + '<div><label>Mode</label><select name="footerBgMode">'
+    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
     + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
     + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
-    + '<div><label>Footer Gradient Stops (optional)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
-    + '<div><label>Footer Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
+    + adminColorRow('footerBgColor', 'Solid Colour', design.footerBgColor || design.bgColor)
+    + '<div><label>Gradient Stops (2–3 hex)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
+    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
+    + '</div></div>'
+    + '<div class="grid2">'
     + '<div><label>Button radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
     + '<div><label>Card radius</label><input name="cardRadius" value="' + escHtml(design.cardRadius) + '" placeholder="14px" /></div>'
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
@@ -1470,17 +1583,6 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div style="margin-top:12px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
     + '<textarea name="customThemeCss" rows="3" placeholder="--primary:#22c55e; --radius-card:18px;">' + escHtml(design.customThemeCss || '') + '</textarea>'
     + '<p class="hint" style="margin:4px 0 0">Strictly sanitized: script/HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.</p></div>'
-    + '<div id="themeLivePreview" style="margin-top:12px;border:1px solid rgba(255,255,255,.14);border-radius:12px;overflow:hidden">'
-    + '<div id="lpHeader" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08)">'
-    + '<span id="lpBrand" style="font-weight:700;font-size:.9rem">' + escHtml(design.siteName || 'Preview') + '</span>'
-    + '<span id="lpAcct" style="display:inline-flex;align-items:center" aria-hidden="true">'
-    + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
-    + '</span></div>'
-    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:10px">'
-    + '<div style="font-weight:600;margin-bottom:6px">Live Theme Preview</div>'
-    + '<span id="lpBtn" style="display:inline-block;padding:6px 12px;border-radius:8px;font-weight:600;font-size:.82rem">Primary Button</span>'
-    + '</div></div>'
-    + '<div id="lpFooter" style="padding:8px 14px;font-size:.76rem;opacity:.75;border-top:1px solid rgba(255,255,255,.08)">Footer preview</div></div>'
     + '<div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
     + '<div class="msg" id="designMsg"></div></div></form></div>'
 
@@ -1642,7 +1744,35 @@ function updateThemePreview() {
   if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; }
   if (lpCard) { lpCard.style.background = form.cardBgColor.value || '#111113'; lpCard.style.borderRadius = form.cardRadius.value || '10px'; }
   if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }
-  if (lpBrand) lpBrand.textContent = form.siteName.value.trim() || 'Preview';
+  if (lpBrand) {
+    lpBrand.textContent = form.siteName.value.trim() || 'Preview';
+    lpBrand.style.display = (form.showSiteName && form.showSiteName.value === 'false') ? 'none' : '';
+    lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';
+    var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';
+    lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');
+    if (form.siteNameMode && form.siteNameMode.value === 'gradient') {
+      var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');
+      if (nGrad.indexOf('gradient') >= 0) {
+        lpBrand.style.backgroundImage = nGrad;
+        lpBrand.style.webkitBackgroundClip = 'text';
+        lpBrand.style.backgroundClip = 'text';
+        lpBrand.style.webkitTextFillColor = 'transparent';
+        lpBrand.style.color = 'transparent';
+      } else {
+        lpBrand.style.backgroundImage = '';
+        lpBrand.style.webkitTextFillColor = '';
+        lpBrand.style.color = form.siteNameColor ? form.siteNameColor.value : '#ffffff';
+      }
+    } else {
+      lpBrand.style.backgroundImage = '';
+      lpBrand.style.webkitTextFillColor = '';
+      lpBrand.style.color = (form.siteNameColor && form.siteNameColor.value) ? form.siteNameColor.value : (form.textColor.value || '#ffffff');
+    }
+  }
+  var lpLogo = document.getElementById('lpLogo');
+  if (lpLogo && form.showLogo) {
+    lpLogo.style.display = form.showLogo.value === 'false' ? 'none' : '';
+  }
 }
 
 document.querySelectorAll('[data-preset]').forEach(function (btn) {
@@ -1791,6 +1921,11 @@ document.getElementById('designForm').addEventListener('submit', function (event
   new FormData(event.target).forEach(function (value, key) { payload[key] = value; });
   payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';
   payload.showLogo = payload.showLogo !== 'false';
+  payload.showFavicon = payload.showFavicon !== 'false';
+  payload.showSiteName = payload.showSiteName !== 'false';
+  payload.siteNameBold = payload.siteNameBold !== 'false';
+  payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
+  payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;
   payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
   payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
   payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);

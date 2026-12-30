@@ -19,6 +19,7 @@ import {
 interface NavbarProps {
   categories: Category[];
   siteSettings?: SiteSettings | null;
+  brandLogoUrl?: string;
   activeCategory: string | null;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -37,6 +38,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   categories,
   siteSettings,
+  brandLogoUrl,
   activeCategory,
   searchQuery,
   setSearchQuery,
@@ -88,12 +90,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   const accountIconPosition = siteSettings?.account_icon_position === 'center' || siteSettings?.account_icon_position === 'left'
     ? siteSettings.account_icon_position
     : 'right';
-  const showLogo = siteSettings?.show_logo !== false && Boolean(siteSettings?.site_logo?.trim());
+  const effectiveLogo = (brandLogoUrl || siteSettings?.brand_logo_url || siteSettings?.site_logo || '').trim();
+  const showLogo = siteSettings?.show_logo !== false && Boolean(effectiveLogo);
   const trimmedSiteName = siteSettings?.site_name?.trim() || '';
   const showSiteName = siteSettings?.show_site_name !== false && Boolean(trimmedSiteName);
   const siteNameBold = siteSettings?.site_name_bold !== false;
   const siteType = siteSettings?.site_type === 'edtech' ? 'edtech' : 'ecommerce';
   const bothCentered = logoPosition === 'center' && accountIconPosition === 'center';
+  const nameStops = Array.isArray(siteSettings?.site_name_gradient?.stops)
+    ? siteSettings!.site_name_gradient!.stops.filter((s) => /^#[0-9a-fA-F]{3,8}$/.test(s))
+    : [];
+  const nameAngle = Number.isFinite(Number(siteSettings?.site_name_gradient?.angle))
+    ? Number(siteSettings!.site_name_gradient!.angle)
+    : 90;
+  const useGradientName = siteSettings?.site_name_mode === 'gradient' && nameStops.length >= 2;
 
   const brandNode = (showLogo || showSiteName) ? (
     <div
@@ -106,7 +116,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     >
       {showLogo && (
         <img
-          src={siteSettings!.site_logo}
+          src={effectiveLogo}
           alt={trimmedSiteName || 'Logo'}
           className="h-8 w-auto object-contain rounded"
         />
@@ -119,15 +129,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               siteSettings?.site_name_size === 'large' ? 'text-xl sm:text-2xl' :
               'text-base sm:text-lg'
             }`}
-            style={{
-              color: siteSettings?.site_name_color || 'transparent',
-              backgroundImage: siteSettings?.site_name_color
-                ? 'none'
-                : (siteSettings?.primary_color
-                  ? `linear-gradient(to right, white, ${siteSettings.primary_color})`
-                  : 'linear-gradient(to right, white, #e2e8f0)'),
-              WebkitBackgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
-              backgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
+            style={useGradientName ? {
+              backgroundImage: `linear-gradient(${nameAngle}deg, ${nameStops.join(', ')})`,
+              WebkitBackgroundClip: 'text',
+              backgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              color: 'transparent',
+            } : {
+              color: siteSettings?.site_name_color || '#ffffff',
             }}
           >
             {trimmedSiteName}

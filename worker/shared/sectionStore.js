@@ -922,6 +922,115 @@ export function sanitizeConfig(value, depth = 0) {
   return out;
 }
 
+const UNSAFE_THEME_CSS_RE = /(@import\b|@charset\b|@namespace\b|@document\b|javascript\s*:|vbscript\s*:|expression\s*\(|-moz-binding\s*:|behavior\s*:|progid\s*:|data\s*:\s*(?:text\/html|application\/))/i;
+const POSITION_VALUES = Object.freeze(['left', 'center', 'right']);
+const GRADIENT_MODE_VALUES = Object.freeze(['solid', 'linear', 'radial']);
+const NAME_MODE_VALUES = Object.freeze(['solid', 'gradient']);
+const NAME_SIZE_VALUES = Object.freeze(['small', 'normal', 'medium', 'large']);
+
+function optionalHexColor(value, fallback = '') {
+  if (value === undefined || value === null) return fallback;
+  const raw = text(value, 16);
+  if (raw === '') return '';
+  return HEX_COLOR_RE.test(raw) ? raw.toLowerCase() : fallback;
+}
+
+function positionValue(value, fallback = 'left') {
+  const raw = lower(value, 12);
+  return POSITION_VALUES.includes(raw) ? raw : fallback;
+}
+
+function gradientModeValue(value, fallback = 'solid') {
+  const raw = lower(value, 16);
+  if (raw === 'gradient') return 'linear';
+  return GRADIENT_MODE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function nameModeValue(value, fallback = 'solid') {
+  const raw = lower(value, 16);
+  return NAME_MODE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function nameSizeValue(value, fallback = 'normal') {
+  const raw = lower(value, 12);
+  if (raw === 'medium') return 'normal';
+  return NAME_SIZE_VALUES.includes(raw) ? raw : fallback;
+}
+
+function safeAngle(value, fallback = 135) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? Math.max(0, Math.min(360, Math.round(numeric))) : fallback;
+}
+
+function safeGradientStops(raw, fallback = []) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' && raw.trim() ? raw.split(',') : fallback);
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    const hex = String(item || '').trim().toLowerCase();
+    if (HEX_COLOR_RE.test(hex)) out.push(hex);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+export function safeGradientSpec(raw, fallback = { stops: [], angle: 135 }) {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+  const stopsSource = obj ? obj.stops : raw;
+  const stops = safeGradientStops(stopsSource, fallback.stops || []);
+  const angle = obj ? safeAngle(obj.angle, fallback.angle ?? 135) : safeAngle(undefined, fallback.angle ?? 135);
+  return { stops, angle };
+}
+
+export function safeCustomThemeCss(raw) {
+  if (typeof raw !== 'string') return '';
+  let css = raw.replace(/\0/g, '').slice(0, 4000);
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  css = css.replace(/[<>]/g, '');
+  css = css.replace(/@(?:import|charset|namespace|document)\b[^;{}]*;?/gi, '');
+  css = css.replace(/url\s*\(([^)]*)\)/gi, (_match, inner) => {
+    const cleaned = String(inner || '').trim().replace(/^["']|["']$/g, '').trim();
+    if (!cleaned || /[\s"'\\]/.test(cleaned)) return 'none';
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol === 'https:') return `url("${parsed.toString()}")`;
+    } catch {
+      return 'none';
+    }
+    return 'none';
+  });
+  const sanitizeDecls = (block) => String(block || '')
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const idx = part.indexOf(':');
+      if (idx <= 0) return false;
+      const prop = part.slice(0, idx).trim();
+      const val = part.slice(idx + 1).trim();
+      if (!prop || !val) return false;
+      if (!/^(?:--[a-z0-9_-]+|[a-z-]+)$/i.test(prop)) return false;
+      if (UNSAFE_THEME_CSS_RE.test(part)) return false;
+      if (/[{}]/.test(part)) return false;
+      return true;
+    })
+    .join(';');
+  if (!css.includes('{') && !css.includes('}')) return sanitizeDecls(css);
+  const rules = [];
+  const blockRe = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = blockRe.exec(css)) !== null) {
+    const sel = String(match[1] || '').trim().replace(/\s+/g, ' ');
+    if (!sel || UNSAFE_THEME_CSS_RE.test(sel) || sel.startsWith('@')) continue;
+    const decls = sanitizeDecls(match[2]);
+    if (decls) rules.push(`${sel}{${decls}}`);
+  }
+  return rules.join('');
+}
+
 // The single `site_settings` record the Website Builder edits. Everything the dashboard
 // renders is stored here — never in Neon, never in a browser database.
 export function normalizeSiteSettings(row = {}) {
@@ -933,27 +1042,99 @@ export function normalizeSiteSettings(row = {}) {
   const footerButtons = (Array.isArray(source.footer_buttons) ? source.footer_buttons : [])
     .slice(0, 12)
     .map((entry) => {
-      if (typeof entry === 'string') return { label: text(entry, 60), url: '' };
+      if (typeof entry === 'string') return { label: text(entry, 60), url: '', url_or_page: '', is_external: true };
+      const resolvedUrl = safeUrl(entry?.url || entry?.href || entry?.url_or_page);
       return {
         label: text(entry?.label || entry?.name, 60),
-        url: safeUrl(entry?.url || entry?.href),
+        url: resolvedUrl,
+        url_or_page: text(entry?.url_or_page || entry?.url || entry?.href, 500),
+        is_external: flag(entry?.is_external, true),
       };
     })
-    .filter((entry) => entry.label || entry.url);
+    .filter((entry) => entry.label || entry.url || entry.url_or_page);
+  const socialLinksRaw = Array.isArray(source.social_links)
+    ? source.social_links
+    : footerButtons.map((entry) => ({ label: entry.label, url: entry.url || entry.url_or_page }));
+  const socialLinks = socialLinksRaw
+    .slice(0, 12)
+    .map((entry) => ({
+      label: text(entry?.label || entry?.name, 40),
+      url: safeUrl(entry?.url || entry?.href),
+    }))
+    .filter((entry) => entry.label && entry.url);
+
+  const pageBgMode = gradientModeValue(source.page_bg_mode ?? source.bg_mode ?? source.bgMode, 'solid');
+  const pageGradient = source.page_gradient
+    ? safeGradientSpec(source.page_gradient, { stops: ['#050505', '#0f172a'], angle: 135 })
+    : {
+        stops: safeGradientStops(source.bg_gradient_stops ?? source.bgGradientStops, ['#050505', '#0f172a']),
+        angle: safeAngle(source.bg_gradient_angle ?? source.bgGradientAngle, 135),
+      };
+  const headerBgMode = gradientModeValue(source.header_bg_mode ?? source.headerBgMode, 'solid');
+  const headerGradient = source.header_gradient
+    ? safeGradientSpec(source.header_gradient, { stops: [], angle: 90 })
+    : {
+        stops: safeGradientStops(source.header_bg_gradient_stops ?? source.headerBgGradientStops, []),
+        angle: safeAngle(source.header_bg_gradient_angle ?? source.headerBgGradientAngle, 90),
+      };
+  const footerBgMode = gradientModeValue(source.footer_bg_mode ?? source.footerBgMode, 'solid');
+  const footerGradient = source.footer_gradient
+    ? safeGradientSpec(source.footer_gradient, { stops: [], angle: 90 })
+    : {
+        stops: safeGradientStops(source.footer_bg_gradient_stops ?? source.footerBgGradientStops, []),
+        angle: safeAngle(source.footer_bg_gradient_angle ?? source.footerBgGradientAngle, 90),
+      };
+  const siteNameMode = nameModeValue(source.site_name_mode ?? source.siteNameMode, 'solid');
+  const siteNameGradient = source.site_name_gradient
+    ? safeGradientSpec(source.site_name_gradient, { stops: ['#34d399', '#38bdf8'], angle: 90 })
+    : {
+        stops: safeGradientStops(source.site_name_gradient_stops ?? source.siteNameGradientStops, ['#34d399', '#38bdf8']),
+        angle: safeAngle(source.site_name_gradient_angle ?? source.siteNameGradientAngle, 90),
+      };
+
+  const brandLogoUrl = safeUrl(source.brand_logo_url || source.site_logo || '');
+  const hasExplicitSiteName = Object.prototype.hasOwnProperty.call(source, 'site_name');
+  const normalizedSiteName = hasExplicitSiteName ? text(source.site_name, 120) : text(source.site_name, 120);
+
   return {
     id: normalizeRowId(source.id) || normalizeRowId(source.brand_id) || '',
     client_id: lower(source.client_id, 120),
     brand_id: text(source.brand_id, 120),
     brand_unique_code: text(source.brand_unique_code, 80),
     owner_email: lower(source.owner_email, 160),
-    site_name: text(source.site_name, 120) || 'My Site',
-    site_logo: safeUrl(source.site_logo),
-    primary_color: hexColor(source.primary_color),
-    site_name_color: hexColor(source.site_name_color, '#ffffff'),
-    site_name_size: sizeValue(source.site_name_size),
-    text_size: sizeValue(source.text_size),
-    mobile_cols: gridCols(source.mobile_cols, MOBILE_GRID_COLS, 2),
-    desktop_cols: gridCols(source.desktop_cols, DESKTOP_GRID_COLS, 3),
+    site_name: normalizedSiteName,
+    tagline: text(source.tagline, 160),
+    site_logo: safeUrl(source.site_logo || brandLogoUrl),
+    brand_logo_url: brandLogoUrl,
+    show_logo: flag(source.show_logo ?? source.showLogo, true),
+    show_favicon: flag(source.show_favicon ?? source.showFavicon, true),
+    show_site_name: flag(source.show_site_name ?? source.showSiteName, true),
+    logo_position: positionValue(source.logo_position ?? source.logoPosition, 'left'),
+    account_icon_position: positionValue(source.account_icon_position ?? source.accountIconPosition, 'right'),
+    site_name_color: optionalHexColor(source.site_name_color ?? source.siteNameColor, '#ffffff'),
+    site_name_mode: siteNameMode,
+    site_name_gradient: siteNameGradient,
+    site_name_size: nameSizeValue(source.site_name_size ?? source.siteNameSize, 'normal'),
+    site_name_bold: flag(source.site_name_bold ?? source.siteNameBold, true),
+    primary_color: hexColor(source.primary_color ?? source.primaryColor, '#10b981'),
+    bg_color: hexColor(source.bg_color ?? source.bgColor, '#050505'),
+    page_bg_mode: pageBgMode,
+    page_gradient: pageGradient,
+    header_bg_color: optionalHexColor(source.header_bg_color ?? source.headerBgColor, ''),
+    header_bg_mode: headerBgMode,
+    header_gradient: headerGradient,
+    card_bg_color: hexColor(source.card_bg_color ?? source.cardBgColor, '#111113'),
+    footer_bg_color: optionalHexColor(source.footer_bg_color ?? source.footerBgColor, ''),
+    footer_bg_mode: footerBgMode,
+    footer_gradient: footerGradient,
+    text_color: hexColor(source.text_color ?? source.textColor, '#f4f4f5'),
+    btn_text_color: hexColor(source.btn_text_color ?? source.btnTextColor, '#050505'),
+    custom_theme_css: safeCustomThemeCss(source.custom_theme_css ?? source.customThemeCss ?? ''),
+    footer_note: text(source.footer_note ?? source.footerNote, 120),
+    social_links: socialLinks,
+    text_size: sizeValue(source.text_size ?? source.textSize),
+    mobile_cols: gridCols(source.mobile_cols ?? source.mobileCols, MOBILE_GRID_COLS, 2),
+    desktop_cols: gridCols(source.desktop_cols ?? source.desktopCols, DESKTOP_GRID_COLS, 3),
     show_default_home: flag(source.show_default_home, false),
     default_home_content: text(source.default_home_content, 4000),
     default_home_format_type: lower(source.default_home_format_type, 16) || 'standard',
@@ -988,10 +1169,35 @@ export function publicSiteSettings(row = {}) {
     brand_unique_code: settings.brand_unique_code,
     owner_email: settings.owner_email,
     site_name: settings.site_name,
+    tagline: settings.tagline,
     site_logo: settings.site_logo,
-    primary_color: settings.primary_color,
+    brand_logo_url: settings.brand_logo_url,
+    show_logo: settings.show_logo,
+    show_favicon: settings.show_favicon,
+    show_site_name: settings.show_site_name,
+    logo_position: settings.logo_position,
+    account_icon_position: settings.account_icon_position,
     site_name_color: settings.site_name_color,
+    site_name_mode: settings.site_name_mode,
+    site_name_gradient: settings.site_name_gradient,
     site_name_size: settings.site_name_size,
+    site_name_bold: settings.site_name_bold,
+    primary_color: settings.primary_color,
+    bg_color: settings.bg_color,
+    page_bg_mode: settings.page_bg_mode,
+    page_gradient: settings.page_gradient,
+    header_bg_color: settings.header_bg_color,
+    header_bg_mode: settings.header_bg_mode,
+    header_gradient: settings.header_gradient,
+    card_bg_color: settings.card_bg_color,
+    footer_bg_color: settings.footer_bg_color,
+    footer_bg_mode: settings.footer_bg_mode,
+    footer_gradient: settings.footer_gradient,
+    text_color: settings.text_color,
+    btn_text_color: settings.btn_text_color,
+    custom_theme_css: settings.custom_theme_css,
+    footer_note: settings.footer_note,
+    social_links: settings.social_links,
     text_size: settings.text_size,
     mobile_cols: settings.mobile_cols,
     desktop_cols: settings.desktop_cols,

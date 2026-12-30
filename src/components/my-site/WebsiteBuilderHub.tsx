@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle, RefreshCw, CheckCircle2, ExternalLink, Trash2 } from 'lucide-react';
+import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle, RefreshCw, CheckCircle2, ExternalLink } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase } from "./siteBridge";
 import { getSiteSettings, resolveOwnerId, saveSiteSettings } from "../../lib/siteStore";
@@ -51,7 +51,6 @@ export default function WebsiteBuilderHub({
   const [isCreating, setIsCreating] = useState(false);
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [isRedeploying, setIsRedeploying] = useState(false);
-  const [isClearingBranding, setIsClearingBranding] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState('');
 
@@ -522,47 +521,6 @@ export default function WebsiteBuilderHub({
     }
   };
 
-  const handleClearBranding = async () => {
-    setCreateError('');
-    if (isSharedMode) {
-      const msg = 'The client must clear branding and footer from their own account.';
-      setCreateError(msg);
-      showToast(msg, 'error');
-      return;
-    }
-    const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
-    const selectedBrandObj = brands.find((b: any) => String(b?.id || '') === brandId);
-    const brandCode = brandCodeOf(selectedBrandObj, String(existingSiteSettings?.brand_unique_code || ''));
-    if (!brandCode) {
-      const msg = 'This brand is missing a brand_unique_code and cannot be cleared yet.';
-      setCreateError(msg);
-      showToast(msg, 'error');
-      return;
-    }
-
-    setIsClearingBranding(true);
-    try {
-      const res = await ncRedeploySite(brandCode, { clearBranding: true });
-      if (!res.ok) {
-        const statusLabel = res.status ? ` (HTTP ${res.status})` : '';
-        const detail = res.data?.message || 'Unable to clear branding and footer right now.';
-        const msg = `Clear branding failed${statusLabel}: ${detail}`;
-        setCreateError(msg);
-        showToast(msg, 'error');
-        return;
-      }
-      const siteUrl = String(res.data?.site?.site_url || '').trim();
-      if (siteUrl) setProvisionedUrl(siteUrl);
-      showToast('Branding & footer cleared and site redeployed cleanly!', 'success');
-    } catch (error: any) {
-      const msg = `Clear branding failed: ${error?.message || 'Network error'}`;
-      setCreateError(msg);
-      showToast(msg, 'error');
-    } finally {
-      setIsClearingBranding(false);
-    }
-  };
-
   const handleManageSite = () => {
     changeActiveView('no_code');
   };
@@ -579,10 +537,20 @@ export default function WebsiteBuilderHub({
   );
 
   if (activeView === 'no_code') {
+    const activeBrandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+    const activeBrandObj = brands.find((b: any) => String(b?.id || '') === activeBrandId) || sharedContext?.brand || null;
     return (
       <div className="w-full bg-slate-950 rounded-2xl relative shadow-2xl border border-slate-800/80 overflow-hidden">
         {toastEl}
-        <MySiteApp builderUser={ownerId ? { ...user, id: user?.id || ownerId, client_id: user?.client_id || ownerId } : user} activeSiteId={selectedSiteId || selectedBrand} sharedContext={sharedContext} onNavigateUpload={() => changeActiveView('upload')} onBackToHub={() => changeActiveView('hub')} />
+        <MySiteApp
+          builderUser={ownerId ? { ...user, id: user?.id || ownerId, client_id: user?.client_id || ownerId } : user}
+          activeSiteId={selectedSiteId || selectedBrand}
+          brandLogoUrl={String(activeBrandObj?.logo_url || '').trim()}
+          brandName={String(activeBrandObj?.name || '').trim()}
+          sharedContext={sharedContext}
+          onNavigateUpload={() => changeActiveView('upload')}
+          onBackToHub={() => changeActiveView('hub')}
+        />
       </div>
     );
   }
@@ -754,34 +722,19 @@ export default function WebsiteBuilderHub({
                     </button>
                   )}
                   {!isSharedMode && provisionState === 'provisioned' && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={isRedeploying || isClearingBranding || isProvisioning}
-                        onClick={handleRedeploySite}
-                        className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-600 disabled:opacity-50 disabled:cursor-not-allowed text-cyan-300 px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
-                      >
-                        {isRedeploying
-                          ? <Loader2 className="w-4 h-4 animate-spin" />
-                          : <RefreshCw className="w-4 h-4" />}
-                        {isRedeploying
-                          ? 'Updating site template…'
-                          : 'Update Site Template / Redeploy'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isClearingBranding || isRedeploying || isProvisioning}
-                        onClick={handleClearBranding}
-                        className="w-full bg-slate-900 hover:bg-rose-950/60 border border-rose-500/40 disabled:opacity-50 disabled:cursor-not-allowed text-rose-300 px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
-                      >
-                        {isClearingBranding
-                          ? <Loader2 className="w-4 h-4 animate-spin" />
-                          : <Trash2 className="w-4 h-4" />}
-                        {isClearingBranding
-                          ? 'Clearing branding & footer…'
-                          : 'Clear Branding & Footer'}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={isRedeploying || isProvisioning}
+                      onClick={handleRedeploySite}
+                      className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-600 disabled:opacity-50 disabled:cursor-not-allowed text-cyan-300 px-6 py-2.5 rounded-lg font-bold transition-all flex justify-center items-center gap-2 text-sm"
+                    >
+                      {isRedeploying
+                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                        : <RefreshCw className="w-4 h-4" />}
+                      {isRedeploying
+                        ? 'Updating site template…'
+                        : 'Update Site Template / Redeploy'}
+                    </button>
                   )}
                   <button
                     onClick={handleManageSite}

@@ -505,6 +505,16 @@ async function readBrandRecord(env, clientId, brandId) {
   return readKvJson(BRAND_KV(env), `brand:${clientId}:${brandId}`, null);
 }
 
+// Single source of truth for Brand Logo across Checkout, Website Header, and Favicon.
+async function resolveBrandLogoUrl(env, brand, brandCode = '') {
+  const direct = String(brand?.logo_url || '').trim();
+  if (direct) return direct;
+  const code = String(brandCode || brand?.brand_unique_code || '').trim();
+  if (!code) return '';
+  const canonical = await readKvJson(BRAND_KV(env), `brand:${code}`, null);
+  return String(canonical?.logo_url || '').trim();
+}
+
 async function brandCodeFor(env, clientId, brandId) {
   const brand = await readBrandRecord(env, clientId, brandId);
   return String(brand?.brand_unique_code || '').trim();
@@ -539,10 +549,12 @@ async function findLatestClientSettings(env, clientId) {
   return docs[0];
 }
 
-// Brand defaults fill the gaps of a brand-new document (name / code / site type).
-function withBrandDefaults(stored, brand, clientId, brandId) {
+// Brand defaults fill gaps of a brand-new document WITHOUT forcing a cleared site_name.
+function withBrandDefaults(stored, brand, clientId, brandId, liveBrandLogoUrl = '') {
   const record = brand && typeof brand === 'object' ? brand : {};
   const doc = stored && typeof stored === 'object' ? stored : {};
+  const hasStoredName = Object.prototype.hasOwnProperty.call(doc, 'site_name');
+  const brandLogo = String(liveBrandLogoUrl || record.logo_url || doc.brand_logo_url || doc.site_logo || '').trim();
   return normalizeSiteSettings({
     ...doc,
     id: doc.id || brandId || '',
@@ -550,7 +562,9 @@ function withBrandDefaults(stored, brand, clientId, brandId) {
     brand_id: brandId || doc.brand_id || '',
     brand_unique_code: doc.brand_unique_code || record.brand_unique_code || '',
     owner_email: doc.owner_email || record.owner_email || '',
-    site_name: doc.site_name || record.name || 'My Site',
+    site_name: hasStoredName ? doc.site_name : '',
+    site_logo: brandLogo,
+    brand_logo_url: brandLogo,
     site_type: doc.site_type || record.site_type,
     site_mode: doc.site_mode || record.site_mode,
     website_url: doc.website_url || record.website_url || '',
@@ -1048,10 +1062,11 @@ export const SITE_BUILDER_READ_ROUTES = [
         ? await readSettingsDocument(env, clientId, brandId)
         : await findLatestClientSettings(env, clientId);
       const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+      const liveLogo = await resolveBrandLogoUrl(env, brand, stored?.brand_unique_code || '');
       return {
         ok: true,
         exists: Boolean(stored),
-        settings: withBrandDefaults(stored, brand, clientId, brandId),
+        settings: withBrandDefaults(stored, brand, clientId, brandId, liveLogo),
       };
     },
   },
@@ -1181,10 +1196,11 @@ export const SITE_PUBLIC_ROUTES = [
       }
       const stored = await readSettingsDocument(env, clientId, brandId);
       const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+      const liveLogo = await resolveBrandLogoUrl(env, brand, stored?.brand_unique_code || '');
       return {
         ok: true,
         exists: Boolean(stored),
-        settings: publicSiteSettings(withBrandDefaults(stored, brand, clientId, brandId)),
+        settings: publicSiteSettings(withBrandDefaults(stored, brand, clientId, brandId, liveLogo)),
       };
     },
   },
@@ -1214,6 +1230,69 @@ export const SITE_PUBLIC_ROUTES = [
 // Website Builder write routes — one KV document per brand, plus the routing mirrors
 // ---------------------------------------------------------------------------
 
+function mapTextSizeToClient(size) {
+  const s = String(size || '').toLowerCase();
+  if (s === 'small' || s === 'sm') return 'sm';
+  if (s === 'large' || s === 'lg') return 'lg';
+  return 'md';
+}
+
+function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = null } = {}) {
+  const socialLinks = Array.isArray(settings.social_links) && settings.social_links.length
+    ? settings.social_links
+    : (Array.isArray(settings.footer_buttons) ? settings.footer_buttons : [])
+        .map((btn) => ({ label: btn?.label || '', url: btn?.url || btn?.url_or_page || '' }))
+        .filter((item) => item.label && item.url);
+  const payload = {
+    siteName: settings.site_name ?? '',
+    tagline: settings.tagline ?? '',
+    logoUrl: brandLogoUrl || settings.brand_logo_url || settings.site_logo || '',
+    faviconUrl: '',
+    showLogo: settings.show_logo !== false,
+    showFavicon: settings.show_favicon !== false,
+    showSiteName: settings.show_site_name !== false,
+    logoPosition: settings.logo_position || 'left',
+    accountIconPosition: settings.account_icon_position || 'right',
+    siteNameColor: settings.site_name_color ?? '',
+    siteNameMode: settings.site_name_mode || 'solid',
+    siteNameGradientStops: Array.isArray(settings.site_name_gradient?.stops) ? settings.site_name_gradient.stops : [],
+    siteNameGradientAngle: Number.isFinite(Number(settings.site_name_gradient?.angle)) ? Number(settings.site_name_gradient.angle) : 90,
+    siteNameSize: settings.site_name_size || 'normal',
+    siteNameBold: settings.site_name_bold !== false,
+    primaryColor: settings.primary_color,
+    bgColor: settings.bg_color,
+    bgMode: settings.page_bg_mode || 'solid',
+    bgGradientStops: Array.isArray(settings.page_gradient?.stops) ? settings.page_gradient.stops : [],
+    bgGradientAngle: Number.isFinite(Number(settings.page_gradient?.angle)) ? Number(settings.page_gradient.angle) : 135,
+    headerBgColor: settings.header_bg_color ?? '',
+    headerBgMode: settings.header_bg_mode || 'solid',
+    headerBgGradientStops: Array.isArray(settings.header_gradient?.stops) ? settings.header_gradient.stops : [],
+    headerBgGradientAngle: Number.isFinite(Number(settings.header_gradient?.angle)) ? Number(settings.header_gradient.angle) : 90,
+    cardBgColor: settings.card_bg_color,
+    footerBgColor: settings.footer_bg_color ?? '',
+    footerBgMode: settings.footer_bg_mode || 'solid',
+    footerBgGradientStops: Array.isArray(settings.footer_gradient?.stops) ? settings.footer_gradient.stops : [],
+    footerBgGradientAngle: Number.isFinite(Number(settings.footer_gradient?.angle)) ? Number(settings.footer_gradient.angle) : 90,
+    textColor: settings.text_color,
+    btnTextColor: settings.btn_text_color,
+    customThemeCss: settings.custom_theme_css ?? '',
+    footerNote: settings.footer_note ?? '',
+    socialLinks,
+    textSize: mapTextSizeToClient(settings.text_size),
+    mobileCols: settings.mobile_cols,
+    desktopCols: settings.desktop_cols,
+  };
+  if (Array.isArray(categories)) {
+    payload.categories = categories
+      .map((cat) => ({
+        id: String(cat?.slug || cat?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40),
+        name: String(cat?.name || '').trim().slice(0, 60),
+      }))
+      .filter((cat) => cat.id && cat.name);
+  }
+  return payload;
+}
+
 async function saveSettingsDocument(context) {
   const { env, clientId, body } = context;
   const incoming = body?.settings && typeof body.settings === 'object' ? body.settings : body;
@@ -1222,14 +1301,19 @@ async function saveSettingsDocument(context) {
   const existing = await readKvJson(SITE_KV(env), keyName, null);
   const previousDomain = brandId ? await readSettings(SITE_KV(env), key(clientId, brandId, 'domain'), null) : null;
   const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+  const brandCode = String(incoming?.brand_unique_code || existing?.brand_unique_code || brand?.brand_unique_code || '').trim();
+  // Always read the Brand section's single public logo URL (never duplicate R2 paths).
+  const liveBrandLogoUrl = await resolveBrandLogoUrl(env, brand, brandCode);
   const stamp = new Date().toISOString();
   const merged = normalizeSiteSettings({
     ...(existing || {}),
     ...(incoming || {}),
     client_id: clientId,
     brand_id: brandId || existing?.brand_id || '',
-    brand_unique_code: incoming?.brand_unique_code || existing?.brand_unique_code || brand?.brand_unique_code || '',
+    brand_unique_code: brandCode,
     owner_email: incoming?.owner_email || existing?.owner_email || brand?.owner_email || '',
+    site_logo: liveBrandLogoUrl,
+    brand_logo_url: liveBrandLogoUrl,
     created_at: existing?.created_at || incoming?.created_at || stamp,
     updated_at: stamp,
   });
@@ -1248,7 +1332,44 @@ async function saveSettingsDocument(context) {
     previousDomain,
   });
   await syncBrandRecord(env, { clientId, brandId, settings: merged, brand });
-  return { ok: true, created: !existing, settings: merged, routing };
+
+  // Automatically redeploy the No-Code Client Worker with the baked design payload via service binding.
+  let redeployed = false;
+  let redeployError = '';
+  if (merged.brand_unique_code && NC_SITE_BRAND_CODE_RE.test(merged.brand_unique_code)) {
+    const categoriesDoc = brandId
+      ? await listDocumentRows(SITE_KV(env), rowDocKey(clientId, brandId, 'categories')).catch(() => ({ rows: [] }))
+      : { rows: [] };
+    const designPayload = buildMiddleDesignPayload(merged, {
+      brandLogoUrl: liveBrandLogoUrl,
+      categories: Array.isArray(categoriesDoc?.rows) && categoriesDoc.rows.length ? categoriesDoc.rows : null,
+    });
+    const hasBinding = Boolean(env?.NC_MIDDLE_WORKER && typeof env.NC_MIDDLE_WORKER.fetch === 'function');
+    if (hasBinding || env?.MIDDLE_WORKER_URL || env?.NC_MIDDLE_WORKER_URL) {
+      const upstream = await forwardToMiddleWorker(
+        env,
+        context.auth,
+        context.request,
+        `/api/nc/sites/${encodeURIComponent(merged.brand_unique_code)}/redeploy`,
+        { method: 'POST', body: { design: designPayload } },
+      );
+      if (upstream.status >= 200 && upstream.status < 300) {
+        redeployed = true;
+      } else {
+        redeployError = String(
+          upstream.body?.message || upstream.body?.error || `Redeploy failed (HTTP ${upstream.status})`,
+        ).slice(0, 240);
+      }
+    }
+  }
+  return {
+    ok: true,
+    created: !existing,
+    settings: merged,
+    routing,
+    redeployed,
+    redeploy_error: redeployError,
+  };
 }
 
 async function saveBuilderRow(context, kind) {

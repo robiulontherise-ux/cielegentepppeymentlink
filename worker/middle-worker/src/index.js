@@ -2027,7 +2027,10 @@ export async function handleRedeploySite(request, env, brandCode) {
     : {};
   const clearBranding = body?.clear_branding === true || body?.clearBranding === true;
   const rawDesign = site.design_config && typeof site.design_config === 'object' ? site.design_config : {};
-  const designInput = clearBranding
+  const incomingDesign = body?.design && typeof body.design === 'object' && !Array.isArray(body.design)
+    ? body.design
+    : null;
+  let designInput = clearBranding
     ? {
         ...rawDesign,
         siteName: '',
@@ -2040,7 +2043,13 @@ export async function handleRedeploySite(request, env, brandCode) {
         orderAccessUrl: '',
         orderAccessEnabled: false,
       }
-    : rawDesign;
+    : (incomingDesign ? { ...rawDesign, ...incomingDesign } : { ...rawDesign });
+  // Keep logo synced with the single canonical Brand logo when not explicitly cleared/supplied.
+  if (!clearBranding && !(incomingDesign && ('logoUrl' in incomingDesign || 'site_logo' in incomingDesign))) {
+    const brandRecord = await readBrandKv(env, `brand:${brandCode}`, null).catch(() => null);
+    const liveBrandLogo = typeof brandRecord?.logo_url === 'string' ? brandRecord.logo_url.trim() : '';
+    if (liveBrandLogo) designInput = { ...designInput, logoUrl: liveBrandLogo };
+  }
   const design = sanitizeDesign(designInput, DEFAULT_DESIGN);
   try {
     const saved = await redeploySite(env, site, design, site.status);

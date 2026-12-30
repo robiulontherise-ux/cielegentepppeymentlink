@@ -245,7 +245,9 @@ interface AdminPanelProps {
   categories: Category[];
   posts: Post[];
   siteSettings?: SiteSettings | null;
-  onSaveSiteSettings?: (settings: SiteSettings) => Promise<void>;
+  brandLogoUrl?: string;
+  onNavigateBrands?: () => void;
+  onSaveSiteSettings?: (settings: SiteSettings) => Promise<{ redeployed?: boolean; redeploy_error?: string } | void>;
   onSaveCategory: (category: Category) => Promise<void>;
   onDeleteCategory: (categoryId: string) => Promise<void>;
   onSavePost: (post: Post) => Promise<void>;
@@ -263,6 +265,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   categories,
   posts,
   siteSettings,
+  brandLogoUrl,
+  onNavigateBrands,
   onSaveSiteSettings,
   onSaveCategory,
   onDeleteCategory,
@@ -280,11 +284,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  // State for Site Settings
+  // State for Site Settings — single Brand logo source of truth (no duplicate uploaders).
+  const effectiveBrandLogo = (brandLogoUrl || siteSettings?.brand_logo_url || siteSettings?.site_logo || '').trim();
   const [siteName, setSiteName] = useState(siteSettings?.site_name || '');
-  const [siteLogo, setSiteLogo] = useState(siteSettings?.site_logo || '');
-  const [siteFavicon, setSiteFavicon] = useState(siteSettings?.site_favicon || '');
+  const [tagline, setTagline] = useState(siteSettings?.tagline || '');
+  const [siteLogo, setSiteLogo] = useState(effectiveBrandLogo);
   const [showLogo, setShowLogo] = useState<boolean>(siteSettings?.show_logo !== false);
+  const [showFavicon, setShowFavicon] = useState<boolean>(siteSettings?.show_favicon !== false);
   const [logoPosition, setLogoPosition] = useState<'left' | 'center' | 'right'>(
     siteSettings?.logo_position === 'center' || siteSettings?.logo_position === 'right'
       ? siteSettings.logo_position
@@ -297,7 +303,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   );
   const [siteNameBold, setSiteNameBold] = useState<boolean>(siteSettings?.site_name_bold !== false);
   const [showSiteName, setShowSiteName] = useState<boolean>(siteSettings?.show_site_name !== false);
-  const [isUploadingFavicon, setIsUploadingFavicon] = useState(false);
+  const [siteNameMode, setSiteNameMode] = useState<'solid' | 'gradient'>(
+    siteSettings?.site_name_mode === 'gradient' ? 'gradient' : 'solid'
+  );
+  const [siteNameGradientStops, setSiteNameGradientStops] = useState<string>(
+    Array.isArray(siteSettings?.site_name_gradient?.stops) && siteSettings.site_name_gradient.stops.length >= 2
+      ? siteSettings.site_name_gradient.stops.join(', ')
+      : '#34d399, #38bdf8'
+  );
+  const [siteNameGradientAngle, setSiteNameGradientAngle] = useState<number>(
+    Number(siteSettings?.site_name_gradient?.angle ?? 90)
+  );
+  const [footerNote, setFooterNote] = useState(siteSettings?.footer_note || '');
   const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#10b981');
   const [bgColor, setBgColor] = useState(siteSettings?.bg_color || '#050505');
   const [headerBgColor, setHeaderBgColor] = useState(siteSettings?.header_bg_color || '');
@@ -359,8 +376,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       } catch (e) {}
 
       const faviconUrl = resolveFaviconUrl({
-        siteFavicon,
-        siteLogo,
+        siteFavicon: '',
+        siteLogo: showFavicon ? siteLogo : '',
         siteName,
         primaryColor,
       });
@@ -387,7 +404,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         localStorage.setItem('mysite_cached_logo', faviconUrl);
       } catch (e) {}
     }
-  }, [siteName, siteLogo, siteFavicon, primaryColor]);
+  }, [siteName, siteLogo, showFavicon, primaryColor]);
 
   // Form State for Post Creation / Edit
   const [postTitle, setPostTitle] = useState('');
@@ -534,11 +551,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   useEffect(() => {
+    const nextLogo = (brandLogoUrl || siteSettings?.brand_logo_url || siteSettings?.site_logo || '').trim();
+    if (nextLogo) setSiteLogo(nextLogo);
     if (siteSettings) {
       setSiteName(siteSettings.site_name || '');
-      setSiteLogo(siteSettings.site_logo || '');
-      setSiteFavicon(siteSettings.site_favicon || '');
+      setTagline(siteSettings.tagline || '');
+      setSiteLogo(nextLogo);
       setShowLogo(siteSettings.show_logo !== false);
+      setShowFavicon(siteSettings.show_favicon !== false);
       setLogoPosition(
         siteSettings.logo_position === 'center' || siteSettings.logo_position === 'right'
           ? siteSettings.logo_position
@@ -551,6 +571,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
       setSiteNameBold(siteSettings.site_name_bold !== false);
       setShowSiteName(siteSettings.show_site_name !== false);
+      setSiteNameMode(siteSettings.site_name_mode === 'gradient' ? 'gradient' : 'solid');
+      setSiteNameGradientStops(
+        Array.isArray(siteSettings.site_name_gradient?.stops) && siteSettings.site_name_gradient.stops.length >= 2
+          ? siteSettings.site_name_gradient.stops.join(', ')
+          : '#34d399, #38bdf8'
+      );
+      setSiteNameGradientAngle(Number(siteSettings.site_name_gradient?.angle ?? 90));
+      setFooterNote(siteSettings.footer_note || '');
       setPrimaryColor(siteSettings.primary_color || '#10b981');
       setBgColor(siteSettings.bg_color || '#050505');
       setHeaderBgColor(siteSettings.header_bg_color || '');
@@ -558,19 +586,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setCardBgColor(siteSettings.card_bg_color || '#111113');
       setTextColor(siteSettings.text_color || '#f4f4f5');
       setBtnTextColor(siteSettings.btn_text_color || '#050505');
-      setBgMode(siteSettings.bg_mode === 'linear' || siteSettings.bg_mode === 'radial' ? siteSettings.bg_mode : 'solid');
+      const resolvedBgMode = siteSettings.page_bg_mode || siteSettings.bg_mode;
+      setBgMode(resolvedBgMode === 'linear' || resolvedBgMode === 'radial' ? resolvedBgMode : 'solid');
+      const bgStopsSrc = siteSettings.page_gradient?.stops?.length ? siteSettings.page_gradient.stops : siteSettings.bg_gradient_stops;
       setBgGradientStops(
-        Array.isArray(siteSettings.bg_gradient_stops) && siteSettings.bg_gradient_stops.length >= 2
-          ? siteSettings.bg_gradient_stops.join(', ')
+        Array.isArray(bgStopsSrc) && bgStopsSrc.length >= 2
+          ? bgStopsSrc.join(', ')
           : '#050505, #0f172a'
       );
-      setBgGradientAngle(Number(siteSettings.bg_gradient_angle ?? 135));
+      setBgGradientAngle(Number(siteSettings.page_gradient?.angle ?? siteSettings.bg_gradient_angle ?? 135));
       setHeaderBgMode(siteSettings.header_bg_mode === 'linear' || siteSettings.header_bg_mode === 'radial' ? siteSettings.header_bg_mode : 'solid');
-      setHeaderBgGradientStops(Array.isArray(siteSettings.header_bg_gradient_stops) ? siteSettings.header_bg_gradient_stops.join(', ') : '');
-      setHeaderBgGradientAngle(Number(siteSettings.header_bg_gradient_angle ?? 90));
+      const hdrStopsSrc = siteSettings.header_gradient?.stops?.length ? siteSettings.header_gradient.stops : siteSettings.header_bg_gradient_stops;
+      setHeaderBgGradientStops(Array.isArray(hdrStopsSrc) ? hdrStopsSrc.join(', ') : '');
+      setHeaderBgGradientAngle(Number(siteSettings.header_gradient?.angle ?? siteSettings.header_bg_gradient_angle ?? 90));
       setFooterBgMode(siteSettings.footer_bg_mode === 'linear' || siteSettings.footer_bg_mode === 'radial' ? siteSettings.footer_bg_mode : 'solid');
-      setFooterBgGradientStops(Array.isArray(siteSettings.footer_bg_gradient_stops) ? siteSettings.footer_bg_gradient_stops.join(', ') : '');
-      setFooterBgGradientAngle(Number(siteSettings.footer_bg_gradient_angle ?? 90));
+      const ftrStopsSrc = siteSettings.footer_gradient?.stops?.length ? siteSettings.footer_gradient.stops : siteSettings.footer_bg_gradient_stops;
+      setFooterBgGradientStops(Array.isArray(ftrStopsSrc) ? ftrStopsSrc.join(', ') : '');
+      setFooterBgGradientAngle(Number(siteSettings.footer_gradient?.angle ?? siteSettings.footer_bg_gradient_angle ?? 90));
       setCustomThemeCss(siteSettings.custom_theme_css || '');
       setTextSize(siteSettings.text_size || 'normal');
       setMobileCols(Number(siteSettings.mobile_cols) || 2);
@@ -581,58 +613,104 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setDefaultHomeContent(siteSettings.default_home_content || '');
       setFooterButtons(siteSettings.footer_buttons || []);
     }
-  }, [siteSettings]);
+  }, [siteSettings, brandLogoUrl]);
 
-  const buildSettingsPayload = (overrides: Partial<SiteSettings> = {}): SiteSettings => ({
-    ...(siteSettings || {}),
-    id: siteSettings?.id || 'default',
-    site_name: siteName.trim(),
-    site_logo: siteLogo.trim(),
-    site_favicon: siteFavicon.trim(),
-    show_logo: showLogo,
-    logo_position: logoPosition,
-    account_icon_position: accountIconPosition,
-    site_name_bold: siteNameBold,
-    show_site_name: showSiteName,
-    primary_color: primaryColor,
-    bg_color: bgColor,
-    header_bg_color: headerBgColor.trim(),
-    footer_bg_color: footerBgColor.trim(),
-    card_bg_color: cardBgColor,
-    text_color: textColor,
-    btn_text_color: btnTextColor,
-    bg_mode: bgMode,
-    bg_gradient_stops: parseHexStops(bgGradientStops),
-    bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(bgGradientAngle) || 0))),
-    header_bg_mode: headerBgMode,
-    header_bg_gradient_stops: parseHexStops(headerBgGradientStops),
-    header_bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(headerBgGradientAngle) || 0))),
-    footer_bg_mode: footerBgMode,
-    footer_bg_gradient_stops: parseHexStops(footerBgGradientStops),
-    footer_bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(footerBgGradientAngle) || 0))),
-    custom_theme_css: customThemeCss,
-    text_size: textSize,
-    mobile_cols: mobileCols as 1 | 2 | 3,
-    desktop_cols: desktopCols as 2 | 3 | 4,
-    site_name_color: siteNameColor,
-    site_name_size: siteNameSize,
-    show_default_home: showDefaultHome,
-    default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:')
-      ? `<!-- CODE:live_html -->
+  const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'warning' | 'error'; message: string } | null>(null);
+  const [isSavingSettings, setIsSavingSettings] = useState(false);
+
+  const buildSettingsPayload = (overrides: Partial<SiteSettings> = {}): SiteSettings => {
+    const parsedBgStops = parseHexStops(bgGradientStops);
+    const parsedBgAngle = Math.max(0, Math.min(360, Math.round(Number(bgGradientAngle) || 0)));
+    const parsedHdrStops = parseHexStops(headerBgGradientStops);
+    const parsedHdrAngle = Math.max(0, Math.min(360, Math.round(Number(headerBgGradientAngle) || 0)));
+    const parsedFtrStops = parseHexStops(footerBgGradientStops);
+    const parsedFtrAngle = Math.max(0, Math.min(360, Math.round(Number(footerBgGradientAngle) || 0)));
+    const parsedNameStops = parseHexStops(siteNameGradientStops);
+    const parsedNameAngle = Math.max(0, Math.min(360, Math.round(Number(siteNameGradientAngle) || 0)));
+    const resolvedSocialLinks = (Array.isArray(footerButtons) ? footerButtons : [])
+      .map((btn) => ({ label: String(btn?.label || '').trim(), url: String(btn?.url_or_page || '').trim() }))
+      .filter((item) => item.label && item.url);
+
+    return {
+      ...(siteSettings || {}),
+      id: siteSettings?.id || 'default',
+      site_name: siteName.trim(),
+      tagline: tagline.trim(),
+      site_logo: effectiveBrandLogo,
+      brand_logo_url: effectiveBrandLogo,
+      site_favicon: '',
+      show_logo: showLogo,
+      show_favicon: showFavicon,
+      logo_position: logoPosition,
+      account_icon_position: accountIconPosition,
+      site_name_bold: siteNameBold,
+      show_site_name: showSiteName,
+      site_name_color: siteNameColor,
+      site_name_mode: siteNameMode,
+      site_name_gradient: { stops: parsedNameStops, angle: parsedNameAngle },
+      site_name_size: siteNameSize,
+      primary_color: primaryColor,
+      bg_color: bgColor,
+      page_bg_mode: bgMode,
+      page_gradient: { stops: parsedBgStops, angle: parsedBgAngle },
+      bg_mode: bgMode,
+      bg_gradient_stops: parsedBgStops,
+      bg_gradient_angle: parsedBgAngle,
+      header_bg_color: headerBgColor.trim(),
+      header_bg_mode: headerBgMode,
+      header_gradient: { stops: parsedHdrStops, angle: parsedHdrAngle },
+      header_bg_gradient_stops: parsedHdrStops,
+      header_bg_gradient_angle: parsedHdrAngle,
+      card_bg_color: cardBgColor,
+      footer_bg_color: footerBgColor.trim(),
+      footer_bg_mode: footerBgMode,
+      footer_gradient: { stops: parsedFtrStops, angle: parsedFtrAngle },
+      footer_bg_gradient_stops: parsedFtrStops,
+      footer_bg_gradient_angle: parsedFtrAngle,
+      text_color: textColor,
+      btn_text_color: btnTextColor,
+      custom_theme_css: customThemeCss,
+      footer_note: footerNote.trim(),
+      social_links: resolvedSocialLinks,
+      text_size: textSize,
+      mobile_cols: mobileCols as 1 | 2 | 3,
+      desktop_cols: desktopCols as 2 | 3 | 4,
+      show_default_home: showDefaultHome,
+      default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:')
+        ? `<!-- CODE:live_html -->
 ${defaultHomeContent}`
-      : defaultHomeContent,
-    default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
-    footer_buttons: footerButtons,
-    ...overrides,
-  });
+        : defaultHomeContent,
+      default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
+      footer_buttons: footerButtons,
+      ...overrides,
+    };
+  };
 
   const handleSaveSettingsSubmit = async () => {
     if (!onSaveSiteSettings) return;
+    setIsSavingSettings(true);
+    setSaveFeedback(null);
     try {
-      await onSaveSiteSettings(buildSettingsPayload());
-      showNotice('Site settings updated and deployed!');
+      const result = await onSaveSiteSettings(buildSettingsPayload());
+      if (result && result.redeploy_error) {
+        const msg = `Saved to settings, but live site redeploy failed: ${result.redeploy_error}`;
+        setSaveFeedback({ type: 'warning', message: msg });
+        showNotice(msg);
+      } else if (result && result.redeployed) {
+        const msg = 'Settings saved and live site redeployed successfully!';
+        setSaveFeedback({ type: 'success', message: msg });
+        showNotice(msg);
+      } else {
+        const msg = 'Settings saved!';
+        setSaveFeedback({ type: 'success', message: msg });
+        showNotice(msg);
+      }
     } catch (err: any) {
-      showNotice('Error saving: ' + err.message);
+      const msg = 'Error saving: ' + (err?.message || 'Unknown error');
+      setSaveFeedback({ type: 'error', message: msg });
+      showNotice(msg);
+    } finally {
+      setIsSavingSettings(false);
     }
   };
 
@@ -728,64 +806,7 @@ ${defaultHomeContent}`
     }
   };
 
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-
-    if (disableExternalEffects) {
-      showNotice('Image uploads are disabled in shared mode. Paste an existing image URL instead.');
-      return;
-    }
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setIsUploading(true);
-      const { url: newLogoUrl } = await uploadEditorImage(file, 'logos', siteSettings as any);
-      if (!newLogoUrl) throw new Error('The logo upload returned no URL.');
-      setSiteLogo(newLogoUrl);
-      
-      // Let's explicitly notify the user about the generated URL
-      showNotice("Logo uploaded! URL: " + newLogoUrl.substring(0, 30) + "...");
-      
-      if (onSaveSiteSettings) {
-        await onSaveSiteSettings(buildSettingsPayload({ site_logo: newLogoUrl }));
-        showNotice("Logo uploaded and saved successfully!");
-      }
-    } catch (err: any) {
-      console.error('Logo upload error:', err);
-      if (!err.message?.includes('policy')) {
-         showNotice("Upload Failed: " + (err.message || "Check storage settings"));
-      }
-    } finally {
-      setIsUploading(false);
-    }
-  };
-
-  const handleFaviconUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (disableExternalEffects) {
-      showNotice('Image uploads are disabled in shared mode. Paste an existing image URL instead.');
-      return;
-    }
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setIsUploadingFavicon(true);
-      const { url: newFaviconUrl } = await uploadEditorImage(file, 'logos', siteSettings as any);
-      if (!newFaviconUrl) throw new Error('The favicon upload returned no URL.');
-      setSiteFavicon(newFaviconUrl);
-      if (onSaveSiteSettings) {
-        await onSaveSiteSettings(buildSettingsPayload({ site_favicon: newFaviconUrl }));
-        showNotice("Favicon uploaded and saved successfully!");
-      } else {
-        showNotice("Favicon uploaded!");
-      }
-    } catch (err: any) {
-      console.error('Favicon upload error:', err);
-      if (!err.message?.includes('policy')) {
-        showNotice("Favicon Upload Failed: " + (err.message || "Check storage settings"));
-      }
-    } finally {
-      setIsUploadingFavicon(false);
-    }
-  };
+  // Brand Logo is managed exclusively in My Section -> Brands (single source of truth).
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, isContentImage = false) => {
     if (disableExternalEffects) {
@@ -2038,141 +2059,212 @@ ${effectiveContent}`
         )}
 
         {/* TAB 5: SITE SETTINGS */}
-        {activeTab === 'site-settings' && (
+        {activeTab === 'site-settings' && (() => {
+          const nameStopsList = parseHexStops(siteNameGradientStops);
+          const previewNameGradient = siteNameMode === 'gradient' && nameStopsList.length >= 2
+            ? `linear-gradient(${Math.max(0, Math.min(360, Math.round(Number(siteNameGradientAngle) || 0)))}deg, ${nameStopsList.join(', ')})`
+            : '';
+          return (
           <div className="grid lg:grid-cols-2 gap-6">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-5">
               <div>
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
                   <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-indigo-400"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                  Site Design & Settings
+                  Site Design &amp; Settings
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">Change website name, color, and logo.</p>
+                <p className="text-xs text-slate-400 mt-1">Brand logo auto-syncs from Brands. Preview every section live before saving.</p>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Website Name</label>
-                <div className="flex gap-2">
+              {/* LIVE MINIATURE SITE PREVIEW (top of panel) */}
+              <div className="space-y-1.5">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-indigo-300">Live Site Preview (Updates Instantly)</span>
+                <div className="rounded-xl overflow-hidden border border-slate-700/80 shadow-xl">
+                  <div
+                    className={`relative flex items-center justify-between h-12 px-3 border-b border-white/10 ${
+                      logoPosition === 'right' ? 'flex-row-reverse' : ''
+                    }`}
+                    style={{
+                      background: buildGradientPreview(headerBgMode, headerBgGradientStops, headerBgGradientAngle, headerBgColor || bgColor),
+                      color: textColor,
+                    }}
+                  >
+                    <div
+                      className={`flex items-center gap-2 shrink-0 ${
+                        logoPosition === 'center' ? 'absolute left-1/2 -translate-x-1/2' : ''
+                      }`}
+                    >
+                      {showLogo && effectiveBrandLogo && (
+                        <img src={effectiveBrandLogo} alt="Brand logo preview" className="h-6 w-6 object-cover rounded" />
+                      )}
+                      {showSiteName && (
+                        <span
+                          className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight whitespace-nowrap ${
+                            siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
+                          }`}
+                          style={previewNameGradient ? {
+                            backgroundImage: previewNameGradient,
+                            WebkitBackgroundClip: 'text',
+                            backgroundClip: 'text',
+                            WebkitTextFillColor: 'transparent',
+                            color: 'transparent',
+                          } : { color: siteNameColor || textColor }}
+                        >
+                          {siteName.trim() || 'Preview'}
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`flex items-center ${
+                        accountIconPosition === 'center'
+                          ? 'absolute left-1/2 -translate-x-1/2'
+                          : accountIconPosition === 'left'
+                            ? 'order-first mr-auto'
+                            : 'ml-auto'
+                      }`}
+                      title="Account"
+                    >
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" />
+                        <circle cx="12" cy="9.2" r="3.2" />
+                        <path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div
+                    className="p-3.5"
+                    style={{
+                      background: buildGradientPreview(bgMode, bgGradientStops, bgGradientAngle, bgColor),
+                      color: textColor,
+                    }}
+                  >
+                    <div
+                      className="rounded-lg p-3 border border-white/10"
+                      style={{ background: cardBgColor }}
+                    >
+                      <div className="text-xs font-semibold mb-2">Sample Product Card</div>
+                      <span
+                        className="inline-block px-3 py-1 rounded-md text-[11px] font-bold"
+                        style={{ background: primaryColor, color: btnTextColor }}
+                      >
+                        Primary Action
+                      </span>
+                    </div>
+                  </div>
+                  <div
+                    className="px-3 py-2 text-[10px] border-t border-white/10 opacity-85"
+                    style={{
+                      background: buildGradientPreview(footerBgMode, footerBgGradientStops, footerBgGradientAngle, footerBgColor || bgColor),
+                      color: textColor,
+                    }}
+                  >
+                    {footerNote.trim() || 'Footer preview'}
+                  </div>
+                </div>
+              </div>
+
+              {/* SINGLE SOURCE OF TRUTH: BRAND LOGO & FAVICON */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="text-xs font-semibold text-white">Brand Logo &amp; Favicon</div>
+                {effectiveBrandLogo ? (
+                  <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-900/70 border border-slate-700/70">
+                    <img
+                      src={effectiveBrandLogo}
+                      alt="Brand logo"
+                      className="w-12 h-12 rounded-lg object-cover border border-slate-700 shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-emerald-300">Using your single Brand logo</p>
+                      <p className="text-[11px] text-slate-400 truncate">{effectiveBrandLogo}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-2">
+                    <p className="text-xs text-amber-200 leading-relaxed">
+                      Please upload your logo in My Section &rarr; Brands. That single logo is used automatically on Checkout, your website header, and as your browser/Google Search favicon.
+                    </p>
+                    {onNavigateBrands && (
+                      <button
+                        type="button"
+                        onClick={onNavigateBrands}
+                        className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 text-[11px] font-semibold"
+                      >
+                        Go to Brands
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <div>
+                      <span className="block text-xs font-medium text-slate-200">Show Logo on Website Header</span>
+                      <span className="block text-[10px] text-slate-400">Independent from favicon</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showLogo}
+                      onChange={(e) => setShowLogo(e.target.checked)}
+                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer shrink-0"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <div>
+                      <span className="block text-xs font-medium text-slate-200">Use Brand Logo as Favicon</span>
+                      <span className="block text-[10px] text-slate-400">Browser Tab &amp; Google Search</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showFavicon}
+                      onChange={(e) => setShowFavicon(e.target.checked)}
+                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer shrink-0"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Website Name & Placement */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Website Name</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={siteName}
+                      onChange={(e) => setSiteName(e.target.value)}
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                      placeholder="Independent from Brand name"
+                    />
+                    {siteName && (
+                      <button
+                        type="button"
+                        onClick={() => setSiteName('')}
+                        className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Tagline (Optional)</label>
                   <input
                     type="text"
-                    value={siteName}
-                    onChange={(e) => setSiteName(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                    placeholder="Optional"
+                    value={tagline}
+                    onChange={(e) => setTagline(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                    placeholder="Short site subtitle"
                   />
-                  {siteName && (
-                    <button
-                      type="button"
-                      onClick={() => setSiteName('')}
-                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
-                      title="Clear website name"
-                    >
-                      Clear
-                    </button>
-                  )}
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Website Logo</label>
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={siteLogo}
-                    onChange={(e) => setSiteLogo(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                    placeholder="URL or upload..."
-                  />
-                  {siteLogo && (
-                    <button
-                      type="button"
-                      onClick={() => setSiteLogo('')}
-                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
-                      title="Remove website logo"
-                    >
-                      Clear
-                    </button>
-                  )}
-                  <div className="relative">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleLogoUpload}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                      disabled={isUploading || disableExternalEffects}
-                    />
-                    <button
-                      type="button"
-                      disabled={isUploading || disableExternalEffects}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center h-full border border-slate-700"
-                    >
-                      {isUploading ? "..." : "Upload"}
-                    </button>
-                  </div>
-                </div>
-                <p className="text-[11px] text-amber-300/90 mt-1.5">
-                  This logo is also used as your browser tab &amp; Google Search favicon. If you hide it on your site header, it will still be used as your favicon.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Website Favicon (Optional)</label>
-                <div className="flex items-center gap-2">
-                  <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0 overflow-hidden">
-                    <img
-                      src={resolveFaviconUrl({ siteFavicon, siteLogo, siteName, primaryColor })}
-                      alt="Favicon preview"
-                      className="w-6 h-6 object-contain rounded-sm"
-                    />
-                  </div>
-                  <input
-                    type="url"
-                    value={siteFavicon}
-                    onChange={(e) => setSiteFavicon(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                    placeholder="Icon URL or upload..."
-                  />
-                  {siteFavicon && (
-                    <button
-                      type="button"
-                      onClick={() => setSiteFavicon('')}
-                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
-                      title="Use website logo as favicon"
-                    >
-                      Clear
-                    </button>
-                  )}
-                  <div className="relative">
-                    <input
-                      type="file"
-                      accept="image/png,image/svg+xml,image/x-icon,image/webp,image/jpeg"
-                      onChange={handleFaviconUpload}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                      disabled={isUploadingFavicon || disableExternalEffects}
-                    />
-                    <button
-                      type="button"
-                      disabled={isUploadingFavicon || disableExternalEffects}
-                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center h-full border border-slate-700"
-                    >
-                      {isUploadingFavicon ? "..." : "Upload"}
-                    </button>
-                  </div>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Leave empty to fall back to your Website Logo, or an auto-generated brand badge.
-                </p>
-              </div>
-
-              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">Header Logo Placement</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(['left', 'center', 'right'] as const).map((pos) => (
                       <button
                         key={pos}
                         type="button"
                         onClick={() => setLogoPosition(pos)}
-                        className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
                           logoPosition === pos
                             ? 'bg-indigo-600 text-white border-indigo-400'
                             : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
@@ -2183,181 +2275,30 @@ ${effectiveContent}`
                     ))}
                   </div>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <div>
-                      <span className="block text-xs font-medium text-slate-200">Show Logo in Header</span>
-                      <span className="block text-[10px] text-slate-400">Favicon stays active even when hidden</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={showLogo}
-                      onChange={(e) => setShowLogo(e.target.checked)}
-                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <div>
-                      <span className="block text-xs font-medium text-slate-200">Show Brand Name</span>
-                      <span className="block text-[10px] text-slate-400">Turn off for logo-only header</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={showSiteName}
-                      onChange={(e) => setShowSiteName(e.target.checked)}
-                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
-                    />
-                  </label>
-
-                  <label className={`flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer ${!showSiteName ? 'opacity-50' : ''}`}>
-                    <div>
-                      <span className="block text-xs font-medium text-slate-200">Brand Name Bold</span>
-                      <span className="block text-[10px] text-slate-400">Toggle heavy vs normal text</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={siteNameBold}
-                      onChange={(e) => setSiteNameBold(e.target.checked)}
-                      disabled={!showSiteName}
-                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
-                    />
-                  </label>
-                </div>
-
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1.5">Account Icon Position</label>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(['left', 'center', 'right'] as const).map((pos) => (
                       <button
                         key={pos}
                         type="button"
                         onClick={() => setAccountIconPosition(pos)}
-                        className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                        className={`px-2 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
                           accountIconPosition === pos
                             ? 'bg-indigo-600 text-white border-indigo-400'
                             : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
                         }`}
                       >
-                        {pos}{pos === 'right' ? ' (default)' : ''}
+                        {pos}
                       </button>
                     ))}
                   </div>
-                </div>
-
-                {/* Live Full-Site Theme Preview */}
-                <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Live Theme Preview</span>
-                  <div className="rounded-xl overflow-hidden border border-slate-700/80 shadow-lg">
-                    <div
-                      className={`relative flex items-center justify-between h-12 px-3 border-b border-white/10 ${
-                        logoPosition === 'right' ? 'flex-row-reverse' : ''
-                      }`}
-                      style={{
-                        background: buildGradientPreview(headerBgMode, headerBgGradientStops, headerBgGradientAngle, headerBgColor || bgColor),
-                        color: textColor,
-                      }}
-                    >
-                      <div
-                        className={`flex items-center gap-2 shrink-0 ${
-                          logoPosition === 'center' ? 'absolute left-1/2 -translate-x-1/2' : ''
-                        }`}
-                      >
-                        {showLogo && siteLogo && (
-                          <img src={siteLogo} alt="Preview logo" className="h-6 w-auto object-contain rounded" />
-                        )}
-                        {showSiteName && (
-                          <span
-                            className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight whitespace-nowrap ${
-                              siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
-                            }`}
-                            style={{ color: siteNameColor || textColor }}
-                          >
-                            {siteName.trim() || 'Preview'}
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className={`flex items-center ${
-                          accountIconPosition === 'center'
-                            ? 'absolute left-1/2 -translate-x-1/2'
-                            : accountIconPosition === 'left'
-                              ? 'order-first mr-auto'
-                              : 'ml-auto'
-                        }`}
-                        title="Account"
-                      >
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-                          <circle cx="12" cy="12" r="10" />
-                          <circle cx="12" cy="9.2" r="3.2" />
-                          <path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0" />
-                        </svg>
-                      </div>
-                    </div>
-                    <div
-                      className="p-3.5"
-                      style={{
-                        background: buildGradientPreview(bgMode, bgGradientStops, bgGradientAngle, bgColor),
-                        color: textColor,
-                      }}
-                    >
-                      <div
-                        className="rounded-lg p-3 border border-white/10"
-                        style={{ background: cardBgColor }}
-                      >
-                        <div className="text-xs font-semibold mb-2">Sample Product Card</div>
-                        <span
-                          className="inline-block px-3 py-1 rounded-md text-[11px] font-bold"
-                          style={{ background: primaryColor, color: btnTextColor }}
-                        >
-                          Primary Action
-                        </span>
-                      </div>
-                    </div>
-                    <div
-                      className="px-3 py-2 text-[10px] border-t border-white/10 opacity-80"
-                      style={{
-                        background: buildGradientPreview(footerBgMode, footerBgGradientStops, footerBgGradientAngle, footerBgColor || bgColor),
-                        color: textColor,
-                      }}
-                    >
-                      Footer preview
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Logo Name Color</label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="color"
-                      value={siteNameColor || '#ffffff'}
-                      onChange={(e) => setSiteNameColor(e.target.value)}
-                      className="w-10 h-10 rounded border-0 bg-transparent cursor-pointer"
-                    />
-                    <button type="button" onClick={() => setSiteNameColor('')} className="text-[10px] text-slate-400 hover:text-white">Clear</button>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Logo Name Size</label>
-                  <select
-                    value={siteNameSize}
-                    onChange={(e) => setSiteNameSize(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="small">Small</option>
-                    <option value="normal">Normal (Default)</option>
-                    <option value="large">Large</option>
-                  </select>
                 </div>
               </div>
 
               {/* Curated Theme Presets */}
               <div className="space-y-2 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <label className="block text-xs font-medium text-slate-300">Theme Presets</label>
+                <label className="block text-xs font-medium text-slate-300">Quick Theme Presets</label>
                 <div className="flex flex-wrap gap-2">
                   {THEME_PRESETS.map((preset) => (
                     <button
@@ -2373,103 +2314,177 @@ ${effectiveContent}`
                 </div>
               </div>
 
-              {/* Full-Site Solid Color Pickers + Hex Inputs */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { label: 'Primary Accent Color', val: primaryColor, set: setPrimaryColor, fallback: '#10b981' },
-                  { label: 'Page Background Color', val: bgColor, set: setBgColor, fallback: '#050505' },
-                  { label: 'Header Background Color', val: headerBgColor, set: setHeaderBgColor, fallback: bgColor || '#050505', clearable: true },
-                  { label: 'Card Background Color', val: cardBgColor, set: setCardBgColor, fallback: '#111113' },
-                  { label: 'Footer Background Color', val: footerBgColor, set: setFooterBgColor, fallback: bgColor || '#050505', clearable: true },
-                  { label: 'Text Color', val: textColor, set: setTextColor, fallback: '#f4f4f5' },
-                  { label: 'Button Text Color', val: btnTextColor, set: setBtnTextColor, fallback: '#050505' },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">{item.label}</label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={/^#[0-9a-fA-F]{6}$/.test(item.val) ? item.val : item.fallback}
-                        onChange={(e) => item.set(e.target.value)}
-                        className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0"
-                      />
-                      <input
-                        type="text"
-                        value={item.val}
-                        onChange={(e) => item.set(e.target.value)}
-                        placeholder={item.clearable ? 'Inherits page bg' : item.fallback}
-                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-slate-100"
-                      />
-                      {item.clearable && item.val && (
-                        <button
-                          type="button"
-                          onClick={() => item.set('')}
-                          className="text-[10px] text-slate-400 hover:text-white px-1.5"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
+              {/* BOX 1: Full Page Background */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">1. Full Page Background</span>
+                  <div className="flex gap-1">
+                    {(['solid', 'linear', 'radial'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setBgMode(m)}
+                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${bgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
+                      >
+                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
+                      </button>
+                    ))}
                   </div>
-                ))}
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Global Text Size</label>
-                  <select
-                    value={textSize}
-                    onChange={(e) => setTextSize(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value="small">Small</option>
-                    <option value="normal">Normal (Default)</option>
-                    <option value="large">Large</option>
-                  </select>
+                </div>
+                {bgMode === 'solid' ? (
+                  <div className="flex items-center gap-2">
+                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(bgColor) ? bgColor : '#050505'} onChange={(e) => setBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                    <input type="text" value={bgColor} onChange={(e) => setBgColor(e.target.value)} placeholder="#050505" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input type="text" value={bgGradientStops} onChange={(e) => setBgGradientStops(e.target.value)} placeholder="#050505, #0f172a, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    <input type="number" min={0} max={360} value={bgGradientAngle} onChange={(e) => setBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                  </div>
+                )}
+              </div>
+
+              {/* BOX 2: Header Bar */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">2. Header Bar</span>
+                  <div className="flex gap-1">
+                    {(['solid', 'linear', 'radial'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setHeaderBgMode(m)}
+                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${headerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
+                      >
+                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {headerBgMode === 'solid' ? (
+                  <div className="flex items-center gap-2">
+                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(headerBgColor) ? headerBgColor : (bgColor || '#050505')} onChange={(e) => setHeaderBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                    <input type="text" value={headerBgColor} onChange={(e) => setHeaderBgColor(e.target.value)} placeholder="Inherits page bg" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    {headerBgColor && <button type="button" onClick={() => setHeaderBgColor('')} className="text-[10px] text-slate-400 hover:text-white px-1.5">Clear</button>}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input type="text" value={headerBgGradientStops} onChange={(e) => setHeaderBgGradientStops(e.target.value)} placeholder="#0b1120, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    <input type="number" min={0} max={360} value={headerBgGradientAngle} onChange={(e) => setHeaderBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                  </div>
+                )}
+              </div>
+
+              {/* BOX 3: Website Name Text */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">3. Website Name Text</span>
+                  <div className="flex gap-1">
+                    {(['solid', 'gradient'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setSiteNameMode(m)}
+                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${siteNameMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
+                      >
+                        {m === 'solid' ? 'Solid Color' : 'Gradient Text'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <span className="text-xs text-slate-200">Show Name</span>
+                    <input type="checkbox" checked={showSiteName} onChange={(e) => setShowSiteName(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                  </label>
+                  <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer ${!showSiteName ? 'opacity-50' : ''}`}>
+                    <span className="text-xs text-slate-200">Bold Text</span>
+                    <input type="checkbox" checked={siteNameBold} onChange={(e) => setSiteNameBold(e.target.checked)} disabled={!showSiteName} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Text Size</label>
+                    <select value={siteNameSize} onChange={(e) => setSiteNameSize(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="small">Small</option>
+                      <option value="normal">Normal</option>
+                      <option value="large">Large</option>
+                    </select>
+                  </div>
+                  {siteNameMode === 'solid' ? (
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Solid Text Color</label>
+                      <div className="flex items-center gap-2">
+                        <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(siteNameColor) ? siteNameColor : '#ffffff'} onChange={(e) => setSiteNameColor(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                        <input type="text" value={siteNameColor} onChange={(e) => setSiteNameColor(e.target.value)} placeholder="#ffffff" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Gradient Stops + Angle</label>
+                      <div className="flex gap-1.5">
+                        <input type="text" value={siteNameGradientStops} onChange={(e) => setSiteNameGradientStops(e.target.value)} placeholder="#34d399, #38bdf8" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                        <input type="number" min={0} max={360} value={siteNameGradientAngle} onChange={(e) => setSiteNameGradientAngle(Number(e.target.value))} className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Color Mix / Gradient Controls */}
+              {/* BOX 4: Cards & Accents */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="text-xs font-medium text-slate-200">Color Mix / Gradients</div>
-                {[
-                  { label: 'Page Background', mode: bgMode, setMode: setBgMode, stops: bgGradientStops, setStops: setBgGradientStops, angle: bgGradientAngle, setAngle: setBgGradientAngle },
-                  { label: 'Header Background', mode: headerBgMode, setMode: setHeaderBgMode, stops: headerBgGradientStops, setStops: setHeaderBgGradientStops, angle: headerBgGradientAngle, setAngle: setHeaderBgGradientAngle },
-                  { label: 'Footer Background', mode: footerBgMode, setMode: setFooterBgMode, stops: footerBgGradientStops, setStops: setFooterBgGradientStops, angle: footerBgGradientAngle, setAngle: setFooterBgGradientAngle },
-                ].map((g) => (
-                  <div key={g.label} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <div className="sm:col-span-3">
-                      <label className="block text-[10px] text-slate-400 mb-1">{g.label}</label>
-                      <select
-                        value={g.mode}
-                        onChange={(e) => g.setMode(e.target.value as 'solid' | 'linear' | 'radial')}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                <div className="text-xs font-bold text-white">4. Cards</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    { label: 'Card Solid Background', val: cardBgColor, set: setCardBgColor, fallback: '#111113' },
+                    { label: 'Primary Accent Color', val: primaryColor, set: setPrimaryColor, fallback: '#10b981' },
+                    { label: 'Body Text Color', val: textColor, set: setTextColor, fallback: '#f4f4f5' },
+                    { label: 'Button Text Color', val: btnTextColor, set: setBtnTextColor, fallback: '#050505' },
+                  ].map((item) => (
+                    <div key={item.label}>
+                      <label className="block text-[10px] text-slate-400 mb-1">{item.label}</label>
+                      <div className="flex items-center gap-2">
+                        <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(item.val) ? item.val : item.fallback} onChange={(e) => item.set(e.target.value)} className="w-8 h-8 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                        <input type="text" value={item.val} onChange={(e) => item.set(e.target.value)} placeholder={item.fallback} className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* BOX 5: Footer Bar */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">5. Footer Bar</span>
+                  <div className="flex gap-1">
+                    {(['solid', 'linear', 'radial'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setFooterBgMode(m)}
+                        className={`px-2 py-1 rounded text-[10px] font-semibold capitalize border ${footerBgMode === m ? 'bg-indigo-600 text-white border-indigo-400' : 'bg-slate-900 text-slate-400 border-slate-700'}`}
                       >
-                        <option value="solid">Solid</option>
-                        <option value="linear">Linear Gradient</option>
-                        <option value="radial">Radial Gradient</option>
-                      </select>
-                    </div>
-                    <div className="sm:col-span-6">
-                      <label className="block text-[10px] text-slate-400 mb-1">2–3 Hex Stops (comma separated)</label>
-                      <input
-                        type="text"
-                        value={g.stops}
-                        onChange={(e) => g.setStops(e.target.value)}
-                        placeholder="#050505, #0f172a"
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-[10px] text-slate-400 mb-1">Angle (deg)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={360}
-                        value={g.angle}
-                        onChange={(e) => g.setAngle(Number(e.target.value))}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                      />
-                    </div>
+                        {m === 'solid' ? 'Solid Color' : m === 'linear' ? 'Linear Grad' : 'Radial Grad'}
+                      </button>
+                    ))}
                   </div>
-                ))}
+                </div>
+                {footerBgMode === 'solid' ? (
+                  <div className="flex items-center gap-2">
+                    <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(footerBgColor) ? footerBgColor : (bgColor || '#050505')} onChange={(e) => setFooterBgColor(e.target.value)} className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0" />
+                    <input type="text" value={footerBgColor} onChange={(e) => setFooterBgColor(e.target.value)} placeholder="Inherits page bg" className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    {footerBgColor && <button type="button" onClick={() => setFooterBgColor('')} className="text-[10px] text-slate-400 hover:text-white px-1.5">Clear</button>}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input type="text" value={footerBgGradientStops} onChange={(e) => setFooterBgGradientStops(e.target.value)} placeholder="#0b1120, #1e293b" className="sm:col-span-9 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
+                    <input type="number" min={0} max={360} value={footerBgGradientAngle} onChange={(e) => setFooterBgGradientAngle(Number(e.target.value))} title="Angle (deg)" className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                  </div>
+                )}
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Footer Note (Optional)</label>
+                  <input type="text" value={footerNote} onChange={(e) => setFooterNote(e.target.value)} placeholder="© Your Brand" className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+                </div>
               </div>
 
               {/* Safe Custom Theme Code */}
@@ -2487,38 +2502,52 @@ ${effectiveContent}`
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Product Grid — Mobile</label>
-                  <select
-                    value={mobileCols}
-                    onChange={(e) => setMobileCols(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value={1}>1 per row</option>
-                    <option value={2}>2 per row (Default)</option>
-                    <option value={3}>3 per row</option>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Text Size</label>
+                  <select value={textSize} onChange={(e) => setTextSize(e.target.value)} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
+                    <option value="small">Small</option>
+                    <option value="normal">Normal</option>
+                    <option value="large">Large</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Product Grid — Desktop</label>
-                  <select
-                    value={desktopCols}
-                    onChange={(e) => setDesktopCols(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                  >
-                    <option value={2}>2 per row</option>
-                    <option value={3}>3 per row (Default)</option>
-                    <option value={4}>4 per row</option>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Mobile Grid</label>
+                  <select value={mobileCols} onChange={(e) => setMobileCols(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
+                    <option value={1}>1 / row</option>
+                    <option value={2}>2 / row</option>
+                    <option value={3}>3 / row</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Desktop Grid</label>
+                  <select value={desktopCols} onChange={(e) => setDesktopCols(Number(e.target.value))} className="w-full px-2.5 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-xs">
+                    <option value={2}>2 / row</option>
+                    <option value={3}>3 / row</option>
+                    <option value={4}>4 / row</option>
                   </select>
                 </div>
               </div>
 
+              {saveFeedback && (
+                <div className={`p-3 rounded-xl text-xs border ${
+                  saveFeedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : saveFeedback.type === 'warning'
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                      : 'bg-red-500/10 border-red-500/30 text-red-200'
+                }`}>
+                  {saveFeedback.message}
+                </div>
+              )}
+
               <button
+                type="button"
+                disabled={isSavingSettings}
                 onClick={handleSaveSettingsSubmit}
-                className="w-full py-2.5 mt-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-500/20"
+                className="w-full py-2.5 mt-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-500/20"
               >
-                Save Site Design
+                {isSavingSettings ? 'Saving & Redeploying…' : 'Save & Redeploy Site Settings'}
               </button>
             </div>
 
@@ -2811,7 +2840,8 @@ ${effectiveContent}`
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 3 & 4: CREATE / EDIT POST WITH MARKDOWN STUDIO */}
         {(activeTab === 'new-post' || activeTab === 'edit-post') && (

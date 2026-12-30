@@ -9,7 +9,7 @@ import LazyAuthModal from './components/LazyAuthModal';
 import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
-import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories, ncSaveDesign } from './lib/nocodeAdmin';
+import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
 import { resolveFaviconUrl, resolveSiteTabTitle } from './lib/faviconHelper';
 import {
   deleteRow,
@@ -37,8 +37,8 @@ const slugify = (value: any, fallback: string): string => {
 };
 
 
-export default function App(props: { builderUser?: any, activeSiteId?: string, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
-  const { builderUser, activeSiteId, sharedContext, onNavigateUpload } = props;
+export default function App(props: { builderUser?: any, activeSiteId?: string, brandLogoUrl?: string, brandName?: string, onNavigateBrands?: () => void, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
+  const { builderUser, activeSiteId, brandLogoUrl, onNavigateBrands, sharedContext, onNavigateUpload } = props;
   const isSharedMode = Boolean(sharedContext);
   const dataOwnerId = resolveOwnerId(builderUser, sharedContext);
   const dataBrandId = sharedContext?.brandId || activeSiteId || '';
@@ -293,14 +293,16 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         setSiteSettings(null);
       }
 
-      // Set browser tab title & favicon to the client's custom brand
-      if (settingsData?.site_name?.trim()) {
+      // Set browser tab title & favicon using site_name or domain/subdomain fallback
+      if (settingsData) {
         updateBrowserTabAndFavicon(
           settingsData.site_name,
-          settingsData.site_logo,
+          brandLogoUrl || settingsData.brand_logo_url || settingsData.site_logo,
           settingsData.primary_color,
           activePost?.title,
-          settingsData.site_favicon
+          settingsData.show_favicon === false ? '' : settingsData.site_favicon,
+          settingsData.domain,
+          settingsData.subdomain,
         );
       }
 
@@ -698,6 +700,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     const resolvedOwnerId = String(dataOwnerId || resolveOwnerId(builderUser) || effectiveClientId || '').trim();
     const resolvedBrandId = String(settings.brand_id || siteSettings?.brand_id || dataBrandId || activeSiteId || '').trim();
     const siteId = siteSettings?.id || settings.id || resolvedBrandId || 'default';
+    const resolvedBrandLogo = String(brandLogoUrl || siteSettings?.brand_logo_url || siteSettings?.site_logo || '').trim();
     const sitePayload: any = {
       ...siteSettings,
       ...settings,
@@ -705,6 +708,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       site_name: typeof settings.site_name === 'string'
         ? settings.site_name.trim()
         : (siteSettings?.site_name || ''),
+      site_logo: resolvedBrandLogo,
+      brand_logo_url: resolvedBrandLogo,
     };
     if (resolvedOwnerId) sitePayload.client_id = resolvedOwnerId;
     if (resolvedBrandId) sitePayload.brand_id = resolvedBrandId;
@@ -714,8 +719,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     }
 
     await verifySharedEditWithFeedback();
-    // One KV document per brand (`section:site:{client_id}:{brand_id}:settings`). The
-    // Worker also mirrors the routing record so gatewayworker resolves the hostname.
+    // Same-origin save -> KV persist + NC_MIDDLE_WORKER service-binding auto-redeploy.
     const saved = await saveSiteSettings(sitePayload, {
       brandId: resolvedBrandId,
       clientId: resolvedOwnerId,
@@ -726,55 +730,22 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       throw new Error('The client must initialize this website in Website Builder before a freelancer can manage its settings.');
     }
 
-    setSiteSettings((saved?.settings || sitePayload) as SiteSettings);
+    const nextSettings = (saved?.settings || sitePayload) as SiteSettings;
+    setSiteSettings(nextSettings);
     updateBrowserTabAndFavicon(
-      sitePayload.site_name,
-      sitePayload.site_logo,
-      sitePayload.primary_color,
+      nextSettings.site_name,
+      nextSettings.brand_logo_url || nextSettings.site_logo || resolvedBrandLogo,
+      nextSettings.primary_color,
       activePost?.title,
-      sitePayload.site_favicon,
-      sitePayload.domain,
-      sitePayload.subdomain,
+      nextSettings.show_favicon === false ? '' : nextSettings.site_favicon,
+      nextSettings.domain,
+      nextSettings.subdomain,
     );
 
-    if (ncIsSiteConfigured(sitePayload)) {
-      const designPayload = {
-        siteName: sitePayload.site_name,
-        logoUrl: sitePayload.site_logo || '',
-        faviconUrl: sitePayload.site_favicon || '',
-        showLogo: sitePayload.show_logo !== false,
-        logoPosition: sitePayload.logo_position || 'left',
-        accountIconPosition: sitePayload.account_icon_position || 'right',
-        showSiteName: sitePayload.show_site_name !== false,
-        siteNameBold: sitePayload.site_name_bold !== false,
-        siteNameColor: sitePayload.site_name_color || '',
-        siteNameSize: sitePayload.site_name_size || 'normal',
-        primaryColor: sitePayload.primary_color || '#10b981',
-        bgColor: sitePayload.bg_color || '#050505',
-        headerBgColor: sitePayload.header_bg_color ?? '',
-        footerBgColor: sitePayload.footer_bg_color ?? '',
-        cardBgColor: sitePayload.card_bg_color || '#111113',
-        textColor: sitePayload.text_color || '#f4f4f5',
-        btnTextColor: sitePayload.btn_text_color || '#050505',
-        bgMode: sitePayload.bg_mode || 'solid',
-        bgGradientStops: Array.isArray(sitePayload.bg_gradient_stops) ? sitePayload.bg_gradient_stops : [],
-        bgGradientAngle: Number(sitePayload.bg_gradient_angle ?? 135),
-        headerBgMode: sitePayload.header_bg_mode || 'solid',
-        headerBgGradientStops: Array.isArray(sitePayload.header_bg_gradient_stops) ? sitePayload.header_bg_gradient_stops : [],
-        headerBgGradientAngle: Number(sitePayload.header_bg_gradient_angle ?? 90),
-        footerBgMode: sitePayload.footer_bg_mode || 'solid',
-        footerBgGradientStops: Array.isArray(sitePayload.footer_bg_gradient_stops) ? sitePayload.footer_bg_gradient_stops : [],
-        footerBgGradientAngle: Number(sitePayload.footer_bg_gradient_angle ?? 90),
-        customThemeCss: sitePayload.custom_theme_css || '',
-        mobileCols: Number(sitePayload.mobile_cols) || 2,
-        desktopCols: Number(sitePayload.desktop_cols) || 3,
-        textSize: sitePayload.text_size || 'md',
-      };
-      const ncRes = await ncSaveDesign(sitePayload, designPayload);
-      if (!ncRes.ok) {
-        throw new Error((ncRes.data as any)?.message || 'Settings saved, but live Client Worker redeploy failed.');
-      }
-    }
+    return {
+      redeployed: saved?.redeployed === true,
+      redeploy_error: String(saved?.redeploy_error || ''),
+    };
   };
 
   const handleDeletePost = async (postId: string) => {
@@ -842,6 +813,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       {/* 1. Primary Header Navigation */}
       <Navbar
         siteSettings={siteSettings}
+        brandLogoUrl={brandLogoUrl}
         categories={categories}
         activeCategory={activeCategory}
         onSelectCategory={(catId) => {
@@ -911,6 +883,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
             categories={categories}
             posts={posts}
             siteSettings={siteSettings}
+            brandLogoUrl={brandLogoUrl}
+            onNavigateBrands={onNavigateBrands}
             onSaveSiteSettings={handleSaveSiteSettings}
             onSaveCategory={handleSaveCategory}
             onDeleteCategory={handleDeleteCategory}
