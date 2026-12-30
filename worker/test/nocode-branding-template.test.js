@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   buildClientWorkerSource,
   sanitizeDesign,
+  sanitizeCustomThemeCss,
+  resolveSiteTitle,
   DEFAULT_DESIGN,
 } from '../middle-worker/src/clientTemplate.js';
 
@@ -29,7 +31,12 @@ function makeEnv(overrides = {}) {
   };
 }
 
-async function fetchHomeHtml(design, envOverrides = {}) {
+function makeDisplayJwt(payload) {
+  const enc = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  return `${enc({ alg: 'HS256', typ: 'JWT' })}.${enc(payload)}.sig`;
+}
+
+async function fetchHtml(design, requestUrl = 'https://shop.example/', options = {}) {
   const originalFetch = globalThis.fetch;
   const originalCaches = globalThis.caches;
   globalThis.caches = {
@@ -47,7 +54,8 @@ async function fetchHomeHtml(design, envOverrides = {}) {
   };
   try {
     const worker = await loadWorker(design);
-    const res = await worker.fetch(new Request('https://shop.example/'), makeEnv(envOverrides), { waitUntil() {} });
+    const reqInit = options.cookie ? { headers: { cookie: options.cookie } } : undefined;
+    const res = await worker.fetch(new Request(requestUrl, reqInit), makeEnv(options.envOverrides), { waitUntil() {} });
     assert.equal(res.status, 200);
     return await res.text();
   } finally {
@@ -56,7 +64,11 @@ async function fetchHomeHtml(design, envOverrides = {}) {
   }
 }
 
-test('favicon uses site_favicon first, falls back to site_logo, and rejects unsafe URLs', async () => {
+async function fetchHomeHtml(design, envOverrides = {}) {
+  return fetchHtml(design, 'https://shop.example/', { envOverrides });
+}
+
+test('favicon uses site_favicon first, falls back to site_logo with absolute https:// URLs, and rejects unsafe URLs', async () => {
   const withFavicon = await fetchHomeHtml({
     ...DEFAULT_DESIGN,
     siteName: 'Brand A',
@@ -72,9 +84,9 @@ test('favicon uses site_favicon first, falls back to site_logo, and rejects unsa
     siteName: 'Brand B',
     site_logo: '/assets/logo.png',
   });
-  assert.match(fallbackLogo, /<link rel="icon" href="\/assets\/logo\.png" \/>/);
-  assert.match(fallbackLogo, /<link rel="shortcut icon" href="\/assets\/logo\.png" \/>/);
-  assert.match(fallbackLogo, /<link rel="apple-touch-icon" href="\/assets\/logo\.png" \/>/);
+  assert.match(fallbackLogo, /<link rel="icon" href="https:\/\/shop\.example\/assets\/logo\.png" \/>/);
+  assert.match(fallbackLogo, /<link rel="shortcut icon" href="https:\/\/shop\.example\/assets\/logo\.png" \/>/);
+  assert.match(fallbackLogo, /<link rel="apple-touch-icon" href="https:\/\/shop\.example\/assets\/logo\.png" \/>/);
 
   const unsafeFavicon = await fetchHomeHtml({
     ...DEFAULT_DESIGN,
@@ -86,7 +98,6 @@ test('favicon uses site_favicon first, falls back to site_logo, and rejects unsa
   assert.doesNotMatch(unsafeFavicon, /javascript:/i);
   assert.doesNotMatch(unsafeFavicon, /data:text\/html/i);
   assert.doesNotMatch(unsafeFavicon, /brand-dot/, 'fake green dot is never rendered when logoUrl is empty');
-  // Safe empty logo keeps site name visible so header still shows the configured brand name.
   assert.match(unsafeFavicon, /<span class="brand-name"[^>]*>Brand C<\/span>/);
 
   const sanitized = sanitizeDesign({
@@ -95,12 +106,96 @@ test('favicon uses site_favicon first, falls back to site_logo, and rejects unsa
     site_name_color: 'red;}body{display:none}',
     logo_position: 'diagonal',
     site_name_size: 'gigantic',
+    account_icon_position: 'bottom',
   });
   assert.equal(sanitized.faviconUrl, '');
   assert.equal(sanitized.logoUrl, '');
   assert.equal(sanitized.siteNameColor, '');
   assert.equal(sanitized.logoPosition, 'left');
   assert.equal(sanitized.siteNameSize, 'normal');
+  assert.equal(sanitized.accountIconPosition, 'right');
+});
+
+test('showLogo: false hides logo <img> in header while keeping absolute favicon and og:image fallback', async () => {
+  const html = await fetchHomeHtml({
+    ...DEFAULT_DESIGN,
+    siteName: 'Stealth Header Brand',
+    site_logo: 'https://cdn.example/brand-mark.png',
+    showLogo: false,
+  });
+  const header = html.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+  assert.doesNotMatch(header, /<img\b/i, 'header must hide logo img when showLogo is false');
+  assert.match(html, /<link rel="icon" href="https:\/\/cdn\.example\/brand-mark\.png" \/>/);
+  assert.match(html, /<link rel="shortcut icon" href="https:\/\/cdn\.example\/brand-mark\.png" \/>/);
+  assert.match(html, /<link rel="apple-touch-icon" href="https:\/\/cdn\.example\/brand-mark\.png" \/>/);
+  assert.match(html, /property="og:image" content="https:\/\/cdn\.example\/brand-mark\.png"/);
+});
+
+test('tab <title> strictly follows siteName > custom domain > subdomain prefix with zero My Store/Social Agent leaks', async () => {
+  assert.equal(resolveSiteTitle({ siteName: 'Explicit Brand' }, 'custom.org'), 'Explicit Brand');
+  assert.equal(resolveSiteTitle({ siteName: '' }, 'custom.org'), 'custom.org');
+  assert.equal(resolveSiteTitle({ siteName: '   ' }, 'rsg.socialagent.site'), 'rsg');
+
+  const explicitHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: 'My Brand' }, 'https://rsg.socialagent.site/');
+  assert.match(explicitHtml, /<title>My Brand<\/title>/);
+  assert.doesNotMatch(explicitHtml, /My Store|Social Agent/i);
+
+  const customDomainHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: '' }, 'https://example.com/');
+  assert.match(customDomainHtml, /<title>example\.com<\/title>/);
+  assert.doesNotMatch(customDomainHtml, /My Store|Social Agent/i);
+
+  const subdomainHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: '' }, 'https://rsg.socialagent.site/');
+  assert.match(subdomainHtml, /<title>rsg<\/title>/);
+  assert.doesNotMatch(subdomainHtml, /My Store|Social Agent/i);
+
+  const subpageHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: '', categories: [{ id: 'books', name: 'Books' }] }, 'https://rsg.socialagent.site/category/books');
+  assert.match(subpageHtml, /<title>Books — rsg<\/title>/);
+});
+
+test('full-site colors, linear/radial gradients, and customThemeCss sanitize XSS breakouts cleanly', async () => {
+  const dirtyCss = [
+    '--primary: #22c55e;',
+    '</style><script>alert(1)</script>',
+    '@import url("https://evil.example/x.css");',
+    'body { background-image: url("javascript:alert(1)"); behavior: url(x); -moz-binding: url(y); }',
+    '.evil { width: expression(alert(1)); background: url("http://insecure.example/a.png"); }',
+    '.bad-data { background: url("data:text/html,<script>alert(1)</script>"); }',
+    '.ok { background: url("https://cdn.example/bg.png"); }',
+  ].join('\n');
+
+  const cleaned = sanitizeCustomThemeCss(dirtyCss);
+  assert.match(cleaned, /--primary:\s*#22c55e/);
+  assert.match(cleaned, /https:\/\/cdn\.example\/bg\.png/);
+  assert.doesNotMatch(cleaned, /<\/style|<script|@import|javascript:|expression\(|-moz-binding|behavior:|data:text\/html|http:\/\/insecure\.example/i);
+
+  const gradientDesign = sanitizeDesign({
+    ...DEFAULT_DESIGN,
+    primaryColor: '#38bdf8',
+    bgColor: '#061638',
+    headerBgColor: '#071b45',
+    footerBgColor: '#020617',
+    cardBgColor: '#0b2556',
+    textColor: '#f0f9ff',
+    btnTextColor: '#061638',
+    bgMode: 'linear',
+    bgGradientStops: ['#061638', '#0a2558', '#0b3474'],
+    bgGradientAngle: 145,
+    headerBgMode: 'radial',
+    headerBgGradientStops: ['#0f172a', '#020617'],
+    footerBgMode: 'solid',
+    customThemeCss: dirtyCss,
+  });
+
+  const html = await fetchHomeHtml(gradientDesign);
+  assert.match(html, /--bg-paint:linear-gradient\(145deg, #061638, #0a2558, #0b3474\)/);
+  assert.match(html, /--header-bg:radial-gradient\(circle at center, #0f172a, #020617\)/);
+  assert.match(html, /--footer-bg:#020617/);
+  assert.match(html, /--card:#0b2556/);
+  assert.match(html, /--text:#f0f9ff/);
+  assert.match(html, /--btn-text:#061638/);
+  assert.match(html, /background-image:var\(--bg-paint\)/);
+  assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/i);
+  assert.doesNotMatch(html, /@import|expression\(|javascript:/i);
 });
 
 test('header applies logo_position, show_site_name, site_name_bold, site_name_color, and site_name_size', async () => {
@@ -141,6 +236,32 @@ test('header applies logo_position, show_site_name, site_name_bold, site_name_co
   assert.match(smallNameHtml, /style="font-weight:700;font-size:0\.95rem"/);
   assert.match(smallNameHtml, /Small &lt;Brand&gt;/);
   assert.doesNotMatch(smallNameHtml, /invalid-color/);
+});
+
+test('Oracle-style account icon renders only when logged in and honors accountIconPosition left/center/right', async () => {
+  const jwt = makeDisplayJwt({ sub: 'user@example.com', email: 'user@example.com' });
+
+  const loggedOut = await fetchHtml({ ...DEFAULT_DESIGN, siteName: 'Store' }, 'https://shop.example/');
+  const outHeader = loggedOut.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+  assert.match(outHeader, />Sign In</);
+  assert.match(outHeader, />Sign Up</);
+  assert.doesNotMatch(outHeader, /id="ncAcctBtn"/);
+
+  const rightHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: 'Store', accountIconPosition: 'right' }, 'https://shop.example/', { cookie: `nc_session=${jwt}` });
+  const rightHeader = rightHtml.match(/<header>[\s\S]*?<\/header>/)?.[0] || '';
+  assert.match(rightHeader, /class="wrap nav"/);
+  assert.doesNotMatch(rightHeader, /acct-pos-left|acct-pos-center/);
+  assert.doesNotMatch(rightHeader, />Sign In</);
+  assert.doesNotMatch(rightHeader, />Sign Up</);
+  assert.match(rightHeader, /id="ncAcctBtn"[^>]*aria-label="Account menu"[^>]*title="Account"/);
+  assert.match(rightHeader, /stroke-width="1\.5"[\s\S]*?<circle cx="12" cy="12" r="10"[\s\S]*?<circle cx="12" cy="9\.2" r="3\.2"/);
+  assert.match(rightHeader, /id="ncAcctClose"/);
+
+  const leftHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: 'Store', accountIconPosition: 'left' }, 'https://shop.example/', { cookie: `nc_session=${jwt}` });
+  assert.match(leftHtml, /class="wrap nav acct-pos-left"/);
+
+  const centerHtml = await fetchHtml({ ...DEFAULT_DESIGN, siteName: 'Store', accountIconPosition: 'center' }, 'https://shop.example/', { cookie: `nc_session=${jwt}` });
+  assert.match(centerHtml, /class="wrap nav acct-pos-center"/);
 });
 
 test('undefined branding fields preserve clean legacy defaults', async () => {

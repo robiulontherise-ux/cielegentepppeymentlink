@@ -9,8 +9,8 @@ import LazyAuthModal from './components/LazyAuthModal';
 import Footer from './components/Footer';
 import CustomerPortal from './components/CustomerPortal';
 import { getNoCodeAuthSession } from './lib/authWorker';
-import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories } from './lib/nocodeAdmin';
-import { resolveFaviconUrl } from './lib/faviconHelper';
+import { ncIsSiteConfigured, ncListPosts, ncDeletePost, ncSaveCategories, ncSaveDesign } from './lib/nocodeAdmin';
+import { resolveFaviconUrl, resolveSiteTabTitle } from './lib/faviconHelper';
 import {
   deleteRow,
   getPublicSiteSettings,
@@ -80,15 +80,27 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   }, [toast]);
 
   // Dynamic Browser Tab Title & Favicon Synchronizer
-  const updateBrowserTabAndFavicon = useCallback((titleName?: string, logoUrl?: string, primaryColor?: string, postTitle?: string, faviconOverride?: string) => {
-    const effectiveName = titleName?.trim() || '';
-    if (!effectiveName || effectiveName === 'Store' || effectiveName === 'Social Agent Store') return;
+  const updateBrowserTabAndFavicon = useCallback((
+    titleName?: string,
+    logoUrl?: string,
+    primaryColor?: string,
+    postTitle?: string,
+    faviconOverride?: string,
+    domain?: string,
+    subdomain?: string,
+  ) => {
+    const effectiveName = resolveSiteTabTitle({
+      siteName: titleName,
+      domain,
+      subdomain,
+    });
+    if (!effectiveName) return;
 
-    // Set tab title: if user is viewing a post, show "Post Title | Site Name", otherwise "Site Name"
+    // Set tab title: if user is viewing a post, show "Post Title — Site Name", otherwise "Site Name"
     const cleanPostTitle = (postTitle && !['untitled', 'untitled post'].includes(postTitle.trim().toLowerCase()))
       ? postTitle.trim()
       : '';
-    const finalTitle = cleanPostTitle ? `${cleanPostTitle} | ${effectiveName}` : effectiveName;
+    const finalTitle = cleanPostTitle ? `${cleanPostTitle} — ${effectiveName}` : effectiveName;
     document.title = finalTitle;
 
     try {
@@ -134,16 +146,18 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
 
   // Real-time tab title and favicon sync whenever siteSettings or activePost updates
   useEffect(() => {
-    if (siteSettings?.site_name?.trim()) {
+    if (siteSettings) {
       updateBrowserTabAndFavicon(
         siteSettings.site_name,
         siteSettings.site_logo,
         siteSettings.primary_color,
         activePost?.title,
-        siteSettings.site_favicon
+        siteSettings.site_favicon,
+        siteSettings.domain,
+        siteSettings.subdomain,
       );
     }
-  }, [siteSettings?.site_name, siteSettings?.site_logo, siteSettings?.site_favicon, siteSettings?.primary_color, activePost?.title, updateBrowserTabAndFavicon]);
+  }, [siteSettings?.site_name, siteSettings?.site_logo, siteSettings?.site_favicon, siteSettings?.primary_color, siteSettings?.domain, siteSettings?.subdomain, activePost?.title, updateBrowserTabAndFavicon]);
 
   // 5. Meta CAPI Tracking Hook
 
@@ -688,7 +702,9 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       ...siteSettings,
       ...settings,
       id: siteId,
-      site_name: settings.site_name?.trim() || siteSettings?.site_name || 'My Site',
+      site_name: typeof settings.site_name === 'string'
+        ? settings.site_name.trim()
+        : (siteSettings?.site_name || ''),
     };
     if (resolvedOwnerId) sitePayload.client_id = resolvedOwnerId;
     if (resolvedBrandId) sitePayload.brand_id = resolvedBrandId;
@@ -711,14 +727,53 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     }
 
     setSiteSettings((saved?.settings || sitePayload) as SiteSettings);
-    if (sitePayload.site_name) {
-      updateBrowserTabAndFavicon(
-        sitePayload.site_name,
-        sitePayload.site_logo,
-        sitePayload.primary_color,
-        activePost?.title,
-        sitePayload.site_favicon
-      );
+    updateBrowserTabAndFavicon(
+      sitePayload.site_name,
+      sitePayload.site_logo,
+      sitePayload.primary_color,
+      activePost?.title,
+      sitePayload.site_favicon,
+      sitePayload.domain,
+      sitePayload.subdomain,
+    );
+
+    if (ncIsSiteConfigured(sitePayload)) {
+      const designPayload = {
+        siteName: sitePayload.site_name,
+        logoUrl: sitePayload.site_logo || '',
+        faviconUrl: sitePayload.site_favicon || '',
+        showLogo: sitePayload.show_logo !== false,
+        logoPosition: sitePayload.logo_position || 'left',
+        accountIconPosition: sitePayload.account_icon_position || 'right',
+        showSiteName: sitePayload.show_site_name !== false,
+        siteNameBold: sitePayload.site_name_bold !== false,
+        siteNameColor: sitePayload.site_name_color || '',
+        siteNameSize: sitePayload.site_name_size || 'normal',
+        primaryColor: sitePayload.primary_color || '#10b981',
+        bgColor: sitePayload.bg_color || '#050505',
+        headerBgColor: sitePayload.header_bg_color ?? '',
+        footerBgColor: sitePayload.footer_bg_color ?? '',
+        cardBgColor: sitePayload.card_bg_color || '#111113',
+        textColor: sitePayload.text_color || '#f4f4f5',
+        btnTextColor: sitePayload.btn_text_color || '#050505',
+        bgMode: sitePayload.bg_mode || 'solid',
+        bgGradientStops: Array.isArray(sitePayload.bg_gradient_stops) ? sitePayload.bg_gradient_stops : [],
+        bgGradientAngle: Number(sitePayload.bg_gradient_angle ?? 135),
+        headerBgMode: sitePayload.header_bg_mode || 'solid',
+        headerBgGradientStops: Array.isArray(sitePayload.header_bg_gradient_stops) ? sitePayload.header_bg_gradient_stops : [],
+        headerBgGradientAngle: Number(sitePayload.header_bg_gradient_angle ?? 90),
+        footerBgMode: sitePayload.footer_bg_mode || 'solid',
+        footerBgGradientStops: Array.isArray(sitePayload.footer_bg_gradient_stops) ? sitePayload.footer_bg_gradient_stops : [],
+        footerBgGradientAngle: Number(sitePayload.footer_bg_gradient_angle ?? 90),
+        customThemeCss: sitePayload.custom_theme_css || '',
+        mobileCols: Number(sitePayload.mobile_cols) || 2,
+        desktopCols: Number(sitePayload.desktop_cols) || 3,
+        textSize: sitePayload.text_size || 'md',
+      };
+      const ncRes = await ncSaveDesign(sitePayload, designPayload);
+      if (!ncRes.ok) {
+        throw new Error((ncRes.data as any)?.message || 'Settings saved, but live Client Worker redeploy failed.');
+      }
     }
   };
 

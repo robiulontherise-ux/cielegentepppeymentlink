@@ -391,6 +391,14 @@ test('embedded logo, siteName, favicon, footer, and categories render without an
       ...DESIGN,
       logoUrl: 'https://cdn.example/logo.png',
       faviconUrl: 'https://cdn.example/fav.png',
+      showLogo: false,
+      accountIconPosition: 'left',
+      headerBgColor: '#071b45',
+      footerBgColor: '#020617',
+      bgMode: 'linear',
+      bgGradientStops: ['#050505', '#0f172a'],
+      bgGradientAngle: 120,
+      customThemeCss: '--accent-test: #22c55e;',
       footerNote: 'Embedded Footer Notice',
     };
     const worker = await loadWorker(branded);
@@ -405,7 +413,12 @@ test('embedded logo, siteName, favicon, footer, and categories render without an
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /href="https:\/\/cdn\.example\/fav\.png"/);
-    assert.match(html, /src="https:\/\/cdn\.example\/logo\.png"/);
+    assert.doesNotMatch(html.match(/<header>[\s\S]*?<\/header>/)?.[0] || '', /<img\b/i);
+    assert.match(html, /class="wrap nav acct-pos-left"/);
+    assert.match(html, /--bg-paint:linear-gradient\(120deg, #050505, #0f172a\)/);
+    assert.match(html, /--header-bg:#071b45/);
+    assert.match(html, /--footer-bg:#020617/);
+    assert.match(html, /--accent-test: #22c55e/);
     assert.match(html, />Demo Shop</);
     assert.match(html, /Embedded Footer Notice/);
     assert.match(html, /href="https:\/\/t\.me\/example"/);
@@ -429,7 +442,7 @@ test('blank newly created site renders only clean canvas and Sign In / Sign Up p
     assert.equal(res.status, 200);
     const html = await res.text();
 
-    assert.match(html, /<title>fresh\.socialagent\.site<\/title>/);
+    assert.match(html, /<title>fresh<\/title>/);
     assert.doesNotMatch(html, /My Store/i);
     assert.doesNotMatch(html, /Fast digital products/i);
     assert.doesNotMatch(html, /Powered by your brand/i);

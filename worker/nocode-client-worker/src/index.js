@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","logoPosition":"left","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameSize":"normal","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"logoPosition":"left","accountIconPosition":"right","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameSize":"normal","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -12,6 +12,7 @@ const TEXT_FONT = { sm: '0.94rem', md: '1rem', lg: '1.08rem' };
 const CARD_MIN = { sm: '220px', md: '260px', lg: '320px' };
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 const RADIUS_RE = /^\d{1,2}px$/;
+const UNSAFE_CSS_RE = /(@import\b|@charset\b|@namespace\b|@document\b|javascript\s*:|vbscript\s*:|expression\s*\(|-moz-binding\s*:|behavior\s*:|progid\s*:|data\s*:\s*(?:text\/html|application\/))/i;
 
 // Fixed dashboard buttons per site_type (deployed as the SITE_TYPE binding by the Middle Worker).
 const ACCOUNT_BUTTONS = {
@@ -214,12 +215,124 @@ function pick(value, fallback) {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
 }
 
+function resolveAbsoluteFaviconUrl(value, originOrHost) {
+  const safe = safeHttpOrRelativeUrl(value);
+  if (!safe) return '';
+  let baseOrigin = '';
+  const rawBase = String(originOrHost || '').trim();
+  if (rawBase) {
+    try {
+      const parsedBase = new URL(rawBase.indexOf('://') >= 0 ? rawBase : 'https://' + rawBase);
+      if (parsedBase.hostname) {
+        const isLocal = parsedBase.hostname === 'localhost' || parsedBase.hostname === '127.0.0.1';
+        baseOrigin = (isLocal ? parsedBase.protocol : 'https:') + '//' + parsedBase.host;
+      }
+    } catch (e) { baseOrigin = ''; }
+  }
+  if (safe.startsWith('/')) {
+    return baseOrigin ? (baseOrigin + safe).slice(0, 500) : safe;
+  }
+  try {
+    const u = new URL(safe);
+    const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if (!isLocal && u.protocol === 'http:') u.protocol = 'https:';
+    return u.toString().slice(0, 500);
+  } catch (e) {
+    return '';
+  }
+}
+
+function sanitizeGradientStopsLocal(raw, fallback) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (typeof raw === 'string' && raw.trim() ? raw.split(',') : fallback);
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const hex = String(list[i] || '').trim().toLowerCase();
+    if (HEX_COLOR_RE.test(hex)) out.push(hex);
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+function buildGradientCssLocal(mode, stops, angle, fallbackColor) {
+  const cleanMode = mode === 'linear' || mode === 'radial' ? mode : 'solid';
+  const cleanStops = sanitizeGradientStopsLocal(stops, []);
+  const numeric = Number(angle);
+  const cleanAngle = Number.isFinite(numeric) ? Math.max(0, Math.min(360, Math.round(numeric))) : 135;
+  if (cleanMode === 'linear' && cleanStops.length >= 2) {
+    return 'linear-gradient(' + cleanAngle + 'deg, ' + cleanStops.join(', ') + ')';
+  }
+  if (cleanMode === 'radial' && cleanStops.length >= 2) {
+    return 'radial-gradient(circle at center, ' + cleanStops.join(', ') + ')';
+  }
+  return typeof fallbackColor === 'string' && HEX_COLOR_RE.test(fallbackColor.trim())
+    ? fallbackColor.trim().toLowerCase()
+    : '';
+}
+
+function sanitizeCustomThemeCssLocal(raw) {
+  if (typeof raw !== 'string') return '';
+  let css = raw.replace(/\0/g, '').slice(0, 4000);
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  css = css.replace(/[<>]/g, '');
+  css = css.replace(/@(?:import|charset|namespace|document)\b[^;{}]*;?/gi, '');
+  css = css.replace(/url\s*\(([^)]*)\)/gi, function (_m, inner) {
+    const cleaned = String(inner || '').trim().replace(/^["']|["']$/g, '').trim();
+    if (!cleaned || /[\s"'\\]/.test(cleaned)) return 'none';
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol === 'https:') return 'url("' + parsed.toString() + '")';
+    } catch (e) { return 'none'; }
+    return 'none';
+  });
+  function cleanDecls(block) {
+    return String(block || '')
+      .split(';')
+      .map(function (part) { return part.trim(); })
+      .filter(function (part) {
+        if (!part) return false;
+        const idx = part.indexOf(':');
+        if (idx <= 0) return false;
+        const prop = part.slice(0, idx).trim();
+        const val = part.slice(idx + 1).trim();
+        if (!prop || !val) return false;
+        if (!/^(?:--[a-z0-9_-]+|[a-z-]+)$/i.test(prop)) return false;
+        if (UNSAFE_CSS_RE.test(part)) return false;
+        if (/[{}]/.test(part)) return false;
+        return true;
+      })
+      .join(';');
+  }
+  if (css.indexOf('{') < 0 && css.indexOf('}') < 0) return cleanDecls(css);
+  const rules = [];
+  const re = /([^{}]+)\{([^{}]*)\}/g;
+  let m;
+  while ((m = re.exec(css)) !== null) {
+    const sel = String(m[1] || '').trim().replace(/\s+/g, ' ');
+    if (!sel || UNSAFE_CSS_RE.test(sel) || sel.charAt(0) === '@') continue;
+    const decls = cleanDecls(m[2]);
+    if (decls) rules.push(sel + '{' + decls + '}');
+  }
+  return rules.join('');
+}
+
 // Every colour/radius/size is re-validated here, so a bad stored value can never inject CSS.
 function getThemeDesign(env) {
   const d = EMBEDDED_SITE.design || {};
   const safeColor = (val, fb) => (typeof val === 'string' && HEX_COLOR_RE.test(val) ? val : fb);
+  const safeOptColor = (val) => (typeof val === 'string' && HEX_COLOR_RE.test(val.trim()) ? val.trim().toLowerCase() : '');
   const safeRadius = (val, fb) => (typeof val === 'string' && RADIUS_RE.test(val) ? val : fb);
   const safeSize = (val, fb) => (val === 'sm' || val === 'md' || val === 'lg' ? val : fb);
+  const safeMode = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'linear' || norm === 'radial' ? norm : 'solid';
+  };
+  const safeAngle = (val, fb) => {
+    const numeric = Number(val);
+    return Number.isFinite(numeric) ? Math.max(0, Math.min(360, Math.round(numeric))) : fb;
+  };
   const safeCols = (val, fb, allowed) => {
     const numeric = Math.trunc(Number(val));
     return allowed.includes(numeric) ? numeric : fb;
@@ -230,9 +343,9 @@ function getThemeDesign(env) {
     if (val === true || val === 'true' || val === 1 || val === '1') return true;
     return fb;
   };
-  const safeLogoPosition = (val) => {
+  const safePosition = (val, fb) => {
     const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
-    return norm === 'center' || norm === 'right' ? norm : 'left';
+    return norm === 'center' || norm === 'right' || norm === 'left' ? norm : fb;
   };
   const safeBrandNameSize = (val) => {
     const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
@@ -244,7 +357,9 @@ function getThemeDesign(env) {
     tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
     logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
     faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
-    logoPosition: safeLogoPosition(d.logoPosition ?? d.logo_position),
+    showLogo: parseBool(d.showLogo ?? d.show_logo, true),
+    logoPosition: safePosition(d.logoPosition ?? d.logo_position, 'left'),
+    accountIconPosition: safePosition(d.accountIconPosition ?? d.account_icon_position, 'right'),
     showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
     siteNameBold: parseBool(d.siteNameBold ?? d.site_name_bold, true),
     siteNameColor: safeColor(
@@ -257,9 +372,21 @@ function getThemeDesign(env) {
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
+    headerBgColor: safeOptColor(d.headerBgColor ?? d.header_bg_color),
+    footerBgColor: safeOptColor(d.footerBgColor ?? d.footer_bg_color),
     cardBgColor: safeColor(d.cardBgColor, '#111113'),
     textColor: safeColor(d.textColor, '#f4f4f5'),
     btnTextColor: safeColor(d.btnTextColor, '#050505'),
+    bgMode: safeMode(d.bgMode ?? d.bg_mode),
+    bgGradientStops: sanitizeGradientStopsLocal(d.bgGradientStops ?? d.bg_gradient_stops, ['#050505', '#0f172a']),
+    bgGradientAngle: safeAngle(d.bgGradientAngle ?? d.bg_gradient_angle, 135),
+    headerBgMode: safeMode(d.headerBgMode ?? d.header_bg_mode),
+    headerBgGradientStops: sanitizeGradientStopsLocal(d.headerBgGradientStops ?? d.header_bg_gradient_stops, []),
+    headerBgGradientAngle: safeAngle(d.headerBgGradientAngle ?? d.header_bg_gradient_angle, 90),
+    footerBgMode: safeMode(d.footerBgMode ?? d.footer_bg_mode),
+    footerBgGradientStops: sanitizeGradientStopsLocal(d.footerBgGradientStops ?? d.footer_bg_gradient_stops, []),
+    footerBgGradientAngle: safeAngle(d.footerBgGradientAngle ?? d.footer_bg_gradient_angle, 90),
+    customThemeCss: sanitizeCustomThemeCssLocal(d.customThemeCss ?? d.custom_theme_css ?? ''),
     btnRadius: safeRadius(d.btnRadius, '10px'),
     cardRadius: safeRadius(d.cardRadius, '14px'),
     btnSize: safeSize(d.btnSize, 'md'),
@@ -278,9 +405,15 @@ function getThemeDesign(env) {
 }
 
 function themeVars(design) {
+  const pageBg = buildGradientCssLocal(design.bgMode, design.bgGradientStops, design.bgGradientAngle, design.bgColor) || design.bgColor;
+  const headerBg = buildGradientCssLocal(design.headerBgMode, design.headerBgGradientStops, design.headerBgGradientAngle, design.headerBgColor || '') || design.headerBgColor || design.bgColor;
+  const footerBg = buildGradientCssLocal(design.footerBgMode, design.footerBgGradientStops, design.footerBgGradientAngle, design.footerBgColor || '') || design.footerBgColor || design.bgColor;
   return ':root{'
     + '--primary:' + design.primaryColor + ';'
     + '--bg:' + design.bgColor + ';'
+    + '--bg-paint:' + pageBg + ';'
+    + '--header-bg:' + headerBg + ';'
+    + '--footer-bg:' + footerBg + ';'
     + '--card:' + design.cardBgColor + ';'
     + '--text:' + design.textColor + ';'
     + '--btn-text:' + design.btnTextColor + ';'
@@ -293,6 +426,12 @@ function themeVars(design) {
     + '--cols-mobile:' + design.mobileCols + ';'
     + '--cols-desktop:' + design.desktopCols + ';'
     + '}';
+}
+
+function customThemeCssBlock(design) {
+  const safe = sanitizeCustomThemeCssLocal(design && design.customThemeCss);
+  if (!safe) return '';
+  return safe.indexOf('{') >= 0 ? safe : ':root{' + safe + '}';
 }
 
 async function fetchMiddleData(env, path, ctx) {
@@ -501,12 +640,25 @@ function renderCards(posts, emptyMessage) {
   }).join('') + '</div>';
 }
 
-function withSiteTitle(label, design, hostname) {
+function resolveSiteTitleLocal(design, hostname) {
   const site = String((design && design.siteName) || '').trim();
+  if (site) return site;
+  const host = String(hostname || '').trim().toLowerCase().replace(/:\d+$/, '');
+  if (!host) return '';
+  const suffix = '.socialagent.site';
+  if (host.endsWith(suffix)) {
+    const prefix = host.slice(0, -suffix.length);
+    if (prefix) return prefix;
+  }
+  return host;
+}
+
+function withSiteTitle(label, design, hostname) {
+  const site = resolveSiteTitleLocal(design, hostname);
   const base = String(label || '').trim();
   if (base && site) return base + ' — ' + site;
   if (base) return base;
-  return site || String(hostname || '').trim();
+  return site;
 }
 
 // SSR SEO meta tags: hidden posts always get noindex,nofollow.
@@ -514,14 +666,18 @@ function buildMeta(options) {
   const design = options.design;
   const post = options.post || null;
   const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
-  const title = options.title || (post && post.title) || design.siteName || options.hostname || '';
+  const resolvedSite = resolveSiteTitleLocal(design, options.hostname || '');
+  const title = options.title || (post && post.title) || resolvedSite || '';
+  const ogTitle = options.ogTitle || (post && (post.seoTitle || post.title)) || title;
   const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
     : String(options.keywords || (post && Array.isArray(post.seoKeywords) ? post.seoKeywords.join(', ') : '') || '').slice(0, 240);
-  const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || design.logoUrl || '';
+  const fallbackLogo = resolveAbsoluteFaviconUrl(design.logoUrl || design.site_logo || '', options.origin || options.hostname || '');
+  const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || fallbackLogo || '';
   return {
     title: title,
+    ogTitle: ogTitle,
     description: description,
     keywords: keywords,
     ogImage: ogImage,
@@ -548,13 +704,21 @@ function renderLayout(options) {
     noindex: options.noindex,
     canonical: options.canonical,
     hostname: options.hostname || '',
+    origin: options.origin || '',
   });
 
   const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
-  const faviconUrl = safeHttpOrRelativeUrl(design.faviconUrl || design.site_favicon || '') || safeLogoUrl || '';
+  const rawShowLogo = design.showLogo ?? design.show_logo;
+  const showLogo = !(rawShowLogo === false || rawShowLogo === 'false' || rawShowLogo === 0 || rawShowLogo === '0');
+  const faviconOrigin = options.origin || options.hostname || '';
+  const rawFavicon = safeHttpOrRelativeUrl(design.faviconUrl || design.site_favicon || '') || safeLogoUrl || '';
+  const faviconUrl = resolveAbsoluteFaviconUrl(rawFavicon, faviconOrigin);
   const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
   const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
-  const navPosClass = logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : '');
+  const rawAcctPos = String(design.accountIconPosition ?? design.account_icon_position ?? 'right').trim().toLowerCase();
+  const accountIconPosition = rawAcctPos === 'center' || rawAcctPos === 'left' ? rawAcctPos : 'right';
+  const navPosClass = (logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : ''))
+    + (accountIconPosition === 'left' ? ' acct-pos-left' : (accountIconPosition === 'center' ? ' acct-pos-center' : ''));
   const trimmedSiteName = String(design.siteName || '').trim();
   const rawShowName = design.showSiteName ?? design.show_site_name;
   const showSiteNamePref = !(rawShowName === false || rawShowName === 'false' || rawShowName === 0 || rawShowName === '0');
@@ -569,7 +733,7 @@ function renderLayout(options) {
     + ';font-size:' + siteNameFontSize
     + (siteNameColor ? ';color:' + siteNameColor : '');
 
-  const logoHtml = safeLogoUrl
+  const logoHtml = (safeLogoUrl && showLogo)
     ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(trimmedSiteName) + '" class="brand-logo" />'
     : '';
   const brandNameHtml = showSiteName
@@ -594,15 +758,16 @@ function renderLayout(options) {
   )).join('');
   const authHeaderAction = activeUser
     ? '<div class="acct-menu-wrap" data-acct-menu>'
-      + '<button type="button" class="acct-icon-btn" id="ncAcctBtn" aria-label="Account menu" aria-expanded="false" aria-haspopup="menu" aria-controls="ncAcctMenu">'
-      + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-      + '<circle cx="12" cy="8" r="4"></circle>'
-      + '<path d="M4 20c1.5-4 5-6 8-6s6.5 2 8 6"></path>'
+      + '<button type="button" class="acct-icon-btn" id="ncAcctBtn" aria-label="Account menu" title="Account" aria-expanded="false" aria-haspopup="menu" aria-controls="ncAcctMenu">'
+      + '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+      + '<circle cx="12" cy="12" r="10"></circle>'
+      + '<circle cx="12" cy="9.2" r="3.2"></circle>'
+      + '<path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"></path>'
       + '</svg></button>'
       + '<div class="acct-dropdown" id="ncAcctMenu" role="menu" hidden>'
       + '<div class="acct-menu-head">'
       + '<span class="acct-menu-user">' + escHtml(userLabel) + '</span>'
-      + '<button type="button" class="acct-menu-close" id="ncAcctClose" aria-label="Close account menu">'
+      + '<button type="button" class="acct-menu-close" id="ncAcctClose" aria-label="Close account menu" title="Close">'
       + '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">'
       + '<path d="M18 6L6 18M6 6l12 12"></path></svg></button></div>'
       + '<a class="acct-menu-item" role="menuitem" href="/account">Dashboard</a>'
@@ -647,12 +812,12 @@ function renderLayout(options) {
       ? '<meta name="robots" content="noindex, nofollow" />'
       : '<meta name="robots" content="index, follow" />')
     + (trimmedSiteName ? '<meta property="og:site_name" content="' + escHtml(trimmedSiteName) + '" />' : '')
-    + '<meta property="og:title" content="' + escHtml(meta.title) + '" />'
+    + '<meta property="og:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + '<meta property="og:type" content="website" />'
     + '<meta name="twitter:card" content="summary_large_image" />'
-    + '<meta name="twitter:title" content="' + escHtml(meta.title) + '" />'
+    + '<meta name="twitter:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
@@ -664,14 +829,16 @@ function renderLayout(options) {
     + '<style>'
     + themeVars(design)
     + '*{box-sizing:border-box}'
-    + 'body{margin:0;background:var(--bg);color:var(--text);font-size:var(--font-base);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
+    + 'body{margin:0;background:var(--bg);background-image:var(--bg-paint);background-attachment:fixed;color:var(--text);font-size:var(--font-base);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
     + 'a{color:inherit;text-decoration:none}.wrap{width:100%;max-width:1120px;margin:0 auto;padding:0 20px}'
-    + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
+    + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--header-bg);z-index:5}'
     + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;position:relative}'
     + '.nav-right{flex-direction:row-reverse}'
     + '.nav .row{margin-left:auto}'
     + '.nav-right .row{margin-left:0;margin-right:auto}'
-    + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}}'
+    + '.acct-pos-left .row{order:-1;margin-left:0;margin-right:auto}'
+    + '.acct-pos-left.nav-right .row{order:0;margin-left:auto;margin-right:0}'
+    + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}.acct-pos-center:not(.nav-center) .row{position:absolute;left:50%;transform:translateX(-50%);margin-left:0;margin-right:0}.acct-pos-center.nav-center .brand{position:static;transform:none}.acct-pos-center.nav-center .row{margin-left:0;margin-right:0}}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
     + '.brand-spacer{display:inline-block;min-height:1px}'
     + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
@@ -721,7 +888,7 @@ function renderLayout(options) {
     + '.auth-pill-btn:hover,.auth-pill-btn:focus-visible{border-color:#a9d0ff;color:#071b45;background:#cde5ff}'
     + '@media (max-width:600px){.auth-pill-btn{min-width:68px;height:31px;padding:0 11px;font-size:11px}}'
     + '.btn-sm{padding:6px 12px;font-size:.82rem}'
-    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:auto;flex-shrink:0;position:static}'
+    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:auto;flex-shrink:0;position:static;background:var(--footer-bg)}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.foot-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center}'
     + '.social-link{font-size:.9rem;opacity:.8;border-bottom:1px solid transparent;transition:opacity .2s ease,border-color .2s ease}'
@@ -738,12 +905,14 @@ function renderLayout(options) {
     + '.acct-btn:hover,.acct-btn.active{border-color:var(--primary);color:var(--primary)}'
     + '.acct-home{opacity:.78;border-style:dashed}'
     + '.acct-menu-wrap{position:relative;display:inline-flex;align-items:center}'
-    + '.acct-icon-btn{width:40px;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:border-color .18s ease,background .18s ease,color .18s ease}'
-    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{border-color:var(--primary);color:var(--primary);background:rgba(255,255,255,.1)}'
+    + '.acct-icon-btn{width:38px;height:38px;border-radius:999px;border:0;background:transparent;color:var(--text);opacity:.9;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:opacity .18s ease,color .18s ease,background .18s ease}'
+    + '.acct-icon-btn:hover,.acct-icon-btn[aria-expanded="true"]{opacity:1;color:var(--primary);background:rgba(255,255,255,.06)}'
     + '.acct-icon-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}'
     + '.acct-dropdown{position:absolute;top:calc(100% + 10px);right:0;width:min(260px,calc(100vw - 24px));background:var(--card);border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);padding:8px;box-shadow:0 20px 44px rgba(0,0,0,.42);z-index:50;display:flex;flex-direction:column;gap:2px;animation:nc-fade-up .18s ease both}'
     + '.acct-dropdown[hidden]{display:none}'
-    + '.nav-right .acct-dropdown{right:auto;left:0}'
+    + '.nav-right .acct-dropdown,.acct-pos-left .acct-dropdown{right:auto;left:0}'
+    + '.acct-pos-left.nav-right .acct-dropdown{left:auto;right:0}'
+    + '@media (min-width:641px){.acct-pos-center:not(.nav-center) .acct-dropdown{left:50%;right:auto;transform:translateX(-50%)}}'
     + '.acct-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 10px;border-bottom:1px solid rgba(255,255,255,.1);margin-bottom:4px}'
     + '.acct-menu-user{font-size:.82rem;font-weight:700;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
     + '.acct-menu-close{width:26px;height:26px;border-radius:999px;border:0;background:transparent;color:var(--text);opacity:.65;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0}'
@@ -753,7 +922,7 @@ function renderLayout(options) {
     + '.acct-menu-sep{height:1px;background:rgba(255,255,255,.1);margin:4px 6px}'
     + '.acct-menu-logout{color:#fca5a5}'
     + '.acct-menu-logout:hover,.acct-menu-logout:focus-visible{color:#fecaca;background:rgba(239,68,68,.14)}'
-    + '@media (max-width:640px){.acct-dropdown{position:fixed;top:68px;right:12px;left:auto;width:min(280px,calc(100vw - 24px))}.nav-right .acct-dropdown{right:auto;left:12px}}'
+    + '@media (max-width:640px){.acct-dropdown{position:fixed;top:68px;right:12px;left:auto;width:min(280px,calc(100vw - 24px))}.nav-right .acct-dropdown,.acct-pos-left .acct-dropdown{right:auto;left:12px}.acct-pos-left.nav-right .acct-dropdown{left:auto;right:12px}}'
     + '.course-video{width:100%;aspect-ratio:16/9;border:0;border-radius:var(--radius-card);background:#000;display:block;margin-bottom:6px}'
     + '.panel{background:var(--card);border:1px solid rgba(255,255,255,.1);border-radius:var(--radius-card);padding:18px;margin-bottom:16px}'
     + '.panel h2{margin:0 0 10px;font-size:1.05rem}'
@@ -771,6 +940,7 @@ function renderLayout(options) {
     + '@keyframes nc-fade-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}'
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
+    + customThemeCssBlock(design)
     + '</style></head><body>'
     + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
@@ -803,14 +973,17 @@ function renderAdminHtml(options) {
   const design = options.design;
   const posts = options.posts || [];
   const loginHref = options.loginHref;
+  const bgStops = Array.isArray(design.bgGradientStops) && design.bgGradientStops.length ? design.bgGradientStops : [design.bgColor || '#050505', '#0f172a'];
+  const headerStops = Array.isArray(design.headerBgGradientStops) ? design.headerBgGradientStops : [];
+  const footerStops = Array.isArray(design.footerBgGradientStops) ? design.footerBgGradientStops : [];
 
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
     + '<meta name="robots" content="noindex,nofollow" />'
-    + '<title>' + escHtml(withSiteTitle('Admin', design)) + '</title>'
+    + '<title>' + escHtml(withSiteTitle('Admin', design, options.hostname || '')) + '</title>'
     + '<style>'
     + themeVars(design)
-    + 'body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;font-size:.95rem}'
+    + 'body{margin:0;background:var(--bg);background-image:var(--bg-paint);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;font-size:.95rem}'
     + '.wrap{max-width:960px;margin:0 auto}'
     + '.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}'
     + '.panel{background:var(--card);border:1px solid rgba(255,255,255,.1);border-radius:var(--radius-card);padding:20px;margin-bottom:20px}'
@@ -836,17 +1009,57 @@ function renderAdminHtml(options) {
     + '<a class="btn-ghost" href="/logout">Logout</a></div></div>'
     + '<p class="hint">Saving any panel redeploys this Client Worker with the new settings embedded. Posts stay in KV.</p>'
 
-    + '<div class="panel"><h2>Design, Colours &amp; Sizes</h2><form id="designForm"><div class="grid2">'
-    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Optional" /></div>'
+    + '<div class="panel"><h2>Design, Theme, Gradient &amp; Code</h2><form id="designForm">'
+    + '<div style="margin-bottom:12px"><label>Theme Preset</label><div class="row" id="themePresets">'
+    + '<button type="button" class="btn-ghost" data-preset="dark-emerald">Dark Emerald</button>'
+    + '<button type="button" class="btn-ghost" data-preset="midnight-ocean">Midnight Ocean</button>'
+    + '<button type="button" class="btn-ghost" data-preset="royal-purple">Royal Purple</button>'
+    + '<button type="button" class="btn-ghost" data-preset="warm-sunset">Warm Sunset</button>'
+    + '<button type="button" class="btn-ghost" data-preset="clean-light">Clean Light</button>'
+    + '</div></div>'
+    + '<div class="grid2">'
+    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Independent from Brand name" /></div>'
     + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
-    + '<div><label>Logo URL <button type="button" class="btn-ghost" data-clear-input="logoUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
-    + '<div><label>Favicon URL <button type="button" class="btn-ghost" data-clear-input="faviconUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="faviconUrl" value="' + escHtml(design.faviconUrl || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Logo URL <button type="button" class="btn-ghost" data-clear-input="logoUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." />'
+    + '<p class="hint" style="margin:4px 0 0">This logo is also used as your browser tab &amp; Google Search favicon. If you hide it on your site header, it will still be used as your favicon.</p></div>'
+    + '<div><label>Show Logo in Header</label><select name="showLogo">'
+    + '<option value="true"' + (design.showLogo !== false ? ' selected' : '') + '>Shown</option>'
+    + '<option value="false"' + (design.showLogo === false ? ' selected' : '') + '>Hidden (keep as favicon)</option></select></div>'
+    + '<div><label>Favicon Override URL <button type="button" class="btn-ghost" data-clear-input="faviconUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="faviconUrl" value="' + escHtml(design.faviconUrl || '') + '" placeholder="Optional — falls back to Logo URL" /></div>'
+    + '<div><label>Account Icon Position</label><select name="accountIconPosition">'
+    + '<option value="right"' + (design.accountIconPosition !== 'left' && design.accountIconPosition !== 'center' ? ' selected' : '') + '>Right (default)</option>'
+    + '<option value="center"' + (design.accountIconPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="left"' + (design.accountIconPosition === 'left' ? ' selected' : '') + '>Left</option></select></div>'
+    + '<div><label>Logo Position</label><select name="logoPosition">'
+    + '<option value="left"' + (design.logoPosition !== 'center' && design.logoPosition !== 'right' ? ' selected' : '') + '>Left</option>'
+    + '<option value="center"' + (design.logoPosition === 'center' ? ' selected' : '') + '>Center</option>'
+    + '<option value="right"' + (design.logoPosition === 'right' ? ' selected' : '') + '>Right</option></select></div>'
     + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
     + adminColorRow('primaryColor', 'Primary colour', design.primaryColor)
-    + adminColorRow('bgColor', 'Background colour', design.bgColor)
+    + adminColorRow('bgColor', 'Page background colour', design.bgColor)
+    + adminColorRow('headerBgColor', 'Header background colour', design.headerBgColor || design.bgColor)
     + adminColorRow('cardBgColor', 'Card colour', design.cardBgColor)
+    + adminColorRow('footerBgColor', 'Footer background colour', design.footerBgColor || design.bgColor)
     + adminColorRow('textColor', 'Text colour', design.textColor)
     + adminColorRow('btnTextColor', 'Button text colour', design.btnTextColor)
+    + '<div><label>Page Background Mode</label><select name="bgMode">'
+    + '<option value="solid"' + (design.bgMode === 'solid' ? ' selected' : '') + '>Solid Colour</option>'
+    + '<option value="linear"' + (design.bgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
+    + '<option value="radial"' + (design.bgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
+    + '<div><label>Page Gradient Stops (comma hex, 2–3)</label><input name="bgGradientStops" value="' + escHtml(bgStops.join(', ')) + '" placeholder="#050505, #0f172a, #1e293b" /></div>'
+    + '<div><label>Page Gradient Angle (deg)</label><input name="bgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.bgGradientAngle ?? 135) + '" /></div>'
+    + '<div><label>Header Background Mode</label><select name="headerBgMode">'
+    + '<option value="solid"' + (design.headerBgMode === 'solid' ? ' selected' : '') + '>Solid</option>'
+    + '<option value="linear"' + (design.headerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
+    + '<option value="radial"' + (design.headerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
+    + '<div><label>Header Gradient Stops (optional)</label><input name="headerBgGradientStops" value="' + escHtml(headerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Header Gradient Angle (deg)</label><input name="headerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.headerBgGradientAngle ?? 90) + '" /></div>'
+    + '<div><label>Footer Background Mode</label><select name="footerBgMode">'
+    + '<option value="solid"' + (design.footerBgMode === 'solid' ? ' selected' : '') + '>Solid</option>'
+    + '<option value="linear"' + (design.footerBgMode === 'linear' ? ' selected' : '') + '>Linear Gradient</option>'
+    + '<option value="radial"' + (design.footerBgMode === 'radial' ? ' selected' : '') + '>Radial Gradient</option></select></div>'
+    + '<div><label>Footer Gradient Stops (optional)</label><input name="footerBgGradientStops" value="' + escHtml(footerStops.join(', ')) + '" placeholder="#0b1120, #1e293b" /></div>'
+    + '<div><label>Footer Gradient Angle (deg)</label><input name="footerBgGradientAngle" type="number" min="0" max="360" value="' + escHtml(design.footerBgGradientAngle ?? 90) + '" /></div>'
     + '<div><label>Button radius</label><input name="btnRadius" value="' + escHtml(design.btnRadius) + '" placeholder="10px" /></div>'
     + '<div><label>Card radius</label><input name="cardRadius" value="' + escHtml(design.cardRadius) + '" placeholder="14px" /></div>'
     + adminSizeSelect('btnSize', 'Button size', design.btnSize)
@@ -863,7 +1076,22 @@ function renderAdminHtml(options) {
     + '<div><label>Order Access button</label><select name="orderAccessEnabled">'
     + '<option value="true"' + (design.orderAccessEnabled ? ' selected' : '') + '>Shown</option>'
     + '<option value="false"' + (design.orderAccessEnabled ? '' : ' selected') + '>Hidden</option></select></div>'
-    + '</div><div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
+    + '</div>'
+    + '<div style="margin-top:12px"><label>Custom Theme Code (CSS variables / safe rules only)</label>'
+    + '<textarea name="customThemeCss" rows="3" placeholder="--primary:#22c55e; --radius-card:18px;">' + escHtml(design.customThemeCss || '') + '</textarea>'
+    + '<p class="hint" style="margin:4px 0 0">Strictly sanitized: script/HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.</p></div>'
+    + '<div id="themeLivePreview" style="margin-top:12px;border:1px solid rgba(255,255,255,.14);border-radius:12px;overflow:hidden">'
+    + '<div id="lpHeader" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.08)">'
+    + '<span id="lpBrand" style="font-weight:700;font-size:.9rem">' + escHtml(design.siteName || 'Preview') + '</span>'
+    + '<span id="lpAcct" style="display:inline-flex;align-items:center" aria-hidden="true">'
+    + '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.2" r="3.2"/><path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0"/></svg>'
+    + '</span></div>'
+    + '<div id="lpBody" style="padding:14px"><div id="lpCard" style="padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:10px">'
+    + '<div style="font-weight:600;margin-bottom:6px">Live Theme Preview</div>'
+    + '<span id="lpBtn" style="display:inline-block;padding:6px 12px;border-radius:8px;font-weight:600;font-size:.82rem">Primary Button</span>'
+    + '</div></div>'
+    + '<div id="lpFooter" style="padding:8px 14px;font-size:.76rem;opacity:.75;border-top:1px solid rgba(255,255,255,.08)">Footer preview</div></div>'
+    + '<div style="margin-top:14px"><button class="btn" type="submit">Save Design</button>'
     + '<div class="msg" id="designMsg"></div></div></form></div>'
 
     + '<div class="panel"><h2>Categories (add / remove / reorder)</h2>'
@@ -926,7 +1154,7 @@ function renderAdminHtml(options) {
 }
 
 // The two admin script halves are injected at build time as JSON string literals.
-const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
+const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('headerBgColor', 'headerBgColor');\nbindColor('footerBgColor', 'footerBgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nvar PRESETS = {\n  'dark-emerald': { primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid', bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },\n  'midnight-ocean': { primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear', bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },\n  'royal-purple': { primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial', bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },\n  'warm-sunset': { primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear', bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },\n  'clean-light': { primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid', bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 }\n};\n\nfunction gradCss(mode, stopsRaw, angle, fallbackHex) {\n  var stops = String(stopsRaw || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^#[0-9a-fA-F]{3,8}$/.test(s); }).slice(0, 3);\n  var deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));\n  if (mode === 'linear' && stops.length >= 2) return 'linear-gradient(' + deg + 'deg, ' + stops.join(', ') + ')';\n  if (mode === 'radial' && stops.length >= 2) return 'radial-gradient(circle at center, ' + stops.join(', ') + ')';\n  return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';\n}\n\nfunction updateThemePreview() {\n  var form = document.getElementById('designForm');\n  if (!form) return;\n  var lpBody = document.getElementById('lpBody');\n  var lpHeader = document.getElementById('lpHeader');\n  var lpFooter = document.getElementById('lpFooter');\n  var lpCard = document.getElementById('lpCard');\n  var lpBtn = document.getElementById('lpBtn');\n  var lpBrand = document.getElementById('lpBrand');\n  var lpAcct = document.getElementById('lpAcct');\n  var bgPaint = gradCss(form.bgMode.value, form.bgGradientStops.value, form.bgGradientAngle.value, form.bgColor.value);\n  var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);\n  var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);\n  if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }\n  if (lpHeader) {\n    lpHeader.style.background = hdrPaint;\n    lpHeader.style.color = form.textColor.value || '#f4f4f5';\n    lpHeader.style.position = 'relative';\n    lpHeader.style.justifyContent = 'space-between';\n    var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';\n    if (lpAcct) {\n      if (acctPos === 'center') {\n        lpAcct.style.order = '0';\n        lpAcct.style.position = 'absolute';\n        lpAcct.style.left = '50%';\n        lpAcct.style.transform = 'translateX(-50%)';\n      } else {\n        lpAcct.style.position = 'static';\n        lpAcct.style.left = '';\n        lpAcct.style.transform = '';\n        lpAcct.style.order = acctPos === 'left' ? '-1' : '0';\n      }\n    }\n  }\n  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; }\n  if (lpCard) { lpCard.style.background = form.cardBgColor.value || '#111113'; lpCard.style.borderRadius = form.cardRadius.value || '10px'; }\n  if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }\n  if (lpBrand) lpBrand.textContent = form.siteName.value.trim() || 'Preview';\n}\n\ndocument.querySelectorAll('[data-preset]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var p = PRESETS[btn.getAttribute('data-preset')];\n    var form = document.getElementById('designForm');\n    if (!p || !form) return;\n    Object.keys(p).forEach(function (k) {\n      if (form[k]) form[k].value = p[k];\n      var pick = document.querySelector('[data-pick=\"' + k + '\"]');\n      if (pick && /^#[0-9a-fA-F]{6}$/.test(String(p[k]))) pick.value = p[k];\n    });\n    updateThemePreview();\n  });\n});\n\nvar df = document.getElementById('designForm');\nif (df) {\n  df.addEventListener('input', updateThemePreview);\n  df.addEventListener('change', updateThemePreview);\n  updateThemePreview();\n}\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  payload.showLogo = payload.showLogo !== 'false';\n  payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.bgGradientAngle = Number(payload.bgGradientAngle) || 0;\n  payload.headerBgGradientAngle = Number(payload.headerBgGradientAngle) || 0;\n  payload.footerBgGradientAngle = Number(payload.footerBgGradientAngle) || 0;\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
 
 function buildAdminScript(design, posts) {
   return (ADMIN_PARTS[0] + ADMIN_PARTS[1])
@@ -951,7 +1179,9 @@ function renderAccountNav(siteType, activePath) {
 function renderAccountPage(options) {
   const design = options.design;
   return renderLayout({
-    title: withSiteTitle(options.title || 'My Account', design),
+    title: withSiteTitle(options.title || 'My Account', design, options.hostname || ''),
+    hostname: options.hostname || '',
+    origin: options.origin || '',
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -969,7 +1199,7 @@ const ACCOUNT_PLACEHOLDERS = {
   '/account/access': 'Active course / product access will appear here.',
 };
 
-function renderAccountHome(design, loginHref, siteType, userInfo) {
+function renderAccountHome(design, loginHref, siteType, userInfo, hostname, origin) {
   const cards = ACCOUNT_BUTTONS[siteType].map((button) => (
     '<a class="panel" href="' + button.href + '"><h2>' + escHtml(button.label) + '</h2>'
     + '<p class="muted">' + escHtml(ACCOUNT_PLACEHOLDERS[button.href] || 'Open ' + button.label) + '</p></a>'
@@ -980,6 +1210,8 @@ function renderAccountHome(design, loginHref, siteType, userInfo) {
     loginHref: loginHref,
     siteType: siteType,
     userInfo: userInfo,
+    hostname: hostname || '',
+    origin: origin || '',
     title: 'My Account',
     activePath: '/account',
     body: '<div class="grid2">' + cards + '</div>'
@@ -1019,7 +1251,9 @@ function renderMyCoursesPage(options) {
     + '<div id="coursesList"></div></div>'
     + buildMyCoursesScript();
   return renderLayout({
-    title: withSiteTitle('My Courses', design),
+    title: withSiteTitle('My Courses', design, options.hostname || ''),
+    hostname: options.hostname || '',
+    origin: options.origin || '',
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1249,15 +1483,19 @@ function renderOrdersPage(options) {
     loginHref: options.loginHref,
     siteType: options.siteType,
     userInfo: options.userInfo,
+    hostname: options.hostname || '',
+    origin: options.origin || '',
     title: 'Orders',
     activePath: '/account/orders',
     body: body,
   });
 }
 
-function renderLockedPage(design, loginHref, siteType, message, userInfo) {
+function renderLockedPage(design, loginHref, siteType, message, userInfo, hostname, origin) {
   return renderLayout({
-    title: withSiteTitle('Locked', design),
+    title: withSiteTitle('Locked', design, hostname || ''),
+    hostname: hostname || '',
+    origin: origin || '',
     design: design,
     loginHref: loginHref,
     activeUser: true,
@@ -1419,7 +1657,9 @@ function renderCoursePage(options) {
     + buildCourseScript(course);
 
   return renderLayout({
-    title: course.title || ('Course ' + (course.course_id || '')),
+    title: withSiteTitle(course.title || ('Course ' + (course.course_id || '')), design, options.hostname || ''),
+    hostname: options.hostname || '',
+    origin: options.origin || '',
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1582,6 +1822,8 @@ async function handleSiteRequest(request, env, ctx) {
       if (env.AUTH_LOGIN_URL) return Response.redirect(loginHref, 302);
       return htmlResponse(renderLayout({
         title: withSiteTitle('Login', design, url.hostname),
+        hostname: url.hostname,
+        origin: url.origin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -1827,13 +2069,15 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         posts: sortPosts(postsRes && postsRes.posts ? postsRes.posts : []),
         loginHref: loginHref,
+        hostname: url.hostname,
+        origin: url.origin,
       }), 200, { 'cache-control': 'no-store' });
     }
 
     // ---- /account dashboard (fixed buttons per site_type) ----
     if (url.pathname === '/account' || url.pathname === '/account/') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo), 200, { 'cache-control': 'no-store' });
+      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo, url.hostname, url.origin), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/account/orders') {
@@ -1851,6 +2095,8 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
+        hostname: url.hostname,
+        origin: url.origin,
         brandCode: env.BRAND_UNIQUE_CODE || '',
         orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
       }), 200, { 'cache-control': 'no-store' });
@@ -1864,6 +2110,8 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
+        hostname: url.hostname,
+        origin: url.origin,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -1874,6 +2122,8 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
+        hostname: url.hostname,
+        origin: url.origin,
         title: url.pathname.replace('/account/', '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }),
         activePath: url.pathname,
         body: '<div class="empty">' + escHtml(ACCOUNT_PLACEHOLDERS[url.pathname]) + '</div>',
@@ -1885,7 +2135,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!sessionToken) return Response.redirect(loginHref, 302);
       const courseId = decodeURIComponent(url.pathname.slice('/account/course/'.length)).trim().toLowerCase();
       if (!/^[a-z0-9_-]{1,60}$/.test(courseId)) {
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo), 400);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo, url.hostname, url.origin), 400);
       }
       const accessRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
         headers: {
@@ -1898,13 +2148,15 @@ async function handleSiteRequest(request, env, ctx) {
       if (accessRes.status === 401) return Response.redirect(loginHref, 302);
       if (!accessRes.ok || !accessData || accessData.ok !== true) {
         const message = (accessData && accessData.message) || 'This course is locked for your account.';
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, message, sessionInfo), accessRes.status === 404 ? 404 : 403);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, message, sessionInfo, url.hostname, url.origin), accessRes.status === 404 ? 404 : 403);
       }
       return htmlResponse(renderCoursePage({
         design: design,
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
+        hostname: url.hostname,
+        origin: url.origin,
         course: accessData.course || {},
         admin: accessData.admin === true,
         stateView: {
@@ -1946,6 +2198,7 @@ async function handleSiteRequest(request, env, ctx) {
       return htmlResponse(renderLayout({
         title: pageTitle,
         hostname: url.hostname,
+        origin: url.origin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -1972,6 +2225,8 @@ async function handleSiteRequest(request, env, ctx) {
       if (!post) {
         return htmlResponse(renderLayout({
           title: withSiteTitle('Not found', design, url.hostname),
+          hostname: url.hostname,
+          origin: url.origin,
           design: design,
           loginHref: loginHref,
           activeUser: Boolean(sessionToken),
@@ -2009,6 +2264,8 @@ async function handleSiteRequest(request, env, ctx) {
       }
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
+        hostname: url.hostname,
+        origin: url.origin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),

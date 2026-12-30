@@ -2,20 +2,61 @@
  * Dynamic Favicon and Document Title Synchronization helper
  */
 
+export function toAbsoluteHttpsUrl(rawUrl?: string | null, origin?: string | null): string {
+  const value = String(rawUrl || '').trim();
+  if (!value || value.includes('cJk7YcMb')) return '';
+  if (/^data:image\//i.test(value)) return value;
+  if (/^https:\/\//i.test(value)) return value;
+  if (/^http:\/\//i.test(value)) return value.replace(/^http:\/\//i, 'https://');
+  if (value.startsWith('//')) return `https:${value}`;
+  if (value.startsWith('/')) {
+    const base = String(origin || (typeof window !== 'undefined' ? window.location.origin : '')).trim();
+    if (!base) return value;
+    return `${base.replace(/^http:\/\//i, 'https://').replace(/\/+$/, '')}${value}`;
+  }
+  return '';
+}
+
+export function resolveSiteTabTitle(options: {
+  siteName?: string | null;
+  domain?: string | null;
+  subdomain?: string | null;
+  hostname?: string | null;
+}): string {
+  const explicit = String(options.siteName || '').trim();
+  if (explicit && explicit !== 'Store' && explicit !== 'Social Agent Store' && explicit !== 'My Store') {
+    return explicit;
+  }
+  const rawHost = String(
+    options.hostname
+      || options.domain
+      || options.subdomain
+      || (typeof window !== 'undefined' ? window.location.hostname : ''),
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+  if (!rawHost) return '';
+  if (rawHost.endsWith('.socialagent.site')) {
+    const prefix = rawHost.slice(0, -'.socialagent.site'.length);
+    return prefix || rawHost;
+  }
+  return rawHost;
+}
+
 export function resolveFaviconUrl(options: {
   siteFavicon?: string | null;
   siteLogo?: string | null;
   siteName?: string | null;
   primaryColor?: string | null;
+  origin?: string | null;
 }): string {
-  const cleanFavicon = options.siteFavicon && !options.siteFavicon.includes('cJk7YcMb')
-    ? options.siteFavicon.trim()
-    : '';
+  const cleanFavicon = toAbsoluteHttpsUrl(options.siteFavicon, options.origin);
   if (cleanFavicon) return cleanFavicon;
 
-  const cleanLogo = options.siteLogo && !options.siteLogo.includes('cJk7YcMb')
-    ? options.siteLogo.trim()
-    : '';
+  const cleanLogo = toAbsoluteHttpsUrl(options.siteLogo, options.origin);
   if (cleanLogo) return cleanLogo;
 
   const effectiveName = options.siteName?.trim() || 'S';
@@ -38,7 +79,7 @@ export function updateFavicon(iconUrl: string | null | undefined): void {
   }
 
   const linkRels = ['icon', 'shortcut icon', 'apple-touch-icon'];
-  const finalUrl = iconUrl?.trim() || '';
+  const finalUrl = toAbsoluteHttpsUrl(iconUrl) || '';
 
   if (finalUrl) {
     linkRels.forEach((rel) => {
@@ -62,8 +103,8 @@ export function updateDocumentTitle(title: string | null | undefined, fallback =
   if (typeof document === 'undefined') return;
   const raw = title?.trim() || fallback?.trim() || '';
 
-  // Purge stale 'Store' or 'Social Agent Store'
-  if (raw === 'Store' || raw === 'Social Agent Store') {
+  // Purge stale 'Store', 'My Store', or 'Social Agent Store'
+  if (raw === 'Store' || raw === 'My Store' || raw === 'Social Agent Store') {
     try {
       localStorage.removeItem('cached_site_name');
       localStorage.removeItem('mysite_cached_title');

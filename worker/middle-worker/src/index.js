@@ -218,7 +218,7 @@ function getCorsHeaders(request, env) {
     return {
       'access-control-allow-origin': origin,
       'access-control-allow-credentials': 'true',
-      'access-control-allow-headers': 'authorization,content-type,x-requested-with,x-brand-code,x-worker-key',
+      'access-control-allow-headers': 'authorization,content-type,x-requested-with,x-brand-code,x-site-host,x-worker-key',
       'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
       vary: 'Origin',
     };

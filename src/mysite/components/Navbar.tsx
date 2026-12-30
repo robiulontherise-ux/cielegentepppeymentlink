@@ -1,21 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { signOutNoCodeAuth } from '../lib/authWorker';
 import { Category, SiteSettings } from '../types';
-import { 
-  Sparkles, 
-  ShieldCheck, 
-  LogIn, 
-  LogOut, 
-  Menu, 
-  X, 
-  User, 
-  Radio, 
-  Database,
-  ExternalLink,
+import {
+  ShieldCheck,
+  LogOut,
+  X,
   BookOpen,
   Search,
-  ArrowLeft
+  ArrowLeft,
+  LayoutDashboard,
+  ShoppingBag,
+  KeyRound,
+  FileCheck2,
+  Award,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -54,6 +52,25 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const acctMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!userDropdownOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (acctMenuRef.current && !acctMenuRef.current.contains(event.target as Node)) {
+        setUserDropdownOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setUserDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [userDropdownOpen]);
 
   const handleSignOut = async () => {
     try {
@@ -68,10 +85,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   const logoPosition = siteSettings?.logo_position === 'center' || siteSettings?.logo_position === 'right'
     ? siteSettings.logo_position
     : 'left';
-  const showSiteName = siteSettings?.show_site_name !== false;
+  const accountIconPosition = siteSettings?.account_icon_position === 'center' || siteSettings?.account_icon_position === 'left'
+    ? siteSettings.account_icon_position
+    : 'right';
+  const showLogo = siteSettings?.show_logo !== false && Boolean(siteSettings?.site_logo?.trim());
+  const trimmedSiteName = siteSettings?.site_name?.trim() || '';
+  const showSiteName = siteSettings?.show_site_name !== false && Boolean(trimmedSiteName);
   const siteNameBold = siteSettings?.site_name_bold !== false;
+  const siteType = siteSettings?.site_type === 'edtech' ? 'edtech' : 'ecommerce';
+  const bothCentered = logoPosition === 'center' && accountIconPosition === 'center';
 
-  const brandNode = (
+  const brandNode = (showLogo || showSiteName) ? (
     <div
       className={`flex items-center gap-2 cursor-pointer select-none shrink-0 ${
         logoPosition === 'center'
@@ -80,45 +104,188 @@ export const Navbar: React.FC<NavbarProps> = ({
       }`}
       onClick={onNavigateHome}
     >
-      {siteSettings?.site_logo ? (
-        <img src={siteSettings.site_logo} alt={siteSettings?.site_name?.trim() || 'Logo'} className="h-8 w-auto object-contain rounded" />
-      ) : (
-        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center shadow-md shadow-indigo-500/20 ring-1 ring-indigo-400/30">
-          <Sparkles className="w-4 h-4 text-white animate-pulse" />
-        </div>
+      {showLogo && (
+        <img
+          src={siteSettings!.site_logo}
+          alt={trimmedSiteName || 'Logo'}
+          className="h-8 w-auto object-contain rounded"
+        />
       )}
       {showSiteName && (
         <div className="flex items-center gap-1.5 whitespace-nowrap">
           <span
             className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight ${
-              siteSettings?.site_name_size === 'small' ? 'text-sm sm:text-base' : 
-              siteSettings?.site_name_size === 'large' ? 'text-xl sm:text-2xl' : 
+              siteSettings?.site_name_size === 'small' ? 'text-sm sm:text-base' :
+              siteSettings?.site_name_size === 'large' ? 'text-xl sm:text-2xl' :
               'text-base sm:text-lg'
             }`}
             style={{
               color: siteSettings?.site_name_color || 'transparent',
-              backgroundImage: siteSettings?.site_name_color ? 'none' : (siteSettings?.primary_color ? `linear-gradient(to right, white, ${siteSettings.primary_color})` : 'linear-gradient(to right, white, #e2e8f0)'),
+              backgroundImage: siteSettings?.site_name_color
+                ? 'none'
+                : (siteSettings?.primary_color
+                  ? `linear-gradient(to right, white, ${siteSettings.primary_color})`
+                  : 'linear-gradient(to right, white, #e2e8f0)'),
               WebkitBackgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
-              backgroundClip: siteSettings?.site_name_color ? 'unset' : 'text'
+              backgroundClip: siteSettings?.site_name_color ? 'unset' : 'text',
             }}
           >
-            {siteSettings?.site_name?.trim() || 'My Site'}
+            {trimmedSiteName}
           </span>
         </div>
       )}
     </div>
+  ) : (
+    <div className="shrink-0" aria-hidden="true" />
   );
+
+  const accountMenuNode = user && !disableAuthActions ? (
+    <div
+      ref={acctMenuRef}
+      className={`relative shrink-0 ${
+        accountIconPosition === 'center' && !bothCentered
+          ? 'sm:absolute sm:left-1/2 sm:-translate-x-1/2 sm:z-20'
+          : accountIconPosition === 'left'
+            ? 'order-first'
+            : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => setUserDropdownOpen((open) => !open)}
+        aria-label="Account menu"
+        aria-expanded={userDropdownOpen}
+        title="Account"
+        className="w-9 h-9 rounded-full flex items-center justify-center text-slate-200 hover:bg-white/10 transition-colors cursor-pointer"
+      >
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <circle cx="12" cy="9.2" r="3.2" />
+          <path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0" />
+        </svg>
+      </button>
+
+      {userDropdownOpen && (
+        <div
+          role="menu"
+          className={`absolute ${accountIconPosition === 'left' ? 'left-0' : 'right-0'} mt-2 w-64 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl p-2 z-50 text-slate-200 animate-in fade-in slide-in-from-top-2`}
+        >
+          <div className="px-3 py-2 border-b border-slate-800 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-white truncate">
+                {user.user_metadata?.full_name || user.email?.split('@')[0] || 'Account'}
+              </p>
+              <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUserDropdownOpen(false)}
+              aria-label="Close account menu"
+              title="Close"
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="py-1">
+            <button
+              type="button"
+              onClick={() => { setUserDropdownOpen(false); onNavigateHome(); }}
+              className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+            >
+              <LayoutDashboard className="w-4 h-4 text-slate-400" />
+              <span>Dashboard</span>
+            </button>
+            {siteType === 'edtech' && (
+              <a
+                href="/account/courses"
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+              >
+                <BookOpen className="w-4 h-4 text-sky-400" />
+                <span>My Courses</span>
+              </a>
+            )}
+            <a
+              href="/account/orders"
+              className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+            >
+              <ShoppingBag className="w-4 h-4 text-emerald-400" />
+              <span>Orders</span>
+            </a>
+            <a
+              href="/account/access"
+              className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+            >
+              <KeyRound className="w-4 h-4 text-amber-400" />
+              <span>Access</span>
+            </a>
+            {siteType === 'edtech' && (
+              <>
+                <a
+                  href="/account/exams"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+                >
+                  <FileCheck2 className="w-4 h-4 text-indigo-400" />
+                  <span>Exams</span>
+                </a>
+                <a
+                  href="/account/results"
+                  className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+                >
+                  <Award className="w-4 h-4 text-purple-400" />
+                  <span>Results</span>
+                </a>
+              </>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUserDropdownOpen(false);
+                  onNavigateAdmin();
+                }}
+                className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
+              >
+                <ShieldCheck className="w-4 h-4 text-purple-400" />
+                <span>Admin Panel</span>
+              </button>
+            )}
+          </div>
+          <div className="pt-1 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full text-left px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 rounded-lg flex items-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Logout</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  ) : null;
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-slate-800 bg-slate-950/90 backdrop-blur-md text-slate-100 shadow-lg transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Top Row: Logo & Actions */}
         <div
-          className={`relative flex items-center justify-between h-16 border-b border-slate-800/50 ${
+          className={`relative flex items-center justify-between gap-2 h-16 border-b border-slate-800/50 ${
             logoPosition === 'right' ? 'flex-row-reverse' : ''
           }`}
         >
-          {/* Logo Brand */}
+          {accountIconPosition === 'left' && accountMenuNode}
           {brandNode}
 
           <div
@@ -144,7 +311,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                     }}
                     className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-100 text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500"
                   />
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setIsSearchOpen(false);
@@ -156,6 +324,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               ) : (
                 <button
+                  type="button"
                   onClick={() => setIsSearchOpen(true)}
                   className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 transition-colors"
                 >
@@ -169,6 +338,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <div className="flex items-center gap-2">
                 {currentView === 'admin' && onBackToHub && (
                   <button
+                    type="button"
                     onClick={onBackToHub}
                     className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:bg-slate-700 transition-all border border-slate-700"
                   >
@@ -177,6 +347,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={onNavigateAdmin}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all border shadow-sm ${
                     currentView === 'admin'
@@ -192,96 +363,28 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
 
-            {/* Auth CTA / User Profile Menu */}
+            {/* Auth CTA (logged-out pill buttons) / Oracle-style Account Icon (logged-in) */}
             {user && !disableAuthActions ? (
-              <div className="relative">
-                <button
-                  onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                  className="flex items-center gap-2 p-1.5 sm:px-3 sm:py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs transition-all"
-                >
-                  <div className="w-6 h-6 rounded-full bg-gradient-to-tr from-indigo-500 to-purple-500 flex items-center justify-center font-bold text-white text-[11px] overflow-hidden">
-                    {user.user_metadata?.avatar_url ? (
-                      <img 
-                        src={user.user_metadata.avatar_url} 
-                        alt="Avatar" 
-                        className="w-full h-full object-cover" 
-                        referrerPolicy="no-referrer"
-                      />
-                    ) : (
-                      user.email?.[0]?.toUpperCase() || 'U'
-                    )}
-                  </div>
-                  <span className="hidden md:inline max-w-[120px] truncate font-medium">
-                    {user.user_metadata?.full_name || user.email?.split('@')[0]}
-                  </span>
-                  <span className="text-slate-500 text-[10px]">▼</span>
-                </button>
-
-                {/* Dropdown Menu */}
-                {userDropdownOpen && (
-                  <div 
-                    className="absolute right-0 mt-2 w-64 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl p-2 z-50 text-slate-200 animate-in fade-in slide-in-from-top-2"
-                    onMouseLeave={() => setUserDropdownOpen(false)}
-                  >
-                    <div className="px-3 py-2 border-b border-slate-800">
-                      <p className="text-xs font-semibold text-white truncate">
-                        {user.user_metadata?.full_name || 'Enrolled Student'}
-                      </p>
-                      <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
-                      {isAdmin && (
-                        <span className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                          Admin Role
-                        </span>
-                      )}
-                    </div>
-                    <div className="py-1">
-                      {isAdmin && (
-                        <button
-                          onClick={() => {
-                            setUserDropdownOpen(false);
-                            onNavigateAdmin();
-                          }}
-                          className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center gap-2"
-                        >
-                          <ShieldCheck className="w-4 h-4 text-purple-400" />
-                          <span>Admin Content Manager</span>
-                        </button>
-                      )}
-                      <a
-                        href="https://t.me/buet_dmc_dreamers_official"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 rounded-lg flex items-center justify-between"
-                      >
-                        <span className="flex items-center gap-2">
-                          <BookOpen className="w-4 h-4 text-sky-400" />
-                          <span>Telegram Community</span>
-                        </span>
-                        <ExternalLink className="w-3 h-3 text-slate-500" />
-                      </a>
-                    </div>
-                    <div className="pt-1 border-t border-slate-800">
-                      <button
-                        onClick={handleSignOut}
-                        className="w-full text-left px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 rounded-lg flex items-center gap-2"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              accountIconPosition !== 'left' ? accountMenuNode : null
             ) : disableAuthActions ? null : (
-              <button
-                type="button"
-                onClick={() => onOpenAuthModal('navbar')}
-                aria-haspopup="dialog"
-                className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white text-[11px] sm:text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogIn className="w-3 h-3 sm:w-3.5 sm:h-3.5" aria-hidden="true" />
-                <span>Sign In</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal('navbar')}
+                  aria-haspopup="dialog"
+                  className="px-3 py-1.5 rounded-full border border-sky-200/35 bg-sky-950/40 text-sky-100 hover:bg-sky-200 hover:text-slate-950 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuthModal('signup')}
+                  aria-haspopup="dialog"
+                  className="px-3 py-1.5 rounded-full border border-sky-200/35 bg-sky-950/40 text-sky-100 hover:bg-sky-200 hover:text-slate-950 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Sign Up
+                </button>
+              </div>
             )}
           </div>
         </div>

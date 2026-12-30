@@ -284,15 +284,51 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [siteName, setSiteName] = useState(siteSettings?.site_name || '');
   const [siteLogo, setSiteLogo] = useState(siteSettings?.site_logo || '');
   const [siteFavicon, setSiteFavicon] = useState(siteSettings?.site_favicon || '');
+  const [showLogo, setShowLogo] = useState<boolean>(siteSettings?.show_logo !== false);
   const [logoPosition, setLogoPosition] = useState<'left' | 'center' | 'right'>(
     siteSettings?.logo_position === 'center' || siteSettings?.logo_position === 'right'
       ? siteSettings.logo_position
       : 'left'
   );
+  const [accountIconPosition, setAccountIconPosition] = useState<'left' | 'center' | 'right'>(
+    siteSettings?.account_icon_position === 'center' || siteSettings?.account_icon_position === 'left'
+      ? siteSettings.account_icon_position
+      : 'right'
+  );
   const [siteNameBold, setSiteNameBold] = useState<boolean>(siteSettings?.site_name_bold !== false);
   const [showSiteName, setShowSiteName] = useState<boolean>(siteSettings?.show_site_name !== false);
   const [isUploadingFavicon, setIsUploadingFavicon] = useState(false);
-  const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#6366f1');
+  const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#10b981');
+  const [bgColor, setBgColor] = useState(siteSettings?.bg_color || '#050505');
+  const [headerBgColor, setHeaderBgColor] = useState(siteSettings?.header_bg_color || '');
+  const [footerBgColor, setFooterBgColor] = useState(siteSettings?.footer_bg_color || '');
+  const [cardBgColor, setCardBgColor] = useState(siteSettings?.card_bg_color || '#111113');
+  const [textColor, setTextColor] = useState(siteSettings?.text_color || '#f4f4f5');
+  const [btnTextColor, setBtnTextColor] = useState(siteSettings?.btn_text_color || '#050505');
+  const [bgMode, setBgMode] = useState<'solid' | 'linear' | 'radial'>(
+    siteSettings?.bg_mode === 'linear' || siteSettings?.bg_mode === 'radial' ? siteSettings.bg_mode : 'solid'
+  );
+  const [bgGradientStops, setBgGradientStops] = useState<string>(
+    Array.isArray(siteSettings?.bg_gradient_stops) && siteSettings.bg_gradient_stops.length >= 2
+      ? siteSettings.bg_gradient_stops.join(', ')
+      : '#050505, #0f172a'
+  );
+  const [bgGradientAngle, setBgGradientAngle] = useState<number>(Number(siteSettings?.bg_gradient_angle ?? 135));
+  const [headerBgMode, setHeaderBgMode] = useState<'solid' | 'linear' | 'radial'>(
+    siteSettings?.header_bg_mode === 'linear' || siteSettings?.header_bg_mode === 'radial' ? siteSettings.header_bg_mode : 'solid'
+  );
+  const [headerBgGradientStops, setHeaderBgGradientStops] = useState<string>(
+    Array.isArray(siteSettings?.header_bg_gradient_stops) ? siteSettings.header_bg_gradient_stops.join(', ') : ''
+  );
+  const [headerBgGradientAngle, setHeaderBgGradientAngle] = useState<number>(Number(siteSettings?.header_bg_gradient_angle ?? 90));
+  const [footerBgMode, setFooterBgMode] = useState<'solid' | 'linear' | 'radial'>(
+    siteSettings?.footer_bg_mode === 'linear' || siteSettings?.footer_bg_mode === 'radial' ? siteSettings.footer_bg_mode : 'solid'
+  );
+  const [footerBgGradientStops, setFooterBgGradientStops] = useState<string>(
+    Array.isArray(siteSettings?.footer_bg_gradient_stops) ? siteSettings.footer_bg_gradient_stops.join(', ') : ''
+  );
+  const [footerBgGradientAngle, setFooterBgGradientAngle] = useState<number>(Number(siteSettings?.footer_bg_gradient_angle ?? 90));
+  const [customThemeCss, setCustomThemeCss] = useState<string>(siteSettings?.custom_theme_css || '');
   const [textSize, setTextSize] = useState(siteSettings?.text_size || 'normal');
   const [mobileCols, setMobileCols] = useState<number>(Number(siteSettings?.mobile_cols) || 2);
   const [desktopCols, setDesktopCols] = useState<number>(Number(siteSettings?.desktop_cols) || 3);
@@ -461,19 +497,81 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     return clean.length > 120 ? clean.substring(0, 117) + '...' : clean;
   };
 
+  const parseHexStops = (raw: string): string[] =>
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^#[0-9a-fA-F]{3,8}$/.test(s))
+      .slice(0, 3);
+
+  const buildGradientPreview = (mode: 'solid' | 'linear' | 'radial', stopsRaw: string, angle: number, fallbackHex: string): string => {
+    const stops = parseHexStops(stopsRaw);
+    const deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));
+    if (mode === 'linear' && stops.length >= 2) return `linear-gradient(${deg}deg, ${stops.join(', ')})`;
+    if (mode === 'radial' && stops.length >= 2) return `radial-gradient(circle at center, ${stops.join(', ')})`;
+    return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';
+  };
+
+  const THEME_PRESETS = [
+    { id: 'dark-emerald', label: 'Dark Emerald', primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid' as const, bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },
+    { id: 'midnight-ocean', label: 'Midnight Ocean', primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear' as const, bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },
+    { id: 'royal-purple', label: 'Royal Purple', primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial' as const, bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },
+    { id: 'warm-sunset', label: 'Warm Sunset', primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear' as const, bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },
+    { id: 'clean-light', label: 'Clean Light', primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid' as const, bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 },
+  ];
+
+  const applyThemePreset = (preset: (typeof THEME_PRESETS)[number]) => {
+    setPrimaryColor(preset.primaryColor);
+    setBgColor(preset.bgColor);
+    setHeaderBgColor(preset.headerBgColor);
+    setFooterBgColor(preset.footerBgColor);
+    setCardBgColor(preset.cardBgColor);
+    setTextColor(preset.textColor);
+    setBtnTextColor(preset.btnTextColor);
+    setBgMode(preset.bgMode);
+    setBgGradientStops(preset.bgGradientStops);
+    setBgGradientAngle(preset.bgGradientAngle);
+  };
+
   useEffect(() => {
     if (siteSettings) {
       setSiteName(siteSettings.site_name || '');
       setSiteLogo(siteSettings.site_logo || '');
       setSiteFavicon(siteSettings.site_favicon || '');
+      setShowLogo(siteSettings.show_logo !== false);
       setLogoPosition(
         siteSettings.logo_position === 'center' || siteSettings.logo_position === 'right'
           ? siteSettings.logo_position
           : 'left'
       );
+      setAccountIconPosition(
+        siteSettings.account_icon_position === 'center' || siteSettings.account_icon_position === 'left'
+          ? siteSettings.account_icon_position
+          : 'right'
+      );
       setSiteNameBold(siteSettings.site_name_bold !== false);
       setShowSiteName(siteSettings.show_site_name !== false);
-      setPrimaryColor(siteSettings.primary_color || '#6366f1');
+      setPrimaryColor(siteSettings.primary_color || '#10b981');
+      setBgColor(siteSettings.bg_color || '#050505');
+      setHeaderBgColor(siteSettings.header_bg_color || '');
+      setFooterBgColor(siteSettings.footer_bg_color || '');
+      setCardBgColor(siteSettings.card_bg_color || '#111113');
+      setTextColor(siteSettings.text_color || '#f4f4f5');
+      setBtnTextColor(siteSettings.btn_text_color || '#050505');
+      setBgMode(siteSettings.bg_mode === 'linear' || siteSettings.bg_mode === 'radial' ? siteSettings.bg_mode : 'solid');
+      setBgGradientStops(
+        Array.isArray(siteSettings.bg_gradient_stops) && siteSettings.bg_gradient_stops.length >= 2
+          ? siteSettings.bg_gradient_stops.join(', ')
+          : '#050505, #0f172a'
+      );
+      setBgGradientAngle(Number(siteSettings.bg_gradient_angle ?? 135));
+      setHeaderBgMode(siteSettings.header_bg_mode === 'linear' || siteSettings.header_bg_mode === 'radial' ? siteSettings.header_bg_mode : 'solid');
+      setHeaderBgGradientStops(Array.isArray(siteSettings.header_bg_gradient_stops) ? siteSettings.header_bg_gradient_stops.join(', ') : '');
+      setHeaderBgGradientAngle(Number(siteSettings.header_bg_gradient_angle ?? 90));
+      setFooterBgMode(siteSettings.footer_bg_mode === 'linear' || siteSettings.footer_bg_mode === 'radial' ? siteSettings.footer_bg_mode : 'solid');
+      setFooterBgGradientStops(Array.isArray(siteSettings.footer_bg_gradient_stops) ? siteSettings.footer_bg_gradient_stops.join(', ') : '');
+      setFooterBgGradientAngle(Number(siteSettings.footer_bg_gradient_angle ?? 90));
+      setCustomThemeCss(siteSettings.custom_theme_css || '');
       setTextSize(siteSettings.text_size || 'normal');
       setMobileCols(Number(siteSettings.mobile_cols) || 2);
       setDesktopCols(Number(siteSettings.desktop_cols) || 3);
@@ -484,34 +582,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setFooterButtons(siteSettings.footer_buttons || []);
     }
   }, [siteSettings]);
-  
+
+  const buildSettingsPayload = (overrides: Partial<SiteSettings> = {}): SiteSettings => ({
+    ...(siteSettings || {}),
+    id: siteSettings?.id || 'default',
+    site_name: siteName.trim(),
+    site_logo: siteLogo.trim(),
+    site_favicon: siteFavicon.trim(),
+    show_logo: showLogo,
+    logo_position: logoPosition,
+    account_icon_position: accountIconPosition,
+    site_name_bold: siteNameBold,
+    show_site_name: showSiteName,
+    primary_color: primaryColor,
+    bg_color: bgColor,
+    header_bg_color: headerBgColor.trim(),
+    footer_bg_color: footerBgColor.trim(),
+    card_bg_color: cardBgColor,
+    text_color: textColor,
+    btn_text_color: btnTextColor,
+    bg_mode: bgMode,
+    bg_gradient_stops: parseHexStops(bgGradientStops),
+    bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(bgGradientAngle) || 0))),
+    header_bg_mode: headerBgMode,
+    header_bg_gradient_stops: parseHexStops(headerBgGradientStops),
+    header_bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(headerBgGradientAngle) || 0))),
+    footer_bg_mode: footerBgMode,
+    footer_bg_gradient_stops: parseHexStops(footerBgGradientStops),
+    footer_bg_gradient_angle: Math.max(0, Math.min(360, Math.round(Number(footerBgGradientAngle) || 0))),
+    custom_theme_css: customThemeCss,
+    text_size: textSize,
+    mobile_cols: mobileCols as 1 | 2 | 3,
+    desktop_cols: desktopCols as 2 | 3 | 4,
+    site_name_color: siteNameColor,
+    site_name_size: siteNameSize,
+    show_default_home: showDefaultHome,
+    default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:')
+      ? `<!-- CODE:live_html -->
+${defaultHomeContent}`
+      : defaultHomeContent,
+    default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
+    footer_buttons: footerButtons,
+    ...overrides,
+  });
+
   const handleSaveSettingsSubmit = async () => {
     if (!onSaveSiteSettings) return;
     try {
-      await onSaveSiteSettings({
-        ...(siteSettings || {}),
-        id: siteSettings?.id || 'default',
-        site_name: siteName.trim(),
-        site_logo: siteLogo,
-        site_favicon: siteFavicon.trim(),
-        logo_position: logoPosition,
-        site_name_bold: siteNameBold,
-        show_site_name: showSiteName,
-        primary_color: primaryColor,
-        text_size: textSize,
-        mobile_cols: mobileCols,
-        desktop_cols: desktopCols,
-        site_name_color: siteNameColor,
-        site_name_size: siteNameSize,
-        show_default_home: showDefaultHome,
-        default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:') 
-          ? `<!-- CODE:live_html -->
-${defaultHomeContent}`
-          : defaultHomeContent,
-        default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
-        footer_buttons: footerButtons
-      });
-      showNotice('Site settings updated!');
+      await onSaveSiteSettings(buildSettingsPayload());
+      showNotice('Site settings updated and deployed!');
     } catch (err: any) {
       showNotice('Error saving: ' + err.message);
     }
@@ -627,29 +746,7 @@ ${defaultHomeContent}`
       showNotice("Logo uploaded! URL: " + newLogoUrl.substring(0, 30) + "...");
       
       if (onSaveSiteSettings) {
-        await onSaveSiteSettings({
-          ...(siteSettings || {}),
-          id: siteSettings?.id || 'default',
-          site_name: siteName,
-          site_logo: newLogoUrl,
-          site_favicon: siteFavicon.trim(),
-          logo_position: logoPosition,
-          site_name_bold: siteNameBold,
-          show_site_name: showSiteName,
-          primary_color: primaryColor,
-          text_size: textSize,
-          mobile_cols: mobileCols,
-          desktop_cols: desktopCols,
-          site_name_color: siteNameColor,
-          site_name_size: siteNameSize,
-          show_default_home: showDefaultHome,
-          default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:') 
-            ? `<!-- CODE:live_html -->
-${defaultHomeContent}`
-            : defaultHomeContent,
-          default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
-          footer_buttons: footerButtons
-        });
+        await onSaveSiteSettings(buildSettingsPayload({ site_logo: newLogoUrl }));
         showNotice("Logo uploaded and saved successfully!");
       }
     } catch (err: any) {
@@ -675,29 +772,7 @@ ${defaultHomeContent}`
       if (!newFaviconUrl) throw new Error('The favicon upload returned no URL.');
       setSiteFavicon(newFaviconUrl);
       if (onSaveSiteSettings) {
-        await onSaveSiteSettings({
-          ...(siteSettings || {}),
-          id: siteSettings?.id || 'default',
-          site_name: siteName,
-          site_logo: siteLogo,
-          site_favicon: newFaviconUrl,
-          logo_position: logoPosition,
-          site_name_bold: siteNameBold,
-          show_site_name: showSiteName,
-          primary_color: primaryColor,
-          text_size: textSize,
-          mobile_cols: mobileCols,
-          desktop_cols: desktopCols,
-          site_name_color: siteNameColor,
-          site_name_size: siteNameSize,
-          show_default_home: showDefaultHome,
-          default_home_content: defaultHomeFormatType === 'code' && !defaultHomeContent.startsWith('<!-- CODE:') 
-            ? `<!-- CODE:live_html -->
-${defaultHomeContent}`
-            : defaultHomeContent,
-          default_home_format_type: defaultHomeFormatType as 'standard' | 'code',
-          footer_buttons: footerButtons
-        });
+        await onSaveSiteSettings(buildSettingsPayload({ site_favicon: newFaviconUrl }));
         showNotice("Favicon uploaded and saved successfully!");
       } else {
         showNotice("Favicon uploaded!");
@@ -2034,6 +2109,9 @@ ${effectiveContent}`
                     </button>
                   </div>
                 </div>
+                <p className="text-[11px] text-amber-300/90 mt-1.5">
+                  This logo is also used as your browser tab &amp; Google Search favicon. If you hide it on your site header, it will still be used as your favicon.
+                </p>
               </div>
 
               <div>
@@ -2109,6 +2187,19 @@ ${effectiveContent}`
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
                     <div>
+                      <span className="block text-xs font-medium text-slate-200">Show Logo in Header</span>
+                      <span className="block text-[10px] text-slate-400">Favicon stays active even when hidden</span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showLogo}
+                      onChange={(e) => setShowLogo(e.target.checked)}
+                      className="w-4 h-4 rounded accent-indigo-500 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
+                    <div>
                       <span className="block text-xs font-medium text-slate-200">Show Brand Name</span>
                       <span className="block text-[10px] text-slate-400">Turn off for logo-only header</span>
                     </div>
@@ -2135,45 +2226,103 @@ ${effectiveContent}`
                   </label>
                 </div>
 
-                {/* Live Header Preview */}
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Live Header Preview</span>
-                  <div
-                    className={`relative flex items-center justify-between h-12 px-3 rounded-lg bg-slate-950 border border-slate-800 ${
-                      logoPosition === 'right' ? 'flex-row-reverse' : ''
-                    }`}
-                  >
+                  <label className="block text-xs font-medium text-slate-300 mb-1.5">Account Icon Position</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['left', 'center', 'right'] as const).map((pos) => (
+                      <button
+                        key={pos}
+                        type="button"
+                        onClick={() => setAccountIconPosition(pos)}
+                        className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                          accountIconPosition === pos
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                        }`}
+                      >
+                        {pos}{pos === 'right' ? ' (default)' : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Live Full-Site Theme Preview */}
+                <div>
+                  <span className="block text-[10px] uppercase tracking-wider text-slate-400 mb-1.5">Live Theme Preview</span>
+                  <div className="rounded-xl overflow-hidden border border-slate-700/80 shadow-lg">
                     <div
-                      className={`flex items-center gap-2 shrink-0 ${
-                        logoPosition === 'center' ? 'absolute left-1/2 -translate-x-1/2' : ''
+                      className={`relative flex items-center justify-between h-12 px-3 border-b border-white/10 ${
+                        logoPosition === 'right' ? 'flex-row-reverse' : ''
                       }`}
+                      style={{
+                        background: buildGradientPreview(headerBgMode, headerBgGradientStops, headerBgGradientAngle, headerBgColor || bgColor),
+                        color: textColor,
+                      }}
                     >
-                      {siteLogo ? (
-                        <img src={siteLogo} alt="Preview logo" className="h-6 w-auto object-contain rounded" />
-                      ) : (
-                        <div className="w-6 h-6 rounded-lg bg-gradient-to-tr from-indigo-600 via-indigo-500 to-purple-600 flex items-center justify-center">
-                          <Sparkles className="w-3 h-3 text-white" />
-                        </div>
-                      )}
-                      {showSiteName && (
-                        <span
-                          className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight whitespace-nowrap ${
-                            siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
-                          }`}
-                          style={{
-                            color: siteNameColor || 'transparent',
-                            backgroundImage: siteNameColor ? 'none' : `linear-gradient(to right, white, ${primaryColor || '#e2e8f0'})`,
-                            WebkitBackgroundClip: siteNameColor ? 'unset' : 'text',
-                            backgroundClip: siteNameColor ? 'unset' : 'text',
-                          }}
-                        >
-                          {siteName.trim() || 'My Site'}
-                        </span>
-                      )}
+                      <div
+                        className={`flex items-center gap-2 shrink-0 ${
+                          logoPosition === 'center' ? 'absolute left-1/2 -translate-x-1/2' : ''
+                        }`}
+                      >
+                        {showLogo && siteLogo && (
+                          <img src={siteLogo} alt="Preview logo" className="h-6 w-auto object-contain rounded" />
+                        )}
+                        {showSiteName && (
+                          <span
+                            className={`${siteNameBold ? 'font-black' : 'font-normal'} tracking-tight whitespace-nowrap ${
+                              siteNameSize === 'small' ? 'text-xs' : siteNameSize === 'large' ? 'text-base' : 'text-sm'
+                            }`}
+                            style={{ color: siteNameColor || textColor }}
+                          >
+                            {siteName.trim() || 'Preview'}
+                          </span>
+                        )}
+                      </div>
+                      <div
+                        className={`flex items-center ${
+                          accountIconPosition === 'center'
+                            ? 'absolute left-1/2 -translate-x-1/2'
+                            : accountIconPosition === 'left'
+                              ? 'order-first mr-auto'
+                              : 'ml-auto'
+                        }`}
+                        title="Account"
+                      >
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                          <circle cx="12" cy="12" r="10" />
+                          <circle cx="12" cy="9.2" r="3.2" />
+                          <path d="M6.2 18.6a6.4 6.4 0 0 1 11.6 0" />
+                        </svg>
+                      </div>
                     </div>
-                    <div className={`flex items-center gap-1.5 ${logoPosition === 'right' ? 'mr-auto' : 'ml-auto'}`}>
-                      <span className="w-5 h-5 rounded bg-slate-800 border border-slate-700" />
-                      <span className="w-10 h-5 rounded bg-slate-800 border border-slate-700" />
+                    <div
+                      className="p-3.5"
+                      style={{
+                        background: buildGradientPreview(bgMode, bgGradientStops, bgGradientAngle, bgColor),
+                        color: textColor,
+                      }}
+                    >
+                      <div
+                        className="rounded-lg p-3 border border-white/10"
+                        style={{ background: cardBgColor }}
+                      >
+                        <div className="text-xs font-semibold mb-2">Sample Product Card</div>
+                        <span
+                          className="inline-block px-3 py-1 rounded-md text-[11px] font-bold"
+                          style={{ background: primaryColor, color: btnTextColor }}
+                        >
+                          Primary Action
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className="px-3 py-2 text-[10px] border-t border-white/10 opacity-80"
+                      style={{
+                        background: buildGradientPreview(footerBgMode, footerBgGradientStops, footerBgGradientAngle, footerBgColor || bgColor),
+                        color: textColor,
+                      }}
+                    >
+                      Footer preview
                     </div>
                   </div>
                 </div>
@@ -2206,31 +2355,136 @@ ${effectiveContent}`
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Primary Theme Color</label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="color"
-                      value={primaryColor}
-                      onChange={(e) => setPrimaryColor(e.target.value)}
-                      className="w-10 h-10 rounded border-0 bg-transparent cursor-pointer"
-                    />
-                    <span className="text-xs font-mono text-slate-400">{primaryColor}</span>
-                  </div>
+              {/* Curated Theme Presets */}
+              <div className="space-y-2 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <label className="block text-xs font-medium text-slate-300">Theme Presets</label>
+                <div className="flex flex-wrap gap-2">
+                  {THEME_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyThemePreset(preset)}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-indigo-400 text-[11px] font-medium text-slate-200 transition-colors"
+                    >
+                      <span className="w-3 h-3 rounded-full border border-white/20" style={{ background: preset.primaryColor }} />
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
+              </div>
+
+              {/* Full-Site Solid Color Pickers + Hex Inputs */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {[
+                  { label: 'Primary Accent Color', val: primaryColor, set: setPrimaryColor, fallback: '#10b981' },
+                  { label: 'Page Background Color', val: bgColor, set: setBgColor, fallback: '#050505' },
+                  { label: 'Header Background Color', val: headerBgColor, set: setHeaderBgColor, fallback: bgColor || '#050505', clearable: true },
+                  { label: 'Card Background Color', val: cardBgColor, set: setCardBgColor, fallback: '#111113' },
+                  { label: 'Footer Background Color', val: footerBgColor, set: setFooterBgColor, fallback: bgColor || '#050505', clearable: true },
+                  { label: 'Text Color', val: textColor, set: setTextColor, fallback: '#f4f4f5' },
+                  { label: 'Button Text Color', val: btnTextColor, set: setBtnTextColor, fallback: '#050505' },
+                ].map((item) => (
+                  <div key={item.label}>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">{item.label}</label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={/^#[0-9a-fA-F]{6}$/.test(item.val) ? item.val : item.fallback}
+                        onChange={(e) => item.set(e.target.value)}
+                        className="w-9 h-9 rounded border-0 bg-transparent cursor-pointer shrink-0"
+                      />
+                      <input
+                        type="text"
+                        value={item.val}
+                        onChange={(e) => item.set(e.target.value)}
+                        placeholder={item.clearable ? 'Inherits page bg' : item.fallback}
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-slate-100"
+                      />
+                      {item.clearable && item.val && (
+                        <button
+                          type="button"
+                          onClick={() => item.set('')}
+                          className="text-[10px] text-slate-400 hover:text-white px-1.5"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">Global Text Size</label>
                   <select
                     value={textSize}
                     onChange={(e) => setTextSize(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="small">Small</option>
                     <option value="normal">Normal (Default)</option>
                     <option value="large">Large</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Color Mix / Gradient Controls */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="text-xs font-medium text-slate-200">Color Mix / Gradients</div>
+                {[
+                  { label: 'Page Background', mode: bgMode, setMode: setBgMode, stops: bgGradientStops, setStops: setBgGradientStops, angle: bgGradientAngle, setAngle: setBgGradientAngle },
+                  { label: 'Header Background', mode: headerBgMode, setMode: setHeaderBgMode, stops: headerBgGradientStops, setStops: setHeaderBgGradientStops, angle: headerBgGradientAngle, setAngle: setHeaderBgGradientAngle },
+                  { label: 'Footer Background', mode: footerBgMode, setMode: setFooterBgMode, stops: footerBgGradientStops, setStops: setFooterBgGradientStops, angle: footerBgGradientAngle, setAngle: setFooterBgGradientAngle },
+                ].map((g) => (
+                  <div key={g.label} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] text-slate-400 mb-1">{g.label}</label>
+                      <select
+                        value={g.mode}
+                        onChange={(e) => g.setMode(e.target.value as 'solid' | 'linear' | 'radial')}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="linear">Linear Gradient</option>
+                        <option value="radial">Radial Gradient</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-6">
+                      <label className="block text-[10px] text-slate-400 mb-1">2–3 Hex Stops (comma separated)</label>
+                      <input
+                        type="text"
+                        value={g.stops}
+                        onChange={(e) => g.setStops(e.target.value)}
+                        placeholder="#050505, #0f172a"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[10px] text-slate-400 mb-1">Angle (deg)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={360}
+                        value={g.angle}
+                        onChange={(e) => g.setAngle(Number(e.target.value))}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Safe Custom Theme Code */}
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">Custom Theme Code (Safe CSS Overrides)</label>
+                <textarea
+                  rows={3}
+                  value={customThemeCss}
+                  onChange={(e) => setCustomThemeCss(e.target.value)}
+                  placeholder="--primary:#22c55e; --radius-card:18px;"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-mono text-slate-100 focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Strictly sanitized on save and render: HTML tags, @import, javascript:, expression(), and non-HTTPS url() values are stripped automatically.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 gap-4">

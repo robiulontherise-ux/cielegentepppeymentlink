@@ -282,6 +282,10 @@ export function ncSaveCategories(site: NcSiteRef | null, categories: Array<{ id:
   return ncRequest('/api/nc/v1/admin/categories', { method: 'POST', site, body: { categories } });
 }
 
+export function ncSaveDesign(site: NcSiteRef | null, design: Record<string, any>) {
+  return ncRequest('/api/nc/v1/admin/design', { method: 'POST', site, body: design });
+}
+
 export function ncUploadFile(site: NcSiteRef | null, file: File) {
   const form = new FormData();
   form.append('file', file);
@@ -584,6 +588,7 @@ export default {
   ncDeletePost,
   ncReorderPosts,
   ncSaveCategories,
+  ncSaveDesign,
   ncUploadFile,
   ncListCourses,
   ncSaveCourse,
