@@ -102,6 +102,19 @@ async function request(mode, path, { method = 'GET', query = null, body = null }
   return data;
 }
 
+export function resolveOwnerId(user, sharedContext = null) {
+  return String(
+    sharedContext?.clientId
+    || user?.client_id
+    || user?.clientId
+    || user?.id
+    || user?.user_id
+    || user?.sub
+    || user?.email
+    || '',
+  ).trim();
+}
+
 function scopeOf(brandId, clientId) {
   const safeClient = String(clientId || 'me').trim().toLowerCase() || 'me';
   const safeBrand = String(brandId || 'all').trim() || 'all';

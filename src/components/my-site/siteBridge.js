@@ -1,5 +1,6 @@
 import { generateSecureToken } from '../my-section/shared';
 import { setPaymentHubUser, showConfirm, showToast } from '../payment-hub/uiBridge';
+import { resolveOwnerId } from '../../lib/siteStore';
 
 export { showConfirm, showToast };
 
@@ -8,7 +9,7 @@ let activeUserId = 'local-owner';
 
 export function setSiteSectionUser(user) {
   activeUserEmail = (user?.email || '').trim().toLowerCase();
-  activeUserId = user?.id || activeUserEmail || 'local-owner';
+  activeUserId = resolveOwnerId(user) || 'local-owner';
   setPaymentHubUser(user);
 }
 

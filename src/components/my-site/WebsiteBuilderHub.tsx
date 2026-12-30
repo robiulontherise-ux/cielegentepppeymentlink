@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase } from "./siteBridge";
-import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
+import { getSiteSettings, resolveOwnerId, saveSiteSettings } from "../../lib/siteStore";
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -64,7 +64,7 @@ export default function WebsiteBuilderHub({
     ? 'Use lowercase letters, numbers, or hyphens only (cannot start or end with a hyphen, max 63 characters).'
     : '';
 
-  const ownerId = String(sharedContext?.clientId || user?.id || '').trim();
+  const ownerId = resolveOwnerId(user, sharedContext);
   const activeBrandId = String(sharedContext?.brandId || selectedBrand || '').trim();
   const viewStorageKey = ownerId && activeBrandId ? `sa_wb_active_view:${ownerId.toLowerCase()}:${activeBrandId}` : '';
 
@@ -171,7 +171,7 @@ export default function WebsiteBuilderHub({
       showToast(msg, 'error');
       return;
     }
-    const resolvedOwnerId = String(sharedContext?.clientId || user?.id || '').trim();
+    const resolvedOwnerId = resolveOwnerId(user, sharedContext);
     const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
     if (!brandId) {
       const msg = 'Please select a ready brand before creating a website.';
@@ -286,7 +286,7 @@ export default function WebsiteBuilderHub({
     return (
       <div className="w-full bg-slate-950 rounded-2xl relative shadow-2xl border border-slate-800/80 overflow-hidden">
         {toastEl}
-        <MySiteApp builderUser={user} activeSiteId={selectedSiteId || selectedBrand} sharedContext={sharedContext} onNavigateUpload={() => changeActiveView('upload')} onBackToHub={() => changeActiveView('hub')} />
+        <MySiteApp builderUser={ownerId ? { ...user, id: user?.id || ownerId, client_id: user?.client_id || ownerId } : user} activeSiteId={selectedSiteId || selectedBrand} sharedContext={sharedContext} onNavigateUpload={() => changeActiveView('upload')} onBackToHub={() => changeActiveView('hub')} />
       </div>
     );
   }

@@ -17,6 +17,7 @@ import {
   getSiteSettings,
   listPublicRows,
   listRows,
+  resolveOwnerId,
   saveSiteSettings,
   upsertRow,
 } from '../lib/siteStore';
@@ -39,7 +40,7 @@ const slugify = (value: any, fallback: string): string => {
 export default function App(props: { builderUser?: any, activeSiteId?: string, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
   const { builderUser, activeSiteId, sharedContext, onNavigateUpload } = props;
   const isSharedMode = Boolean(sharedContext);
-  const dataOwnerId = sharedContext?.clientId || builderUser?.id || '';
+  const dataOwnerId = resolveOwnerId(builderUser, sharedContext);
   const dataBrandId = sharedContext?.brandId || activeSiteId || '';
 
   // If this site app is loaded on checkout subdomain or checkout path/session, render the CheckoutPage directly
@@ -147,7 +148,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   // 5. Meta CAPI Tracking Hook
 
   // Check if current user is Admin
-  const isAdmin = isSharedMode || (user && siteSettings?.client_id && user.id === siteSettings.client_id) ||
+  const currentUserOwnerId = resolveOwnerId(user);
+  const isAdmin = isSharedMode || (user && siteSettings?.client_id && currentUserOwnerId === siteSettings.client_id) ||
                   (user && siteSettings?.owner_email && user.email === siteSettings.owner_email);
 
   const verifySharedAccess = useCallback(async (action: 'view' | 'edit') => {
@@ -223,16 +225,16 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
       } else if (activeSiteId) {
         // The brand id is the site id (one site_settings document per brand).
         const result = await getSiteSettings({
-          clientId: dataOwnerId || builderUser?.id || '',
+          clientId: dataOwnerId,
           brandId: activeSiteId,
           siteId: activeSiteId,
         });
         settingsExist = result.exists === true;
         settingsData = settingsExist ? result.settings : null;
         if (settingsData?.client_id) targetClientId = settingsData.client_id;
-      } else if (builderUser?.id) {
+      } else if (dataOwnerId) {
         // Legacy mode (first site for the user): newest client-scoped settings document.
-        targetClientId = dataOwnerId || builderUser.id;
+        targetClientId = dataOwnerId;
         const result = await getSiteSettings({ clientId: targetClientId });
         settingsExist = result.exists === true;
         settingsData = settingsExist ? result.settings : null;
@@ -467,11 +469,9 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   const handleSaveCategory = async (cat: Category) => {
-    const effectiveClientId = (user?.id && UUID_REGEX.test(user.id))
-      ? user.id
-      : (siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id))
-        ? siteSettings.client_id
-        : null;
+    const effectiveClientId = resolveOwnerId(user)
+      || ((siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id)) ? siteSettings.client_id : siteSettings?.client_id)
+      || null;
 
     const validCatIds = categories.map((c) => c.id);
     const sanitizedCat: any = {
@@ -571,11 +571,9 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   };
 
   const handleSavePost = async (post: Post) => {
-    const effectiveClientId = (user?.id && UUID_REGEX.test(user.id))
-      ? user.id
-      : (siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id))
-        ? siteSettings.client_id
-        : null;
+    const effectiveClientId = resolveOwnerId(user)
+      || ((siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id)) ? siteSettings.client_id : siteSettings?.client_id)
+      || null;
 
     const validCatIds = categories.map((c) => c.id);
     const validCategoryId = (post.category_id && validCatIds.includes(post.category_id))
@@ -679,13 +677,11 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   };
 
   const handleSaveSiteSettings = async (settings: SiteSettings) => {
-    const effectiveClientId = (user?.id && UUID_REGEX.test(user.id))
-      ? user.id
-      : (siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id))
-        ? siteSettings.client_id
-        : null;
+    const effectiveClientId = resolveOwnerId(user)
+      || ((siteSettings?.client_id && UUID_REGEX.test(siteSettings.client_id)) ? siteSettings.client_id : siteSettings?.client_id)
+      || null;
 
-    const resolvedOwnerId = String(dataOwnerId || builderUser?.id || effectiveClientId || '').trim();
+    const resolvedOwnerId = String(dataOwnerId || resolveOwnerId(builderUser) || effectiveClientId || '').trim();
     const resolvedBrandId = String(settings.brand_id || siteSettings?.brand_id || dataBrandId || activeSiteId || '').trim();
     const siteId = siteSettings?.id || settings.id || resolvedBrandId || 'default';
     const sitePayload: any = {
