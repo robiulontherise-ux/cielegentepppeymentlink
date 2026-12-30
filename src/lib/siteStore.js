@@ -103,7 +103,23 @@ async function request(mode, path, { method = 'GET', query = null, body = null }
 }
 
 function scopeOf(brandId, clientId) {
-  return `${String(clientId || 'me')}:${String(brandId || 'all')}`;
+  const safeClient = String(clientId || 'me').trim().toLowerCase() || 'me';
+  const safeBrand = String(brandId || 'all').trim() || 'all';
+  return `${safeClient}:${safeBrand}`;
+}
+
+function updateRowMirror(kind, scope, row) {
+  if (!row || !row.id) return;
+  const cached = readMirror(kind, scope, { ok: true, rows: [] });
+  const rows = Array.isArray(cached?.rows) ? cached.rows : [];
+  const merged = [row, ...rows.filter((entry) => String(entry?.id) !== String(row.id))];
+  writeMirror(kind, scope, { ok: true, rows: merged, updated_at: row.updated_at || new Date().toISOString() });
+}
+
+function removeRowMirror(kind, scope, id) {
+  const cached = readMirror(kind, scope, { ok: true, rows: [] });
+  const rows = (Array.isArray(cached?.rows) ? cached.rows : []).filter((entry) => String(entry?.id) !== String(id));
+  writeMirror(kind, scope, { ok: true, rows, updated_at: new Date().toISOString() });
 }
 
 async function readOrMirror(path, query, kind, brandId, clientId, fallback) {
@@ -123,7 +139,7 @@ async function readOrMirror(path, query, kind, brandId, clientId, fallback) {
 // ---------------------------------------------------------------------------
 
 export async function getSiteSettings({ brandId = '', siteId = '', clientId = '' } = {}) {
-  const scopeId = brandId || siteId;
+  const scopeId = String(brandId || siteId || '').trim();
   const data = await readOrMirror('/settings', { brand_id: scopeId }, 'settings', scopeId, clientId, {
     ok: true,
     exists: false,
@@ -133,16 +149,32 @@ export async function getSiteSettings({ brandId = '', siteId = '', clientId = ''
 }
 
 export async function saveSiteSettings(settings = {}, { brandId = '', clientId = '' } = {}) {
-  const payload = { ...(settings || {}), brand_id: brandId || settings?.brand_id || '' };
+  const resolvedBrandId = String(brandId || settings?.brand_id || '').trim();
+  const resolvedClientId = String(clientId || settings?.client_id || '').trim();
+  const payload = {
+    ...(settings || {}),
+    ...(resolvedBrandId ? { brand_id: resolvedBrandId } : {}),
+    ...(resolvedClientId ? { client_id: resolvedClientId } : {}),
+  };
+  const scope = scopeOf(resolvedBrandId, resolvedClientId);
   try {
     const data = await request('write', '/settings', { method: 'POST', body: payload });
-    writeMirror('settings', scopeOf(payload.brand_id, clientId), data);
+    const mirrorValue = {
+      ok: true,
+      exists: true,
+      settings: data?.settings || payload,
+    };
+    writeMirror('settings', scope, mirrorValue);
+    if (data?.settings?.brand_id || data?.settings?.client_id) {
+      const serverScope = scopeOf(data.settings.brand_id || resolvedBrandId, data.settings.client_id || resolvedClientId);
+      if (serverScope !== scope) writeMirror('settings', serverScope, mirrorValue);
+    }
     return { ...data, source: 'kv' };
   } catch (error) {
     if (error?.code !== 'network_error' && error?.code !== 'unreachable') throw error;
-    const cached = readMirror('settings', scopeOf(payload.brand_id, clientId), { settings: null });
+    const cached = readMirror('settings', scope, { settings: null });
     const merged = { ...(cached?.settings || {}), ...payload };
-    writeMirror('settings', scopeOf(payload.brand_id, clientId), { ok: true, settings: merged });
+    writeMirror('settings', scope, { ok: true, exists: true, settings: merged });
     return { ok: true, created: !cached?.settings, settings: merged, source: 'mirror' };
   }
 }
@@ -165,7 +197,7 @@ function collectionOf(kind) {
 
 export async function listRows(kind, { brandId = '', clientId = '', scope = 'brand_or_client' } = {}) {
   const entry = collectionOf(kind);
-  const data = await readOrMirror(entry.read, { brand_id: brandId, scope }, kind, brandId, clientId, {
+  const data = await readOrMirror(entry.read, { brand_id: String(brandId || '').trim(), scope }, kind, brandId, clientId, {
     ok: true,
     rows: [],
   });
@@ -174,18 +206,19 @@ export async function listRows(kind, { brandId = '', clientId = '', scope = 'bra
 
 export async function upsertRow(kind, row = {}, { brandId = '', clientId = '' } = {}) {
   const entry = collectionOf(kind);
-  const payload = { ...(row || {}), brand_id: brandId || row?.brand_id || '' };
+  const resolvedBrandId = String(brandId || row?.brand_id || '').trim();
+  const resolvedClientId = String(clientId || row?.client_id || '').trim();
+  const payload = { ...(row || {}), brand_id: resolvedBrandId };
+  const scope = scopeOf(resolvedBrandId, resolvedClientId);
   try {
     const data = await request('write', entry.write, { method: 'POST', body: payload });
+    if (data?.row) updateRowMirror(kind, scope, data.row);
     return { ...data, source: 'kv' };
   } catch (error) {
     if (error?.code !== 'network_error' && error?.code !== 'unreachable') throw error;
-    const cached = readMirror(kind, scopeOf(payload.brand_id, clientId), { rows: [] });
-    const rows = Array.isArray(cached?.rows) ? cached.rows : [];
     const id = payload.id || `local_${Date.now()}`;
     const next = { ...payload, id, updated_at: new Date().toISOString() };
-    const merged = [next, ...rows.filter((entry2) => String(entry2.id) !== String(id))];
-    writeMirror(kind, scopeOf(payload.brand_id, clientId), { ok: true, rows: merged });
+    updateRowMirror(kind, scope, next);
     return { ok: true, row: next, source: 'mirror' };
   }
 }
@@ -193,13 +226,15 @@ export async function upsertRow(kind, row = {}, { brandId = '', clientId = '' } 
 export async function deleteRow(kind, id, { brandId = '', clientId = '' } = {}) {
   const entry = collectionOf(kind);
   if (!id) throw new SiteStoreError('An id is required.', 400, 'missing_id');
+  const resolvedBrandId = String(brandId || '').trim();
+  const scope = scopeOf(resolvedBrandId, clientId);
   try {
-    return await request('write', entry.write, { method: 'POST', body: { op: 'delete', id, brand_id: brandId } });
+    const data = await request('write', entry.write, { method: 'POST', body: { op: 'delete', id, brand_id: resolvedBrandId } });
+    removeRowMirror(kind, scope, id);
+    return data;
   } catch (error) {
     if (error?.code !== 'network_error' && error?.code !== 'unreachable') throw error;
-    const cached = readMirror(kind, scopeOf(brandId, clientId), { rows: [] });
-    const rows = (Array.isArray(cached?.rows) ? cached.rows : []).filter((row) => String(row.id) !== String(id));
-    writeMirror(kind, scopeOf(brandId, clientId), { ok: true, rows });
+    removeRowMirror(kind, scope, id);
     return { ok: true, deleted: id, source: 'mirror' };
   }
 }

@@ -18,7 +18,7 @@
 
 import { parseCheckoutPath, parseQueryParams, readSignatureParams } from './routes.js';
 import { guardCheckoutRequest, isAllowedRedirect } from './domain-guard.js';
-import { maybeAutoBookCourier } from './courier-auto.js';
+import { maybeAutoBookCourier, extractCustomerAddress, resolveCourierAutoConfig } from './courier-auto.js';
 // `order-notify-queue` consumer (customer order email + Telegram; DLQ `notify-dlq`).
 import { enqueueOrderNotification, handleOrderNotifyQueue } from './order-notify-queue.js';
 import { jsonError, jsonResponse, readBearer, readJsonBody, sanitizeText, timingSafeEqualText } from './http.js';
@@ -387,6 +387,20 @@ async function handleInvoiceCreate(request, env) {
     customer_name: fields.values.customer_name || '',
     customer_phone: fields.values.customer_phone || '',
     customer_email: fields.values.customer_email || customer.email || '',
+    customer_address: extractCustomerAddress({ ...body.value, fields: fields.values }),
+    delivery_zone: deliveryZone || '',
+    parcel_weight: (() => {
+      const w = Number(body.value.parcel_weight ?? body.value.weight ?? paylink.parcel_weight ?? paylink.weight);
+      return Number.isFinite(w) && w > 0 ? w : 0;
+    })(),
+    recipient_city: body.value.recipient_city ?? fields.values.recipient_city ?? paylink.recipient_city ?? '',
+    recipient_zone: body.value.recipient_zone ?? fields.values.recipient_zone ?? paylink.recipient_zone ?? '',
+    recipient_area: body.value.recipient_area ?? fields.values.recipient_area ?? paylink.recipient_area ?? '',
+    courier_auto: resolveCourierAutoConfig({
+      payload: body.value.courier_auto,
+      paylink,
+      brand,
+    }),
     // First-party Meta cookies captured now so the server-side Purchase fired on
     // `markInvoicePaid` (often from an SMS/DO path with no browser cookies) can
     // still attach `_fbp`/`_fbc`. Empty strings when the browser sent none.

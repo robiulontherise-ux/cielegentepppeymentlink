@@ -32,43 +32,43 @@ export const SERVICE_IDS = Object.freeze([
 ]);
 
 export const DEFAULT_SERVICES = Object.freeze([
-  { id: 'social_bot_base', name: 'Social Bot Base', price: 499, available: true, visible: true, category: 'ecommerce', serial: 1 },
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, available: true, visible: true, category: 'ecommerce', serial: 1 },
   { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, available: true, visible: true, category: 'ecommerce', serial: 2 },
-  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 399, available: true, visible: true, category: 'ecommerce', serial: 3 },
-  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 599, available: true, visible: true, category: 'ecommerce', serial: 4 },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, available: true, visible: true, category: 'ecommerce', serial: 3 },
+  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 600, available: true, visible: true, category: 'ecommerce', serial: 4 },
   { id: 'extra_channel', name: 'Extra Channel', price: 200, available: true, visible: true, category: 'ecommerce', serial: 5 },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, available: true, visible: true, category: 'ecommerce', serial: 6 },
-  { id: 'site_payment', name: 'Site Payment', price: 499, available: true, visible: true, category: 'ecommerce', serial: 7 },
-  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 399, available: true, visible: true, category: 'ecommerce', serial: 8 },
-  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 299, available: true, visible: true, category: 'ecommerce', serial: 9 },
-  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 599, available: true, visible: true, category: 'ecommerce', serial: 10 },
-  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 299, available: true, visible: true, category: 'ecommerce', serial: 11 },
-  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 799, available: true, visible: true, category: 'edtech', serial: 12 },
+  { id: 'site_payment', name: 'Site Payment', price: 500, available: true, visible: true, category: 'ecommerce', serial: 7 },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, available: true, visible: true, category: 'ecommerce', serial: 8 },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, available: true, visible: true, category: 'ecommerce', serial: 9 },
+  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, available: true, visible: true, category: 'ecommerce', serial: 10 },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, available: true, visible: true, category: 'ecommerce', serial: 11 },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, available: true, visible: true, category: 'edtech', serial: 12 },
 ]);
 
 export const DEFAULT_COMBOS = Object.freeze([
   {
     id: 'ecom_recommended',
     name: 'E-Com Recommended',
-    price: 2595,
+    price: 2600,
     includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
   },
   {
     id: 'ecom_autopilot_pro',
     name: 'E-Com Auto-Pilot Pro',
-    price: 2894,
+    price: 2900,
     includes: ['social_bot_base', 'order_mode_payment_link', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
   },
   {
     id: 'digital_recommended',
     name: 'Digital Recommended',
-    price: 2496,
+    price: 2500,
     includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi'],
   },
   {
     id: 'digital_autopilot_pro',
     name: 'Digital Auto-Pilot Pro',
-    price: 2795,
+    price: 2800,
     includes: ['digital_social_base', 'social_capi', 'site_payment', 'cname_edge_cache', 'site_capi', 'ai_ad_guard', 'web_ai_agent_widget'],
   },
 ]);

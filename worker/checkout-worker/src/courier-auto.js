@@ -28,17 +28,80 @@ function firstItem(invoice) {
   };
 }
 
+const ADDRESS_FIELD_KEYS = Object.freeze([
+  'customer_address',
+  'delivery_address',
+  'customer_address_line',
+  'shipping_address',
+  'address',
+]);
+
+export function extractCustomerAddress(invoice) {
+  for (const key of ADDRESS_FIELD_KEYS) {
+    const val = String(invoice?.[key] ?? '').trim();
+    if (val) return val;
+  }
+  const fields = invoice?.fields && typeof invoice.fields === 'object' ? invoice.fields : null;
+  if (fields) {
+    for (const key of ADDRESS_FIELD_KEYS) {
+      const val = String(fields[key] ?? '').trim();
+      if (val) return val;
+    }
+  }
+  return '';
+}
+
+function isFlagOn(value) {
+  return value === true || value === 'true' || value === 1 || value === '1';
+}
+
+export function resolveCourierAutoConfig({ payload = null, paylink = null, brand = null } = {}) {
+  const fromPayload = payload && typeof payload === 'object' ? payload : {};
+  const fromPaylink = paylink?.courier_auto && typeof paylink.courier_auto === 'object' ? paylink.courier_auto : {};
+  const rawBrand = brand?.raw && typeof brand.raw === 'object' ? brand.raw : (brand && typeof brand === 'object' ? brand : {});
+  const fromBrand = rawBrand?.courier_auto && typeof rawBrand.courier_auto === 'object' ? rawBrand.courier_auto : {};
+
+  const pick = (key, brandFlatKey) => {
+    if (fromPayload[key] !== undefined) return isFlagOn(fromPayload[key]);
+    if (fromPaylink[key] !== undefined) return isFlagOn(fromPaylink[key]);
+    if (fromBrand[key] !== undefined) return isFlagOn(fromBrand[key]);
+    if (brandFlatKey && rawBrand[brandFlatKey] !== undefined) return isFlagOn(rawBrand[brandFlatKey]);
+    return false;
+  };
+
+  return {
+    full_cod: pick('full_cod', 'auto_courier_on_full_cod'),
+    partial_cod: pick('partial_cod', 'auto_courier_on_advance'),
+    prepaid: pick('prepaid', 'auto_courier_on_prepaid'),
+  };
+}
+
 export function buildCourierParcel(invoice) {
-  const codDue = Number(invoice?.cod_due);
-  const total = Number(invoice?.total_amount ?? invoice?.payable_amount ?? 0);
-  const codAmount = Number.isFinite(codDue) && codDue > 0 ? codDue : (Number.isFinite(total) ? total : 0);
+  const rawCodDue = invoice?.cod_due;
+  const hasExplicitCodDue = rawCodDue !== undefined && rawCodDue !== null && rawCodDue !== '';
+  const codDue = Number(rawCodDue);
+  const rawTotal = Number(invoice?.total_amount ?? invoice?.payable_amount ?? 0);
+  const total = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
+  // Never fall back to total_amount when cod_due is explicitly 0 (prepaid / fully paid).
+  const codAmount = hasExplicitCodDue && Number.isFinite(codDue)
+    ? Math.max(0, codDue)
+    : total;
+  const declaredRaw = Number(invoice?.declared_value ?? invoice?.total_amount ?? invoice?.product_price ?? invoice?.payable_amount ?? codAmount);
+  const declaredValue = Number.isFinite(declaredRaw) && declaredRaw > 0 ? declaredRaw : codAmount;
+  const fields = invoice?.fields && typeof invoice.fields === 'object' ? invoice.fields : {};
+
   return {
     order_id: String(invoice?.order_id || invoice?.invoice_no || ''),
     recipient_name: String(invoice?.customer_name || ''),
     recipient_phone: String(invoice?.customer_phone || ''),
-    recipient_address: String(invoice?.customer_address || invoice?.delivery_address || invoice?.customer_address_line || ''),
-    delivery_area: String(invoice?.delivery_zone || ''),
+    recipient_address: extractCustomerAddress(invoice),
+    delivery_area: String(invoice?.delivery_zone || fields?.delivery_zone || ''),
+    recipient_city: invoice?.recipient_city ?? fields?.recipient_city ?? '',
+    recipient_zone: invoice?.recipient_zone ?? fields?.recipient_zone ?? '',
+    recipient_area: invoice?.recipient_area ?? fields?.recipient_area ?? '',
     cod_amount: codAmount,
+    total_amount: total,
+    declared_value: declaredValue,
     weight: Number(invoice?.parcel_weight) > 0 ? Number(invoice.parcel_weight) : 0.5,
     note: String(invoice?.product_name || '').slice(0, 200),
   };

@@ -3,24 +3,24 @@
   "currency": "BDT",
   "period_days": 30,
   "services": [
-    { "id": "social_bot_base", "name": "Social Bot Base", "price": 499, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "social_bot_base", "name": "Social Bot Base", "price": 500, "category": "ecommerce", "available": true, "visible": true },
     { "id": "order_mode_full_cod", "name": "Full COD Order Mode", "price": 0, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "order_mode_payment_link", "name": "Payment Link Order Mode", "price": 399, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "social_capi", "name": "Social CAPI (unlimited, no CNAME)", "price": 599, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "order_mode_payment_link", "name": "Payment Link Order Mode", "price": 400, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "social_capi", "name": "Social CAPI (unlimited, no CNAME)", "price": 600, "category": "ecommerce", "available": true, "visible": true },
     { "id": "extra_channel", "name": "Extra Channel", "price": 200, "category": "ecommerce", "available": true, "visible": true },
     { "id": "extra_ai_credits_3k", "name": "Extra 3K AI Credits", "price": 200, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "site_payment", "name": "Site Payment", "price": 499, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "web_ai_agent_widget", "name": "Web AI Agent Widget", "price": 399, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "cname_edge_cache", "name": "CNAME Edge Cache", "price": 299, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "site_capi", "name": "Site CAPI (requires CNAME Edge Cache)", "price": 599, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "ai_ad_guard", "name": "AI Ad Guard (6-hr audit + Telegram alert)", "price": 299, "category": "ecommerce", "available": true, "visible": true },
-    { "id": "digital_social_base", "name": "Digital & Course Social Bot Base", "price": 799, "category": "edtech", "available": true, "visible": true }
+    { "id": "site_payment", "name": "Site Payment", "price": 500, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "web_ai_agent_widget", "name": "Web AI Agent Widget", "price": 400, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "cname_edge_cache", "name": "CNAME Edge Cache", "price": 300, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "site_capi", "name": "Site CAPI (requires CNAME Edge Cache)", "price": 600, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "ai_ad_guard", "name": "AI Ad Guard (6-hr audit + Telegram alert)", "price": 300, "category": "ecommerce", "available": true, "visible": true },
+    { "id": "digital_social_base", "name": "Digital & Course Social Bot Base", "price": 800, "category": "edtech", "available": true, "visible": true }
   ],
   "combos": [
-    { "id": "ecom_recommended", "name": "E-Com Recommended", "price": 2595, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
-    { "id": "ecom_autopilot_pro", "name": "E-Com Auto-Pilot Pro", "price": 2894, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] },
-    { "id": "digital_recommended", "name": "Digital Recommended", "price": 2496, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
-    { "id": "digital_autopilot_pro", "name": "Digital Auto-Pilot Pro", "price": 2795, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] }
+    { "id": "ecom_recommended", "name": "E-Com Recommended", "price": 2600, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
+    { "id": "ecom_autopilot_pro", "name": "E-Com Auto-Pilot Pro", "price": 2900, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] },
+    { "id": "digital_recommended", "name": "Digital Recommended", "price": 2500, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },
+    { "id": "digital_autopilot_pro", "name": "Digital Auto-Pilot Pro", "price": 2800, "includes": ["digital_social_base", "social_capi", "site_payment", "cname_edge_cache", "site_capi", "ai_ad_guard", "web_ai_agent_widget"] }
   ],
   "edtech_media": {
     "profit_margin": 0.5,

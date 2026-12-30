@@ -38,8 +38,8 @@ const slugify = (value: any, fallback: string): string => {
 export default function App(props: { builderUser?: any, activeSiteId?: string, sharedContext?: SharedDashboardPageContext, onNavigateUpload?: () => void, onBackToHub?: () => void } = {}) {
   const { builderUser, activeSiteId, sharedContext, onNavigateUpload } = props;
   const isSharedMode = Boolean(sharedContext);
-  const dataOwnerId = sharedContext?.clientId || builderUser?.id;
-  const dataBrandId = sharedContext?.brandId;
+  const dataOwnerId = sharedContext?.clientId || builderUser?.id || '';
+  const dataBrandId = sharedContext?.brandId || activeSiteId || '';
 
   // If this site app is loaded on checkout subdomain or checkout path/session, render the CheckoutPage directly
   const isCheckoutRequest = 
@@ -210,28 +210,32 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
   const fetchSiteData = useCallback(async () => {
     try {
       let settingsData: any = null;
-      let targetClientId: string | null = null;
-      let targetBrandId: string | null = dataBrandId || null;
+      let settingsExist = false;
+      let targetClientId: string | null = dataOwnerId || null;
+      let targetBrandId: string | null = dataBrandId || activeSiteId || null;
 
       if (isSharedMode) {
         await verifySharedAccess('view');
         targetClientId = dataOwnerId || null;
         const result = await getSiteSettings({ clientId: dataOwnerId || '', brandId: targetBrandId || '' });
-        settingsData = result.settings;
+        settingsExist = result.exists === true;
+        settingsData = settingsExist ? result.settings : null;
       } else if (activeSiteId) {
         // The brand id is the site id (one site_settings document per brand).
         const result = await getSiteSettings({
-          clientId: builderUser?.id || '',
+          clientId: dataOwnerId || builderUser?.id || '',
           brandId: activeSiteId,
           siteId: activeSiteId,
         });
-        settingsData = result.settings;
+        settingsExist = result.exists === true;
+        settingsData = settingsExist ? result.settings : null;
         if (settingsData?.client_id) targetClientId = settingsData.client_id;
       } else if (builderUser?.id) {
         // Legacy mode (first site for the user): newest client-scoped settings document.
-        targetClientId = builderUser.id;
-        const result = await getSiteSettings({ clientId: builderUser.id });
-        settingsData = result.settings;
+        targetClientId = dataOwnerId || builderUser.id;
+        const result = await getSiteSettings({ clientId: targetClientId });
+        settingsExist = result.exists === true;
+        settingsData = settingsExist ? result.settings : null;
       } else {
         // Public storefront: resolve the hostname through the anonymous KV route.
         const params = new URLSearchParams(window.location.search);
@@ -249,13 +253,14 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
             subdomain,
           });
           settingsData = result.settings;
+          settingsExist = Boolean(result.settings);
         } catch (publicError) {
           console.warn('No public site is registered for this hostname yet.', publicError);
         }
         if (settingsData?.client_id) targetClientId = settingsData.client_id;
       }
-      
-      if (settingsData) {
+
+      if (settingsExist && settingsData) {
         setSiteSettings(settingsData);
 
         // Subdomain to Custom Domain 301/Canonical Redirect:
@@ -268,8 +273,10 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
             return;
           }
         }
+      } else {
+        setSiteSettings(null);
       }
-      
+
       // Set browser tab title & favicon to the client's custom brand
       if (settingsData?.site_name?.trim()) {
         updateBrowserTabAndFavicon(
@@ -677,15 +684,17 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
         ? siteSettings.client_id
         : null;
 
-    const siteId = siteSettings?.id || settings.id || 'default';
+    const resolvedOwnerId = String(dataOwnerId || builderUser?.id || effectiveClientId || '').trim();
+    const resolvedBrandId = String(settings.brand_id || siteSettings?.brand_id || dataBrandId || activeSiteId || '').trim();
+    const siteId = siteSettings?.id || settings.id || resolvedBrandId || 'default';
     const sitePayload: any = {
       ...siteSettings,
       ...settings,
       id: siteId,
       site_name: settings.site_name?.trim() || siteSettings?.site_name || 'My Site',
     };
-    if (dataOwnerId || effectiveClientId) sitePayload.client_id = dataOwnerId || effectiveClientId;
-    if (isSharedMode) sitePayload.brand_id = dataBrandId;
+    if (resolvedOwnerId) sitePayload.client_id = resolvedOwnerId;
+    if (resolvedBrandId) sitePayload.brand_id = resolvedBrandId;
     if (!isSharedMode && sitePayload.website_service_active === undefined) sitePayload.website_service_active = true;
     if (!isSharedMode && !sitePayload.website_service_expires_at) {
       sitePayload.website_service_expires_at = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -695,8 +704,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, s
     // One KV document per brand (`section:site:{client_id}:{brand_id}:settings`). The
     // Worker also mirrors the routing record so gatewayworker resolves the hostname.
     const saved = await saveSiteSettings(sitePayload, {
-      brandId: String(sitePayload.brand_id || dataBrandId || ''),
-      clientId: String(sitePayload.client_id || ''),
+      brandId: resolvedBrandId,
+      clientId: resolvedOwnerId,
     });
 
     // A freelancer may manage an existing site but cannot initialize a new paid site.

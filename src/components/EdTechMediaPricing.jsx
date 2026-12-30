@@ -64,7 +64,7 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
             Recorded Class (Secure Video CDN) ও Live Class (Live Video SFU) ক্যালকুলেটর
           </h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            ১ ডলার = ৳{USD_TO_BDT_RATE} (দশমিক হলে +১ রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—Secure Video CDN নিজেই YouTube-এর মতো Auto Quality বানায়।
+            ১ ডলার = ৳{USD_TO_BDT_RATE} (পরবর্তী ৫-এর গুণিতকে রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—Secure Video CDN নিজেই YouTube-এর মতো Auto Quality বানায়।
           </p>
         </div>
         <div className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">

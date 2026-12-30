@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Globe, UploadCloud, ArrowRight, Code, Box, FolderGit2, Loader2, Plus, FileText, Server, AlertCircle, X, ShoppingCart, GraduationCap, Lock } from 'lucide-react';
+import { Globe, UploadCloud, ArrowRight, Box, FolderGit2, Loader2, Plus, ShoppingCart, GraduationCap, Lock, AlertCircle } from 'lucide-react';
 import MySiteApp from "../../mysite/App";
 import { supabase } from "./siteBridge";
 import { getSiteSettings, saveSiteSettings } from "../../lib/siteStore";
@@ -47,14 +47,33 @@ export default function WebsiteBuilderHub({
   };
   const [isLoading, setIsLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-  const [showHostingModal, setShowHostingModal] = useState(false);
   const [selectedSiteId, setSelectedSiteId] = useState('');
 
   // New state for brand logic
   const [brandSiteExists, setBrandSiteExists] = useState(false);
+  const [siteLoadError, setSiteLoadError] = useState('');
+  const [siteLookupDone, setSiteLookupDone] = useState(false);
   const [subdomain, setSubdomain] = useState('');
   // Site type must be picked before Create/Initialize unlocks (ecommerce | edtech).
   const [siteType, setSiteType] = useState<'' | 'ecommerce' | 'edtech'>('');
+
+  const ownerId = String(sharedContext?.clientId || user?.id || '').trim();
+  const activeBrandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+  const viewStorageKey = ownerId && activeBrandId ? `sa_wb_active_view:${ownerId.toLowerCase()}:${activeBrandId}` : '';
+
+  const changeActiveView = (nextView: string) => {
+    setActiveView(nextView);
+    if (!viewStorageKey) return;
+    try {
+      if (nextView === 'no_code' || nextView === 'brand_selection') {
+        window.sessionStorage.setItem(viewStorageKey, nextView);
+      } else {
+        window.sessionStorage.removeItem(viewStorageKey);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const showToast = (message: string, type: 'success' | 'error') => {
     setToast({ message, type });
@@ -79,30 +98,51 @@ export default function WebsiteBuilderHub({
   // Resolve existing sites created by either the current brand flow or the
   // earlier client-scoped flow, without changing any saved site content.
   useEffect(() => {
+    let cancelled = false;
     const findExistingSite = async () => {
-      const ownerId = sharedContext?.clientId || user?.id;
-      const brandId = sharedContext?.brandId || selectedBrand;
-      if (!brandId || !ownerId) {
+      if (!activeBrandId || !ownerId) {
         setBrandSiteExists(false);
         setSelectedSiteId('');
+        setSiteLoadError('');
+        setSiteLookupDone(false);
         return;
       }
 
+      setSiteLoadError('');
+      setSiteLookupDone(false);
       try {
         await verifySharedAccess('view');
         // One KV document per brand (`section:site:{client}:{brand}:settings`). The Worker
         // also falls back to the legacy client-scoped document, so no extra lookup is needed.
-        const result = await getSiteSettings({ clientId: ownerId, brandId });
-        setBrandSiteExists(result.exists);
-        setSelectedSiteId(result.exists ? String(result.settings?.id || brandId) : '');
+        const result = await getSiteSettings({ clientId: ownerId, brandId: activeBrandId });
+        if (cancelled) return;
+        setBrandSiteExists(result.exists === true);
+        setSelectedSiteId(result.exists ? String(result.settings?.brand_id || result.settings?.id || activeBrandId) : '');
+        setSiteLookupDone(true);
+
+        if (result.exists === true && viewStorageKey) {
+          try {
+            const savedView = window.sessionStorage.getItem(viewStorageKey);
+            if (savedView === 'no_code' || savedView === 'brand_selection') {
+              setActiveView((prev) => (prev === 'hub' ? savedView : prev));
+            }
+          } catch {
+            // ignore storage errors
+          }
+        }
       } catch (error: any) {
-        setBrandSiteExists(false);
-        setSelectedSiteId('');
-        showToast(error?.message || 'Unable to verify Website Builder access.', 'error');
+        if (cancelled) return;
+        const message = error?.message || 'Unable to load website settings right now. Please retry before creating a new site.';
+        setSiteLoadError(message);
+        setSiteLookupDone(false);
+        showToast(message, 'error');
       }
     };
     findExistingSite();
-  }, [selectedBrand, user?.id, sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey, isSharedMode]);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeBrandId, ownerId, viewStorageKey, sharedContext?.clientId, sharedContext?.brandId, sharedContext?.pageKey, isSharedMode]);
 
   useEffect(() => {
     if (isSharedMode) {
@@ -138,13 +178,26 @@ export default function WebsiteBuilderHub({
     setIsLoading(true);
     try {
       await verifySharedAccess('edit');
-      const ownerId = sharedContext?.clientId || user.id;
-      const brandId = sharedContext?.brandId || selectedBrand;
+      const resolvedOwnerId = String(sharedContext?.clientId || user.id || '').trim();
+      const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+
+      // Safety guard: never overwrite an existing brand site with blank defaults.
+      const existingCheck = await getSiteSettings({ clientId: resolvedOwnerId, brandId });
+      if (existingCheck.exists && existingCheck.settings) {
+        setBrandSiteExists(true);
+        setSelectedSiteId(String(existingCheck.settings?.brand_id || existingCheck.settings?.id || brandId));
+        setSiteLoadError('');
+        setSiteLookupDone(true);
+        showToast("Opened your existing brand website without overwriting saved settings.", "success");
+        changeActiveView('no_code');
+        return;
+      }
+
       // One KV document per brand — the Worker also mirrors the gatewayworker routing
       // record and the brand record in BRAND_KV.
       const created = await saveSiteSettings({
         id: brandId, // brand_id doubles as the site_settings id (1:1)
-        client_id: ownerId,
+        client_id: resolvedOwnerId,
         brand_id: brandId,
         owner_email: user?.email || null,
         subdomain: `${subdomain.trim().toLowerCase()}.socialagent.site`,
@@ -159,12 +212,15 @@ export default function WebsiteBuilderHub({
         website_service_active: true,
         website_service_expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
         service_status: 'active'
-      }, { brandId, clientId: ownerId });
+      }, { brandId, clientId: resolvedOwnerId });
 
-      setSelectedSiteId(String(created?.settings?.id || brandId));
+      setBrandSiteExists(true);
+      setSelectedSiteId(String(created?.settings?.brand_id || created?.settings?.id || brandId));
+      setSiteLoadError('');
+      setSiteLookupDone(true);
 
       showToast("Website backend initialized successfully!", "success");
-      setActiveView('no_code');
+      changeActiveView('no_code');
     } catch (error: any) {
       console.error("Error saving site_settings:", error);
       showToast(`Failed to initialize website creation: ${error.message || 'Unknown storage error'}.`, "error");
@@ -174,7 +230,7 @@ export default function WebsiteBuilderHub({
   };
 
   const handleManageSite = () => {
-    setActiveView('no_code');
+    changeActiveView('no_code');
   };
 
   const toastEl = toast && (
@@ -192,7 +248,7 @@ export default function WebsiteBuilderHub({
     return (
       <div className="w-full bg-slate-950 rounded-2xl relative shadow-2xl border border-slate-800/80 overflow-hidden">
         {toastEl}
-        <MySiteApp builderUser={user} activeSiteId={selectedSiteId || selectedBrand} sharedContext={sharedContext} onNavigateUpload={() => setActiveView('upload')} onBackToHub={() => setActiveView('hub')} />
+        <MySiteApp builderUser={user} activeSiteId={selectedSiteId || selectedBrand} sharedContext={sharedContext} onNavigateUpload={() => changeActiveView('upload')} onBackToHub={() => changeActiveView('hub')} />
       </div>
     );
   }
@@ -201,7 +257,7 @@ export default function WebsiteBuilderHub({
     return (
       <div className="max-w-2xl mx-auto relative">
         {toastEl}
-        <button onClick={() => setActiveView('hub')} className="text-slate-400 hover:text-white mb-6 flex items-center gap-2">
+        <button onClick={() => changeActiveView('hub')} className="text-slate-400 hover:text-white mb-6 flex items-center gap-2">
           &larr; Back to Options
         </button>
         <div className="bg-slate-900 border border-slate-800 p-8 rounded-2xl flex flex-col items-center text-center">
@@ -233,13 +289,20 @@ export default function WebsiteBuilderHub({
                 ))}
               </select>
 
+              {siteLoadError && (
+                <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-xl mb-4 text-red-300 text-sm flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{siteLoadError}</span>
+                </div>
+              )}
+
               {selectedBrand && brandSiteExists && (
                 <div className="bg-emerald-500/10 border border-emerald-500/20 p-4 rounded-xl mb-4 text-emerald-400 text-sm flex items-center justify-center">
                   A website is already created for this brand.
                 </div>
               )}
 
-              {selectedBrand && !brandSiteExists && (
+              {selectedBrand && !brandSiteExists && !siteLoadError && (
                 <div className="mb-4">
                   <label className="block text-sm font-medium text-slate-300 mb-2">Site Type</label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -312,9 +375,9 @@ export default function WebsiteBuilderHub({
                 </button>
               ) : (
                 <button
-                  disabled={!selectedBrand || !siteType || !subdomain || isLoading}
+                  disabled={!selectedBrand || !siteType || !subdomain || isLoading || Boolean(siteLoadError) || !siteLookupDone}
                   onClick={handleConfirmCreate}
-                  title={!siteType ? 'Select a site type first' : undefined}
+                  title={siteLoadError ? siteLoadError : (!siteType ? 'Select a site type first' : undefined)}
                   className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
                 >
                   {!siteType ? <Lock className="w-4 h-4" /> : null}
@@ -331,7 +394,7 @@ export default function WebsiteBuilderHub({
   if (activeView === 'upload') {
     return (
       <div className="max-w-5xl mx-auto">
-        <button onClick={() => setActiveView('hub')} className="text-slate-400 hover:text-white mb-6 flex items-center gap-2">
+        <button onClick={() => changeActiveView('hub')} className="text-slate-400 hover:text-white mb-6 flex items-center gap-2">
           &larr; Back to Options
         </button>
 
@@ -423,19 +486,19 @@ const { row } = await res.json()`}
   }
 
   return (
-    <div className="max-w-5xl mx-auto relative">
+    <div className="max-w-4xl mx-auto relative">
       {toastEl}
       <div className="mb-10">
         <h1 className="text-3xl font-bold text-white mb-3">Website Builder Hub</h1>
         <p className="text-slate-400 max-w-2xl text-lg">
-          Choose how you want to build your platform. Use our lightning-fast No-Code builder powered by Social Agent Cloud, or upload your own custom backend infrastructure.
+          Build and manage your brand&apos;s storefront with our lightning-fast No-Code builder powered by Social Agent Cloud.
         </p>
       </div>
-      <div className="grid md:grid-cols-2 gap-6">
-        {/* Option 1: No-Code */}
+      <div className="grid grid-cols-1 gap-6">
+        {/* No-Code Website Builder */}
         <div
-          onClick={() => setActiveView('brand_selection')}
-          className="bg-slate-900 border border-slate-800 p-8 rounded-2xl cursor-pointer hover:border-cyan-500/50 hover:shadow-[0_0_30px_-5px_rgba(6,182,212,0.15)] transition-all group"
+          onClick={() => changeActiveView('brand_selection')}
+          className="bg-slate-900 border border-slate-800 p-8 sm:p-10 rounded-2xl cursor-pointer hover:border-cyan-500/50 hover:shadow-[0_0_30px_-5px_rgba(6,182,212,0.15)] transition-all group"
         >
           <div className="w-14 h-14 bg-cyan-500/10 rounded-xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
             <Globe className="w-7 h-7 text-cyan-400" />
@@ -443,84 +506,14 @@ const { row } = await res.json()`}
           <h2 className="text-2xl font-bold text-white mb-3">
             Build No-Code Website
           </h2>
-          <p className="text-slate-400 mb-6 line-clamp-3">
+          <p className="text-slate-400 mb-6 max-w-2xl">
             Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global Social Agent Edge Network for infinite scalability.
           </p>
           <div className="flex items-center text-cyan-400 font-medium group-hover:gap-2 transition-all">
             Start Building <ArrowRight className="w-4 h-4 ml-1" />
           </div>
         </div>
-
-        {/* Option 2: Hosting + Cloud VPS (normal merchant placeholder only) */}
-        {!isSharedMode && <div
-          onClick={() => setShowHostingModal(true)}
-          className="bg-slate-900 border border-slate-800 p-8 rounded-2xl cursor-pointer hover:border-blue-500/50 hover:shadow-[0_0_30px_-5px_rgba(59,130,246,0.15)] transition-all group relative"
-        >
-          <div className="w-14 h-14 bg-blue-500/10 rounded-xl flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-            <Server className="w-7 h-7 text-blue-400" />
-          </div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[11px] font-semibold mb-2">
-            WooCommerce, Laravel & All Custom Websites
-          </div>
-          <h2 className="text-2xl font-bold text-white mb-3">
-            Hosting + Social Agent Cloud VPS
-          </h2>
-          <p className="text-slate-400 mb-6 line-clamp-3 text-sm leading-relaxed">
-            Already have a WooCommerce, WordPress, Laravel, or custom backend? Deploy your code on our high-speed Social Agent Dedicated Hosting + Cloud VPS infrastructure with instant SSL and global CDN.
-          </p>
-          <div className="flex items-center text-blue-400 font-medium group-hover:gap-2 transition-all text-sm">
-            Deploy on Cloud VPS <ArrowRight className="w-4 h-4 ml-1" />
-          </div>
-        </div>}
       </div>
-
-      {/* Hosting + VPS Coming Soon Warning Modal */}
-      {showHostingModal && (
-        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-700/80 rounded-2xl p-6 sm:p-7 max-w-lg w-full shadow-2xl relative space-y-4">
-            <button
-              onClick={() => setShowHostingModal(false)}
-              className="absolute top-4 right-4 p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
-              <AlertCircle className="w-6 h-6" />
-            </div>
-
-            <div>
-              <h3 className="text-lg font-bold text-white">
-                Social Agent High-Speed Hosting + Cloud VPS
-              </h3>
-              <p className="text-xs text-amber-400 font-medium mt-0.5">
-                WooCommerce, WordPress, Laravel & All Custom Websites
-              </p>
-            </div>
-
-            <div className="p-4 bg-slate-950 border border-amber-500/30 rounded-xl text-slate-200 text-sm leading-relaxed space-y-2">
-              <p className="font-semibold text-amber-300">
-                প্রিয় মার্চেন্ট,
-              </p>
-              <p>
-                খুব দ্রুতই আমাদের <strong>Social Agent Dedicated Hosting + Cloud VPS</strong> সার্ভিস পুরোদমে চালু হতে যাচ্ছে।
-              </p>
-              <p className="text-xs text-slate-300">
-                খুব শীঘ্রই আপনি সরাসরি আপনার WooCommerce, WordPress, Laravel সহ যেকোনো কাস্টম সাইটের জিপ ফাইল এখানে ডিপ্লয় করতে পারবেন এবং ডেডিকেটেড হাই-স্পিড সার্ভারের সুবিধা উপভোগ করতে পারবেন।
-              </p>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-2">
-              <button
-                onClick={() => setShowHostingModal(false)}
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-sm transition-all"
-              >
-                বুঝেছি, ধন্যবাদ
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -98,6 +98,9 @@ export function normalizeCourierConfig(raw) {
     store_id: text(input.store_id, 80),
     access_token: text(input.access_token, 500),
     delivery_area_id: text(input.delivery_area_id, 80),
+    recipient_city: text(input.recipient_city, 80),
+    recipient_zone: text(input.recipient_zone, 80),
+    recipient_area: text(input.recipient_area, 80),
     // Paperfly: paperflykey + merchant username/password.
     paperfly_key: text(input.paperfly_key, 200),
     merchant_username: text(input.merchant_username, 120),
@@ -149,6 +152,33 @@ function toGrams(weightKg) {
   return Math.max(1, Math.round(num * 1000));
 }
 
+export function normalizeBdPhone(raw) {
+  const cleaned = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!cleaned) return '';
+  let digits = cleaned.replace(/\D/g, '');
+  if (digits.startsWith('8801') && digits.length === 13) {
+    digits = digits.slice(2);
+  } else if (digits.startsWith('008801') && digits.length === 15) {
+    digits = digits.slice(4);
+  } else if (digits.startsWith('1') && digits.length === 10) {
+    digits = `0${digits}`;
+  }
+  return digits || cleaned.replace(/[\s-]+/g, '').slice(0, 32);
+}
+
+const REDX_AREA_LABELS = Object.freeze({
+  inside_dhaka: 'Dhaka',
+  sub_dhaka: 'Sub Dhaka',
+  outside_dhaka: 'Outside Dhaka',
+});
+
+export function mapRedxDeliveryArea(raw) {
+  const text = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!text) return 'Dhaka';
+  const mapped = REDX_AREA_LABELS[text.toLowerCase()];
+  return mapped || text;
+}
+
 export function normalizeParcel(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   const text = (value, max = 200) => String(value === null || value === undefined ? '' : value).trim().slice(0, max);
@@ -159,7 +189,7 @@ export function normalizeParcel(raw) {
   return {
     order_id: text(input.order_id || input.invoice_no, 120),
     recipient_name: text(input.recipient_name || input.name, 120),
-    recipient_phone: text(input.recipient_phone || input.phone, 32),
+    recipient_phone: normalizeBdPhone(input.recipient_phone || input.phone).slice(0, 32),
     recipient_address: text(input.recipient_address || input.address, 300),
     delivery_area: text(input.delivery_area || input.area, 120),
     delivery_area_id: text(input.delivery_area_id, 80),
@@ -167,6 +197,8 @@ export function normalizeParcel(raw) {
     recipient_zone: text(input.recipient_zone, 80),
     recipient_area: text(input.recipient_area, 80),
     cod_amount: money(input.cod_amount),
+    total_amount: money(input.total_amount),
+    declared_value: money(input.declared_value),
     weight: money(input.weight) || 0.5,
     note: text(input.note, 200),
   };
@@ -227,9 +259,12 @@ export function buildCourierRequest(config, parcel) {
       amount_to_collect: item.cod_amount,
       special_instruction: item.note,
     };
-    if (item.recipient_city) pathaoBody.recipient_city = Number(item.recipient_city) || item.recipient_city;
-    if (item.recipient_zone) pathaoBody.recipient_zone = Number(item.recipient_zone) || item.recipient_zone;
-    if (item.recipient_area) pathaoBody.recipient_area = Number(item.recipient_area) || item.recipient_area;
+    const city = item.recipient_city || value.recipient_city;
+    const zone = item.recipient_zone || value.recipient_zone;
+    const area = item.recipient_area || value.recipient_area;
+    if (city) pathaoBody.recipient_city = Number(city) || city;
+    if (zone) pathaoBody.recipient_zone = Number(zone) || zone;
+    if (area) pathaoBody.recipient_area = Number(area) || area;
     return {
       ok: true,
       provider: 'pathao',
@@ -306,13 +341,13 @@ export function buildCourierRequest(config, parcel) {
     body: {
       customer_name: item.recipient_name,
       customer_phone: item.recipient_phone,
-      delivery_area: item.delivery_area || 'Dhaka',
+      delivery_area: mapRedxDeliveryArea(item.delivery_area),
       delivery_area_id: Number(value.delivery_area_id) || value.delivery_area_id,
       customer_address: item.recipient_address,
       merchant_invoice_id: item.order_id || `order-${currentTimestamp()}`,
       cash_collection_amount: item.cod_amount,
       parcel_weight: toGrams(item.weight),
-      value: item.cod_amount,
+      value: Math.max(0, Number(item.declared_value || item.total_amount || item.cod_amount || 0)),
     },
   };
 }
