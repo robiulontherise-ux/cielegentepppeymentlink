@@ -36,7 +36,10 @@ import {
   X,
   Search,
   Globe,
-  GraduationCap
+  GraduationCap,
+  Copy,
+  Video,
+  ChevronDown
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -358,6 +361,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   
   // Custom Display Options
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  const [showSeoPanel, setShowSeoPanel] = useState(false);
+  const [showProductPanel, setShowProductPanel] = useState(false);
   const [showDetailsBtn, setShowDetailsBtn] = useState(true);
   const [showShareBtn, setShowShareBtn] = useState(true);
   const [showThumbnail, setShowThumbnail] = useState(true);
@@ -378,6 +383,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postSerial, setPostSerial] = useState<number | ''>('');
   const [courseId, setCourseId] = useState('');
   const [postPrice, setPostPrice] = useState<number>(0);
+  const [syncToSocialAgent, setSyncToSocialAgent] = useState(false);
+  const [postVideoUrl, setPostVideoUrl] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
 
@@ -937,13 +944,21 @@ ${defaultHomeContent}`
     setDesignerBusy(true);
     setDesignerNote(singleBlockId ? 'Regenerating this block (12 credits)…' : 'Generating your post draft (35 credits)…');
     try {
+      const mediaRefs: string[] = [];
+      if (postThumbnail.trim()) mediaRefs.push(`Thumbnail/Image URL: ${postThumbnail.trim()}`);
+      if (postVideoUrl.trim()) mediaRefs.push(`Video URL: ${postVideoUrl.trim()}`);
+      const enrichedPrompt = mediaRefs.length
+        ? `${designerPrompt.trim()}\n\nMedia references:\n${mediaRefs.join('\n')}`.trim()
+        : designerPrompt;
       const data = await designerApi('/generate', {
         method: 'POST',
         body: {
           brand_id: designerBrandId,
           site_kind: designerKind,
-          prompt: designerPrompt,
+          prompt: enrichedPrompt,
           title: postTitle.trim(),
+          thumbnail: postThumbnail.trim() || undefined,
+          video_url: postVideoUrl.trim() || undefined,
           language: 'en',
           category: categories.find((c) => c.id === postCategory)?.slug || 'general',
           block_id: singleBlockId,
@@ -1089,6 +1104,12 @@ ${defaultHomeContent}`
     setPostSerial('');
     setCourseId('');
     setPostPrice(0);
+    setSyncToSocialAgent(false);
+    setPostVideoUrl('');
+    setShowSettingsPanel(false);
+    setShowSeoPanel(false);
+    setShowProductPanel(false);
+    setShowThumbnailShaper(false);
     setPostContent(`# New Admission Module
 
 Write comprehensive lecture notes, problem sets, and key insights here.
@@ -1123,6 +1144,10 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setShowThumbnail(p.show_thumbnail ?? true);
     setShowFullPost(p.show_full_post ?? false);
     setShowAsLanding(p.show_as_landing ?? false);
+    setShowSettingsPanel(false);
+    setShowSeoPanel(false);
+    setShowProductPanel(false);
+    setShowThumbnailShaper(false);
     setProductType(p.product_type || 'physical');
     setDigitalSettings(p.digital_settings || { buttons: [] });
     setProductStock(typeof p.stock === 'number' ? p.stock : -1);
@@ -1134,6 +1159,9 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostSerial(typeof p.serial === 'number' ? p.serial : '');
     setCourseId(p.course_id || '');
     setPostPrice(typeof p.price === 'number' ? p.price : 0);
+    const editAny: any = p as any;
+    setSyncToSocialAgent(Boolean(editAny.sync_to_social_agent ?? editAny.digital_settings?.sync_to_social_agent ?? false));
+    setPostVideoUrl(String(editAny.video_url ?? editAny.digital_settings?.video_url ?? ''));
     // Prompt 6: restore structured designer blocks/shape when this post
     // was published by the AI Designer (stored on the Post record).
     const anyPost: any = p as any;
@@ -1231,7 +1259,14 @@ ${effectiveContent}`
       code_language: isLiveCode ? (codeLanguage || 'live_html') : undefined,
       is_custom_page: isCustomPage,
       product_type: productType,
-      digital_settings: digitalSettings,
+      digital_settings: {
+        ...(digitalSettings || { buttons: [] }),
+        sync_to_social_agent: syncToSocialAgent,
+        ...(postVideoUrl.trim() ? { video_url: postVideoUrl.trim() } : { video_url: undefined }),
+      },
+      // Ready-to-wire Social Agent catalog / paylink sync flag + promo video URL metadata.
+      sync_to_social_agent: syncToSocialAgent,
+      ...(postVideoUrl.trim() ? { video_url: postVideoUrl.trim() } : {}),
       // Prompt 6 structured designer fields (same names the backend
       // mirror + storefront renderer consume). Kept as extra keys via
       // the typed cast below so older Post consumers stay untouched.
@@ -1263,7 +1298,7 @@ ${effectiveContent}`
       seo_description: effectiveSummary,
       seo_keywords: tagsArray,
       is_hidden: isCustomPage,
-    };
+    } as Post;
 
     // ---- No-Code Middle Worker publish (JWT + R2 thumbnail + serial), Supabase is the fallback ----
     const ncSite = siteSettings as any;
@@ -2526,136 +2561,111 @@ ${effectiveContent}`
               </div>
             </div>
 
-            {/* Basic Info Grid */}
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Post Title (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. BUET Math Master Volume 1"
-                  value={postTitle}
-                  onChange={(e) => {
-                    setPostTitle(e.target.value);
-                    if (!editingPost) handleAutoSlug(e.target.value || `post-${Date.now()}`);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Slug URL</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. buet-math-master-volume-1"
-                  value={postSlug}
-                  onChange={(e) => setPostSlug(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm font-mono focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-
-            {/* Category & Thumbnail */}
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Price (0 = Free)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={postPrice}
-                  onChange={(e) => setPostPrice(Number(e.target.value) || 0)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Serial (empty = auto max+1)</label>
-                <input
-                  type="number"
-                  min="1"
-                  placeholder="auto"
-                  value={postSerial}
-                  onChange={(e) => setPostSerial(e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Course ID (EdTech — auto-creates /account/course/:id)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. math-101"
-                  value={courseId}
-                  onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-sm font-mono focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-            </div>
-
-            {/* Category & Thumbnail */}
-            <div className="grid md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Category</label>
-                <select
-                  value={postCategory}
-                  onChange={(e) => setPostCategory(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                >
-                  {categories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">Thumbnail Image</label>
-                <div className="flex gap-2">
+            {/* 1. COMPACT SYSTEM / ROUTING METADATA BAR */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3.5 shadow-sm">
+              <div className={`grid gap-3 ${designerSiteKind === 'edtech' ? 'md:grid-cols-12' : 'md:grid-cols-12'}`}>
+                <div className={designerSiteKind === 'edtech' ? 'md:col-span-4' : 'md:col-span-5'}>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Slug URL <span className="text-rose-400">*</span>
+                  </label>
                   <input
-                    type="url"
-                    placeholder="Paste URL or upload..."
-                    value={postThumbnail}
-                    onChange={(e) => setPostThumbnail(e.target.value)}
-                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    type="text"
+                    required
+                    placeholder="e.g. smart-watch-t500"
+                    value={postSlug}
+                    onChange={(e) => setPostSlug(e.target.value)}
+                    className={`w-full px-3 py-2 rounded-xl bg-slate-950 border text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500 ${
+                      (() => {
+                        const normalized = postSlug.trim().toLowerCase();
+                        return normalized && posts.some((p) => p.id !== editingPost?.id && String(p.slug || '').trim().toLowerCase() === normalized);
+                      })()
+                        ? 'border-amber-500/70'
+                        : 'border-slate-700'
+                    }`}
                   />
-                  <div className="relative">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleImageUpload(e, false)}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                      disabled={isUploading || disableExternalEffects}
-                    />
-                    <button
-                      type="button"
-                      disabled={isUploading || disableExternalEffects}
-                      className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center h-full border border-slate-700"
-                    >
-                      {isUploading ? 'Uploading...' : 'Upload'}
-                    </button>
-                  </div>
+                  {(() => {
+                    const normalized = postSlug.trim().toLowerCase();
+                    const duplicate = normalized
+                      ? posts.find((p) => p.id !== editingPost?.id && String(p.slug || '').trim().toLowerCase() === normalized)
+                      : null;
+                    if (!duplicate) return null;
+                    return (
+                      <p className="mt-1 text-[11px] text-amber-300 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>Duplicate slug — already used by &ldquo;{duplicate.title || duplicate.slug}&rdquo;.</span>
+                      </p>
+                    );
+                  })()}
                 </div>
-                {/* Prompt 6 — ShapeShifter (Round Corners 0–100 + Circle Crop)
-                    directly inside the Thumbnail Image section. The cropped
-                    transparent PNG uploads through the existing R2 endpoint;
-                    shape metadata is saved with the post as CSS fallback. */}
-                <button
-                  type="button"
-                  onClick={() => setShowThumbnailShaper((value) => !value)}
-                  className="mt-2 px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold cursor-pointer"
-                >
-                  {showThumbnailShaper ? 'Hide ShapeShifter' : 'Shape image (Round / Circle)'}
-                </button>
-                {showThumbnailShaper && (
-                  <div className="mt-2">
-                    <ShapeShifterUploader
-                      site={designerSiteRef}
-                      folder="posts"
-                      initialShape={designerShape}
-                      onShapeChange={(meta: any) => setDesignerShape(meta)}
-                      onUploaded={({ url }: any) => { if (url && !String(url).startsWith('data:')) setPostThumbnail(url); }}
+
+                <div className={designerSiteKind === 'edtech' ? 'md:col-span-3' : 'md:col-span-4'}>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Category</label>
+                  <select
+                    value={postCategory}
+                    onChange={(e) => setPostCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                  >
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className={designerSiteKind === 'edtech' ? 'md:col-span-2' : 'md:col-span-3'}>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">Serial</label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="auto"
+                    value={postSerial}
+                    onChange={(e) => setPostSerial(e.target.value === '' ? '' : Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                {designerSiteKind === 'edtech' && (
+                  <div className="md:col-span-3">
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">Course ID (EdTech)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. math-101"
+                      value={courseId}
+                      onChange={(e) => setCourseId(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '-'))}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
                 )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2 border-t border-slate-800/80">
+                <div className="flex-1">
+                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                    Title (Optional — fallback / link label only; design your visible headline inside the editor)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Smart Watch T500"
+                    value={postTitle}
+                    onChange={(e) => {
+                      setPostTitle(e.target.value);
+                      if (!editingPost) handleAutoSlug(e.target.value || `post-${Date.now()}`);
+                    }}
+                    className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 text-xs focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+                <label className="sm:mt-5 flex items-center gap-2 px-3 py-2 rounded-xl bg-indigo-500/10 border border-indigo-500/25 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={syncToSocialAgent}
+                    onChange={(e) => setSyncToSocialAgent(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-500 rounded"
+                  />
+                  <span className="text-xs font-semibold text-indigo-200 whitespace-nowrap">
+                    Save to Social Agent Catalog &amp; Payment Link
+                  </span>
+                </label>
               </div>
             </div>
             
@@ -2711,229 +2721,241 @@ ${effectiveContent}`
               )}
             </div>
 
-            {/* SEO & SEARCH ENGINE OPTIMIZATION SECTION */}
-            {isCustomPage ? (
-              <div className="p-4 rounded-xl bg-slate-900/90 border border-amber-500/30 text-amber-300">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 shrink-0">
-                    <ShieldCheck className="w-5 h-5 text-amber-400" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-amber-200">🔒 কাস্টম হিডেন পেজ (Auto No-Index সক্রিয়)</h4>
-                    <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                      এই পোস্টটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের Social Agent Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
-                    </p>
-                    <p className="text-[11px] text-slate-400 mt-1.5">
-                      💡 আপনি যদি এটিকে গুগলে র‍্যাঙ্ক করাতে চান এবং সার্চে প্রদর্শন করতে চান, তবে ওপরের ডিসপ্লে সেটিংস থেকে <strong>"Make this a Custom Hidden Page"</strong> অপশনটির টিক তুলে দিন।
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-5 shadow-lg">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3 flex-wrap gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="p-2 rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                      <Sparkles className="w-4 h-4" />
+            {/* 2B. SEO & GOOGLE SEARCH PREVIEW — Collapsed by default */}
+            <div className="bg-slate-800/50 rounded-xl border border-slate-700/50 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowSeoPanel((v) => !v)}
+                className="w-full flex items-center justify-between p-4 bg-slate-800/80 hover:bg-slate-750 transition-colors cursor-pointer text-left focus:outline-none"
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Sparkles className="w-4 h-4 text-blue-400 shrink-0" />
+                  <span className="text-sm font-bold text-slate-200">SEO &amp; Google Search Preview</span>
+                  {isCustomPage ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                      No-Index (Hidden Page)
                     </span>
-                    <div>
-                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                        গুগল সার্চ ও সোশ্যাল এসইও অপটিমাইজেশন (SEO & Social Preview)
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          Auto-Index Active
-                        </span>
-                      </h3>
-                      <p className="text-xs text-slate-400">গুগল ও সোশ্যাল মিডিয়ায় কাস্টমাররা আপনার এই পোস্টটি ঠিক কেমন দেখবে তা নিয়ন্ত্রণ করুন।</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveGuideModal(guideDictionary.overview)}
-                    className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 cursor-pointer bg-indigo-500/10 px-3 py-1.5 rounded-lg border border-indigo-500/20 transition-colors hover:bg-indigo-500/20"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>SEO গাইডলাইন</span>
-                  </button>
+                  ) : (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      Auto-Index Active
+                    </span>
+                  )}
                 </div>
+                <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${showSeoPanel ? 'rotate-180' : ''}`} />
+              </button>
 
-                <div className="grid md:grid-cols-2 gap-5">
-                  {/* Left Column: Form Inputs */}
-                  <div className="space-y-4">
-                    {/* 1. SEO Meta Title */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                          <span>গুগল সার্চ টাইটেল (SEO Title)</span>
-                          <button
-                            type="button"
-                            onClick={() => setActiveGuideModal(guideDictionary.seoTitle)}
-                            className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
-                            title="কীভাবে লিখবেন তা দেখুন"
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                          </button>
-                        </label>
-                        <span className={`text-[10px] ${seoTitle.length > 60 ? 'text-amber-400' : 'text-slate-500'}`}>
-                          {seoTitle.length}/60 অক্ষর
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        placeholder={postTitle || "যেমন: T500 Smart Watch - 40% Off in Bangladesh"}
-                        value={seoTitle}
-                        onChange={(e) => setSeoTitle(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <p className="text-[11px] text-slate-500 mt-1">ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে মূল পোস্টের টাইটেলটি ব্যবহৃত হবে।</p>
-                    </div>
-
-                    {/* 2. Meta Description */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                          <span>গুগল মেটা ডেসক্রিপশন (Meta Description)</span>
-                          <button
-                            type="button"
-                            onClick={() => setActiveGuideModal(guideDictionary.seoDescription)}
-                            className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
-                            title="কীভাবে লিখবেন তা দেখুন"
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                          </button>
-                        </label>
-                        <span className={`text-[10px] ${seoDescription.length > 160 ? 'text-amber-400' : 'text-slate-500'}`}>
-                          {seoDescription.length}/160 অক্ষর
-                        </span>
-                      </div>
-                      <textarea
-                        rows={3}
-                        placeholder="যেমন: অরিজিনাল T500 স্মার্ট ওয়াচ পান মাত্র ৯৯০ টাকায়। ৭ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও সারাদেশে ক্যাশ অন ডেলিভারি সুবিধা..."
-                        value={seoDescription}
-                        onChange={(e) => setSeoDescription(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-emerald-400/90">
-                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                        <span>খালি রাখলে কন্টেন্টের প্রথম ১০০ অক্ষর স্বয়ংক্রিয়ভাবে ডেসক্রিপশন হিসেবে যুক্ত হবে।</span>
+              {showSeoPanel && (
+                <div className="p-4 border-t border-slate-700/50 bg-slate-900/60">
+                  {isCustomPage ? (
+                    <div className="p-4 rounded-xl bg-slate-900/90 border border-amber-500/30 text-amber-300">
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 shrink-0">
+                          <ShieldCheck className="w-5 h-5 text-amber-400" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-amber-200">🔒 কাস্টম হিডেন পেজ (Auto No-Index সক্রিয়)</h4>
+                          <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                            এই পোস্টটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের Social Agent Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1.5">
+                            💡 আপনি যদি এটিকে গুগলে র‍্যাঙ্ক করাতে চান এবং সার্চে প্রদর্শন করতে চান, তবে ওপরের ডিসপ্লে সেটিংস থেকে <strong>"Make this a Custom Hidden Page"</strong> অপশনটির টিক তুলে দিন।
+                          </p>
+                        </div>
                       </div>
                     </div>
-
-                    {/* 3. Keywords / Tags */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                          <span>ফোকাস কি-ওয়ার্ডস ও ট্যাগ (Keywords / Tags)</span>
-                          <button
-                            type="button"
-                            onClick={() => setActiveGuideModal(guideDictionary.seoKeywords)}
-                            className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
-                            title="কীভাবে লিখবেন তা দেখুন"
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                          </button>
-                        </label>
+                  ) : (
+                    <div className="space-y-5">
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-3 flex-wrap gap-2">
+                        <p className="text-xs text-slate-400">গুগল ও সোশ্যাল মিডিয়ায় কাস্টমাররা আপনার এই পোস্টটি ঠিক কেমন দেখবে তা নিয়ন্ত্রণ করুন।</p>
+                        <button
+                          type="button"
+                          onClick={() => setActiveGuideModal(guideDictionary.overview)}
+                          className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 cursor-pointer bg-indigo-500/10 px-3 py-1.5 rounded-lg border border-indigo-500/20 transition-colors hover:bg-indigo-500/20"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" />
+                          <span>SEO গাইডলাইন</span>
+                        </button>
                       </div>
-                      <input
-                        type="text"
-                        placeholder="smart watch, t500, online shopping, social agent"
-                        value={seoKeywords}
-                        onChange={(e) => setSeoKeywords(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <p className="text-[11px] text-slate-500 mt-1">শব্দগুলোর মাঝে কমা ( , ) ব্যবহার করে কি-ওয়ার্ড লিখুন।</p>
-                    </div>
-                  </div>
 
-                  {/* Right Column: Real-Time Live Google Search Simulator Preview */}
-                  <div className="flex flex-col">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-                        <Eye className="w-3.5 h-3.5 text-blue-400" />
-                        <span>গুগল সার্চে যেমন দেখাবে (Google Search Live Preview)</span>
-                      </span>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                        Live Simulator
-                      </span>
-                    </div>
-
-                    {(() => {
-                      const effectiveBrandName = (siteName || siteSettings?.site_name || '').trim() || 'My Site';
-                      const brandInitial = effectiveBrandName.charAt(0).toUpperCase() || 'S';
-
-                      const previewBaseUrl = (() => {
-                        if (siteSettings?.domain?.trim()) {
-                          const d = siteSettings.domain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-                          return `https://${d}`;
-                        }
-                        if (siteSettings?.subdomain?.trim()) {
-                          const s = siteSettings.subdomain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-                          return `https://${s}.socialagent.site`;
-                        }
-                        if (siteName?.trim()) {
-                          const slug = siteName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-                          return `https://${slug || 'site'}.socialagent.site`;
-                        }
-                        if (siteSettings?.site_name?.trim()) {
-                          const slug = siteSettings.site_name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-                          return `https://${slug || 'site'}.socialagent.site`;
-                        }
-                        return 'https://mysite.socialagent.site';
-                      })();
-
-                      const effectivePostSlug = (postSlug || '').trim() || (postTitle ? postTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : 'your-post-slug');
-
-                      return (
-                        <div className="p-4 rounded-xl bg-white text-slate-900 border border-slate-200 shadow-md flex-1 flex flex-col justify-center font-sans">
-                          {/* Favicon + Breadcrumb URL */}
-                          <div className="flex items-center gap-2 mb-1.5">
-                            <div className="w-6 h-6 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center overflow-hidden shrink-0">
-                              {siteLogo ? (
-                                <img src={siteLogo} alt="" className="w-full h-full object-cover" />
-                              ) : (
-                                <span className="text-[11px] font-bold text-indigo-600">{brandInitial}</span>
-                              )}
+                      <div className="grid md:grid-cols-2 gap-5">
+                        {/* Left Column: Form Inputs */}
+                        <div className="space-y-4">
+                          {/* 1. SEO Meta Title */}
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                                <span>গুগল সার্চ টাইটেল (SEO Title)</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveGuideModal(guideDictionary.seoTitle)}
+                                  className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
+                                  title="কীভাবে লিখবেন তা দেখুন"
+                                >
+                                  <HelpCircle className="w-3.5 h-3.5" />
+                                </button>
+                              </label>
+                              <span className={`text-[10px] ${seoTitle.length > 60 ? 'text-amber-400' : 'text-slate-500'}`}>
+                                {seoTitle.length}/60 অক্ষর
+                              </span>
                             </div>
-                            <div className="overflow-hidden text-[12px] leading-tight text-slate-700">
-                              <div className="font-medium text-slate-900 truncate">{effectiveBrandName}</div>
-                              <div className="text-[11px] text-slate-500 truncate flex items-center gap-1 font-mono">
-                                <span>{previewBaseUrl}</span>
-                                <span>›</span>
-                                <span>post</span>
-                                <span>›</span>
-                                <span>{effectivePostSlug}</span>
-                              </div>
+                            <input
+                              type="text"
+                              placeholder={postTitle || "যেমন: T500 Smart Watch - 40% Off in Bangladesh"}
+                              value={seoTitle}
+                              onChange={(e) => setSeoTitle(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <p className="text-[11px] text-slate-500 mt-1">ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে মূল পোস্টের টাইটেলটি ব্যবহৃত হবে।</p>
+                          </div>
+
+                          {/* 2. Meta Description */}
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                                <span>গুগল মেটা ডেসক্রিপশন (Meta Description)</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveGuideModal(guideDictionary.seoDescription)}
+                                  className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
+                                  title="কীভাবে লিখবেন তা দেখুন"
+                                >
+                                  <HelpCircle className="w-3.5 h-3.5" />
+                                </button>
+                              </label>
+                              <span className={`text-[10px] ${seoDescription.length > 160 ? 'text-amber-400' : 'text-slate-500'}`}>
+                                {seoDescription.length}/160 অক্ষর
+                              </span>
+                            </div>
+                            <textarea
+                              rows={3}
+                              placeholder="যেমন: অরিজিনাল T500 স্মার্ট ওয়াচ পান মাত্র ৯৯০ টাকায়। ৭ দিনের রিপ্লেসমেন্ট ওয়ারেন্টি ও সারাদেশে ক্যাশ অন ডেলিভারি সুবিধা..."
+                              value={seoDescription}
+                              onChange={(e) => setSeoDescription(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-emerald-400/90">
+                              <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                              <span>খালি রাখলে কন্টেন্টের প্রথম ১০০ অক্ষর স্বয়ংক্রিয়ভাবে ডেসক্রিপশন হিসেবে যুক্ত হবে।</span>
                             </div>
                           </div>
 
-                          {/* Title */}
-                          <h4 className="text-base sm:text-lg font-medium text-[#1a0dab] hover:underline cursor-pointer line-clamp-1 leading-snug">
-                            {seoTitle.trim() || postTitle.trim() || "পোস্টের আকর্ষণীয় শিরোনাম এখানে দেখতে পাবেন"}
-                          </h4>
-
-                          {/* Snippet / Description */}
-                          <p className="text-xs text-[#4d5156] mt-1 line-clamp-2 leading-relaxed">
-                            {seoDescription.trim() || extractSnippet(postContent) || "এখানে আপনার পোস্ট বা প্রোডাক্টের সংক্ষিপ্ত বিবরণ দেখা যাবে, যা পড়ে গুগলের কাস্টমাররা লিংকে ক্লিক করবে..."}
-                          </p>
-
-                          {/* Simulated Rich Snippet for Product */}
-                          {productType && productType !== 'just_form' && (
-                            <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-3 text-[11px] text-emerald-700 font-medium">
-                              <span>✓ ইন স্টক (In stock)</span>
-                              <span>•</span>
-                              <span>দ্রুত হোম ডেলিভারি</span>
+                          {/* 3. Keywords / Tags */}
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                                <span>ফোকাস কি-ওয়ার্ডস ও ট্যাগ (Keywords / Tags)</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveGuideModal(guideDictionary.seoKeywords)}
+                                  className="text-indigo-400 hover:text-indigo-300 p-0.5 rounded hover:bg-slate-800 cursor-pointer"
+                                  title="কীভাবে লিখবেন তা দেখুন"
+                                >
+                                  <HelpCircle className="w-3.5 h-3.5" />
+                                </button>
+                              </label>
                             </div>
-                          )}
+                            <input
+                              type="text"
+                              placeholder="smart watch, t500, online shopping, social agent"
+                              value={seoKeywords}
+                              onChange={(e) => setSeoKeywords(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <p className="text-[11px] text-slate-500 mt-1">শব্দগুলোর মাঝে কমা ( , ) ব্যবহার করে কি-ওয়ার্ড লিখুন।</p>
+                          </div>
                         </div>
-                      );
-                    })()}
 
-                    <p className="text-[11px] text-slate-400 mt-2 text-center">
-                      💡 এটি ড্যাশবোর্ডের লাইভ প্রিভিউ। পোস্ট পাবলিশ হলে গুগলের সার্চ রেজাল্টেও মানুষ ঠিক এভাবেই দেখতে পাবে।
-                    </p>
-                  </div>
+                        {/* Right Column: Real-Time Live Google Search Simulator Preview */}
+                        <div className="flex flex-col">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                              <Eye className="w-3.5 h-3.5 text-blue-400" />
+                              <span>গুগল সার্চে যেমন দেখাবে (Google Search Live Preview)</span>
+                            </span>
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                              Live Simulator
+                            </span>
+                          </div>
+
+                          {(() => {
+                            const effectiveBrandName = (siteName || siteSettings?.site_name || '').trim() || 'My Site';
+                            const brandInitial = effectiveBrandName.charAt(0).toUpperCase() || 'S';
+
+                            const previewBaseUrl = (() => {
+                              const customRaw = String((siteSettings as any)?.custom_domain || siteSettings?.domain || '').toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+                              if (customRaw) return `https://${customRaw}`;
+                              if (siteSettings?.subdomain?.trim()) {
+                                const s = siteSettings.subdomain.toLowerCase().trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+                                return `https://${s.includes('.') ? s : `${s}.socialagent.site`}`;
+                              }
+                              if (siteName?.trim()) {
+                                const slug = siteName.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+                                return `https://${slug || 'site'}.socialagent.site`;
+                              }
+                              if (siteSettings?.site_name?.trim()) {
+                                const slug = siteSettings.site_name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+                                return `https://${slug || 'site'}.socialagent.site`;
+                              }
+                              return 'https://mysite.socialagent.site';
+                            })();
+
+                            const effectivePostSlug = (postSlug || '').trim() || (postTitle ? postTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : 'your-post-slug');
+
+                            return (
+                              <div className="p-4 rounded-xl bg-white text-slate-900 border border-slate-200 shadow-md flex-1 flex flex-col justify-center font-sans">
+                                {/* Favicon + Breadcrumb URL */}
+                                <div className="flex items-center gap-2 mb-1.5">
+                                  <div className="w-6 h-6 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center overflow-hidden shrink-0">
+                                    {siteLogo ? (
+                                      <img src={siteLogo} alt="" className="w-full h-full object-cover" />
+                                    ) : (
+                                      <span className="text-[11px] font-bold text-indigo-600">{brandInitial}</span>
+                                    )}
+                                  </div>
+                                  <div className="overflow-hidden text-[12px] leading-tight text-slate-700">
+                                    <div className="font-medium text-slate-900 truncate">{effectiveBrandName}</div>
+                                    <div className="text-[11px] text-slate-500 truncate flex items-center gap-1 font-mono">
+                                      <span>{previewBaseUrl}</span>
+                                      <span>›</span>
+                                      <span>post</span>
+                                      <span>›</span>
+                                      <span>{effectivePostSlug}</span>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {/* Title */}
+                                <h4 className="text-base sm:text-lg font-medium text-[#1a0dab] hover:underline cursor-pointer line-clamp-1 leading-snug">
+                                  {seoTitle.trim() || postTitle.trim() || "পোস্টের আকর্ষণীয় শিরোনাম এখানে দেখতে পাবেন"}
+                                </h4>
+
+                                {/* Snippet / Description */}
+                                <p className="text-xs text-[#4d5156] mt-1 line-clamp-2 leading-relaxed">
+                                  {seoDescription.trim() || extractSnippet(postContent) || "এখানে আপনার পোস্ট বা প্রোডাক্টের সংক্ষিপ্ত বিবরণ দেখা যাবে, যা পড়ে গুগলের কাস্টমাররা লিংকে ক্লিক করবে..."}
+                                </p>
+
+                                {/* Simulated Rich Snippet for Product */}
+                                {productType && productType !== 'just_form' && (
+                                  <div className="mt-2 pt-2 border-t border-slate-100 flex items-center gap-3 text-[11px] text-emerald-700 font-medium">
+                                    <span>✓ ইন স্টক (In stock)</span>
+                                    <span>•</span>
+                                    <span>দ্রুত হোম ডেলিভারি</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          <p className="text-[11px] text-slate-400 mt-2 text-center">
+                            💡 এটি ড্যাশবোর্ডের লাইভ প্রিভিউ। পোস্ট পাবলিশ হলে গুগলের সার্চ রেজাল্টেও মানুষ ঠিক এভাবেই দেখতে পাবে।
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* 3-Mode Content Creator */}
             <div className="space-y-4">
@@ -2991,32 +3013,180 @@ ${effectiveContent}`
                     </button>
                   </div>
                 </div>
-                {editorMode !== 'ai' && (
-                  <div className="relative self-start sm:self-end">
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleImageUpload(e, true)}
-                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                      disabled={isUploading || disableExternalEffects}
-                    />
-                    <button
-                      type="button"
-                      disabled={isUploading || disableExternalEffects}
-                      className="px-3 py-2 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 text-xs font-bold flex items-center gap-1.5 hover:bg-indigo-600/30 transition-colors"
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      <span>{isUploading ? 'Uploading...' : 'Insert Image inside Post'}</span>
-                    </button>
-                  </div>
-                )}
+                {/* Mode tabs only — Media Upload & Link Helper now lives cleanly inside each mode */}
               </div>
 
-              {/* MODE 1: MANUAL (CLEAN WYSIWYG ONLY) */}
-              {editorMode === 'manual' && (
-                <div className="space-y-2">
-                  <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
-                    <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
+              {(() => {
+                const mediaHelperBar = (accent: 'indigo' | 'emerald' | 'cyan', showInsertBtn = false) => {
+                  const accentClass = accent === 'emerald'
+                    ? 'border-emerald-500/30 bg-emerald-500/5'
+                    : accent === 'cyan'
+                      ? 'border-cyan-500/30 bg-cyan-500/5'
+                      : 'border-indigo-500/30 bg-indigo-500/5';
+                  const hasThumb = Boolean(postThumbnail.trim());
+                  const hasVideo = Boolean(postVideoUrl.trim());
+                  return (
+                    <div className={`rounded-xl border p-3.5 space-y-3 ${accentClass}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                            <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>
+                              {accent === 'cyan'
+                                ? 'Media Upload & Copy URL Helper'
+                                : accent === 'emerald'
+                                  ? 'Media Upload & Link Helper (passed with AI prompt)'
+                                  : 'Media Upload & Link Helper'}
+                            </span>
+                          </h4>
+                          <p className="text-[11px] text-slate-400">
+                            {accent === 'cyan'
+                              ? 'Upload an image (or shape with ShapeShifter) and copy clean public URLs before pasting into your HTML.'
+                              : 'Thumbnail / image URL is saved with the post. Add an optional video link below.'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowThumbnailShaper((v) => !v)}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold hover:bg-emerald-600/30 cursor-pointer"
+                          >
+                            {showThumbnailShaper ? 'Hide ShapeShifter' : 'ShapeShifter (Round / Circle)'}
+                          </button>
+                          {showInsertBtn && (
+                            <div className="relative">
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleImageUpload(e, true)}
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                                disabled={isUploading || disableExternalEffects}
+                              />
+                              <button
+                                type="button"
+                                disabled={isUploading || disableExternalEffects}
+                                className="px-3 py-1.5 rounded-lg bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 text-[11px] font-bold flex items-center gap-1.5 hover:bg-indigo-600/30 transition-colors"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                                <span>{isUploading ? 'Uploading...' : 'Insert Image in Post'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="grid md:grid-cols-2 gap-3">
+                        {/* Thumbnail / Public Image URL */}
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-slate-300">
+                            Thumbnail / Public Image URL {hasVideo && <span className="text-amber-400">* (Required for video)</span>}
+                          </label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="url"
+                              placeholder="Paste image URL or upload..."
+                              value={postThumbnail}
+                              onChange={(e) => setPostThumbnail(e.target.value)}
+                              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <div className="relative shrink-0">
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleImageUpload(e, false)}
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                                disabled={isUploading || disableExternalEffects}
+                              />
+                              <button
+                                type="button"
+                                disabled={isUploading || disableExternalEffects}
+                                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700"
+                              >
+                                {isUploading ? '…' : 'Upload'}
+                              </button>
+                            </div>
+                            {hasThumb && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(postThumbnail).catch(() => {});
+                                  showNotice('Image URL copied.');
+                                }}
+                                title="Copy Image URL"
+                                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Video Link / Upload Slot */}
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                            <Video className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>Video Link / Upload Slot (Optional)</span>
+                          </label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="url"
+                              placeholder="Paste MP4/WebM/YouTube/video URL..."
+                              value={postVideoUrl}
+                              onChange={(e) => setPostVideoUrl(e.target.value)}
+                              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-cyan-500"
+                            />
+                            {hasVideo && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(postVideoUrl).catch(() => {});
+                                  showNotice('Video URL copied.');
+                                }}
+                                title="Copy Video URL"
+                                className="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                          {hasVideo && !hasThumb ? (
+                            <p className="text-[11px] text-amber-300 flex items-center gap-1">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>Required: add or upload a public thumbnail image for this video.</span>
+                            </p>
+                          ) : (
+                            <p className="text-[10px] text-slate-500">
+                              {designerSiteKind === 'edtech'
+                                ? 'For private course lessons, use the Courses & Videos tab.'
+                                : 'Direct MP4/WebM public promo upload awaits backend allowlist update; paste a hosted video URL for now.'}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {showThumbnailShaper && (
+                        <div className="pt-2 border-t border-slate-800">
+                          <ShapeShifterUploader
+                            site={designerSiteRef}
+                            folder="posts"
+                            initialShape={designerShape}
+                            onShapeChange={(meta: any) => setDesignerShape(meta)}
+                            onUploaded={({ url }: any) => { if (url && !String(url).startsWith('data:')) setPostThumbnail(url); }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+
+                return (
+                  <>
+                    {/* MODE 1: MANUAL (CLEAN WYSIWYG + MEDIA HELPER) */}
+                    {editorMode === 'manual' && (
+                      <div className="space-y-3">
+                        {mediaHelperBar('indigo', true)}
+                        <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
+                          <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
                       <span>Visual Rich Text Editor (সরাসরি কালার, ফন্ট ও ইমেজ দিয়ে ফরম্যাট করুন)</span>
                       <span className="text-[11px] text-slate-500 font-normal">What You See Is What You Get</span>
                     </div>
@@ -3176,51 +3346,9 @@ ${effectiveContent}`
                     )}
                   </div>
 
-                  {/* Image Upload for AI Reference */}
-                  <div className="pt-4 border-t border-slate-800 space-y-2">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-200">Reference Image (Auto Public URL)</h4>
-                        <p className="text-[11px] text-slate-400">Upload an image to get a public URL you can reference inside your AI prompt or blocks.</p>
-                      </div>
-                      <div className="relative shrink-0">
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleImageUpload(e, false)}
-                          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                          disabled={isUploading || disableExternalEffects}
-                        />
-                        <button
-                          type="button"
-                          disabled={isUploading || disableExternalEffects}
-                          className="px-3.5 py-2 rounded-lg bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center gap-1.5 hover:bg-emerald-600/30 transition-colors"
-                        >
-                          <UploadCloud className="w-3.5 h-3.5" />
-                          <span>{isUploading ? 'Uploading...' : 'Upload Image'}</span>
-                        </button>
-                      </div>
-                    </div>
-                    {postThumbnail && (
-                      <div className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={postThumbnail}
-                          className="flex-1 bg-transparent text-xs font-mono text-slate-300 focus:outline-none truncate"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(postThumbnail).catch(() => {});
-                            showNotice('Image URL copied.');
-                          }}
-                          className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 cursor-pointer shrink-0"
-                        >
-                          Copy URL
-                        </button>
-                      </div>
-                    )}
+                  {/* Unified Media Upload & Link Helper (ShapeShifter + Image/Video URLs passed with AI prompt) */}
+                  <div className="pt-4 border-t border-slate-800">
+                    {mediaHelperBar('emerald', false)}
                   </div>
 
                   {/* AI Design Blocks & Previews */}
@@ -3346,9 +3474,10 @@ ${effectiveContent}`
                 </div>
               )}
 
-              {/* MODE 3: CUSTOM CODE (HTML + LIVE SANDBOX PREVIEW) */}
+              {/* MODE 3: CUSTOM CODE (HTML + MEDIA URL HELPER + LIVE SANDBOX PREVIEW) */}
               {editorMode === 'code' && (
                 <div className="space-y-3">
+                  {mediaHelperBar('cyan', false)}
                   <div className="bg-slate-800 p-3.5 rounded-lg border border-slate-700 space-y-1">
                     <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
@@ -3402,16 +3531,54 @@ ${effectiveContent}`
                   </div>
                 </div>
               )}
+                  </>
+                );
+              })()}
             </div>
 
 
               {!isCustomPage && (
-              <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl shadow-lg mt-6">
-                <h3 className="font-semibold text-slate-200 mb-4 flex items-center gap-2">
-                  Product Delivery & Checkout Logic
-                </h3>
-                
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+              <div className="bg-slate-900 border border-slate-800 rounded-xl shadow-lg mt-6 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowProductPanel((v) => !v)}
+                  className="w-full flex items-center justify-between gap-3 p-4 bg-slate-800/80 hover:bg-slate-800 transition-colors cursor-pointer text-left focus:outline-none"
+                >
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-sm font-bold text-slate-100">Payment &amp; Product-Type Settings</span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700 capitalize">
+                      {productType === 'just_form' ? '100% COD' : productType === 'digital' ? 'Digital / Course' : productType}
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      {Number(postPrice) > 0 ? `Price: ${postPrice}` : 'Free'}
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">
+                      {Number(productStock) === -1 ? 'Unlimited Stock' : `Stock: ${productStock}`}
+                    </span>
+                  </div>
+                  <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${showProductPanel ? 'rotate-180' : ''}`} />
+                </button>
+
+                {showProductPanel && (
+                <div className="p-5 space-y-5 border-t border-slate-800">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Price (0 = Free)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={postPrice}
+                      onChange={(e) => setPostPrice(Number(e.target.value) || 0)}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                   <button
                     type="button"
                     onClick={() => setProductType('physical')}
@@ -3623,6 +3790,8 @@ ${effectiveContent}`
                       ))}
                     </div>
                   </div>
+                )}
+                </div>
                 )}
               </div>
             )}
