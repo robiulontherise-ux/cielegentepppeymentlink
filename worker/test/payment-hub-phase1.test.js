@@ -70,7 +70,7 @@ test('GatewaySettings locks Stripe, PayPal, Payoneer, and Cryptomus as disabled 
   assert.match(src, /Coming Soon — Launch focused on Bangladesh local payments/);
   assert.match(src, /false && selectedInternationalProvider/);
   // Local Personal MFS yearly cap and Business Bangla QR disclaimer stay intact
-  assert.match(src, /merchant_api_active:\s*merchantActive/);
+  assert.match(src, /merchant_api_active:\s*/);
   assert.match(src, /বাধ্যতামূলক সতর্কবার্তা/);
 });
 

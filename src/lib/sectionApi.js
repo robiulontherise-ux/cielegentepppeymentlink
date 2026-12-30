@@ -118,8 +118,9 @@ export const payApi = {
   setServiceState: (serviceId, status) => sectionPost('pay', '/services', { service_id: serviceId, status }),
 
   // Brand-level settings owned by the Payment Hub (merchant creds / gateway + courier flags)
+  getGateways: (brandId) => sectionGet('pay', '/gateways', { brand_id: brandId }),
   saveBrandSettings: async (brandId, patch) =>
-    (await sectionPost('pay', '/brand-settings', { brand_id: brandId, ...patch })).brand,
+    sectionPost('pay', '/brand-settings', { brand_id: brandId, ...patch }),
 };
 
 

@@ -12,6 +12,7 @@
 // `webhookSecret` stay inside the Worker.
 
 export const BRAND_KEY_PREFIX = 'brand:';
+import { configuredLocalGatewayIds } from './localGateways.js';
 export const BRAND_INDEX_TTL_MS = 60 * 1000;
 export const BRAND_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
 
@@ -60,6 +61,9 @@ export const MFS_PROVIDERS = Object.freeze({
 export const MERCHANT_PROVIDERS = Object.freeze({
   bkash_merchant: { name: 'bKash Merchant', logo: '/assets/mfs/bkash.png' },
   nagad_merchant: { name: 'Nagad Merchant', logo: '/assets/mfs/nagad.png' },
+  sslcommerz: { name: 'SSLCommerz', logo: '' },
+  shurjopay: { name: 'ShurjoPay', logo: '' },
+  aamarpay: { name: 'AamarPay', logo: '' },
 });
 
 export const INTERNATIONAL_PROVIDERS = Object.freeze({
@@ -143,10 +147,19 @@ export function normalizeGateways(record = {}) {
   }
   if (truthy(record.merchant_api) || truthy(record.merchant_api_active)) {
     const rawMerchant = String(record.merchant_provider || '').trim().toLowerCase();
-    const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
-      ? 'nagad_merchant'
-      : 'bkash_merchant';
-    addGateway(out, 'local_merchant', merchantGatewayId);
+    if (['sslcommerz', 'shurjopay', 'aamarpay'].includes(rawMerchant)) {
+      if (configuredLocalGatewayIds(record.merchant_config).includes(rawMerchant)) {
+        addGateway(out, 'local_merchant', rawMerchant);
+      }
+    } else {
+      const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
+        ? 'nagad_merchant'
+        : 'bkash_merchant';
+      addGateway(out, 'local_merchant', merchantGatewayId);
+    }
+  }
+  for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
+    addGateway(out, 'local_merchant', pgwId);
   }
   if (truthy(record.international_api)) {
     for (const id of ['stripe', 'paypal']) addGateway(out, 'international', id);

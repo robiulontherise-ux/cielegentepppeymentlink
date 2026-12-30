@@ -226,7 +226,7 @@ export function normalizePaymentNumber(row = {}) {
   return {
     id: normalizeRowId(row.id) || newRowId('pn'),
     brand_id: text(row.brand_id, 120),
-    provider: MFS_PROVIDER_IDS.includes(provider) || ['bkash_merchant', 'nagad_merchant'].includes(provider) ? provider : '',
+    provider: MFS_PROVIDER_IDS.includes(provider) || ['bkash_merchant', 'nagad_merchant', 'sslcommerz', 'shurjopay', 'aamarpay'].includes(provider) ? provider : '',
     type,
     number: text(row.number, 64),
     number_2: text(row.number_2, 64) || null,

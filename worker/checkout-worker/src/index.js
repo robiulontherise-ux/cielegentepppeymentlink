@@ -91,6 +91,8 @@ import {
 } from './live-sync.js';
 import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown } from './product.js';
 import { validateOrderItems } from '../../shared/productVariants.js';
+import { normalizeLocalPgwId, resolveCheckoutOrigin } from '../../shared/localGateways.js';
+import { initiateLocalGatewayPayment, verifyLocalGatewayCallback } from './local-gateways.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
 import {
   renderClosedPage,
@@ -1690,9 +1692,197 @@ async function handleBanglaQrLockStatus(request, env) {
   return jsonResponse({ ok: true, locked: result?.locked === true, lock: result?.lock || null });
 }
 
+async function readGatewayPayload(request) {
+  const url = new URL(request.url);
+  const out = {};
+  for (const [k, v] of url.searchParams.entries()) out[k] = v;
+  if (request.method.toUpperCase() !== 'POST') return out;
+  const ct = String(request.headers.get('content-type') || '').toLowerCase();
+  try {
+    if (ct.includes('application/json')) {
+      const json = await request.json();
+      if (json && typeof json === 'object') Object.assign(out, json);
+    } else if (ct.includes('application/x-www-form-urlencoded') || ct.includes('multipart/form-data')) {
+      const form = await request.formData();
+      for (const [k, v] of form.entries()) out[k] = String(v);
+    } else {
+      const text = await request.text();
+      if (text) {
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && typeof parsed === 'object') Object.assign(out, parsed);
+        } catch {
+          const sp = new URLSearchParams(text);
+          for (const [k, v] of sp.entries()) out[k] = v;
+        }
+      }
+    }
+  } catch {
+    // Keep query params only.
+  }
+  return out;
+}
+
+function redirect303(location) {
+  return new Response(null, {
+    status: 303,
+    headers: { location, 'cache-control': 'no-store' },
+  });
+}
+
+// POST /api/gateway/:provider/init — initiates SSLCommerz / ShurjoPay / AamarPay session.
+async function handleGatewayInit(request, env, providerRaw) {
+  const provider = normalizeLocalPgwId(providerRaw);
+  if (!provider) return jsonError(400, 'invalid_gateway', 'Unsupported local payment gateway.');
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const brandCode = normalizeBrandCode(body.value.brand_unique_code || '');
+  const invoiceNo = sanitizeText(body.value.invoice_no || '', 128);
+  const channel = body.value.channel === 'social' ? 'social' : 'web';
+  const sig = sanitizeText(body.value.sig || '', 128).toLowerCase();
+  const ts = sanitizeText(body.value.ts || '', 20);
+  if (!brandCode || !invoiceNo || !sig || !ts) {
+    return jsonError(400, 'missing_fields', 'Signed invoice parameters are required.');
+  }
+
+  const invoice = await readInvoice(env, brandCode, invoiceNo);
+  if (!invoice) return jsonError(404, 'invoice_not_found', 'This invoice does not exist.');
+
+  const recordId = channel === 'web' ? invoice.invoice_no : (invoice.order_id || invoice.invoice_no);
+  const valid = await verifySignedLink(env.HMAC_SECRET, {
+    channel,
+    brandUniqueCode: brandCode,
+    recordId,
+    payableAmount: invoice.payable_amount,
+    sig,
+    ts,
+    maxAgeSeconds: 0,
+  });
+  if (!valid) return jsonError(403, 'invalid_signature', 'This checkout link signature is not valid.');
+
+  const brand = await readBrandRecord(env, brandCode);
+  if (!brand.registered || brand.status === 'off') {
+    return jsonError(403, 'service_suspended', 'This brand is not accepting payments right now.');
+  }
+
+  const checkoutOrigin = resolveCheckoutOrigin(request, env);
+  const clientIp = sanitizeText(request.headers.get('cf-connecting-ip') || '127.0.0.1', 64);
+  const result = await initiateLocalGatewayPayment(env, {
+    provider,
+    invoice,
+    brand,
+    checkoutOrigin,
+    channel,
+    sig,
+    ts,
+    clientIp,
+  });
+  if (!result.ok) {
+    return jsonError(result.status || 502, result.error || 'gateway_init_failed', result.message || 'Could not initiate payment.');
+  }
+  return jsonResponse({
+    ok: true,
+    provider: result.provider,
+    sandbox: result.sandbox === true,
+    redirect_url: result.redirect_url,
+  });
+}
+
+// GET/POST /api/gateway/:provider/callback — ALWAYS confirms server-side before marking paid.
+async function handleGatewayCallback(request, env, ctx, providerRaw) {
+  const provider = normalizeLocalPgwId(providerRaw);
+  if (!provider) return htmlResponse(renderErrorPage(400, 'Invalid Gateway', 'Unsupported payment gateway.'), 400);
+
+  const payload = await readGatewayPayload(request);
+  const brandCode = normalizeBrandCode(payload.brand || payload.brand_unique_code || '');
+  const invoiceNo = sanitizeText(payload.invoice_no || payload.tran_id || payload.mer_txnid || '', 128);
+  const channel = payload.channel === 'social' ? 'social' : 'web';
+  const outcome = String(payload.outcome || '').trim().toLowerCase();
+
+  if (!brandCode || !invoiceNo) {
+    return htmlResponse(renderErrorPage(400, 'Invalid Callback', 'Missing brand or invoice information.'), 400);
+  }
+
+  const invoice = await readInvoice(env, brandCode, invoiceNo);
+  if (!invoice) {
+    return htmlResponse(renderErrorPage(404, 'Invoice Not Found', 'This invoice does not exist.'), 404);
+  }
+
+  const checkoutOrigin = resolveCheckoutOrigin(request, env);
+  const signedTarget = env?.HMAC_SECRET
+    ? (channel === 'social'
+      ? await buildSocialUrl(env, env.HMAC_SECRET, {
+          brandUniqueCode: brandCode,
+          orderId: invoice.order_id || invoice.invoice_no,
+          payableAmount: invoice.payable_amount,
+          ts: invoice.social_ts || currentTimestamp(),
+        })
+      : await buildWebUrl(env, env.HMAC_SECRET, {
+          brandUniqueCode: brandCode,
+          invoiceNo: invoice.invoice_no,
+          payableAmount: invoice.payable_amount,
+          ts: invoice.web_ts || currentTimestamp(),
+        }))
+    : null;
+  const fallbackBase = signedTarget?.url || `${checkoutOrigin}/${channel}/${encodeURIComponent(brandCode)}/${encodeURIComponent(invoice.invoice_no)}`;
+
+  const withError = (code) => {
+    const target = new URL(fallbackBase);
+    target.searchParams.set('step', 'gateways');
+    target.searchParams.set('gw_error', code);
+    return redirect303(target.toString());
+  };
+
+  if (outcome === 'cancel') return withError('payment_cancelled');
+  if (outcome === 'fail') return withError('payment_failed');
+
+  const verified = await verifyLocalGatewayCallback(env, {
+    provider,
+    brandCode,
+    invoiceNo: invoice.invoice_no,
+    payload,
+    ctx,
+  });
+  if (!verified.ok) {
+    return withError(verified.error || 'verification_failed');
+  }
+  return redirect303(fallbackBase);
+}
+
+// POST /api/gateway/:provider/ipn — server-to-server notification (idempotent).
+async function handleGatewayIpn(request, env, ctx, providerRaw) {
+  const provider = normalizeLocalPgwId(providerRaw);
+  if (!provider) return jsonError(400, 'invalid_gateway', 'Unsupported payment gateway.');
+  const payload = await readGatewayPayload(request);
+  const brandCode = normalizeBrandCode(payload.brand || payload.brand_unique_code || '');
+  const invoiceNo = sanitizeText(payload.invoice_no || payload.tran_id || payload.mer_txnid || '', 128);
+  if (!brandCode || !invoiceNo) {
+    return jsonError(400, 'missing_fields', 'brand and invoice_no are required.');
+  }
+  const verified = await verifyLocalGatewayCallback(env, {
+    provider,
+    brandCode,
+    invoiceNo,
+    payload,
+    ctx,
+  });
+  if (!verified.ok) {
+    return jsonError(verified.status || 400, verified.error || 'verification_failed', verified.message || 'Payment could not be verified.');
+  }
+  return jsonResponse({
+    ok: true,
+    already: verified.already === true,
+    provider,
+    invoice_no: invoiceNo,
+    status: 'paid',
+  });
+}
+
 // ---------- Router ----------
 
-export async function handleRequest(request, env = {}) {
+export async function handleRequest(request, env = {}, ctx = null) {
   // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`, but a
   // deployment may have stored it as `hmac_secret` (lowercase). Worker secret names are
   // case-sensitive, so both spellings are accepted — a case difference must never turn into
@@ -1736,6 +1926,8 @@ export async function handleRequest(request, env = {}) {
     if (path === '/ws/mfs' || path === '/api/mfs/ws') return handleMfsWebSocket(request, env);
     if (path.startsWith('/ws/checkout/')) return handleCheckoutWebSocket(request, env);
     if (path === '/ws/live') return handleLiveWebSocket(request, env);
+    const gwGetMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay)\/callback$/);
+    if (gwGetMatch) return handleGatewayCallback(request, env, ctx, gwGetMatch[1]);
 
     const parsed = parseCheckoutPath(path);
     if (!parsed.ok) {
@@ -1759,6 +1951,13 @@ export async function handleRequest(request, env = {}) {
   }
 
   if (method === 'POST') {
+    const gwPostMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay)\/(init|callback|ipn)$/);
+    if (gwPostMatch) {
+      const [, provider, action] = gwPostMatch;
+      if (action === 'init') return handleGatewayInit(request, env, provider);
+      if (action === 'callback') return handleGatewayCallback(request, env, ctx, provider);
+      return handleGatewayIpn(request, env, ctx, provider);
+    }
     if (path === '/api/paylinks/create') return handlePaylinkCreate(request, env);
     if (path === '/api/invoices') return handleInvoiceCreate(request, env);
     if (path.startsWith('/api/invoices/') && path.endsWith('/quote')) return handleInvoiceQuote(request, env);

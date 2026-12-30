@@ -211,6 +211,9 @@ export function publicInvoice(invoice) {
     customer_address: invoice.customer_address || '',
     ref: invoice.ref || '',
     method_group: invoice.method_group || '',
+    payment_gateway: invoice.payment_gateway || invoice.gateway_provider || '',
+    gateway_mode: invoice.gateway_mode || '',
+    gateway_trx_id: invoice.gateway_trx_id || '',
     created_at: invoice.created_at || '',
     paid_at: invoice.paid_at || '',
     links: {

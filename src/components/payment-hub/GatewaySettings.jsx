@@ -65,7 +65,16 @@ export default function GatewaySettings({
   const [nagadMerchantId, setNagadMerchantId] = useState("");
   const [nagadPublicKey, setNagadPublicKey] = useState("");
   const [nagadPrivateKey, setNagadPrivateKey] = useState("");
+  const [sslStoreId, setSslStoreId] = useState("");
+  const [sslStorePasswd, setSslStorePasswd] = useState("");
+  const [spUsername, setSpUsername] = useState("");
+  const [spPassword, setSpPassword] = useState("");
+  const [spPrefix, setSpPrefix] = useState("");
+  const [apStoreId, setApStoreId] = useState("");
+  const [apSignatureKey, setApSignatureKey] = useState("");
+  const [merchantSandbox, setMerchantSandbox] = useState(false);
   const [merchantActive, setMerchantActive] = useState(true);
+  const [merchantSummary, setMerchantSummary] = useState({});
   const [localBrandId, setLocalBrandId] = useState("");
   const hasSharedBrandSetter = typeof setSharedBrandId === "function";
   const selectedBrandId = hasSharedBrandSetter ? String(sharedBrandId || "") : localBrandId;
@@ -155,8 +164,22 @@ export default function GatewaySettings({
     }
   };
 
+  const loadMerchantSummary = async (brandId) => {
+    if (!brandId) {
+      setMerchantSummary({});
+      return;
+    }
+    try {
+      const data = await payApi.getGateways(brandId);
+      setMerchantSummary(data?.merchant_summary && typeof data.merchant_summary === "object" ? data.merchant_summary : {});
+    } catch {
+      setMerchantSummary({});
+    }
+  };
+
   useEffect(() => {
     void loadBanglaQr(selectedBrandId);
+    void loadMerchantSummary(selectedBrandId);
   }, [selectedBrandId]);
 
   const readFileAsDataUrl = (file) => new Promise((resolve, reject) => {
@@ -312,20 +335,41 @@ export default function GatewaySettings({
     if (!Array.isArray(gw.additional_numbers)) return [];
     return gw.additional_numbers.filter((x) => x && !x._meta_type && (typeof x === "string" || x.number));
   };
+  const MERCHANT_LABELS = {
+    bkash: "bKash Merchant",
+    nagad: "Nagad Merchant",
+    sslcommerz: "SSLCommerz",
+    shurjopay: "ShurjoPay",
+    aamarpay: "AamarPay",
+  };
+  const resetMerchantInputs = () => {
+    setMerchantAppKey("");
+    setMerchantAppSecret("");
+    setMerchantUsername("");
+    setMerchantPassword("");
+    setNagadMerchantId("");
+    setNagadPublicKey("");
+    setNagadPrivateKey("");
+    setSslStoreId("");
+    setSslStorePasswd("");
+    setSpUsername("");
+    setSpPassword("");
+    setSpPrefix("");
+    setApStoreId("");
+    setApSignatureKey("");
+  };
   const loadMerchantConfigForBrand = (brandId, provider) => {
-    const brand = brands.find((b) => b.id === brandId);
-    const mConf = brand?.merchant_config?.[provider] || {};
-    if (provider === "bkash") {
-      setMerchantAppKey(mConf.app_key || brand?.merchant_config?.app_key || "");
-      setMerchantAppSecret(mConf.app_secret || brand?.merchant_config?.app_secret || "");
-      setMerchantUsername(mConf.username || brand?.merchant_config?.username || "");
-      setMerchantPassword(mConf.password || brand?.merchant_config?.password || "");
-      setMerchantActive(mConf.active !== false);
+    // Secrets are write-only and NEVER populated back into browser inputs after save.
+    resetMerchantInputs();
+    const summary = merchantSummary?.[provider];
+    if (summary && summary.configured) {
+      setMerchantActive(summary.active !== false);
+      setMerchantSandbox(summary.sandbox === true);
     } else {
-      setNagadMerchantId(mConf.merchant_id || "");
-      setNagadPublicKey(mConf.public_key || "");
-      setNagadPrivateKey(mConf.private_key || "");
+      const brand = brands.find((b) => b.id === brandId);
+      const mConf = brand?.merchant_config?.[provider] || {};
       setMerchantActive(mConf.active !== false);
+      setMerchantSandbox(mConf.sandbox === true);
     }
   };
   const handleSaveMerchant = async () => {
@@ -333,47 +377,89 @@ export default function GatewaySettings({
       showToast("Please select a brand and merchant provider", "error");
       return;
     }
+    const existingSummary = merchantSummary?.[selectedMerchantProvider];
+    const alreadyConfigured = Boolean(existingSummary?.configured);
+    let providerPayload = null;
     if (selectedMerchantProvider === "bkash") {
-      if (!merchantAppKey.trim() || !merchantAppSecret.trim() || !merchantUsername.trim() || !merchantPassword.trim()) {
+      if (!alreadyConfigured && (!merchantAppKey.trim() || !merchantAppSecret.trim() || !merchantUsername.trim() || !merchantPassword.trim())) {
         showToast("Please fill all bKash merchant credential fields", "error");
         return;
       }
+      providerPayload = {
+        app_key: merchantAppKey.trim(),
+        app_secret: merchantAppSecret.trim(),
+        username: merchantUsername.trim(),
+        password: merchantPassword.trim(),
+        sandbox: merchantSandbox,
+        active: merchantActive,
+      };
     } else if (selectedMerchantProvider === "nagad") {
-      if (!nagadMerchantId.trim() || !nagadPublicKey.trim() || !nagadPrivateKey.trim()) {
+      if (!alreadyConfigured && (!nagadMerchantId.trim() || !nagadPublicKey.trim() || !nagadPrivateKey.trim())) {
         showToast("Please fill all Nagad merchant credential fields", "error");
         return;
       }
+      providerPayload = {
+        merchant_id: nagadMerchantId.trim(),
+        public_key: nagadPublicKey.trim(),
+        private_key: nagadPrivateKey.trim(),
+        sandbox: merchantSandbox,
+        active: merchantActive,
+      };
+    } else if (selectedMerchantProvider === "sslcommerz") {
+      if (!alreadyConfigured && (!sslStoreId.trim() || !sslStorePasswd.trim())) {
+        showToast("Please enter SSLCommerz Store ID and Store Password", "error");
+        return;
+      }
+      providerPayload = {
+        store_id: sslStoreId.trim(),
+        store_passwd: sslStorePasswd.trim(),
+        sandbox: merchantSandbox,
+        active: merchantActive,
+      };
+    } else if (selectedMerchantProvider === "shurjopay") {
+      if (!alreadyConfigured && (!spUsername.trim() || !spPassword.trim() || !spPrefix.trim())) {
+        showToast("Please enter ShurjoPay Username, Password, and Prefix", "error");
+        return;
+      }
+      providerPayload = {
+        username: spUsername.trim(),
+        password: spPassword.trim(),
+        prefix: spPrefix.trim(),
+        sandbox: merchantSandbox,
+        active: merchantActive,
+      };
+    } else if (selectedMerchantProvider === "aamarpay") {
+      if (!alreadyConfigured && (!apStoreId.trim() || !apSignatureKey.trim())) {
+        showToast("Please enter AamarPay Store ID and Signature Key", "error");
+        return;
+      }
+      providerPayload = {
+        store_id: apStoreId.trim(),
+        signature_key: apSignatureKey.trim(),
+        sandbox: merchantSandbox,
+        active: merchantActive,
+      };
+    } else {
+      showToast("Unsupported gateway provider", "error");
+      return;
     }
+
     setIsSaving(true);
     try {
       const brand = brands.find((b) => b.id === selectedBrandId);
-      const existingConfig = brand?.merchant_config || {};
-      const updatedMerchantConfig = {
-        ...existingConfig,
-        [selectedMerchantProvider]: selectedMerchantProvider === "bkash" ? {
-          app_key: merchantAppKey.trim(),
-          app_secret: merchantAppSecret.trim(),
-          username: merchantUsername.trim(),
-          password: merchantPassword.trim(),
-          active: merchantActive
-        } : {
-          merchant_id: nagadMerchantId.trim(),
-          public_key: nagadPublicKey.trim(),
-          private_key: nagadPrivateKey.trim(),
-          active: merchantActive
-        }
-      };
-      await payApi.saveBrandSettings(selectedBrandId, {
-        merchant_api: merchantActive,
+      const saved = await payApi.saveBrandSettings(selectedBrandId, {
         merchant_provider: selectedMerchantProvider,
-        merchant_config: updatedMerchantConfig
+        merchant_config: {
+          [selectedMerchantProvider]: providerPayload,
+        },
       });
-      if (brand) {
-        brand.merchant_api = merchantActive;
-        brand.merchant_provider = selectedMerchantProvider;
-        brand.merchant_config = updatedMerchantConfig;
-      }
-      const displayIdentifier = selectedMerchantProvider === "bkash" ? `AppKey: ${merchantAppKey.trim().slice(0, 8)}...` : `MerchantID: ${nagadMerchantId.trim()}`;
+      const nextSummary = saved?.merchant_summary && typeof saved.merchant_summary === "object"
+        ? saved.merchant_summary
+        : {};
+      setMerchantSummary(nextSummary);
+      const displayIdentifier = nextSummary?.[selectedMerchantProvider]?.identifier
+        || existingSummary?.identifier
+        || `${MERCHANT_LABELS[selectedMerchantProvider]} (Configured)`;
       const existingGw = gateways.find(
         (g) => g.brand_id === selectedBrandId && g.provider === selectedMerchantProvider && g.type === "merchant"
       );
@@ -385,9 +471,11 @@ export default function GatewaySettings({
         number: displayIdentifier,
         min_amount: parseFloat(minAmount) || 1,
         max_amount: parseFloat(maxAmount) || 1e5,
-        monthly_volume: 0
+        monthly_volume: 0,
+        status: merchantActive ? "on" : "off",
       });
-      showToast(`${selectedMerchantProvider === "bkash" ? "bKash" : "Nagad"} Merchant credentials saved for ${brand?.name || "Brand"}!`, "success");
+      resetMerchantInputs();
+      showToast(`${MERCHANT_LABELS[selectedMerchantProvider] || selectedMerchantProvider} credentials saved securely for ${brand?.name || "Brand"}!`, "success");
       setIsCreating(false);
       setSelectedMerchantProvider(null);
       setSelectedProvider(null);
@@ -395,7 +483,7 @@ export default function GatewaySettings({
       notifyMerchantWebhook(selectedBrandId, "brand.settings_updated", {
         brand_id: selectedBrandId,
         personal_api_active: brand?.personal_api ?? true,
-        merchant_api_active: merchantActive,
+        merchant_api_active: Object.values(nextSummary).some((entry) => entry?.active === true),
         auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
       });
       invokeCustomHostname({
@@ -409,34 +497,38 @@ export default function GatewaySettings({
     }
   };
   const handleDeleteMerchantGateway = async (brandId, provider) => {
+    const label = MERCHANT_LABELS[provider] || provider;
     const res = await showConfirm({
-      msg: `Are you sure you want to remove ${provider === "bkash" ? "bKash" : "Nagad"} Merchant credentials for this brand?`,
+      msg: `Are you sure you want to remove ${label} credentials for this brand?`,
       requireType: "delete"
     });
     if (!res || !res.confirmed) return;
     try {
       const brand = brands.find((b) => b.id === brandId);
-      const existingConfig = brand?.merchant_config || {};
-      const updatedConfig = { ...existingConfig };
-      delete updatedConfig[provider];
-      await payApi.saveBrandSettings(brandId, {
-        merchant_config: updatedConfig,
-        merchant_api: Object.keys(updatedConfig).length > 0
+      const saved = await payApi.saveBrandSettings(brandId, {
+        remove_merchant_provider: provider,
       });
+      const nextSummary = saved?.merchant_summary && typeof saved.merchant_summary === "object"
+        ? saved.merchant_summary
+        : {};
+      if (String(brandId) === String(selectedBrandId)) {
+        setMerchantSummary(nextSummary);
+      }
       const merchantRows = gateways.filter(
         (g) => String(g.brand_id) === String(brandId) && g.provider === provider && g.type === "merchant"
       );
       for (const row of merchantRows) {
         await payApi.deletePaymentNumber(brandId, row.id);
       }
-      showToast("Merchant Gateway deleted successfully", "success");
+      resetMerchantInputs();
+      showToast(`${label} removed successfully`, "success");
       setIsCreating(false);
       setSelectedMerchantProvider(null);
       fetchGateways();
       notifyMerchantWebhook(brandId, "brand.settings_updated", {
         brand_id: brandId,
         personal_api_active: brand?.personal_api ?? true,
-        merchant_api_active: Object.keys(updatedConfig).length > 0,
+        merchant_api_active: Object.values(nextSummary).some((entry) => entry?.active === true),
         auto_courier_on_full_cod: brand?.auto_courier_on_full_cod ?? false
       });
       invokeCustomHostname({
@@ -641,13 +733,41 @@ export default function GatewaySettings({
       id: "bkash",
       name: "bKash Merchant",
       badge: "Tokenized API Gateway",
-      logoUrl: "/assets/mfs/bkash.png"
+      logoUrl: "/assets/mfs/bkash.png",
+      short: "bK",
+      accent: "bg-pink-500/15 text-pink-300 border-pink-500/30"
     },
     {
       id: "nagad",
       name: "Nagad Merchant",
       badge: "Direct Official PGW",
-      logoUrl: "/assets/mfs/nagad.png"
+      logoUrl: "/assets/mfs/nagad.png",
+      short: "NG",
+      accent: "bg-orange-500/15 text-orange-300 border-orange-500/30"
+    },
+    {
+      id: "sslcommerz",
+      name: "SSLCommerz",
+      badge: "Cards · MFS · NetBanking",
+      logoUrl: "",
+      short: "SSL",
+      accent: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+    },
+    {
+      id: "shurjopay",
+      name: "ShurjoPay",
+      badge: "BD Cards & MFS PGW",
+      logoUrl: "",
+      short: "SP",
+      accent: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+    },
+    {
+      id: "aamarpay",
+      name: "AamarPay",
+      badge: "BD Cards & MFS PGW",
+      logoUrl: "",
+      short: "AP",
+      accent: "bg-sky-500/15 text-sky-300 border-sky-500/30"
     }
   ];
   const internationalProviders = [
@@ -741,7 +861,7 @@ export default function GatewaySettings({
                             </span>
                           </td>
                           <td className="px-6 py-4 text-slate-400">
-                              {isMerchant ? "Direct OTP / PIN" : (() => {
+                              {isMerchant ? (["sslcommerz", "shurjopay", "aamarpay"].includes(gw.provider) ? "Hosted PGW (Verified)" : "Direct OTP / PIN") : (() => {
       if (gw.type !== "personal" && gw.type) {
         return (gw.provider || "API").toUpperCase();
       }
@@ -1023,25 +1143,44 @@ export default function GatewaySettings({
                     <h3 className="text-lg font-bold text-white">Local Gateways</h3>
                   </div>
                   
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    {merchantProviders.map((provider) => <button
+                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                    {merchantProviders.map((provider) => {
+                      const summary = merchantSummary?.[provider.id];
+                      const isConfigured = Boolean(summary?.configured);
+                      return <button
     key={provider.id}
+    type="button"
     onClick={() => {
       setSelectedMerchantProvider(provider.id);
       if (selectedBrandId) {
         loadMerchantConfigForBrand(selectedBrandId, provider.id);
       }
     }}
-    className={`flex flex-col items-center justify-center p-6 bg-[#0f1523] border border-slate-800/80 rounded-xl hover:border-purple-500/50 hover:bg-slate-900/60 transition-all gap-4 h-36 relative group`}
+    className={`flex flex-col items-center justify-center p-5 bg-[#0f1523] border ${isConfigured ? "border-emerald-500/40" : "border-slate-800/80"} rounded-xl hover:border-purple-500/50 hover:bg-slate-900/60 transition-all gap-3 min-h-[156px] relative group`}
   >
+                        {isConfigured && (
+                          <span className={`absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${summary.sandbox ? "bg-amber-500/15 border-amber-500/30 text-amber-300" : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"}`}>
+                            {summary.sandbox ? "Sandbox" : "Live"}
+                          </span>
+                        )}
                         <div className="h-10 flex items-center justify-center w-full">
-                          <img src={provider.logoUrl} alt={provider.name} className="h-full max-w-[100px] object-contain" />
+                          {provider.logoUrl ? (
+                            <img src={provider.logoUrl} alt={provider.name} className="h-full max-w-[100px] object-contain" />
+                          ) : (
+                            <span className={`inline-flex h-10 min-w-[56px] items-center justify-center rounded-lg border px-3 text-sm font-black tracking-wide ${provider.accent}`}>
+                              {provider.short}
+                            </span>
+                          )}
                         </div>
                         <div className="text-center">
                           <span className="font-bold text-slate-100 text-[15px] block">{provider.name}</span>
                           <span className="text-[11px] text-slate-400 block mt-0.5">{provider.badge}</span>
+                          {isConfigured && summary?.identifier && (
+                            <span className="text-[10px] font-mono text-emerald-300 block mt-1">{summary.identifier}</span>
+                          )}
                         </div>
-                      </button>)}
+                      </button>;
+                    })}
                   </div>
                 </div> : <div className="border-t-2 border-red-600 pt-2.5 space-y-4">
                   <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
@@ -1174,7 +1313,12 @@ export default function GatewaySettings({
             </div>
   ) : selectedMerchantProvider ? (
     /* Merchant Setup Form */
-    <div className="bg-[#1a2234] border border-slate-800 rounded-xl p-6 relative max-w-3xl">
+    (() => {
+      const currentProviderMeta = merchantProviders.find((p) => p.id === selectedMerchantProvider);
+      const currentSummary = merchantSummary?.[selectedMerchantProvider];
+      const alreadySaved = Boolean(currentSummary?.configured);
+      const isNewLocalPgw = ["sslcommerz", "shurjopay", "aamarpay"].includes(selectedMerchantProvider);
+      return <div className="bg-[#1a2234] border border-slate-800 rounded-xl p-6 relative max-w-3xl">
               <button
       onClick={() => setSelectedMerchantProvider(null)}
       className="absolute top-4 right-4 text-slate-400 hover:text-white"
@@ -1183,25 +1327,41 @@ export default function GatewaySettings({
               </button>
               
               <div className="flex items-center gap-3 mb-6">
-                <img
-      src={selectedMerchantProvider === "bkash" ? "/assets/mfs/bkash.png" : "/assets/mfs/nagad.png"}
-      alt={selectedMerchantProvider}
-      className="h-8 object-contain"
-    />
+                {currentProviderMeta?.logoUrl ? (
+                  <img
+                    src={currentProviderMeta.logoUrl}
+                    alt={currentProviderMeta.name}
+                    className="h-8 object-contain"
+                  />
+                ) : (
+                  <span className={`inline-flex h-10 min-w-[52px] items-center justify-center rounded-lg border px-2.5 text-sm font-black ${currentProviderMeta?.accent || "bg-slate-800 text-slate-200 border-slate-700"}`}>
+                    {currentProviderMeta?.short || "PGW"}
+                  </span>
+                )}
                 <div>
-                  <h3 className="text-xl font-bold text-white capitalize">
-                    {selectedMerchantProvider === "bkash" ? "bKash Merchant" : "Nagad Merchant"} Gateway Setup
+                  <h3 className="text-xl font-bold text-white">
+                    {MERCHANT_LABELS[selectedMerchantProvider] || selectedMerchantProvider} Gateway Setup
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Direct automated OTP/PIN payment processing credentials.
+                    Write-only encrypted credentials stored per brand. Secrets are never sent back to the browser.
                   </p>
                 </div>
               </div>
 
+              {alreadySaved && (
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs">
+                  <div className="text-emerald-200">
+                    <span className="font-bold">Configured:</span>{" "}
+                    <span className="font-mono">{currentSummary.identifier}</span>{" "}
+                    <span className="ml-2 rounded border border-emerald-400/30 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                      {currentSummary.sandbox ? "Sandbox" : "Live"}
+                    </span>
+                  </div>
+                  <span className="text-emerald-300/80">Leave secret fields blank to keep saved credentials.</span>
+                </div>
+              )}
+
               <div className="space-y-6">
-                {
-      /* Brand Selection Dropdown (Queried from brands table for client) */
-    }
                 <div>
                   <label className="block text-sm text-blue-400 font-medium mb-1.5 flex items-center gap-1.5">
                     <span className="text-lg">🏢</span> Select Brand for this Merchant Gateway *
@@ -1216,118 +1376,226 @@ export default function GatewaySettings({
     >
                     {Array.isArray(brands) && brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>{brandOptionLabel(b)}</option>)}
                   </select>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Queried from your registered brands. Credentials will be securely tied to this brand.
-                  </p>
                 </div>
 
-                {
-      /* Status Toggle */
-    }
-                <div className="flex items-center justify-between p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
-                  <div>
-                    <div className="text-sm font-semibold text-white">Enable Gateway Status</div>
-                    <div className="text-xs text-slate-400">Allow customers to use this merchant gateway during checkout</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="flex items-center justify-between p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+                    <div>
+                      <div className="text-sm font-semibold text-white">Enable Gateway</div>
+                      <div className="text-xs text-slate-400">Show on checkout page</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMerchantActive(!merchantActive)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantActive ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400"}`}
+                    >
+                      {merchantActive ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
+                    </button>
                   </div>
-                  <button
-      type="button"
-      onClick={() => setMerchantActive(!merchantActive)}
-      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantActive ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400"}`}
-    >
-                    {merchantActive ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
-                  </button>
+
+                  {isNewLocalPgw && (
+                    <div className="flex items-center justify-between p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+                      <div>
+                        <div className="text-sm font-semibold text-white">Environment Mode</div>
+                        <div className="text-xs text-slate-400">{merchantSandbox ? "Sandbox / Test API" : "Live Production API"}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMerchantSandbox(!merchantSandbox)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantSandbox ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"}`}
+                      >
+                        {merchantSandbox ? "SANDBOX" : "LIVE"}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {
-      /* Provider-specific Credentials */
-    }
                 {selectedMerchantProvider === "bkash" ? <div className="pt-4 border-t border-slate-800 space-y-4">
                     <h4 className="text-blue-400 font-medium flex items-center gap-1.5">
                       <span>🔑</span> bKash Tokenized API Credentials
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">bKash App Key *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">bKash App Key {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
       value={merchantAppKey}
       onChange={(e) => setMerchantAppKey(e.target.value)}
-      placeholder="e.g. 4f1a238b9c..."
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. 4f1a238b9c..."}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 font-mono"
     />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">bKash App Secret *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">bKash App Secret {alreadySaved ? "" : "*"}</label>
                         <input
       type="password"
+      autoComplete="new-password"
       value={merchantAppSecret}
       onChange={(e) => setMerchantAppSecret(e.target.value)}
-      placeholder="••••••••••••••••"
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••••••"}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 font-mono"
     />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Username *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Username {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
       value={merchantUsername}
       onChange={(e) => setMerchantUsername(e.target.value)}
-      placeholder="sandboxTestUser / merchantUser"
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "sandboxTestUser / merchantUser"}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
     />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Password *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Password {alreadySaved ? "" : "*"}</label>
                         <input
       type="password"
+      autoComplete="new-password"
       value={merchantPassword}
       onChange={(e) => setMerchantPassword(e.target.value)}
-      placeholder="••••••••••••"
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••"}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
     />
                       </div>
                     </div>
-                  </div> : <div className="pt-4 border-t border-slate-800 space-y-4">
+                  </div> : selectedMerchantProvider === "nagad" ? <div className="pt-4 border-t border-slate-800 space-y-4">
                     <h4 className="text-orange-400 font-medium flex items-center gap-1.5">
                       <span>🔑</span> Nagad Official PGW Credentials
                     </h4>
                     <div className="space-y-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Nagad Merchant ID *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Nagad Merchant ID {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
       value={nagadMerchantId}
       onChange={(e) => setNagadMerchantId(e.target.value)}
-      placeholder="e.g. 680123456789"
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. 680123456789"}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 font-mono"
     />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Nagad PGW Public Key *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Nagad PGW Public Key {alreadySaved ? "" : "*"}</label>
                         <textarea
       rows={3}
       value={nagadPublicKey}
       onChange={(e) => setNagadPublicKey(e.target.value)}
-      placeholder="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA..."
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA..."}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-blue-500 font-mono resize-none"
     />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Private Key *</label>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Merchant Private Key {alreadySaved ? "" : "*"}</label>
                         <textarea
       rows={3}
       value={nagadPrivateKey}
       onChange={(e) => setNagadPrivateKey(e.target.value)}
-      placeholder="MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC..."
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC..."}
       className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-blue-500 font-mono resize-none"
     />
                       </div>
                     </div>
+                  </div> : selectedMerchantProvider === "sslcommerz" ? <div className="pt-4 border-t border-slate-800 space-y-4">
+                    <h4 className="text-indigo-300 font-medium flex items-center gap-1.5">
+                      <span>🔑</span> SSLCommerz Merchant Credentials
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="text"
+      value={sslStoreId}
+      onChange={(e) => setSslStoreId(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. yourstorelive"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono"
+    />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store Password {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="password"
+      autoComplete="new-password"
+      value={sslStorePasswd}
+      onChange={(e) => setSslStorePasswd(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono"
+    />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Endpoint: {merchantSandbox ? "https://sandbox.sslcommerz.com/gwprocess/v4/api.php" : "https://securepay.sslcommerz.com/gwprocess/v4/api.php"} · Server-side validation runs before marking any order paid.
+                    </p>
+                  </div> : selectedMerchantProvider === "shurjopay" ? <div className="pt-4 border-t border-slate-800 space-y-4">
+                    <h4 className="text-emerald-300 font-medium flex items-center gap-1.5">
+                      <span>🔑</span> ShurjoPay Merchant Credentials
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Username {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="text"
+      value={spUsername}
+      onChange={(e) => setSpUsername(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "sp_sandbox"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+    />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Password {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="password"
+      autoComplete="new-password"
+      value={spPassword}
+      onChange={(e) => setSpPassword(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+    />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Order Prefix {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="text"
+      value={spPrefix}
+      onChange={(e) => setSpPrefix(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. NOK"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+    />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Endpoint: {merchantSandbox ? "https://sandbox.shurjopayment.com" : "https://engine.shurjopayment.com"} · Token + /api/verification run server-side.
+                    </p>
+                  </div> : <div className="pt-4 border-t border-slate-800 space-y-4">
+                    <h4 className="text-sky-300 font-medium flex items-center gap-1.5">
+                      <span>🔑</span> AamarPay Merchant Credentials
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="text"
+      value={apStoreId}
+      onChange={(e) => setApStoreId(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. aamarpaytest"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500 font-mono"
+    />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">Signature Key {alreadySaved ? "" : "*"}</label>
+                        <input
+      type="password"
+      autoComplete="new-password"
+      value={apSignatureKey}
+      onChange={(e) => setApSignatureKey(e.target.value)}
+      placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••••••"}
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500 font-mono"
+    />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Endpoint: {merchantSandbox ? "https://sandbox.aamarpay.com/jsonpost.php" : "https://secure.aamarpay.com/jsonpost.php"} · Transaction check API runs server-side before fulfillment.
+                    </p>
                   </div>}
 
-                {
-      /* Limits */
-    }
                 <div className="pt-4 border-t border-slate-800">
                   <h4 className="text-blue-400 font-medium mb-4">Limits & Currency</h4>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1356,16 +1624,13 @@ export default function GatewaySettings({
                   </div>
                 </div>
 
-                {
-      /* Actions */
-    }
                 <div className="pt-6 border-t border-slate-800 flex gap-4">
-                  {gateways.find((g) => g.provider === selectedMerchantProvider && g.brand_id === selectedBrandId && g.type === "merchant")?.id && <button
+                  {(alreadySaved || gateways.find((g) => g.provider === selectedMerchantProvider && g.brand_id === selectedBrandId && g.type === "merchant")?.id) && <button
       type="button"
       onClick={() => handleDeleteMerchantGateway(selectedBrandId, selectedMerchantProvider)}
       className="bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/50 font-bold py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2"
     >
-                      <Trash2 className="w-4 h-4" /> Delete Gateway
+                      <Trash2 className="w-4 h-4" /> Remove Gateway
                     </button>}
                   <button
       type="button"
@@ -1377,7 +1642,8 @@ export default function GatewaySettings({
                   </button>
                 </div>
               </div>
-            </div>
+            </div>;
+    })()
   ) : <div className="bg-[#1a2234] border border-slate-800 rounded-xl p-6 relative max-w-3xl">
               <button
     onClick={() => {

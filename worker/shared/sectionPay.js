@@ -44,6 +44,14 @@ import {
   resolveQrLimits,
 } from './banglaQr.js';
 import { parseImageDataUrl, siteAssetsBase } from './payMethods.js';
+import {
+  LOCAL_PGW_IDS,
+  configuredLocalGatewayIds,
+  normalizeMerchantProviderId,
+  publicMerchantConfigSummary,
+  sanitizeMerchantConfigWrite,
+  validateRequiredMerchantFields,
+} from './localGateways.js';
 
 const PAY_KV = (env) => env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
 
@@ -174,10 +182,19 @@ export function gatewayList(record = {}) {
   if (record.personal_api === true) push('personal_mfs', 'bkash');
   if (record.merchant_api === true) {
     const rawMerchant = String(record.merchant_provider || '').trim().toLowerCase();
-    const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
-      ? 'nagad_merchant'
-      : 'bkash_merchant';
-    push('local_merchant', merchantGatewayId);
+    if (LOCAL_PGW_IDS.includes(rawMerchant)) {
+      if (configuredLocalGatewayIds(record.merchant_config).includes(rawMerchant)) {
+        push('local_merchant', rawMerchant);
+      }
+    } else {
+      const merchantGatewayId = rawMerchant === 'nagad' || rawMerchant === 'nagad_merchant'
+        ? 'nagad_merchant'
+        : 'bkash_merchant';
+      push('local_merchant', merchantGatewayId);
+    }
+  }
+  for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
+    push('local_merchant', pgwId);
   }
   if (record.international_api === true) push('international', 'stripe');
   return out;
@@ -215,6 +232,7 @@ export const PAY_READ_ROUTES = [
         ok: true,
         brand,
         gateways: gatewayList(owned.brand),
+        merchant_summary: publicMerchantConfigSummary(owned.brand?.merchant_config),
         numbers: document.rows.filter((row) => String(row.brand_id || '') === brandId),
         live: live.ok ? live.data.brand || null : null,
       };
@@ -787,18 +805,41 @@ export const PAY_BRAND_SETTINGS_ROUTE = {
     const brandId = String(body?.brand_id || '').trim();
     const owned = await assertBrandOwned(env, auth, brandId);
     if (!owned.ok) return owned.response;
+    const removeProvider = normalizeMerchantProviderId(body?.remove_merchant_provider || '');
     const patch = {};
     for (const key of BRAND_SETTING_KEYS) {
       if (body?.[key] === undefined) continue;
       if (key === 'merchant_config') {
-        patch[key] = body[key] && typeof body[key] === 'object' ? body[key] : {};
+        const incoming = body[key] && typeof body[key] === 'object' ? body[key] : {};
+        const existingCfg = owned.brand?.merchant_config && typeof owned.brand.merchant_config === 'object'
+          ? owned.brand.merchant_config
+          : {};
+        const targetProvider = normalizeMerchantProviderId(body?.merchant_provider || '');
+        if (targetProvider && incoming[targetProvider] && !removeProvider) {
+          const check = validateRequiredMerchantFields(
+            targetProvider,
+            incoming[targetProvider],
+            existingCfg[targetProvider],
+          );
+          if (!check.ok) return jsonError(400, 'invalid_merchant_credentials', check.message);
+        }
+        patch[key] = sanitizeMerchantConfigWrite(incoming, existingCfg, { removeProvider });
       } else if (key === 'merchant_provider') {
         patch[key] = String(body[key] || '').trim().toLowerCase().slice(0, 32);
       } else {
         patch[key] = body[key] === true || body[key] === 'true';
       }
     }
+    if (removeProvider && patch.merchant_config === undefined) {
+      const existingCfg = owned.brand?.merchant_config && typeof owned.brand.merchant_config === 'object'
+        ? owned.brand.merchant_config
+        : {};
+      patch.merchant_config = sanitizeMerchantConfigWrite({}, existingCfg, { removeProvider });
+    }
     if (!Object.keys(patch).length) return jsonError(400, 'no_settings', 'No supported brand setting was sent.');
+    if (patch.merchant_config && patch.merchant_api === undefined) {
+      patch.merchant_api = Object.keys(patch.merchant_config).some((id) => patch.merchant_config[id]?.active !== false);
+    }
     const stamp = new Date().toISOString();
     const next = { ...owned.brand, ...patch, updated_at: stamp };
     const ok = await writeKvJson(env?.BRAND_KV, `brand:${clientId}:${brandId}`, next);
@@ -811,7 +852,12 @@ export const PAY_BRAND_SETTINGS_ROUTE = {
         await writeKvJson(env?.BRAND_KV, `brand:${code}`, { ...canonical, ...patch, updated_at: stamp });
       }
     }
-    return { ok: true, brand: brandOf(next, brandId) };
+    return {
+      ok: true,
+      brand: brandOf(next, brandId),
+      merchant_summary: publicMerchantConfigSummary(next.merchant_config),
+      gateways: gatewayList(next),
+    };
   },
 };
 

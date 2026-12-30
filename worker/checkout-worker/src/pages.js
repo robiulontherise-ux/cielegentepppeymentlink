@@ -90,6 +90,7 @@ const STYLES = `
       .gw-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(7.5rem,1fr)); gap:.5rem; }
       .gw { display:flex; align-items:center; gap:.5rem; padding:.55rem .6rem; text-align:left; }
       .gw img { width:26px; height:26px; object-fit:contain; border-radius:4px; background:#fff; }
+      .gw-badge { display:inline-flex; align-items:center; justify-content:center; width:28px; height:26px; border-radius:5px; font-size:.62rem; font-weight:800; background:rgba(16,185,129,.16); color:var(--sa-accent); border:1px solid rgba(16,185,129,.32); flex-shrink:0; }
       .gw span { font-size:.78rem; font-weight:600; }
       .gw[data-offline="1"] { opacity:.45; }
       .pill { display:inline-block; font-size:.62rem; padding:.1rem .45rem; border-radius:999px; background:rgba(16,185,129,.15);
@@ -459,9 +460,12 @@ function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs = nu
     const pill = category === 'personal_mfs'
       ? `<span class="pill ${offline ? 'off' : ''}" data-mfs-pill>${offline ? 'Offline' : 'Online'}</span>`
       : '';
+    const shortLabels = { sslcommerz: 'SSL', shurjopay: 'SP', aamarpay: 'AP' };
     const buttons = items.map((item) => {
       const logo = assetUrl(assetsBase, item.logo || item.logo_url);
-      const img = logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />` : '';
+      const img = logo
+        ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />`
+        : `<span class="gw-badge" aria-hidden="true">${escapeHtml(shortLabels[item.id] || String(item.name || '?').slice(0, 3).toUpperCase())}</span>`;
       return `<button class="gw" type="button" data-gw="${escapeHtml(item.id)}" data-category="${escapeHtml(category)}" data-offline="${offline ? '1' : '0'}"${offline ? ' disabled' : ''}>${img}<span>${escapeHtml(item.name)}</span></button>`;
     }).join('');
     return `<div class="gw-group" data-gw-group="${escapeHtml(category)}">
@@ -807,8 +811,32 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
         }
         function onGateway(button) {
           clearWarn();
-          if (button.getAttribute('data-category') !== 'personal_mfs') return;
+          var cat = button.getAttribute('data-category');
           var provider = button.getAttribute('data-gw') || '';
+          if (cat === 'local_merchant' && (provider === 'sslcommerz' || provider === 'shurjopay' || provider === 'aamarpay')) {
+            button.disabled = true;
+            warn('Connecting to ' + provider.toUpperCase() + '...');
+            postJson('/api/gateway/' + encodeURIComponent(provider) + '/init', {
+              brand_unique_code: data.invoice.brand_unique_code,
+              invoice_no: data.invoice.invoice_no,
+              channel: data.actions.channel,
+              sig: data.actions.sig,
+              ts: data.actions.ts
+            }).then(function (result) {
+              if (!result.ok || !result.data.ok || !result.data.redirect_url) {
+                throw new Error(result.data.message || 'Could not start payment gateway.');
+              }
+              if (String(result.data.redirect_url).indexOf('https://') !== 0) {
+                throw new Error('Unexpected payment redirect URL.');
+              }
+              window.location.href = result.data.redirect_url;
+            }).catch(function (err) {
+              button.disabled = false;
+              warn(err && err.message ? err.message : 'Unable to connect to the payment gateway.');
+            });
+            return;
+          }
+          if (cat !== 'personal_mfs') return;
           var proceed = function () {
             if (!mfs.online) {
               markOffline('Personal MFS is offline right now. Choose another payment method.');
@@ -1011,8 +1039,20 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
           });
         }
 
-        var requested = new URL(window.location.href).searchParams.get('step');
-        if (data.initial_step === 'gateways' || requested === 'gateways') showGateways(false);
+        var reqParams = new URL(window.location.href).searchParams;
+        var requested = reqParams.get('step');
+        var gwErr = reqParams.get('gw_error');
+        if (data.initial_step === 'gateways' || requested === 'gateways' || gwErr) showGateways(false);
+        if (gwErr) {
+          var gwMessages = {
+            payment_cancelled: 'Payment was cancelled. You can choose a payment method to try again.',
+            payment_failed: 'Payment failed. Please try again or choose another payment method.',
+            amount_mismatch: 'Payment amount could not be matched. Please contact support.',
+            currency_mismatch: 'Payment currency mismatch. Only BDT is accepted.',
+            verification_failed: 'Payment could not be verified yet. Please contact support if money was deducted.'
+          };
+          warn(gwMessages[gwErr] || 'Payment could not be confirmed. Please try again.');
+        }
       })();
     </script>`;
   return pageShell({ title: `Checkout ${publicData.invoice_no} — Social Agent`, body, data });
