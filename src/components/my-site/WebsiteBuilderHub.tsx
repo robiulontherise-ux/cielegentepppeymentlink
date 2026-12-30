@@ -46,16 +46,23 @@ export default function WebsiteBuilderHub({
     if (hasSharedBrandSetter) setSharedBrandId!(value);
   };
   const [isLoading, setIsLoading] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedSiteId, setSelectedSiteId] = useState('');
 
   // New state for brand logic
   const [brandSiteExists, setBrandSiteExists] = useState(false);
   const [siteLoadError, setSiteLoadError] = useState('');
-  const [siteLookupDone, setSiteLookupDone] = useState(false);
+  const [createError, setCreateError] = useState('');
   const [subdomain, setSubdomain] = useState('');
-  // Site type must be picked before Create/Initialize unlocks (ecommerce | edtech).
+  // Site type must be picked before Create/Initialize submits (ecommerce | edtech).
   const [siteType, setSiteType] = useState<'' | 'ecommerce' | 'edtech'>('');
+
+  const normalizedSubdomain = subdomain.trim().toLowerCase();
+  const isValidSubdomain = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalizedSubdomain);
+  const subdomainError = subdomain.length > 0 && !isValidSubdomain
+    ? 'Use lowercase letters, numbers, or hyphens only (cannot start or end with a hyphen, max 63 characters).'
+    : '';
 
   const ownerId = String(sharedContext?.clientId || user?.id || '').trim();
   const activeBrandId = String(sharedContext?.brandId || selectedBrand || '').trim();
@@ -104,12 +111,10 @@ export default function WebsiteBuilderHub({
         setBrandSiteExists(false);
         setSelectedSiteId('');
         setSiteLoadError('');
-        setSiteLookupDone(false);
         return;
       }
 
       setSiteLoadError('');
-      setSiteLookupDone(false);
       try {
         await verifySharedAccess('view');
         // One KV document per brand (`section:site:{client}:{brand}:settings`). The Worker
@@ -118,7 +123,6 @@ export default function WebsiteBuilderHub({
         if (cancelled) return;
         setBrandSiteExists(result.exists === true);
         setSelectedSiteId(result.exists ? String(result.settings?.brand_id || result.settings?.id || activeBrandId) : '');
-        setSiteLookupDone(true);
 
         if (result.exists === true && viewStorageKey) {
           try {
@@ -132,10 +136,9 @@ export default function WebsiteBuilderHub({
         }
       } catch (error: any) {
         if (cancelled) return;
-        const message = error?.message || 'Unable to load website settings right now. Please retry before creating a new site.';
+        const statusLabel = error?.status ? ` (HTTP ${error.status})` : '';
+        const message = `Could not check existing site${statusLabel}: ${error?.message || 'Unknown lookup error'}. You can still proceed to create.`;
         setSiteLoadError(message);
-        setSiteLookupDone(false);
-        showToast(message, 'error');
       }
     };
     findExistingSite();
@@ -161,33 +164,64 @@ export default function WebsiteBuilderHub({
   }, [activeView, isSharedMode, suppliedBrands, sharedContext?.brandId, selectedBrand]);
 
   const handleConfirmCreate = async () => {
+    setCreateError('');
     if (isSharedMode) {
-      showToast('The client must initialize this website in Website Builder before a freelancer can manage it.', 'error');
+      const msg = 'The client must initialize this website in Website Builder before a freelancer can manage it.';
+      setCreateError(msg);
+      showToast(msg, 'error');
       return;
     }
-    if (!selectedBrand || (!user?.email && !isSharedMode)) return;
+    const resolvedOwnerId = String(sharedContext?.clientId || user?.id || '').trim();
+    const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
+    if (!brandId) {
+      const msg = 'Please select a ready brand before creating a website.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!resolvedOwnerId) {
+      const msg = 'Your account session is missing a user ID. Please sign in again and retry.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
     if (!siteType) {
-      showToast('Please select a site type (Ecommerce or EdTech) first.', 'error');
+      const msg = 'Please select a site type (Ecommerce or EdTech) first.';
+      setCreateError(msg);
+      showToast(msg, 'error');
       return;
     }
-    if (!subdomain.trim()) {
-      showToast("Please enter a subdomain", "error");
+    if (!normalizedSubdomain) {
+      const msg = 'Please enter a subdomain prefix before clicking Create.';
+      setCreateError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    if (!isValidSubdomain) {
+      const msg = subdomainError || 'Please enter a valid subdomain prefix (letters, numbers, and hyphens only).';
+      setCreateError(msg);
+      showToast(msg, 'error');
       return;
     }
 
-    setIsLoading(true);
+    setIsCreating(true);
     try {
       await verifySharedAccess('edit');
-      const resolvedOwnerId = String(sharedContext?.clientId || user.id || '').trim();
-      const brandId = String(sharedContext?.brandId || selectedBrand || '').trim();
 
-      // Safety guard: never overwrite an existing brand site with blank defaults.
-      const existingCheck = await getSiteSettings({ clientId: resolvedOwnerId, brandId });
-      if (existingCheck.exists && existingCheck.settings) {
+      // Re-check before writing: only open the existing site when lookup positively
+      // confirms `exists === true`. If lookup fails or returns false, proceed safely.
+      let existingCheck: any = null;
+      try {
+        existingCheck = await getSiteSettings({ clientId: resolvedOwnerId, brandId });
+      } catch (lookupErr: any) {
+        const statusLabel = lookupErr?.status ? ` (HTTP ${lookupErr.status})` : '';
+        console.warn(`Pre-create site lookup failed${statusLabel}; proceeding with create.`, lookupErr);
+      }
+      if (existingCheck && existingCheck.ok !== false && existingCheck.exists === true && existingCheck.settings) {
         setBrandSiteExists(true);
         setSelectedSiteId(String(existingCheck.settings?.brand_id || existingCheck.settings?.id || brandId));
         setSiteLoadError('');
-        setSiteLookupDone(true);
+        setCreateError('');
         showToast("Opened your existing brand website without overwriting saved settings.", "success");
         changeActiveView('no_code');
         return;
@@ -200,10 +234,10 @@ export default function WebsiteBuilderHub({
         client_id: resolvedOwnerId,
         brand_id: brandId,
         owner_email: user?.email || null,
-        subdomain: `${subdomain.trim().toLowerCase()}.socialagent.site`,
+        subdomain: `${normalizedSubdomain}.socialagent.site`,
         project_type: 'create',
         site_type: siteType === 'edtech' ? 'digital' : 'ecommerce',
-        site_name: brands.find((b: any) => b.id === selectedBrand)?.name || 'My No-Code Site',
+        site_name: brands.find((b: any) => b.id === brandId)?.name || 'My No-Code Site',
         site_logo: '',
         primary_color: '#3b82f6',
         text_size: 'medium',
@@ -217,15 +251,19 @@ export default function WebsiteBuilderHub({
       setBrandSiteExists(true);
       setSelectedSiteId(String(created?.settings?.brand_id || created?.settings?.id || brandId));
       setSiteLoadError('');
-      setSiteLookupDone(true);
+      setCreateError('');
 
       showToast("Website backend initialized successfully!", "success");
       changeActiveView('no_code');
     } catch (error: any) {
       console.error("Error saving site_settings:", error);
-      showToast(`Failed to initialize website creation: ${error.message || 'Unknown storage error'}.`, "error");
+      const statusLabel = error?.status ? ` (HTTP ${error.status})` : '';
+      const serverMsg = error?.message || 'Unknown storage error';
+      const msg = `Failed to create website${statusLabel}: ${serverMsg}`;
+      setCreateError(msg);
+      showToast(msg, "error");
     } finally {
-      setIsLoading(false);
+      setIsCreating(false);
     }
   };
 
@@ -290,8 +328,8 @@ export default function WebsiteBuilderHub({
               </select>
 
               {siteLoadError && (
-                <div className="bg-red-500/10 border border-red-500/30 p-4 rounded-xl mb-4 text-red-300 text-sm flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-xl mb-4 text-amber-200 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
                   <span>{siteLoadError}</span>
                 </div>
               )}
@@ -302,7 +340,7 @@ export default function WebsiteBuilderHub({
                 </div>
               )}
 
-              {selectedBrand && !brandSiteExists && !siteLoadError && (
+              {selectedBrand && !brandSiteExists && (
                 <div className="mb-4">
                   <label className="block text-sm font-medium text-slate-300 mb-2">Site Type</label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -355,14 +393,31 @@ export default function WebsiteBuilderHub({
                     <input
                       type="text"
                       value={subdomain}
-                      onChange={(e) => setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                      onChange={(e) => {
+                        setSubdomain(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''));
+                        if (createError) setCreateError('');
+                      }}
                       placeholder="my-shop"
-                      className="w-full bg-slate-950 border border-r-0 border-slate-700 text-white rounded-l-lg px-4 py-3 focus:outline-none focus:border-cyan-500 transition-colors"
+                      aria-invalid={Boolean(subdomainError)}
+                      className={`w-full bg-slate-950 border border-r-0 text-white rounded-l-lg px-4 py-3 focus:outline-none transition-colors ${subdomainError ? 'border-red-500/70 focus:border-red-400' : 'border-slate-700 focus:border-cyan-500'}`}
                     />
                     <div className="bg-slate-800 border border-l-0 border-slate-700 text-slate-400 px-4 py-3 rounded-r-lg whitespace-nowrap">
                       .socialagent.site
                     </div>
                   </div>
+                  {subdomainError && (
+                    <p className="text-[11px] text-red-400 mt-1.5 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{subdomainError}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {createError && (
+                <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-xl mb-4 text-red-300 text-xs flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                  <span>{createError}</span>
                 </div>
               )}
 
@@ -375,13 +430,13 @@ export default function WebsiteBuilderHub({
                 </button>
               ) : (
                 <button
-                  disabled={!selectedBrand || !siteType || !subdomain || isLoading || Boolean(siteLoadError) || !siteLookupDone}
+                  disabled={isCreating || !normalizedSubdomain || !isValidSubdomain}
                   onClick={handleConfirmCreate}
-                  title={siteLoadError ? siteLoadError : (!siteType ? 'Select a site type first' : undefined)}
+                  title={subdomainError || (!normalizedSubdomain ? 'Enter a subdomain prefix first' : undefined)}
                   className="w-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600 text-white px-6 py-3 rounded-lg font-bold transition-all flex justify-center items-center gap-2"
                 >
-                  {!siteType ? <Lock className="w-4 h-4" /> : null}
-                  Create & Open Builder
+                  {isCreating ? <Loader2 className="w-4 h-4 animate-spin" /> : (!siteType ? <Lock className="w-4 h-4" /> : null)}
+                  {isCreating ? 'Creating Website...' : 'Create & Open Builder'}
                 </button>
               )}
             </div>
