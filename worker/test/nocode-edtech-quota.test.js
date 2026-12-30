@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
+  handleAccountCourseMedia,
+  handleAdminEdtechMediaUpload,
+  handleAdminLiveRoom,
+  handleAdminStreamDirectUpload,
+  handleGetPublicMedia,
   handleInternalEdtechTopupCredit,
+  isSafePublicMediaKey,
+  maybeSendEdtechQuotaAlert,
   normalizeCourseRecord,
 } from '../middle-worker/src/index.js';
 import {
@@ -182,3 +189,288 @@ test('top-up packages come from KV (or the safe defaults)', () => {
   assert.ok(packages.live.length > 0);
   assert.ok(normalizeTopupPackages(null).video.length > 0);
 });
+
+const JWT_SECRET = 'unit-test-jwt-secret-with-at-least-32-chars!!';
+
+function b64url(input) {
+  return Buffer.from(input).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function signJwt(payload, secret = JWT_SECRET) {
+  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const body = b64url(JSON.stringify({
+    iss: 'social-agent',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    ...payload,
+  }));
+  const sig = b64url(createHmac('sha256', secret).update(`${header}.${body}`).digest());
+  return `${header}.${body}.${sig}`;
+}
+
+function makeR2(initial = {}) {
+  const store = new Map(Object.entries(initial).map(([key, entry]) => [
+    key,
+    { bytes: new Uint8Array(entry.bytes), httpMetadata: entry.httpMetadata || {} },
+  ]));
+  const makeObj = (item, offset = 0, length = item.bytes.byteLength) => {
+    const slice = item.bytes.slice(offset, offset + length);
+    return {
+      size: item.bytes.byteLength,
+      httpMetadata: item.httpMetadata,
+      body: slice,
+      writeHttpMetadata(headers) {
+        if (item.httpMetadata?.contentType) headers.set('content-type', item.httpMetadata.contentType);
+        if (item.httpMetadata?.cacheControl) headers.set('cache-control', item.httpMetadata.cacheControl);
+      },
+    };
+  };
+  return {
+    store,
+    async put(key, data, options = {}) {
+      const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data);
+      store.set(key, { bytes, httpMetadata: options.httpMetadata || {} });
+    },
+    async head(key) {
+      const item = store.get(key);
+      if (!item) return null;
+      return { size: item.bytes.byteLength, httpMetadata: item.httpMetadata };
+    },
+    async get(key, options = {}) {
+      const item = store.get(key);
+      if (!item) return null;
+      if (options.range && Number.isInteger(options.range.offset) && Number.isInteger(options.range.length)) {
+        return makeObj(item, options.range.offset, options.range.length);
+      }
+      return makeObj(item);
+    },
+  };
+}
+
+function makeRichEnv(overrides = {}) {
+  const site = {
+    brand_unique_code: BRAND,
+    client_id: 'client-42',
+    owner_email: 'owner@example.com',
+    status: 'active',
+  };
+  return {
+    JWT_Secret: JWT_SECRET,
+    HMAC_SECRET,
+    TELEGRAM_ALERT_BOT_TOKEN: 'bot-token-test',
+    BRAND_KV: makeKv({
+      'client:client-42:contact': { alert_telegram_chat_id: '123456789' },
+      [`course:${BRAND}:course-a`]: { course_id: 'course-a', state: 'active' },
+      [`course:${BRAND}:course-b`]: { course_id: 'course-b', state: 'active' },
+      [`access:${BRAND}:student@example.com:course-a`]: { status: 'active', course_id: 'course-a' },
+    }),
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: site,
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv(),
+    SITE_ASSETS: makeR2(),
+    EDTECH_MEDIA: makeR2(),
+    STREAM_ACCOUNT_ID: 'cf-acc',
+    STREAM_API_TOKEN: 'cf-tok',
+    REALTIMEKIT_ACCOUNT_ID: 'cf-acc',
+    REALTIMEKIT_APP_ID: 'cf-app',
+    REALTIMEKIT_API_TOKEN: 'cf-tok',
+    ...overrides,
+  };
+}
+
+test('80% EdTech video & live quota Telegram alerts fire once per threshold and reset on top-up', async () => {
+  const sentMessages = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes('api.telegram.org')) {
+      const payload = JSON.parse(String(init.body || '{}'));
+      sentMessages.push(payload.text || '');
+      return new Response(JSON.stringify({ ok: true, result: { message_id: sentMessages.length } }), { status: 200 });
+    }
+    if (target.includes('/stream/direct_upload')) {
+      return new Response(JSON.stringify({ success: true, result: { uid: 'uid-1', uploadURL: 'https://upload.example/1' } }), { status: 200 });
+    }
+    if (target.includes('/realtime/kit/')) {
+      return new Response(JSON.stringify({ success: true, result: { id: 'room-1', join_link: 'https://live.example/1' } }), { status: 200 });
+    }
+    return origFetch(url, init);
+  };
+
+  try {
+    const env = makeRichEnv();
+    const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+
+    // Seed quota at 45/60 video & 45/60 live (75% — below threshold)
+    await env.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
+      video_total: 60,
+      video_used: 45,
+      live_total: 60,
+      live_used: 45,
+    }));
+
+    // Below 80% -> no alert
+    const below = await maybeSendEdtechQuotaAlert(env, {
+      brandCode: BRAND,
+      kind: 'video',
+      quota: { video_total: 60, video_used: 45, live_total: 60, live_used: 45 },
+    });
+    assert.equal(below.skipped, true);
+    assert.equal(sentMessages.length, 0);
+
+    // Stream upload pushes video from 45 -> 50 / 60 (83%) -> fires video alert once
+    const s1 = await handleAdminStreamDirectUpload(new Request('https://nc-middle.example/api/nc/v1/admin/stream/direct-upload', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ max_duration_seconds: 300, name: 'Lesson 1' }),
+    }), env);
+    assert.equal(s1.status, 201);
+    assert.equal(sentMessages.length, 1);
+    assert.match(sentMessages[0], /Video Quota Warning/);
+
+    // Second upload pushes video from 50 -> 55 / 60 (92%) -> deduped, no repeat alert
+    const s2 = await handleAdminStreamDirectUpload(new Request('https://nc-middle.example/api/nc/v1/admin/stream/direct-upload', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ max_duration_seconds: 300, name: 'Lesson 2' }),
+    }), env);
+    assert.equal(s2.status, 201);
+    assert.equal(sentMessages.length, 1);
+
+    // Live room pushes live from 45 -> 50 / 60 (83%) -> fires live alert once
+    const l1 = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 5, title: 'Live 1' }),
+    }), env);
+    assert.equal(l1.status, 201);
+    assert.equal(sentMessages.length, 2);
+    assert.match(sentMessages[1], /Live Class Quota Warning/);
+
+    // Second live room pushes live from 50 -> 55 / 60 -> deduped
+    const l2 = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 5, title: 'Live 2' }),
+    }), env);
+    assert.equal(l2.status, 201);
+    assert.equal(sentMessages.length, 2);
+
+    // Top-up increases video_total to 360 -> resets threshold so crossing 80% fires again
+    const topped = creditQuota({ video_total: 60, video_used: 55, live_total: 60, live_used: 55 }, { kind: 'video', minutes: 300 });
+    assert.equal(topped.video_total, 360);
+    const afterTopup = await maybeSendEdtechQuotaAlert(env, {
+      brandCode: BRAND,
+      kind: 'video',
+      quota: { ...topped, video_used: 290 },
+    });
+    assert.equal(afterTopup.ok, true);
+    assert.equal(sentMessages.length, 3);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleGetPublicMedia allows safe course thumbnail/note keys and rejects traversal', async () => {
+  const thumbKey = `${BRAND}/math-101/thumbnails/abc-123.webp`;
+  const noteKey = `${BRAND}/math-101/notes/doc-456.pdf`;
+  const legacyKey = `nc-sites/${BRAND}/media/logo-1.png`;
+  const videoKey = `${BRAND}/math-101/videos/secret-1.mp4`;
+  const env = makeRichEnv({
+    SITE_ASSETS: makeR2({
+      [thumbKey]: { bytes: Buffer.from('thumb'), httpMetadata: { contentType: 'image/webp' } },
+      [noteKey]: { bytes: Buffer.from('pdf'), httpMetadata: { contentType: 'application/pdf' } },
+      [legacyKey]: { bytes: Buffer.from('png'), httpMetadata: { contentType: 'image/png' } },
+      [videoKey]: { bytes: Buffer.from('mp4'), httpMetadata: { contentType: 'video/mp4' } },
+    }),
+  });
+
+  assert.equal(isSafePublicMediaKey(thumbKey), true);
+  assert.equal(isSafePublicMediaKey(noteKey), true);
+  assert.equal(isSafePublicMediaKey(legacyKey), true);
+  assert.equal(isSafePublicMediaKey(videoKey), false);
+  assert.equal(isSafePublicMediaKey(`${BRAND}/../secret/thumbnails/a.png`), false);
+  assert.equal(isSafePublicMediaKey(`nc-sites/${BRAND}/../../evil.png`), false);
+  assert.equal(isSafePublicMediaKey(`${BRAND}/math-101/thumbnails/a%2e%2e.png`), false);
+  assert.equal(isSafePublicMediaKey(`${BRAND}/math-101/thumbnails/a\\b.png`), false);
+
+  const okThumb = await handleGetPublicMedia(env, thumbKey);
+  assert.equal(okThumb.status, 200);
+  const okNote = await handleGetPublicMedia(env, noteKey);
+  assert.equal(okNote.status, 200);
+  const okLegacy = await handleGetPublicMedia(env, legacyKey);
+  assert.equal(okLegacy.status, 200);
+  const badTraversal = await handleGetPublicMedia(env, `${BRAND}/math-101/thumbnails/../notes/doc-456.pdf`);
+  assert.equal(badTraversal.status, 404);
+  const badVideo = await handleGetPublicMedia(env, videoKey);
+  assert.equal(badVideo.status, 404);
+});
+
+test('EDTECH_MEDIA upload enforces strict tenant prefix and playback blocks cross-course keys + serves HTTP Range 206', async () => {
+  const env = makeRichEnv();
+  const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+  const studentJwt = signJwt({ sub: 'student@example.com', brand_unique_code: BRAND });
+
+  const form = new FormData();
+  form.append('course_id', 'course-a');
+  form.append('lesson_id', 'lesson-1');
+  // Spoofed form fields must be ignored in favor of authenticated site ownership
+  form.append('client_id', 'evil-client');
+  form.append('brand_unique_code', '99-999999');
+  form.append('video', new File([Buffer.from('0123456789abcdef')], 'intro.mp4', { type: 'video/mp4' }));
+  form.append('thumbnail', new File([Buffer.from('THUMB')], 'intro.png', { type: 'image/png' }));
+
+  const uploadRes = await handleAdminEdtechMediaUpload(new Request('https://nc-middle.example/api/nc/v1/admin/edtech/media-upload', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND },
+    body: form,
+  }), env);
+  assert.equal(uploadRes.status, 201);
+  const uploaded = await uploadRes.json();
+  assert.ok(uploaded.video_r2_key.startsWith(`client-42/${BRAND}/course-a/videos/lesson-1/`));
+  assert.ok(uploaded.thumb_r2_key.startsWith(`client-42/${BRAND}/course-a/thumbnails/lesson-1/`));
+
+  // Enrolled student plays full video (200) with private no-store
+  const fullUrl = new URL(`https://nc-middle.example/api/nc/v1/account/course/course-a/media?key=${encodeURIComponent(uploaded.video_r2_key)}`);
+  const fullRes = await handleAccountCourseMedia(new Request(fullUrl, {
+    headers: { authorization: `Bearer ${studentJwt}`, 'x-brand-code': BRAND },
+  }), env, 'course-a', fullUrl);
+  assert.equal(fullRes.status, 200);
+  assert.equal(fullRes.headers.get('accept-ranges'), 'bytes');
+  assert.equal(fullRes.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await fullRes.text(), '0123456789abcdef');
+
+  // HTTP Range request returns 206 Partial Content
+  const rangeRes = await handleAccountCourseMedia(new Request(fullUrl, {
+    headers: { authorization: `Bearer ${studentJwt}`, 'x-brand-code': BRAND, range: 'bytes=2-6' },
+  }), env, 'course-a', fullUrl);
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes');
+  assert.equal(rangeRes.headers.get('content-range'), 'bytes 2-6/16');
+  assert.equal(rangeRes.headers.get('content-length'), '5');
+  assert.equal(rangeRes.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await rangeRes.text(), '23456');
+
+  // Out-of-range request returns 416
+  const badRangeRes = await handleAccountCourseMedia(new Request(fullUrl, {
+    headers: { authorization: `Bearer ${studentJwt}`, 'x-brand-code': BRAND, range: 'bytes=99-120' },
+  }), env, 'course-a', fullUrl);
+  assert.equal(badRangeRes.status, 416);
+
+  // Cross-course key rejected with 403 even for owner
+  const crossCourseKey = `client-42/${BRAND}/course-b/videos/lesson-1/other.mp4`;
+  const crossUrl = new URL(`https://nc-middle.example/api/nc/v1/account/course/course-a/media?key=${encodeURIComponent(crossCourseKey)}`);
+  const crossRes = await handleAccountCourseMedia(new Request(crossUrl, {
+    headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND },
+  }), env, 'course-a', crossUrl);
+  assert.equal(crossRes.status, 403);
+
+  // Traversal key rejected with 403
+  const travKey = `client-42/${BRAND}/course-a/videos/../course-b/other.mp4`;
+  const travUrl = new URL(`https://nc-middle.example/api/nc/v1/account/course/course-a/media?key=${encodeURIComponent(travKey)}`);
+  const travRes = await handleAccountCourseMedia(new Request(travUrl, {
+    headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND },
+  }), env, 'course-a', travUrl);
+  assert.equal(travRes.status, 403);
+});
+

@@ -296,12 +296,12 @@ export default function IntegrateCustomDomain({
 
         if (edgeErr || !edgeRes?.ok) {
           const isCleanSetup = edgeRes?.state === 'clean_setup';
-          const msg = edgeRes?.message || edgeErr?.message || 'Cloudflare Custom Hostname provisioning could not be completed.';
+          const msg = edgeRes?.message || edgeErr?.message || 'Custom Hostname provisioning could not be completed.';
           setCfNotice({
             tone: isCleanSetup ? 'warning' : 'error',
             message: isCleanSetup
               ? `Custom Hostname provisioning is not configured yet: ${msg}`
-              : `Cloudflare provisioning error: ${msg}`,
+              : `Domain provisioning error: ${msg}`,
           });
           showToast(msg, 'error');
         } else {
@@ -487,7 +487,7 @@ export default function IntegrateCustomDomain({
       });
 
       if (delErr && delRes?.state !== 'clean_setup') {
-        throw new Error(delErr.message || delRes?.message || 'Failed to remove custom hostname from Cloudflare.');
+        throw new Error(delErr.message || delRes?.message || 'Failed to remove custom hostname from the Social Agent cloud network.');
       }
 
       const existing = await getSiteSettings({
@@ -629,9 +629,9 @@ export default function IntegrateCustomDomain({
           <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center mb-2.5">
             <Zap className="w-5 h-5" />
           </div>
-          <h4 className="text-sm font-bold text-white mb-1">Website Fast CDN</h4>
+          <h4 className="text-sm font-bold text-white mb-1">Fast Global Cloud Network</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Global Social Agent High-Speed edge caching serves your store at lightning speed with 99.99% uptime.
+            Social Agent&apos;s interconnected global and local cloud server network serves your store at lightning speed with 99.99% uptime.
           </p>
         </div>
 
@@ -739,7 +739,7 @@ export default function IntegrateCustomDomain({
         {isSharedMode && (
           <div className="mb-5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-            <span>Shared mode can read and save this client brand&apos;s <code className="font-mono">site_settings</code> row after the active grant is revalidated. Automatic domain provisioning, DNS/SSL verification, storage sync, and CDN purge are disabled here because the shared grant does not cover them.</span>
+            <span>Shared mode can read and save this client brand&apos;s <code className="font-mono">site_settings</code> row after the active grant is revalidated. Automatic domain provisioning, DNS/SSL verification, storage sync, and cache purge are disabled here because the shared grant does not cover them.</span>
           </div>
         )}
 
@@ -1005,7 +1005,7 @@ export default function IntegrateCustomDomain({
               {confirmDisconnect && !isSharedMode && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-200">
                   <span>
-                    Disconnect <code className="font-mono text-white">{customDomain}</code>? This removes the Cloudflare Custom Hostname and clears the domain route so you can edit the Brand URL or delete the brand.
+                    Disconnect <code className="font-mono text-white">{customDomain}</code>? This removes the Custom Hostname from the Social Agent interconnected global and local cloud server network and clears the domain route so you can edit the Brand URL or delete the brand.
                   </span>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -1099,7 +1099,7 @@ export default function IntegrateCustomDomain({
           <div className="border-t border-slate-800/80 pt-5 mb-6">
             <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-amber-400" />
-              Cloudflare Ownership &amp; SSL Validation Records
+              Ownership &amp; SSL Validation Records
             </h4>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">

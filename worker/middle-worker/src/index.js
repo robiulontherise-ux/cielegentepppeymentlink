@@ -1056,6 +1056,7 @@ async function ensureCourseRecord(env, brandCode, courseId, patch = {}) {
 
 const edtechKeys = {
   quota: (brand) => `edtech_quota:${brand}`,
+  quotaAlert: (brand, kind, total) => `edtech_quota_alert:${brand}:${kind}:${total}`,
   topup: (brand, invoiceNo) => `edtech_topup:${brand}:${invoiceNo}`,
 };
 
@@ -1067,6 +1068,61 @@ async function readEdtechQuota(env, brandCode) {
 async function writeEdtechQuota(env, brandCode, quota) {
   await writeBrandKv(env, edtechKeys.quota(brandCode), normalizeEdtechQuota(quota));
   return normalizeEdtechQuota(quota);
+}
+
+// Non-blocking 80% quota warning via the shared 3-tier alertTarget priority.
+// Deduped per brand + quota kind + total threshold so it fires ONCE per top-up
+// cycle and automatically resets when creditQuota increases the total minutes.
+export async function maybeSendEdtechQuotaAlert(env, { brandCode, site, kind, quota, packages } = {}) {
+  try {
+    const safeKind = kind === 'live' ? 'live' : 'video';
+    const view = quotaView(quota, packages);
+    const total = safeKind === 'live' ? view.live_total : view.video_total;
+    const used = safeKind === 'live' ? view.live_used : view.video_used;
+    const left = safeKind === 'live' ? view.live_left : view.video_left;
+    const percent = safeKind === 'live' ? view.live_percent : view.video_percent;
+    if (total <= 0 || percent < 80) return { skipped: true, reason: 'below_threshold', percent };
+
+    const alertKey = edtechKeys.quotaAlert(brandCode, safeKind, total);
+    const alreadySent = await readBrandKv(env, alertKey, null);
+    if (alreadySent && alreadySent.sent_at) return { skipped: true, reason: 'already_sent', key: alertKey };
+
+    let contact = null;
+    try {
+      const resolvedSite = site || await readPool(env, poolKeys.site(brandCode), null);
+      const clientId = String(resolvedSite?.client_id || '').trim();
+      if (clientId) contact = await readBrandKv(env, `client:${clientId}:contact`, null);
+    } catch {
+      contact = null;
+    }
+
+    const target = resolveAlertTarget(contact || {}, env);
+    if (target.channel !== 'telegram') {
+      return { skipped: true, reason: 'no_telegram_target', tier: target.tier, channel: target.channel };
+    }
+
+    const labelEn = safeKind === 'live' ? 'Live Class' : 'Video';
+    const labelBn = safeKind === 'live' ? 'লাইভ ক্লাস' : 'ভিডিও';
+    const text = `⚠️ EdTech ${labelEn} Quota Warning (${percent}%)\n`
+      + `Brand: ${brandCode}\n`
+      + `আপনার ${labelBn} মিনিটের ${percent}% ব্যবহার হয়ে গেছে (${used}/${total} মিনিট, বাকি ${left} মিনিট)। `
+      + `সার্ভিস চালু রাখতে দ্রুত টপ-আপ করুন (Please top up your ${labelEn.toLowerCase()} minutes soon).`;
+    const sent = await sendTelegramAlert(env, { chatId: target.chat_id, text });
+    if (sent?.ok) {
+      await writeBrandKv(env, alertKey, {
+        brand_unique_code: brandCode,
+        kind: safeKind,
+        total,
+        used,
+        percent,
+        tier: target.tier,
+        sent_at: new Date().toISOString(),
+      });
+    }
+    return { ...sent, via: 'telegram', tier: target.tier, key: alertKey };
+  } catch (error) {
+    return { ok: false, skipped: true, reason: 'alert_error', message: String(error?.message || 'Alert failed.') };
+  }
 }
 
 async function readEdtechTopupPackages(env) {
@@ -1235,6 +1291,13 @@ export async function handleAdminStreamDirectUpload(request, env) {
       check.brandCode,
       addQuotaUsage(quota, { video_minutes: Math.ceil(maxSeconds / 60) }),
     );
+    await maybeSendEdtechQuotaAlert(env, {
+      brandCode: check.brandCode,
+      site: check.site,
+      kind: 'video',
+      quota: used,
+      packages,
+    }).catch(() => {});
     return json({
       ok: true,
       configured: true,
@@ -1323,6 +1386,13 @@ export async function handleAdminLiveRoom(request, env) {
     check.brandCode,
     addQuotaUsage(quota, { live_minutes: durationMins }),
   );
+  await maybeSendEdtechQuotaAlert(env, {
+    brandCode: check.brandCode,
+    site: check.site,
+    kind: 'live',
+    quota: used,
+    packages,
+  }).catch(() => {});
   return json({
     ok: true,
     configured: true,
@@ -1998,10 +2068,34 @@ export async function handleVerifyAllowedHost(request, env, url) {
   return json({ ok: true, allowed, status: entry ? entry.status : 'unknown' }, 200, request, env);
 }
 
+const SAFE_MEDIA_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
+const PUBLIC_COURSE_FILE_RE = /^[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp|pdf)$/i;
+
+export function isSafePublicMediaKey(objectKey) {
+  if (typeof objectKey !== 'string' || !objectKey || objectKey.length > 300) return false;
+  if (objectKey.startsWith('/') || objectKey.includes('..') || objectKey.includes('\\') || objectKey.includes('%') || objectKey.includes('//')) {
+    return false;
+  }
+  if (/[\u0000-\u001f\u007f]/.test(objectKey)) return false;
+  const parts = objectKey.split('/');
+  if (parts.some((seg) => !seg || seg === '.' || seg === '..' || !SAFE_MEDIA_SEGMENT_RE.test(seg))) return false;
+  // Legacy layout: nc-sites/{brand}/{media|docs}/{file}
+  if (parts[0] === 'nc-sites') return parts.length >= 3;
+  // Course layout written by handleAdminUpload: {brandCode}/{courseId}/{thumbnails|notes}/{uuid}.{ext}
+  if (parts.length === 4) {
+    const [brandCode, courseId, kind, file] = parts;
+    return BRAND_CODE_RE.test(brandCode)
+      && /^[a-z0-9][a-z0-9_-]{0,59}$/i.test(courseId)
+      && (kind === 'thumbnails' || kind === 'notes')
+      && PUBLIC_COURSE_FILE_RE.test(file);
+  }
+  return false;
+}
+
 // Public R2 media reader (fallback when no public R2 custom domain is bound)
 export async function handleGetPublicMedia(env, objectKey) {
   if (!env.SITE_ASSETS) return new Response('Storage unavailable', { status: 503 });
-  if (!objectKey || !objectKey.startsWith('nc-sites/') || objectKey.includes('..')) {
+  if (!isSafePublicMediaKey(objectKey)) {
     return new Response('Not found', { status: 404 });
   }
   const object = await env.SITE_ASSETS.get(objectKey);
@@ -2474,6 +2568,195 @@ export async function handleAdminUpload(request, env) {
     kind: uploadCourseId ? uploadKind : (isPdf ? 'pdf' : 'image'),
     course_id: uploadCourseId,
   }, 201, request, env);
+}
+
+// ---------- F1b. Private EdTech Direct Video + Thumbnail R2 (`EDTECH_MEDIA`) ----------
+
+const EDTECH_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
+const EDTECH_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB Worker multipart ceiling
+const EDTECH_MEDIA_MIME_BY_EXT = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+export function normalizeEdtechClientSegment(site, fallbackBrand = '') {
+  const raw = String(site?.client_id || site?.owner_email || fallbackBrand || '').trim().toLowerCase();
+  const safe = raw.replace(/[^a-z0-9_-]/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+  return safe || 'default';
+}
+
+function parseByteRange(rangeHeader, totalSize) {
+  if (!rangeHeader || !Number.isFinite(totalSize) || totalSize <= 0) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
+  if (!match) return { invalid: true };
+  const [, startStr, endStr] = match;
+  if (!startStr && !endStr) return { invalid: true };
+  let start;
+  let end;
+  if (!startStr) {
+    const suffix = Number(endStr);
+    if (!Number.isInteger(suffix) || suffix <= 0) return { invalid: true };
+    start = Math.max(totalSize - suffix, 0);
+    end = totalSize - 1;
+  } else {
+    start = Number(startStr);
+    end = endStr ? Number(endStr) : totalSize - 1;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || start >= totalSize) {
+      return { invalid: true };
+    }
+    end = Math.min(end, totalSize - 1);
+  }
+  return { offset: start, end, length: end - start + 1 };
+}
+
+function inferEdtechMime(objectKey, fallback = 'application/octet-stream') {
+  const match = /\.([a-z0-9]+)$/i.exec(String(objectKey || ''));
+  return (match && EDTECH_MEDIA_MIME_BY_EXT[match[1].toLowerCase()]) || fallback;
+}
+
+// POST /api/nc/v1/admin/edtech/media-upload -> optional paired video + thumbnail in private R2.
+export async function handleAdminEdtechMediaUpload(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  if (!env.EDTECH_MEDIA) return json({ message: 'Private EdTech media storage is not configured.' }, 503, request, env);
+
+  let form;
+  try { form = await request.formData(); } catch { return json({ message: 'Invalid multipart upload.' }, 400, request, env); }
+  const courseId = normalizeCourseId(form.get('course_id'));
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const lessonId = normalizeCourseId(form.get('lesson_id')) || `lesson-${crypto.randomUUID().slice(0, 8)}`;
+  const videoFile = form.get('video');
+  const thumbFile = form.get('thumbnail');
+  const hasVideo = videoFile && typeof videoFile.arrayBuffer === 'function';
+  const hasThumb = thumbFile && typeof thumbFile.arrayBuffer === 'function';
+  if (!hasVideo && !hasThumb) {
+    return json({ message: 'At least one video or thumbnail file is required.' }, 400, request, env);
+  }
+
+  const clientSegment = normalizeEdtechClientSegment(check.site, check.brandCode);
+  let videoKey = '';
+  let thumbKey = '';
+
+  if (hasVideo) {
+    const contentType = String(videoFile.type || '').toLowerCase();
+    const ext = EDTECH_VIDEO_TYPES[contentType];
+    if (!ext) return json({ message: 'Only MP4 and WebM videos are allowed.' }, 415, request, env);
+    if (videoFile.size <= 0 || videoFile.size > EDTECH_VIDEO_MAX_BYTES) {
+      return json({ message: 'Videos must be 100 MB or smaller.' }, 413, request, env);
+    }
+    videoKey = `${clientSegment}/${check.brandCode}/${courseId}/videos/${lessonId}/${crypto.randomUUID()}.${ext}`;
+    await env.EDTECH_MEDIA.put(videoKey, await videoFile.arrayBuffer(), {
+      httpMetadata: { contentType, cacheControl: 'private, no-store' },
+    });
+  }
+
+  if (hasThumb) {
+    const contentType = String(thumbFile.type || '').toLowerCase();
+    const ext = ALLOWED_UPLOAD_TYPES[contentType];
+    if (!ext) return json({ message: 'Only JPG, PNG, and WebP thumbnails are allowed.' }, 415, request, env);
+    if (thumbFile.size <= 0 || thumbFile.size > UPLOAD_MAX_BYTES) {
+      return json({ message: 'Thumbnails must be 3 MB or smaller.' }, 413, request, env);
+    }
+    thumbKey = `${clientSegment}/${check.brandCode}/${courseId}/thumbnails/${lessonId}/${crypto.randomUUID()}.${ext}`;
+    await env.EDTECH_MEDIA.put(thumbKey, await thumbFile.arrayBuffer(), {
+      httpMetadata: { contentType, cacheControl: 'private, no-store' },
+    });
+  }
+
+  const playbackBase = `/api/nc/v1/account/course/${encodeURIComponent(courseId)}/media?key=`;
+  return json({
+    ok: true,
+    client_id: clientSegment,
+    brand_unique_code: check.brandCode,
+    course_id: courseId,
+    lesson_id: lessonId,
+    video_r2_key: videoKey,
+    thumb_r2_key: thumbKey,
+    video_playback_url: videoKey ? `${playbackBase}${encodeURIComponent(videoKey)}` : '',
+    thumb_playback_url: thumbKey ? `${playbackBase}${encodeURIComponent(thumbKey)}` : '',
+  }, 201, request, env);
+}
+
+// GET /api/nc/v1/account/course/:course_id/media?key=... -> auth-gated private R2 playback with HTTP Range.
+export async function handleAccountCourseMedia(request, env, courseIdParam, url) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  if (!env.EDTECH_MEDIA) return json({ message: 'Private EdTech media storage is not configured.' }, 503, request, env);
+
+  const key = String(url?.searchParams?.get('key') || '').trim();
+  if (!key || key.length > 400 || key.startsWith('/') || key.includes('..') || key.includes('\\') || key.includes('%') || key.includes('//') || /[\u0000-\u001f\u007f]/.test(key)) {
+    return json({ message: 'Invalid media key.', code: 'INVALID_KEY' }, 403, request, env);
+  }
+  const site = await readPool(env, poolKeys.site(access.brandCode), null);
+  const clientSegment = normalizeEdtechClientSegment(site, access.brandCode);
+  const expectedPrefix = `${clientSegment}/${access.brandCode}/${courseId}/`;
+  if (!key.startsWith(expectedPrefix)) {
+    return json({ message: 'Access denied for this media key.', code: 'CROSS_SCOPE_DENIED' }, 403, request, env);
+  }
+  const rest = key.slice(expectedPrefix.length).split('/');
+  if (
+    rest.length !== 3
+    || (rest[0] !== 'videos' && rest[0] !== 'thumbnails')
+    || rest.some((seg) => !seg || seg === '.' || seg === '..' || !SAFE_MEDIA_SEGMENT_RE.test(seg))
+  ) {
+    return json({ message: 'Invalid media key.', code: 'INVALID_KEY' }, 403, request, env);
+  }
+
+  const rangeHeader = request.headers.get('range');
+  if (rangeHeader) {
+    const meta = typeof env.EDTECH_MEDIA.head === 'function'
+      ? await env.EDTECH_MEDIA.head(key)
+      : await env.EDTECH_MEDIA.get(key);
+    if (!meta) return json({ message: 'Media not found.' }, 404, request, env);
+    const totalSize = Number(meta.size) || 0;
+    const parsed = parseByteRange(rangeHeader, totalSize);
+    if (!parsed || parsed.invalid) {
+      return new Response(null, {
+        status: 416,
+        headers: {
+          'content-range': `bytes */${totalSize}`,
+          'accept-ranges': 'bytes',
+          'cache-control': 'private, no-store',
+        },
+      });
+    }
+    const object = await env.EDTECH_MEDIA.get(key, { range: { offset: parsed.offset, length: parsed.length } });
+    if (!object) return json({ message: 'Media not found.' }, 404, request, env);
+    const headers = new Headers({
+      'accept-ranges': 'bytes',
+      'content-range': `bytes ${parsed.offset}-${parsed.end}/${totalSize}`,
+      'content-length': String(parsed.length),
+      'content-type': object.httpMetadata?.contentType || meta.httpMetadata?.contentType || inferEdtechMime(key),
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    });
+    if (typeof object.writeHttpMetadata === 'function') object.writeHttpMetadata(headers);
+    headers.set('cache-control', 'private, no-store');
+    headers.set('accept-ranges', 'bytes');
+    headers.set('content-range', `bytes ${parsed.offset}-${parsed.end}/${totalSize}`);
+    headers.set('content-length', String(parsed.length));
+    return new Response(object.body, { status: 206, headers });
+  }
+
+  const object = await env.EDTECH_MEDIA.get(key);
+  if (!object) return json({ message: 'Media not found.' }, 404, request, env);
+  const headers = new Headers({
+    'accept-ranges': 'bytes',
+    'content-length': String(Number(object.size) || 0),
+    'content-type': object.httpMetadata?.contentType || inferEdtechMime(key),
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  if (typeof object.writeHttpMetadata === 'function') object.writeHttpMetadata(headers);
+  headers.set('cache-control', 'private, no-store');
+  headers.set('accept-ranges', 'bytes');
+  return new Response(object.body, { status: 200, headers });
 }
 
 // ---------- F2. Cloudflare for SaaS Custom Hostname (Worker, no Supabase edge) ----------
@@ -3843,7 +4126,13 @@ export default {
       if (method === 'GET' && pathname === '/api/nc/v1/brand') return await handleWorkerGetBrand(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/auth/verify-host') return await handleVerifyAllowedHost(request, env, url);
       if (method === 'GET' && pathname.startsWith('/api/nc/v1/media/')) {
-        return await handleGetPublicMedia(env, decodeURIComponent(pathname.slice('/api/nc/v1/media/'.length)));
+        let mediaKey = '';
+        try {
+          mediaKey = decodeURIComponent(pathname.slice('/api/nc/v1/media/'.length));
+        } catch {
+          return new Response('Not found', { status: 404 });
+        }
+        return await handleGetPublicMedia(env, mediaKey);
       }
 
       // D2. Customer account (JWT; course access is verified by the authworker DO access_list)
@@ -3859,6 +4148,10 @@ export default {
       const accountCourseExamPdfMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/exam-pdf$/);
       if (accountCourseExamPdfMatch && method === 'GET') {
         return await handleAccountCourseExamPdf(request, env, decodeURIComponent(accountCourseExamPdfMatch[1]), url);
+      }
+      const accountCourseMediaMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/media$/);
+      if (accountCourseMediaMatch && method === 'GET') {
+        return await handleAccountCourseMedia(request, env, decodeURIComponent(accountCourseMediaMatch[1]), url);
       }
       const accountCourseMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)$/);
       if (accountCourseMatch && method === 'GET') {
@@ -3907,6 +4200,7 @@ export default {
       if (method === 'GET' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminListCoupons(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminSaveCoupon(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/topup') return await handleAdminEdtechTopup(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/media-upload') return await handleAdminEdtechMediaUpload(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/stream/direct-upload') return await handleAdminStreamDirectUpload(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/live/room') return await handleAdminLiveRoom(request, env);
       const curriculumMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/reorder$/);

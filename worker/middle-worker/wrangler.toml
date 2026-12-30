@@ -83,6 +83,12 @@ bucket_name = "mecopay-brand-logos"
 binding = "EXAM_FILES"
 bucket_name = "socialagent-exam-files"
 
+# Private EdTech direct video + thumbnail uploads (low-cost R2 delivery alongside Stream).
+# NO public domain / r2.dev URL — only served through the auth-gated Range playback route.
+[[r2_buckets]]
+binding = "EDTECH_MEDIA"
+bucket_name = "socialagent-edtech-media"
+
 # Workers AI binding for the Vision evaluation (no AI Gateway).
 [ai]
 binding = "AI"

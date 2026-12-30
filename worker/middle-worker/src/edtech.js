@@ -145,8 +145,10 @@ export function normalizeLesson(entry, index = 0, subjectId = '') {
     type,
     duration_mins: int(entry.duration_mins, 0, 10000),
     video_uid: text(entry.video_uid, 120),
+    video_r2_key: text(entry.video_r2_key, 300),
     video_url: safeUrl(entry.video_url),
     thumb_url: safeUrl(entry.thumb_url),
+    thumb_r2_key: text(entry.thumb_r2_key, 300),
     notes_url: safeUrl(entry.notes_url),
     notes_key: text(entry.notes_key, 300),
     live: {

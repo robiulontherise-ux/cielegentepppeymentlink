@@ -715,14 +715,14 @@ export default function Dashboard() {
                   </div>
                   <div className="profile-region-grid">
                     <div className="profile-server-note">
-                      <strong>Service regions</strong>
-                      <span>South Asia</span>
-                      <span>South East Asia</span>
+                      <strong>Service location</strong>
+                      <span>Global — serving merchants, agencies, and freelancers worldwide</span>
                     </div>
                     <div className="profile-server-note">
                       <strong>Server locations</strong>
-                      <span>South Asia: Mumbai (India), Dhaka (Bangladesh)</span>
-                      <span>South East Asia: Singapore &amp; Malaysia</span>
+                      <span>South Asia: Bangladesh, India</span>
+                      <span>Southeast Asia: Singapore, Malaysia</span>
+                      <span>Global: Interconnected global cloud server centers</span>
                     </div>
                   </div>
                 </label>

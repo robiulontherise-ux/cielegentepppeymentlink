@@ -248,7 +248,7 @@ export default function ShapeShifterUploader({
         >
           {busy ? 'Uploading…' : 'Upload cropped PNG'}
         </button>
-        <span style={{ fontSize: 11, color: '#71717a' }}>Transparent PNG → existing R2 endpoint. Shape metadata is saved as fallback.</span>
+        <span style={{ fontSize: 11, color: '#71717a' }}>Transparent PNG → Social Agent cloud storage. Shape metadata is saved as fallback.</span>
       </div>
     </div>
   );
