@@ -9,7 +9,7 @@ const MIDDLE_WORKER_BASE = (typeof import.meta !== 'undefined' && import.meta?.e
   ? String(import.meta.env.VITE_NC_MIDDLE_URL).replace(/\/+$/, '')
   : 'https://nc-middle.socialagent.site';
 
-export type CustomHostnameAction = 'create' | 'verify' | 'sync_brand';
+export type CustomHostnameAction = 'create' | 'verify' | 'sync_brand' | 'delete';
 
 export interface CustomHostnameInput {
   action: CustomHostnameAction;

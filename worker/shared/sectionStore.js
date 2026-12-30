@@ -571,7 +571,7 @@ export function normalizeDomainConfig(row = {}) {
   return {
     brand_id: text(row.brand_id, 120),
     hostname,
-    cname_target: lower(row.cname_target, 253) || 'no-code.socialagent.site',
+    cname_target: lower(row.cname_target, 253) || 'cname.socialagent.site',
     status: lower(row.status, 32) || 'pending',
     ssl_status: lower(row.ssl_status, 32) || 'pending',
     hostname_id: text(row.hostname_id, 80),

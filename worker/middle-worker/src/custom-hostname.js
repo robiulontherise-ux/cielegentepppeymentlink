@@ -86,11 +86,56 @@ export function buildPatchCustomHostnameRequest({ zoneId, token, hostnameId } = 
   };
 }
 
+export function buildDeleteCustomHostnameRequest({ zoneId, token, hostnameId } = {}) {
+  if (!zoneId || !token) return { ok: false, error: 'custom_hostname_not_configured' };
+  const id = String(hostnameId || '').trim();
+  if (!id) return { ok: false, error: 'missing_hostname_id' };
+  return {
+    ok: true,
+    url: `${CF_API_BASE}/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(id)}`,
+    init: { method: 'DELETE', headers: authHeaders(token) },
+  };
+}
+
+function safeOwnershipVerification(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const type = String(raw.type || '').trim();
+  const name = String(raw.name || '').trim();
+  const value = String(raw.value || '').trim();
+  if (!name || !value) return null;
+  return { type: type || 'txt', name, value };
+}
+
+function safeSslValidationRecords(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const records = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = {};
+    for (const field of ['txt_name', 'txt_value', 'cname', 'cname_target', 'http_url', 'http_body', 'status']) {
+      const value = typeof item[field] === 'string' ? item[field].trim() : '';
+      if (value) entry[field] = value;
+    }
+    if (entry.txt_name || entry.cname || entry.http_url) {
+      records.push(entry);
+    }
+  }
+  return records;
+}
+
 // Cloudflare returns `{ success, result }`; the list endpoint wraps results in an array.
 export function summarizeCustomHostname(payload) {
   const result = Array.isArray(payload?.result) ? payload.result[0] : payload?.result;
   if (!result || typeof result !== 'object') {
-    return { hostname_id: '', hostname: '', status: 'unknown', ssl_status: 'unknown', is_active: false };
+    return {
+      hostname_id: '',
+      hostname: '',
+      status: 'unknown',
+      ssl_status: 'unknown',
+      is_active: false,
+      ownership_verification: null,
+      ssl_validation_records: [],
+    };
   }
   const status = String(result.status || 'pending').toLowerCase();
   const sslStatus = String(result.ssl?.status || 'pending').toLowerCase();
@@ -100,6 +145,8 @@ export function summarizeCustomHostname(payload) {
     status,
     ssl_status: sslStatus,
     is_active: status === 'active' && sslStatus === 'active',
+    ownership_verification: safeOwnershipVerification(result.ownership_verification),
+    ssl_validation_records: safeSslValidationRecords(result.ssl?.validation_records),
   };
 }
 

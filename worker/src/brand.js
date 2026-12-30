@@ -40,8 +40,58 @@ function getBrandKey(clientId, brandId) {
   return `${BRAND_PREFIX}${clientId}:${brandId}`;
 }
 
+const CUSTOM_DOMAIN_LOCK_MESSAGE = 'Disconnect the custom domain in My Site → Custom Domain before changing the primary URL or deleting this brand.';
+
 function getBrandRequestKey(clientId, requestId) {
   return `${BRAND_REQUEST_PREFIX}${clientId}:${requestId}`;
+}
+
+function normalizeDomainForCompare(value) {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!raw) return '';
+  return raw
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/+$/, '')
+    .split('/')[0]
+    .split('?')[0]
+    .split(':')[0]
+    .trim();
+}
+
+async function readKvJsonSafe(kv, keyName) {
+  if (!kv || typeof kv.get !== 'function') return null;
+  try {
+    const raw = await kv.get(keyName, 'json');
+    if (raw && typeof raw === 'object') return raw;
+    if (typeof raw === 'string') {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// authworker binds BRAND_KV + SOCIAL_AGENT_WEBSITE_SERVICE_KV (see worker/wrangler.toml).
+async function getConnectedCustomDomain(env, clientId, brandId, brandRecord) {
+  const siteKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const [settingsDoc, domainDoc] = await Promise.all([
+    readKvJsonSafe(siteKv, `section:site:${clientId}:${brandId}:settings`),
+    readKvJsonSafe(siteKv, `section:site:${clientId}:${brandId}:domain`),
+  ]);
+  const candidates = [
+    settingsDoc?.domain,
+    domainDoc?.hostname,
+    brandRecord?.custom_domain,
+    brandRecord?.hostname,
+  ];
+  for (const candidate of candidates) {
+    const clean = normalizeDomainForCompare(candidate);
+    if (clean) return clean;
+  }
+  return '';
 }
 
 function publicLogoUrl(key, env) {
@@ -179,6 +229,8 @@ function clientBrand(record) {
     telegram_number: links.telegram_number || '',
     telegram_username: links.telegram_username || '',
     website_url: record.website_url || '',
+    custom_domain: record.custom_domain || '',
+    hostname: record.hostname || '',
     api_key: record.api_key,
     webhook_secret: record.webhook_secret,
     redirect_links: links,
@@ -304,6 +356,16 @@ async function updateBrand(request, env, clientId, brandId) {
   const body = await readJson(request);
   const validated = validateBrand(body);
   if (validated.error) return json({ message: validated.error }, 400);
+  if (normalizeDomainForCompare(current.website_url) !== normalizeDomainForCompare(validated.fields.website_url)) {
+    const connectedDomain = await getConnectedCustomDomain(env, clientId, brandId, current);
+    if (connectedDomain) {
+      return json({
+        message: CUSTOM_DOMAIN_LOCK_MESSAGE,
+        code: 'custom_domain_connected',
+        custom_domain: connectedDomain,
+      }, 409);
+    }
+  }
   const duplicate = (await listBrands(env, clientId)).some(
     (brand) => brand.id !== brandId && brand.name.trim().toLowerCase() === validated.fields.name.toLowerCase(),
   );
@@ -358,6 +420,14 @@ async function deleteBrand(env, clientId, brandId) {
   if (current && current.client_id === clientId) {
     if (current.status === 'processing') {
       return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
+    }
+    const connectedDomain = await getConnectedCustomDomain(env, clientId, brandId, current);
+    if (connectedDomain) {
+      return json({
+        message: CUSTOM_DOMAIN_LOCK_MESSAGE,
+        code: 'custom_domain_connected',
+        custom_domain: connectedDomain,
+      }, 409);
     }
     // Intentional: KV-only delete (+ optional R2 logo cleanup). Never delete Neon rows here.
     await env.BRAND_KV.delete(key);

@@ -17,7 +17,8 @@ import {
   AlertTriangle,
   Mail,
   HelpCircle,
-  Info
+  Info,
+  Unlink
 } from 'lucide-react';
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
@@ -63,16 +64,21 @@ export default function IntegrateCustomDomain({
     if (hasSharedBrandSetter) setSharedBrandId!(value);
   };
   const [currentSubdomain, setCurrentSubdomain] = useState<string>('');
+  const [siteType, setSiteType] = useState<string>('');
   const [customDomain, setCustomDomain] = useState<string>('');
   const [originUrl, setOriginUrl] = useState<string>('');
   const [showOriginDetails, setShowOriginDetails] = useState<boolean>(false);
   const [domainStatus, setDomainStatus] = useState<'none' | 'pending_validation' | 'active'>('none');
   const [hostnameId, setHostnameId] = useState<string>('');
   const [sslStatus, setSslStatus] = useState<string>('');
+  const [ownershipVerification, setOwnershipVerification] = useState<{ type: string; name: string; value: string } | null>(null);
+  const [sslValidationRecords, setSslValidationRecords] = useState<Array<{ txt_name?: string; txt_value?: string; cname?: string; cname_target?: string; http_url?: string; http_body?: string; status?: string }>>([]);
+  const [cfNotice, setCfNotice] = useState<{ tone: 'error' | 'warning' | 'info'; message: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [purging, setPurging] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [copied, setCopied] = useState<string | false>(false);
   const [activeTab, setActiveTab] = useState<'wordpress' | 'laravel' | 'nocode'>('wordpress');
   const isSharedMode = Boolean(sharedContext);
@@ -160,9 +166,11 @@ export default function IntegrateCustomDomain({
 
       if (data) {
         setCurrentSubdomain(data.subdomain || '');
+        setSiteType(String(data.site_type || '').trim().toLowerCase());
         setCustomDomain(data.domain || '');
         setOriginUrl(data.origin_url || '');
         setDomainStatus(data.domain_status || (data.domain ? 'pending_validation' : 'none'));
+        setSslStatus(data.ssl_status || '');
         setHostnameId(data.custom_hostname_id || '');
         if (data.app_type) {
           setActiveTab(data.app_type === 'no_code' ? 'nocode' : (data.app_type as any));
@@ -171,8 +179,12 @@ export default function IntegrateCustomDomain({
         setCustomDomain('');
         setOriginUrl('');
         setCurrentSubdomain('');
+        setSiteType('');
         setDomainStatus('none');
+        setSslStatus('');
         setHostnameId('');
+        setOwnershipVerification(null);
+        setSslValidationRecords([]);
       }
     } catch (err) {
       console.error('Error fetching domain settings:', err);
@@ -268,28 +280,66 @@ export default function IntegrateCustomDomain({
       setCustomDomain(cleanInputDomain);
       setOriginUrl(cleanOrigin);
 
+      let nextDomainStatus: 'none' | 'pending_validation' | 'active' = existing.settings?.domain_status || 'pending_validation';
+      let nextSslStatus = existing.settings?.ssl_status || 'pending_validation';
+      let nextHostnameId = existing.settings?.custom_hostname_id || '';
+      setCfNotice(null);
+
       if (!sharedContext) {
         // Automated Cloudflare for SaaS Custom Hostname provisioning (Worker, no Supabase edge)
-        try {
-          const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
-            action: 'create',
-            brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
-            domain: cleanInputDomain,
-            origin_url: cleanOrigin || '',
-          });
+        const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
+          action: 'create',
+          brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+          domain: cleanInputDomain,
+          origin_url: cleanOrigin || '',
+        });
 
-          if (!edgeErr && edgeRes?.ok) {
-            if (edgeRes.hostname_id) setHostnameId(edgeRes.hostname_id);
-            if (edgeRes.status === 'active' && edgeRes.ssl_status === 'active') {
-              setDomainStatus('active');
-              setSslStatus('active');
-            } else {
-              setDomainStatus('pending_validation');
-              setSslStatus(edgeRes.ssl_status || 'pending_validation');
-            }
+        if (edgeErr || !edgeRes?.ok) {
+          const isCleanSetup = edgeRes?.state === 'clean_setup';
+          const msg = edgeRes?.message || edgeErr?.message || 'Cloudflare Custom Hostname provisioning could not be completed.';
+          setCfNotice({
+            tone: isCleanSetup ? 'warning' : 'error',
+            message: isCleanSetup
+              ? `Custom Hostname provisioning is not configured yet: ${msg}`
+              : `Cloudflare provisioning error: ${msg}`,
+          });
+          showToast(msg, 'error');
+        } else {
+          if (edgeRes.hostname_id) {
+            nextHostnameId = edgeRes.hostname_id;
+            setHostnameId(edgeRes.hostname_id);
           }
-        } catch (cfErr) {
-          console.warn('Cloudflare SaaS auto-provisioning note:', cfErr);
+          setOwnershipVerification(edgeRes.ownership_verification || null);
+          setSslValidationRecords(Array.isArray(edgeRes.ssl_validation_records) ? edgeRes.ssl_validation_records : []);
+          if (edgeRes.is_active || (edgeRes.status === 'active' && edgeRes.ssl_status === 'active')) {
+            nextDomainStatus = 'active';
+            nextSslStatus = 'active';
+            setDomainStatus('active');
+            setSslStatus('active');
+          } else {
+            nextDomainStatus = 'pending_validation';
+            nextSslStatus = edgeRes.ssl_status || 'pending_validation';
+            setDomainStatus('pending_validation');
+            setSslStatus(nextSslStatus);
+          }
+
+          await saveSiteSettings({
+            ...(existing.settings || {}),
+            id: existing.settings?.id || targetBrandId || user.id,
+            brand_id: targetBrandId || existing.settings?.brand_id || '',
+            client_id: user.id,
+            site_name: existing.settings?.site_name || selectedBrand.name || 'My Store',
+            domain: cleanInputDomain,
+            origin_url: cleanOrigin || null,
+            subdomain: autoSub,
+            domain_status: nextDomainStatus,
+            ssl_status: nextSslStatus,
+            custom_hostname_id: nextHostnameId,
+            app_type: activeTab === 'nocode' ? 'no_code' : activeTab,
+          }, {
+            brandId: String(targetBrandId || ''),
+            clientId: String(user.id || ''),
+          });
         }
 
         // KV sync for the normal merchant flow.
@@ -298,6 +348,10 @@ export default function IntegrateCustomDomain({
             action: 'sync_brand',
             brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
             domain: cleanInputDomain,
+            hostname_id: nextHostnameId,
+            status: nextDomainStatus,
+            ssl_status: nextSslStatus,
+            origin_url: cleanOrigin || '',
           });
         } catch (syncErr) {
           console.warn('Cloudflare KV sync note:', syncErr);
@@ -307,7 +361,7 @@ export default function IntegrateCustomDomain({
       showToast(
         sharedContext
           ? `Custom domain (${cleanInputDomain}) and origin settings saved to the client brand.`
-          : `Custom domain (${cleanInputDomain}) and origin settings saved successfully!`,
+          : `Custom domain (${cleanInputDomain}) and origin settings saved!`,
         'success'
       );
       fetchDomainSettings();
@@ -331,6 +385,7 @@ export default function IntegrateCustomDomain({
 
     try {
       setVerifying(true);
+      setCfNotice(null);
       const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
         action: 'verify',
         brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
@@ -338,38 +393,74 @@ export default function IntegrateCustomDomain({
         hostname_id: hostnameId,
       });
 
-      if (edgeErr) {
-        throw new Error(edgeErr.message || 'Verification check failed');
+      if (edgeErr || !edgeRes?.ok) {
+        const isCleanSetup = edgeRes?.state === 'clean_setup';
+        const msg = edgeRes?.message || edgeErr?.message || 'Verification check failed';
+        setCfNotice({
+          tone: isCleanSetup ? 'warning' : 'error',
+          message: msg,
+        });
+        throw new Error(msg);
       }
 
-      if (edgeRes?.is_active || (edgeRes?.status === 'active' && edgeRes?.ssl_status === 'active')) {
-        setDomainStatus('active');
-        setSslStatus('active');
-        showToast(`🎉 Domain & SSL Active! Your store is securely live on ${customDomain}`, 'success');
+      setOwnershipVerification(edgeRes.ownership_verification || null);
+      setSslValidationRecords(Array.isArray(edgeRes.ssl_validation_records) ? edgeRes.ssl_validation_records : []);
+      const resolvedId = edgeRes.hostname_id || hostnameId;
+      if (resolvedId) setHostnameId(resolvedId);
 
-        // KV সিঙ্ক নিশ্চিত করা
-        try {
-          await invokeCustomHostname({
-            action: 'sync_brand',
-            brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
-            domain: customDomain,
-            hostname_id: hostnameId,
-            status: 'active',
-            ssl_status: 'active',
-          });
-        } catch (e) {
-          console.warn('KV sync error on verify:', e);
-        }
+      const isActive = Boolean(edgeRes?.is_active || (edgeRes?.status === 'active' && edgeRes?.ssl_status === 'active'));
+      const nextDomainStatus: 'pending_validation' | 'active' = isActive ? 'active' : 'pending_validation';
+      const nextSslStatus = isActive ? 'active' : (edgeRes?.ssl_status || 'pending_validation');
 
-        fetchDomainSettings();
+      setDomainStatus(nextDomainStatus);
+      setSslStatus(nextSslStatus);
+
+      // Persist verified domain & SSL status into site_settings so it survives refresh.
+      const existing = await getSiteSettings({
+        clientId: user.id,
+        brandId: selectedBrandId,
+      });
+      await saveSiteSettings({
+        ...(existing.settings || {}),
+        id: existing.settings?.id || selectedBrandId || user.id,
+        brand_id: selectedBrandId,
+        client_id: user.id,
+        site_name: existing.settings?.site_name || selectedBrand?.name || 'My Store',
+        domain: customDomain,
+        origin_url: originUrl.trim() || existing.settings?.origin_url || null,
+        subdomain: existing.settings?.subdomain || currentSubdomain,
+        domain_status: nextDomainStatus,
+        ssl_status: nextSslStatus,
+        custom_hostname_id: resolvedId,
+      }, {
+        brandId: String(selectedBrandId || ''),
+        clientId: String(user.id || ''),
+      });
+
+      if (isActive) {
+        showToast(`Domain & SSL Active! Your store is securely live on ${customDomain}`, 'success');
       } else {
-        setDomainStatus('pending_validation');
-        setSslStatus(edgeRes?.ssl_status || 'pending_validation');
         showToast(
-          `CNAME record detected! SSL certificate is provisioning (Status: ${edgeRes?.ssl_status || 'pending'}). Please allow 1-2 minutes and re-verify.`,
+          `SSL certificate is provisioning (Status: ${nextSslStatus}). Add any DNS validation records shown below and re-verify.`,
           'success'
         );
       }
+
+      try {
+        await invokeCustomHostname({
+          action: 'sync_brand',
+          brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+          domain: customDomain,
+          hostname_id: resolvedId,
+          status: nextDomainStatus,
+          ssl_status: nextSslStatus,
+          origin_url: originUrl.trim() || '',
+        });
+      } catch (e) {
+        console.warn('KV sync error on verify:', e);
+      }
+
+      fetchDomainSettings();
     } catch (err: any) {
       console.error(err);
       showToast(err.message || 'Failed to verify DNS / SSL', 'error');
@@ -378,35 +469,64 @@ export default function IntegrateCustomDomain({
     }
   };
 
-  const handlePurgeCache = async () => {
-    if (!customDomain) {
-      showToast('No active custom domain to purge cache for!', 'error');
-      return;
-    }
+  const handleDisconnectDomain = async () => {
+    if (!customDomain || !user || !selectedBrandId) return;
     if (sharedContext) {
-      showToast('CDN cache purge is unavailable in shared mode because this action cannot verify the active grant.', 'error');
+      showToast('Disconnecting a custom domain is unavailable in shared mode.', 'error');
       return;
     }
 
     try {
-      setPurging(true);
-      const { data: edgeRes, error: edgeErr } = await supabase.functions.invoke('cloudflare-purge-cache', {
-        body: {
-          domain: customDomain,
-          brand_id: selectedBrandId
-        }
+      setDisconnecting(true);
+      setCfNotice(null);
+      const { data: delRes, error: delErr } = await invokeCustomHostname({
+        action: 'delete',
+        brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+        domain: customDomain,
+        hostname_id: hostnameId,
       });
 
-      if (edgeErr) {
-        throw new Error(edgeErr.message || 'Failed to purge cache');
+      if (delErr && delRes?.state !== 'clean_setup') {
+        throw new Error(delErr.message || delRes?.message || 'Failed to remove custom hostname from Cloudflare.');
       }
 
-      showToast(`⚡ গ্লোবাল CDN ক্যাশ সফলভাবে ক্লিয়ার হয়েছে! ${customDomain}-এর পরিবর্তন এখন সারা বিশ্বে লাইভ।`, 'success');
+      const existing = await getSiteSettings({
+        clientId: user.id,
+        brandId: selectedBrandId,
+      });
+
+      await saveSiteSettings({
+        ...(existing.settings || {}),
+        id: existing.settings?.id || selectedBrandId || user.id,
+        brand_id: selectedBrandId,
+        client_id: user.id,
+        site_name: existing.settings?.site_name || selectedBrand?.name || 'My Store',
+        domain: '',
+        origin_url: null,
+        subdomain: existing.settings?.subdomain || currentSubdomain,
+        domain_status: 'none',
+        ssl_status: '',
+        custom_hostname_id: '',
+      }, {
+        brandId: String(selectedBrandId || ''),
+        clientId: String(user.id || ''),
+      });
+
+      setCustomDomain('');
+      setOriginUrl('');
+      setDomainStatus('none');
+      setSslStatus('');
+      setHostnameId('');
+      setOwnershipVerification(null);
+      setSslValidationRecords([]);
+      setConfirmDisconnect(false);
+      showToast('Custom domain disconnected. You can now edit the Brand Primary URL or delete the brand.', 'success');
+      fetchDomainSettings();
     } catch (err: any) {
       console.error(err);
-      showToast(err.message || 'Failed to purge cache', 'error');
+      showToast(err.message || 'Failed to disconnect custom domain.', 'error');
     } finally {
-      setPurging(false);
+      setDisconnecting(false);
     }
   };
 
@@ -540,9 +660,16 @@ export default function IntegrateCustomDomain({
       <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
-              No-Code Active Subdomain (Same Brand Row)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-emerald-400 uppercase tracking-wider">
+                No-Code Active Subdomain (Same Brand Row)
+              </span>
+              {siteType && (
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-slate-800 text-cyan-300 border border-slate-700">
+                  {siteType === 'edtech' ? 'EdTech' : siteType === 'ecommerce' ? 'E-Commerce' : siteType}
+                </span>
+              )}
+            </div>
             <p className="text-lg font-bold text-white mt-1 font-mono">
               {currentSubdomain ? (
                 currentSubdomain.includes('.') ? currentSubdomain : `${currentSubdomain}.socialagent.site`
@@ -554,9 +681,31 @@ export default function IntegrateCustomDomain({
               Custom Domain যুক্ত হলেও এই সাবডোমেনটি আপনার ডাটাবেস রো-তে সুরক্ষিত থাকবে।
             </p>
           </div>
-          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border shrink-0 self-start sm:self-auto ${isSharedMode ? 'bg-amber-500/10 text-amber-300 border-amber-500/20' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'}`}>
-            {isSharedMode ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-            {isSharedMode ? 'Edge status not verified here' : 'Active & SSL Secured'}
+          <span
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border shrink-0 self-start sm:self-auto ${
+              isSharedMode
+                ? 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                : !customDomain || domainStatus === 'none'
+                ? 'bg-slate-800 text-slate-300 border-slate-700'
+                : domainStatus === 'active' && (!sslStatus || sslStatus === 'active')
+                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                : 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+            }`}
+          >
+            {isSharedMode ? (
+              <AlertTriangle className="w-3.5 h-3.5" />
+            ) : domainStatus === 'active' && (!sslStatus || sslStatus === 'active') ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <Info className="w-3.5 h-3.5" />
+            )}
+            {isSharedMode
+              ? 'Edge status not verified here'
+              : !customDomain || domainStatus === 'none'
+              ? 'No custom domain connected'
+              : domainStatus === 'active' && (!sslStatus || sslStatus === 'active')
+              ? 'Active & SSL Secured'
+              : `SSL: ${sslStatus || domainStatus}`}
           </span>
         </div>
       </div>
@@ -766,73 +915,123 @@ export default function IntegrateCustomDomain({
             </div>
           )}
 
+          {cfNotice && (
+            <div
+              className={`p-3 rounded-xl text-xs flex items-start gap-2 border ${
+                cfNotice.tone === 'error'
+                  ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  : cfNotice.tone === 'warning'
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                  : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-200'
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{cfNotice.message}</span>
+            </div>
+          )}
+
           {/* Live Domain Status & Actions Card */}
           {customDomain && (
-            <div className="mt-5 pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                    domainStatus === 'active'
-                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                      : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
-                  }`}
-                >
-                  {domainStatus === 'active' ? <ShieldCheck className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                      Social Agent Edge &amp; SSL Status:
-                    </span>
-                    {domainStatus === 'active' ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        Active &amp; TLS 1.3 SSL Live
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        DNS / SSL Pending
-                      </span>
-                    )}
+            <div className="mt-5 pt-4 border-t border-slate-800/80 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      domainStatus === 'active'
+                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                        : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                    }`}
+                  >
+                    {domainStatus === 'active' ? <ShieldCheck className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
                   </div>
-                  <p className="text-xs text-slate-400 mt-1">
-                    {domainStatus === 'active'
-                      ? `Your custom domain ${customDomain} is fully secured with TLS 1.3 and routed via Social Agent Enterprise Edge Engine.`
-                      : `Add the CNAME record below, then click Verify to activate your free automated SSL certificate.`}
-                  </p>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                        Social Agent Edge &amp; SSL Status:
+                      </span>
+                      {domainStatus === 'active' ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Active &amp; TLS 1.3 SSL Live
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-full">
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          {sslStatus ? `Pending (${sslStatus})` : 'DNS / SSL Pending'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {domainStatus === 'active'
+                        ? `Your custom domain ${customDomain} is fully secured with TLS 1.3 and routed via Social Agent Enterprise Edge Engine.`
+                        : `Add the CNAME (and any TXT/CNAME validation records below), then click Verify to activate your SSL certificate.`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
+                  {domainStatus === 'active' ? (
+                    <div className="px-3.5 py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-xl text-xs font-bold flex items-center gap-1.5 select-none shadow-sm">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Verified &amp; Live</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleVerifyDomain}
+                      disabled={verifying || isSharedMode}
+                      className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      title={isSharedMode ? 'Unavailable in shared mode.' : undefined}
+                    >
+                      {verifying ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" /> : <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />}
+                      {verifying ? 'Checking DNS...' : 'Verify DNS & SSL'}
+                    </button>
+                  )}
+
+                  {!isSharedMode && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDisconnect((prev) => !prev)}
+                      disabled={disconnecting}
+                      className="px-3.5 py-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      Disconnect Domain
+                    </button>
+                  )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto shrink-0">
-                {domainStatus === 'active' ? (
-                  <div className="px-3.5 py-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-xl text-xs font-bold flex items-center gap-1.5 select-none shadow-sm">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Verified &amp; Live</span>
+              {confirmDisconnect && !isSharedMode && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-200">
+                  <span>
+                    Disconnect <code className="font-mono text-white">{customDomain}</code>? This removes the Cloudflare Custom Hostname and clears the domain route so you can edit the Brand URL or delete the brand.
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDisconnect(false)}
+                      disabled={disconnecting}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDisconnectDomain}
+                      disabled={disconnecting}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {disconnecting && <RefreshCw className="w-3 h-3 animate-spin" />}
+                      {disconnecting ? 'Disconnecting...' : 'Confirm Disconnect'}
+                    </button>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleVerifyDomain}
-                    disabled={verifying || isSharedMode}
-                    className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-                    title={isSharedMode ? 'Unavailable in shared mode: active grant cannot be verified by this Edge Function.' : undefined}
-                  >
-                    {verifying ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" /> : <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />}
-                    {verifying ? 'Checking DNS...' : 'Verify DNS & SSL'}
-                  </button>
-                )}
+                </div>
+              )}
 
-                <button
-                  type="button"
-                  onClick={handlePurgeCache}
-                  disabled={purging || domainStatus !== 'active' || isSharedMode}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-cyan-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  title={isSharedMode ? 'Unavailable in shared mode: active grant cannot be verified by this Edge Function.' : '150ms-এ সারা বিশ্বের ক্লাউডফ্লেয়ার এজ থেকে এই ডোমেনের ক্যাশ রিফ্রেশ করুন'}
-                >
-                  {purging ? <RefreshCw className="w-3.5 h-3.5 animate-spin text-cyan-400" /> : <Zap className="w-3.5 h-3.5 text-cyan-400" />}
-                  {purging ? 'Purging CDN...' : '⚡ Instant Purge CDN Cache'}
-                </button>
+              <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-400 flex items-center gap-2">
+                <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span>Edge cache purge is managed automatically at the edge when your site content updates. Manual purge is not required.</span>
               </div>
             </div>
           )}
@@ -895,6 +1094,79 @@ export default function IntegrateCustomDomain({
             </tbody>
           </table>
         </div>
+
+        {(ownershipVerification || sslValidationRecords.length > 0) && (
+          <div className="border-t border-slate-800/80 pt-5 mb-6">
+            <h4 className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-amber-400" />
+              Cloudflare Ownership &amp; SSL Validation Records
+            </h4>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400">
+                    <th className="pb-2 font-semibold">Purpose</th>
+                    <th className="pb-2 font-semibold">Type</th>
+                    <th className="pb-2 font-semibold">Name / Host</th>
+                    <th className="pb-2 font-semibold">Value / Target</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/50 text-slate-300">
+                  {ownershipVerification && (
+                    <tr>
+                      <td className="py-2.5 text-amber-300 font-semibold">Ownership</td>
+                      <td className="py-2.5 font-mono uppercase">{ownershipVerification.type}</td>
+                      <td className="py-2.5 font-mono break-all">
+                        <span className="inline-flex items-center gap-1.5">
+                          {ownershipVerification.name}
+                          <button type="button" onClick={() => copyToClipboard(ownershipVerification.name, 'own_name')} className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800" title="Copy Name">
+                            <Copy className="w-3 h-3" />
+                          </button>
+                        </span>
+                      </td>
+                      <td className="py-2.5 font-mono break-all text-white">
+                        <span className="inline-flex items-center gap-1.5">
+                          {ownershipVerification.value}
+                          <button type="button" onClick={() => copyToClipboard(ownershipVerification.value, 'own_val')} className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800" title="Copy Value">
+                            <Copy className="w-3 h-3" />
+                          </button>
+                        </span>
+                      </td>
+                    </tr>
+                  )}
+                  {sslValidationRecords.map((rec, idx) => {
+                    const isCname = Boolean(rec.cname && rec.cname_target);
+                    const recType = isCname ? 'CNAME' : rec.txt_name ? 'TXT' : 'HTTP';
+                    const recName = rec.cname || rec.txt_name || rec.http_url || '';
+                    const recVal = rec.cname_target || rec.txt_value || rec.http_body || '';
+                    return (
+                      <tr key={`${recType}-${recName}-${idx}`}>
+                        <td className="py-2.5 text-cyan-300 font-semibold">SSL DCV</td>
+                        <td className="py-2.5 font-mono">{recType}</td>
+                        <td className="py-2.5 font-mono break-all">
+                          <span className="inline-flex items-center gap-1.5">
+                            {recName}
+                            <button type="button" onClick={() => copyToClipboard(recName, `ssl_name_${idx}`)} className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800" title="Copy Name">
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </span>
+                        </td>
+                        <td className="py-2.5 font-mono break-all text-white">
+                          <span className="inline-flex items-center gap-1.5">
+                            {recVal}
+                            <button type="button" onClick={() => copyToClipboard(recVal, `ssl_val_${idx}`)} className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800" title="Copy Value">
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         {/* Social Agent Business Email DNS Records */}
         <div className="border-t border-slate-800/80 pt-5 mt-6">

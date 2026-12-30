@@ -19,6 +19,20 @@ import {
   X,
 } from 'lucide-react';
 import { copyToClipboard, EMPTY_BRAND_FORM } from './shared';
+import { getSiteSettings } from '../../lib/siteStore';
+
+function normalizeBrandUrl(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^www\./i, '')
+    .replace(/\/+$/, '')
+    .split('/')[0]
+    .split('?')[0]
+    .split(':')[0]
+    .trim();
+}
 
 const ALERT_NOTE = 'এমন Telegram অ্যাকাউন্ট কানেক্ট করুন যেটা সবসময় আপনার সাথে থাকে।';
 const ALERT_POLL_INTERVAL_MS = 3000;
@@ -42,6 +56,10 @@ export default function BrandTab({
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [editingConnectedDomain, setEditingConnectedDomain] = useState('');
+  const [editingOriginalUrl, setEditingOriginalUrl] = useState('');
+  const [deleteConnectedDomain, setDeleteConnectedDomain] = useState('');
+  const [checkingDomainLock, setCheckingDomainLock] = useState(false);
   const [pendingStep, setPendingStep] = useState(1);
   const [alertStatus, setAlertStatus] = useState(null);
   const [alertLoading, setAlertLoading] = useState(false);
@@ -180,8 +198,22 @@ export default function BrandTab({
 
   function openCreate() {
     setEditingId(null);
+    setEditingConnectedDomain('');
+    setEditingOriginalUrl('');
     setBrandForm({ ...EMPTY_BRAND_FORM });
     setShowModal(true);
+  }
+
+  async function resolveBrandConnectedDomain(brand) {
+    const fallback = normalizeBrandUrl(brand?.custom_domain || brand?.hostname || '');
+    if (!brand?.user_id || !brand?.id) return fallback;
+    try {
+      const result = await getSiteSettings({ clientId: brand.user_id, brandId: brand.id });
+      const liveDomain = normalizeBrandUrl(result?.exists ? result?.settings?.domain : '');
+      return liveDomain || fallback;
+    } catch {
+      return fallback;
+    }
   }
 
   function openEdit(brand) {
@@ -191,6 +223,8 @@ export default function BrandTab({
       return;
     }
     setEditingId(brand.id);
+    setEditingOriginalUrl(brand.website_url || '');
+    setEditingConnectedDomain(normalizeBrandUrl(brand?.custom_domain || brand?.hostname || ''));
     const links = brand.redirect_links || {};
     setBrandForm({
       ...EMPTY_BRAND_FORM,
@@ -218,6 +252,10 @@ export default function BrandTab({
       verify_phone: Boolean(links.verify_phone),
     });
     setShowModal(true);
+    setCheckingDomainLock(true);
+    resolveBrandConnectedDomain(brand)
+      .then((domain) => setEditingConnectedDomain(domain))
+      .finally(() => setCheckingDomainLock(false));
   }
 
   async function handleSave() {
@@ -235,6 +273,14 @@ export default function BrandTab({
     }
     if (brandForm.personal_api && !brandForm.verify_trx_id && !brandForm.verify_phone) {
       showToast('Please select at least one verification method for Personal MFS.', 'error');
+      return;
+    }
+    if (
+      editingId
+      && editingConnectedDomain
+      && normalizeBrandUrl(brandForm.website_url) !== normalizeBrandUrl(editingOriginalUrl)
+    ) {
+      showToast('Disconnect the custom domain in My Site → Custom Domain before changing the primary URL.', 'error');
       return;
     }
 
@@ -305,6 +351,10 @@ export default function BrandTab({
 
   async function confirmDelete() {
     if (!deleteTarget || isDeleting) return;
+    if (deleteConnectedDomain) {
+      showToast('Disconnect the custom domain in My Site → Custom Domain before deleting this brand.', 'error');
+      return;
+    }
     const targetId = deleteTarget.id ? String(deleteTarget.id) : '';
     const targetRequestId = deleteTarget.request_id ? String(deleteTarget.request_id) : '';
     const endpoint = targetId
@@ -600,9 +650,15 @@ export default function BrandTab({
                     <input
                       type="text"
                       value={brandForm.website_url}
+                      disabled={Boolean(editingId && editingConnectedDomain)}
                       onChange={(e) => setBrandForm({ ...brandForm, website_url: e.target.value })}
                       placeholder="e.g. https://yourwebsite.com"
                     />
+                    {editingId && editingConnectedDomain && (
+                      <small style={{ color: '#f59e0b', display: 'block', marginTop: '6px' }}>
+                        Locked while custom domain <strong>{editingConnectedDomain}</strong> is connected. Disconnect it in <strong>My Site → Custom Domain</strong> before changing this URL.
+                      </small>
+                    )}
                   </label>
                   <div className="ms-field">
                     <span>Platform Links (Allow Delivery Options)</span>
@@ -924,20 +980,28 @@ export default function BrandTab({
               <p className="ms-muted-md">
                 Are you sure you want to delete brand <strong>{deleteTarget.name}</strong>? Associated webhooks will also be removed.
               </p>
+              {deleteConnectedDomain && (
+                <p style={{ color: '#f59e0b', marginTop: '10px', fontSize: '13px' }}>
+                  Deletion locked: custom domain <strong>{deleteConnectedDomain}</strong> is connected. Disconnect it in <strong>My Site → Custom Domain</strong> before deleting this brand.
+                </p>
+              )}
             </div>
             <div className="ms-modal-foot">
               <button
                 type="button"
                 className="ms-btn ms-btn-slate"
                 disabled={isDeleting}
-                onClick={() => setDeleteTarget(null)}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConnectedDomain('');
+                }}
               >
                 Cancel
               </button>
               <button
                 type="button"
                 className="ms-btn ms-btn-danger"
-                disabled={isDeleting}
+                disabled={isDeleting || checkingDomainLock || Boolean(deleteConnectedDomain)}
                 onClick={confirmDelete}
               >
                 {isDeleting ? (
@@ -973,8 +1037,14 @@ export default function BrandTab({
             className="danger"
             disabled={activeDropdown.brand.status === 'processing'}
             onClick={() => {
-              setDeleteTarget(activeDropdown.brand);
+              const target = activeDropdown.brand;
+              setDeleteTarget(target);
+              setDeleteConnectedDomain(normalizeBrandUrl(target?.custom_domain || target?.hostname || ''));
               setActiveDropdown(null);
+              setCheckingDomainLock(true);
+              resolveBrandConnectedDomain(target)
+                .then((domain) => setDeleteConnectedDomain(domain))
+                .finally(() => setCheckingDomainLock(false));
             }}
           >
             <Trash2 size={15} /> Delete Brand

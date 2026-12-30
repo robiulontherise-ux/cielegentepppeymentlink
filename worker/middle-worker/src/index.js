@@ -71,6 +71,7 @@ import {
 } from '../../shared/inventory.js';
 import {
   buildCreateCustomHostnameRequest,
+  buildDeleteCustomHostnameRequest,
   buildLookupCustomHostnameRequest,
   customHostnameOrigin,
   normalizeHostname as normalizeCustomHostname,
@@ -367,6 +368,10 @@ export async function upsertServiceHost(env, {
   hostnameStatus,
   sslStatus,
   origin,
+  mode,
+  siteMode,
+  clientWorkerUrl,
+  originUrl,
 } = {}) {
   const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   const host = normalizeHostname(hostname);
@@ -390,6 +395,10 @@ export async function upsertServiceHost(env, {
   if (hostnameStatus !== undefined) record.hostname_status = String(hostnameStatus || '');
   if (sslStatus !== undefined) record.ssl_status = String(sslStatus || '');
   if (origin !== undefined) record.origin = String(origin || '');
+  if (mode !== undefined && mode) record.mode = String(mode);
+  if (siteMode !== undefined && siteMode) record.site_mode = String(siteMode);
+  if (clientWorkerUrl !== undefined && clientWorkerUrl) record.client_worker_url = String(clientWorkerUrl);
+  if (originUrl !== undefined && originUrl) record.origin_url = String(originUrl);
   await kv.put(host, JSON.stringify(record));
   return true;
 }
@@ -2469,11 +2478,75 @@ export async function handleAdminUpload(request, env) {
 
 // ---------- F2. Cloudflare for SaaS Custom Hostname (Worker, no Supabase edge) ----------
 
+async function readServiceHostRecord(env, hostname) {
+  const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const host = normalizeCustomHostname(hostname);
+  if (!kv || !host) return null;
+  const raw = await kv.get(host);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteCloudflareCustomHostnameBestEffort({ zoneId, token, hostname, hostnameId }) {
+  if (!zoneId || !token) return { attempted: false, deleted: false };
+  let resolvedId = String(hostnameId || '').trim();
+  if (!resolvedId && hostname) {
+    const lookupSpec = buildLookupCustomHostnameRequest({ zoneId, token, hostname });
+    if (lookupSpec.ok) {
+      try {
+        const lookupRes = await fetch(lookupSpec.url, lookupSpec.init);
+        const lookupData = await lookupRes.json().catch(() => ({}));
+        if (lookupRes.ok && lookupData?.success === true) {
+          resolvedId = summarizeCustomHostname(lookupData).hostname_id;
+        }
+      } catch (err) {
+        console.warn('custom hostname lookup before delete failed', hostname, err?.message || err);
+      }
+    }
+  }
+  if (!resolvedId) return { attempted: false, deleted: false, hostname_id: '' };
+  const deleteSpec = buildDeleteCustomHostnameRequest({ zoneId, token, hostnameId: resolvedId });
+  if (!deleteSpec.ok) return { attempted: false, deleted: false, hostname_id: resolvedId };
+  try {
+    const delRes = await fetch(deleteSpec.url, deleteSpec.init);
+    if (delRes.status === 404) return { attempted: true, deleted: true, hostname_id: resolvedId };
+    const delData = await delRes.json().catch(() => ({}));
+    return { attempted: true, deleted: delRes.ok && delData?.success !== false, hostname_id: resolvedId };
+  } catch (err) {
+    console.warn('custom hostname delete failed', hostname, resolvedId, err?.message || err);
+    return { attempted: true, deleted: false, hostname_id: resolvedId };
+  }
+}
+
+function resolveRoutingHints(existing, site, originUrlInput = '') {
+  const cleanOrigin = String(originUrlInput || '').trim();
+  const existingMode = String(existing?.mode || existing?.site_mode || '').trim();
+  const existingWorkerUrl = String(existing?.client_worker_url || '').trim();
+  const fallbackWorkerUrl = site?.subdomain ? `https://${normalizeCustomHostname(site.subdomain)}` : '';
+  if (cleanOrigin) {
+    return { mode: 'external_site', siteMode: 'external_site', originUrl: cleanOrigin, clientWorkerUrl: existingWorkerUrl || undefined };
+  }
+  if (existingMode === 'external_site') {
+    return { mode: 'external_site', siteMode: 'external_site', clientWorkerUrl: existingWorkerUrl || undefined };
+  }
+  const workerUrl = existingWorkerUrl || fallbackWorkerUrl;
+  return {
+    mode: existingMode || (workerUrl ? 'nocode' : undefined),
+    siteMode: existingMode || (workerUrl ? 'nocode' : undefined),
+    clientWorkerUrl: workerUrl || undefined,
+  };
+}
+
 export async function handleCustomHostname(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
   const body = await readJson(request);
-  const action = ['create', 'verify', 'sync_brand'].includes(body.action) ? body.action : 'create';
+  const action = ['create', 'verify', 'sync_brand', 'delete'].includes(body.action) ? body.action : 'create';
   const origin = customHostnameOrigin(env);
   const firstDomain = Array.isArray(check.site.custom_domains) ? check.site.custom_domains[0] : '';
   const hostname = normalizeCustomHostname(body.hostname || body.domain || firstDomain || '');
@@ -2482,22 +2555,59 @@ export async function handleCustomHostname(request, env) {
     return json({ message: 'This is the free subdomain; a custom hostname is not needed.' }, 400, request, env);
   }
 
+  const zoneId = String(env.CF_CUSTOM_HOSTNAME_ZONE_ID || env.MAIN_ZONE_ID || '').trim();
+  const token = String(env.CF_CUSTOM_HOSTNAME_TOKEN || env.CF_ACCOUNT_1_TOKEN || '').trim();
+
+  if (action === 'delete') {
+    const existingRecord = await readServiceHostRecord(env, hostname);
+    if (existingRecord?.brand_unique_code && existingRecord.brand_unique_code !== check.brandCode) {
+      return json({ ok: false, message: 'This hostname belongs to another brand.' }, 403, request, env);
+    }
+    const hostnameId = String(body.hostname_id || existingRecord?.custom_hostname_id || '').trim();
+    const cfResult = await deleteCloudflareCustomHostnameBestEffort({ zoneId, token, hostname, hostnameId });
+    if (existingRecord) {
+      await removeServiceHost(env, hostname).catch(() => {});
+    }
+    const currentDomains = Array.isArray(check.site.custom_domains) ? check.site.custom_domains : [];
+    if (currentDomains.includes(hostname)) {
+      const nextDomains = currentDomains.filter((item) => normalizeCustomHostname(item) !== hostname);
+      const nextRoutes = { ...(check.site.domain_routes || {}) };
+      delete nextRoutes[hostname];
+      await writePool(env, poolKeys.site(check.brandCode), {
+        ...check.site,
+        custom_domains: nextDomains,
+        domain_routes: nextRoutes,
+        updated_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    return json({
+      ok: true,
+      deleted: true,
+      hostname,
+      hostname_id: cfResult.hostname_id || hostnameId,
+      cf_deleted: cfResult.deleted,
+      cf_attempted: cfResult.attempted,
+    }, 200, request, env);
+  }
+
+  const existingRecord = await readServiceHostRecord(env, hostname);
+  const routingHints = resolveRoutingHints(existingRecord, check.site, body.origin_url);
+
   if (action === 'sync_brand') {
     const saved = await upsertServiceHost(env, {
       hostname,
       brandCode: check.brandCode,
       status: check.site.status,
       siteUrl: `https://${hostname}`,
-      customHostnameId: body.hostname_id || '',
-      hostnameStatus: body.status || 'pending',
-      sslStatus: body.ssl_status || 'pending',
+      customHostnameId: body.hostname_id || existingRecord?.custom_hostname_id || '',
+      hostnameStatus: body.status || existingRecord?.hostname_status || 'pending',
+      sslStatus: body.ssl_status || existingRecord?.ssl_status || 'pending',
       origin,
+      ...routingHints,
     });
     return json({ ok: saved === true, synced: saved === true, hostname, origin }, saved ? 200 : 503, request, env);
   }
 
-  const zoneId = String(env.CF_CUSTOM_HOSTNAME_ZONE_ID || env.MAIN_ZONE_ID || '').trim();
-  const token = String(env.CF_CUSTOM_HOSTNAME_TOKEN || env.CF_ACCOUNT_1_TOKEN || '').trim();
   const spec = action === 'create'
     ? buildCreateCustomHostnameRequest({ zoneId, token, hostname, origin })
     : buildLookupCustomHostnameRequest({ zoneId, token, hostname, hostnameId: body.hostname_id });
@@ -2522,6 +2632,32 @@ export async function handleCustomHostname(request, env) {
     }
     const summary = summarizeCustomHostname(data);
     const resolvedHost = summary.hostname || hostname;
+
+    // Best-effort cleanup when replacing a previously stored custom hostname for this same brand.
+    if (action === 'create') {
+      const previousDomains = (Array.isArray(check.site.custom_domains) ? check.site.custom_domains : [])
+        .map((item) => normalizeCustomHostname(item))
+        .filter((oldHost) => oldHost && oldHost !== resolvedHost);
+      for (const oldHost of previousDomains) {
+        const oldRecord = await readServiceHostRecord(env, oldHost);
+        if (oldRecord?.brand_unique_code && oldRecord.brand_unique_code !== check.brandCode) continue;
+        await deleteCloudflareCustomHostnameBestEffort({
+          zoneId,
+          token,
+          hostname: oldHost,
+          hostnameId: oldRecord?.custom_hostname_id || '',
+        }).catch((err) => console.warn('old custom hostname cleanup error', oldHost, err?.message || err));
+        if (oldRecord) {
+          await removeServiceHost(env, oldHost).catch((err) => console.warn('old KV host cleanup error', oldHost, err?.message || err));
+        }
+      }
+      await writePool(env, poolKeys.site(check.brandCode), {
+        ...check.site,
+        custom_domains: [resolvedHost],
+        updated_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+
     const saved = await upsertServiceHost(env, {
       hostname: resolvedHost,
       brandCode: check.brandCode,
@@ -2531,6 +2667,7 @@ export async function handleCustomHostname(request, env) {
       hostnameStatus: summary.status,
       sslStatus: summary.ssl_status,
       origin,
+      ...routingHints,
     });
     return json({
       ok: true,

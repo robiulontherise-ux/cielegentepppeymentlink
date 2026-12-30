@@ -4,10 +4,14 @@ import { createHmac } from 'node:crypto';
 import { handleCustomHostname } from '../middle-worker/src/index.js';
 import {
   buildCreateCustomHostnameRequest,
+  buildDeleteCustomHostnameRequest,
   buildLookupCustomHostnameRequest,
   normalizeHostname,
   summarizeCustomHostname,
 } from '../middle-worker/src/custom-hostname.js';
+import { normalizeDomainConfig } from '../shared/sectionStore.js';
+import { SITE_WRITE_ROUTES, SITE_BUILDER_WRITE_ROUTES } from '../shared/sectionSite.js';
+import { handleBrandRoutes } from '../src/brand.js';
 
 const JWT_SECRET = 'unit-test-jwt-secret-with-at-least-32-chars';
 const OWNER = 'owner@example.com';
@@ -31,8 +35,15 @@ function makeKv(records = {}) {
   const store = new Map(Object.entries(records));
   return {
     store,
-    async get(key) { return store.has(key) ? store.get(key) : null; },
-    async put(key, value) { store.set(key, value); },
+    async get(key, type) {
+      if (!store.has(key)) return null;
+      const value = store.get(key);
+      if (type === 'json') {
+        try { return JSON.parse(value); } catch { return null; }
+      }
+      return value;
+    },
+    async put(key, value) { store.set(key, typeof value === 'string' ? value : JSON.stringify(value)); },
     async delete(key) { store.delete(key); },
     async list({ prefix = '' } = {}) {
       return { keys: [...store.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
@@ -74,7 +85,13 @@ function request(body) {
   });
 }
 
-test('custom hostname helpers normalise and build the Cloudflare API requests', () => {
+test('sectionStore defaults cname_target to cname.socialagent.site', () => {
+  const normalized = normalizeDomainConfig({ brand_id: 'b-1', hostname: 'https://shop.example.com/' });
+  assert.equal(normalized.hostname, 'shop.example.com');
+  assert.equal(normalized.cname_target, 'cname.socialagent.site');
+});
+
+test('custom hostname helpers normalise and build the Cloudflare API requests including delete', () => {
   assert.equal(normalizeHostname('https://Shop.Example.com/path'), 'shop.example.com');
   assert.equal(normalizeHostname('shop.example.com:443'), 'shop.example.com');
   assert.equal(normalizeHostname('not a host'), '');
@@ -88,14 +105,46 @@ test('custom hostname helpers normalise and build the Cloudflare API requests', 
   const lookup = buildLookupCustomHostnameRequest({ zoneId: ZONE, token: TOKEN, hostname: 'shop.example.com' });
   assert.match(lookup.url, /custom_hostnames\?hostname=shop\.example\.com/);
 
+  const del = buildDeleteCustomHostnameRequest({ zoneId: ZONE, token: TOKEN, hostnameId: 'ch_99' });
+  assert.equal(del.ok, true);
+  assert.match(del.url, new RegExp(`/zones/${ZONE}/custom_hostnames/ch_99$`));
+  assert.equal(del.init.method, 'DELETE');
+  assert.equal(buildDeleteCustomHostnameRequest({ zoneId: ZONE, token: TOKEN }).ok, false);
+
   assert.deepEqual(
-    summarizeCustomHostname({ success: true, result: { id: 'ch_1', hostname: 'shop.example.com', status: 'active', ssl: { status: 'active' } } }),
-    { hostname_id: 'ch_1', hostname: 'shop.example.com', status: 'active', ssl_status: 'active', is_active: true },
+    summarizeCustomHostname({
+      success: true,
+      result: {
+        id: 'ch_1',
+        hostname: 'shop.example.com',
+        status: 'active',
+        ssl: {
+          status: 'active',
+          validation_records: [
+            { txt_name: '_acme-challenge.shop.example.com', txt_value: 'abc-txt', secret_token: 'must-strip' },
+            { cname: '_cf.shop.example.com', cname_target: 'verify.cf.example' },
+          ],
+        },
+        ownership_verification: { type: 'txt', name: '_cf-custom-hostname.shop.example.com', value: 'own-val' },
+      },
+    }),
+    {
+      hostname_id: 'ch_1',
+      hostname: 'shop.example.com',
+      status: 'active',
+      ssl_status: 'active',
+      is_active: true,
+      ownership_verification: { type: 'txt', name: '_cf-custom-hostname.shop.example.com', value: 'own-val' },
+      ssl_validation_records: [
+        { txt_name: '_acme-challenge.shop.example.com', txt_value: 'abc-txt' },
+        { cname: '_cf.shop.example.com', cname_target: 'verify.cf.example' },
+      ],
+    },
   );
   assert.equal(summarizeCustomHostname({ result: [{ id: 'ch_2', hostname: 'a.example.com', status: 'pending', ssl: { status: 'pending' } }] }).is_active, false);
 });
 
-test('create calls the Cloudflare API and stores the hostname + SSL status in KV', async () => {
+test('create calls the Cloudflare API, preserves nocode routing, and stores hostname + SSL status in KV', async () => {
   const env = makeEnv();
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -121,14 +170,123 @@ test('create calls the Cloudflare API and stores the hostname + SSL status in KV
     assert.equal(record.custom_hostname_id, 'ch_100');
     assert.equal(record.ssl_status, 'active');
     assert.equal(record.origin, 'cname.socialagent.site');
+    assert.equal(record.mode, 'nocode');
+    assert.equal(record.client_worker_url, 'https://demo.socialagent.site');
     assert.equal(record.status, 'on');
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('sync_brand writes the KV record without calling Cloudflare', async () => {
-  const env = makeEnv();
+test('create replacing a previous hostname cleans up the old Cloudflare hostname and KV record', async () => {
+  const env = makeEnv({
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        owner_email: OWNER,
+        status: 'on',
+        subdomain: 'demo.socialagent.site',
+        custom_domains: ['old.example.com'],
+      }),
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'old.example.com': JSON.stringify({
+        hostname: 'old.example.com',
+        brand_unique_code: BRAND,
+        custom_hostname_id: 'ch_old',
+        status: 'on',
+      }),
+    }),
+  });
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET' });
+    if (init.method === 'DELETE') {
+      return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      result: { id: 'ch_new', hostname: 'new.example.com', status: 'pending', ssl: { status: 'pending_validation' } },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const response = await handleCustomHostname(request({ action: 'create', hostname: 'new.example.com' }), env);
+    assert.equal(response.status, 201);
+    assert.equal(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/custom_hostnames/ch_old')), true);
+    assert.equal(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('old.example.com'), null);
+    assert.ok(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('new.example.com'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('delete removes Cloudflare custom hostname and owned KV entry while refusing another brand', async () => {
+  const env = makeEnv({
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        owner_email: OWNER,
+        status: 'on',
+        subdomain: 'demo.socialagent.site',
+        custom_domains: ['shop.example.com'],
+      }),
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'shop.example.com': JSON.stringify({
+        hostname: 'shop.example.com',
+        brand_unique_code: BRAND,
+        custom_hostname_id: 'ch_del',
+        status: 'on',
+      }),
+      'other.example.com': JSON.stringify({
+        hostname: 'other.example.com',
+        brand_unique_code: '99-999999',
+        custom_hostname_id: 'ch_other',
+        status: 'on',
+      }),
+    }),
+  });
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET' });
+    return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const blocked = await handleCustomHostname(request({ action: 'delete', hostname: 'other.example.com' }), env);
+    assert.equal(blocked.status, 403);
+    assert.ok(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('other.example.com'));
+
+    const res = await handleCustomHostname(request({ action: 'delete', hostname: 'shop.example.com' }), env);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.deleted, true);
+    assert.equal(body.cf_deleted, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'DELETE');
+    assert.match(calls[0].url, /\/custom_hostnames\/ch_del$/);
+    assert.equal(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('shop.example.com'), null);
+    const updatedSite = JSON.parse(await env.NC_POOL_STATE_KV.get(`nc:pool:site:${BRAND}`));
+    assert.deepEqual(updatedSite.custom_domains, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sync_brand writes the KV record without calling Cloudflare and preserves mode/client_worker_url', async () => {
+  const env = makeEnv({
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'shop.example.com': JSON.stringify({
+        hostname: 'shop.example.com',
+        brand_unique_code: BRAND,
+        mode: 'nocode',
+        site_mode: 'nocode',
+        client_worker_url: 'https://demo.socialagent.site',
+        status: 'on',
+      }),
+    }),
+  });
   const originalFetch = globalThis.fetch;
   let called = false;
   globalThis.fetch = async () => { called = true; return new Response('{}'); };
@@ -145,6 +303,8 @@ test('sync_brand writes the KV record without calling Cloudflare', async () => {
     assert.equal(called, false);
     const record = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('shop.example.com'));
     assert.equal(record.ssl_status, 'active');
+    assert.equal(record.mode, 'nocode');
+    assert.equal(record.client_worker_url, 'https://demo.socialagent.site');
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -158,4 +318,152 @@ test('a missing Cloudflare token returns a clean setup state (no crash)', async 
   assert.equal(body.configured, false);
   assert.equal(body.state, 'clean_setup');
   assert.deepEqual(body.required_env, ['CF_CUSTOM_HOSTNAME_ZONE_ID', 'CF_CUSTOM_HOSTNAME_TOKEN']);
+});
+
+test('sectionSite cleans up old hostname/subdomain KV keys only when owned by the same brand', async () => {
+  const clientId = '11111111-1111-4111-8111-111111111111';
+  const brandId = '22222222-2222-4222-8222-222222222222';
+  const otherBrandId = '33333333-3333-4333-8333-333333333333';
+  const brandKv = makeKv({
+    [`brand:${clientId}:${brandId}`]: JSON.stringify({
+      id: brandId,
+      client_id: clientId,
+      name: 'Alpha Shop',
+      brand_unique_code: BRAND,
+    }),
+  });
+  const siteKv = makeKv({
+    [`section:site:${clientId}:${brandId}:settings`]: JSON.stringify({
+      brand_id: brandId,
+      client_id: clientId,
+      brand_unique_code: BRAND,
+      site_name: 'Alpha Shop',
+      domain: 'old.example.com',
+      subdomain: 'oldsub.socialagent.site',
+    }),
+    'section:site:hostname:old.example.com': JSON.stringify({ client_id: clientId, brand_id: brandId, brand_unique_code: BRAND }),
+    'old.example.com': JSON.stringify({ client_id: clientId, brand_id: brandId, brand_unique_code: BRAND }),
+    'section:site:subdomain:oldsub.socialagent.site': JSON.stringify({ client_id: clientId, brand_id: brandId, brand_unique_code: BRAND }),
+    'oldsub.socialagent.site': JSON.stringify({ client_id: clientId, brand_id: brandId, brand_unique_code: BRAND }),
+    'section:site:hostname:foreign.example.com': JSON.stringify({ client_id: clientId, brand_id: otherBrandId, brand_unique_code: '88-000888' }),
+    'foreign.example.com': JSON.stringify({ client_id: clientId, brand_id: otherBrandId, brand_unique_code: '88-000888' }),
+  });
+  const env = { BRAND_KV: brandKv, SOCIAL_AGENT_WEBSITE_SERVICE_KV: siteKv };
+  const saveSettings = SITE_BUILDER_WRITE_ROUTES.find((r) => r.path === '/settings').handler;
+  const saveDomain = SITE_WRITE_ROUTES.find((r) => r.path === '/domain').handler;
+
+  const res = await saveSettings({
+    env,
+    clientId,
+    body: {
+      brand_id: brandId,
+      domain: 'new.example.com',
+      subdomain: 'newsub.socialagent.site',
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(await siteKv.get('section:site:hostname:old.example.com'), null);
+  assert.equal(await siteKv.get('old.example.com'), null);
+  assert.equal(await siteKv.get('section:site:subdomain:oldsub.socialagent.site'), null);
+  assert.equal(await siteKv.get('oldsub.socialagent.site'), null);
+  assert.ok(await siteKv.get('section:site:hostname:new.example.com'));
+  assert.ok(await siteKv.get('foreign.example.com'));
+
+  // Calling POST /domain to switch to foreign.example.com must NOT delete foreign-owned record when changing back.
+  await saveDomain({
+    env,
+    auth: { clientId, payload: { client_id: clientId } },
+    clientId,
+    body: { brand_id: brandId, hostname: 'final.example.com' },
+  });
+  assert.equal(await siteKv.get('section:site:hostname:new.example.com'), null);
+  assert.ok(await siteKv.get('section:site:hostname:final.example.com'));
+  assert.ok(await siteKv.get('foreign.example.com'));
+
+  // Clearing domain removes the separate domain doc and active hostname keys.
+  const cleared = await saveSettings({
+    env,
+    clientId,
+    body: { brand_id: brandId, domain: '', domain_status: 'none', subdomain: 'newsub.socialagent.site' },
+  });
+  assert.equal(cleared.ok, true);
+  assert.equal(await siteKv.get(`section:site:${clientId}:${brandId}:domain`), null);
+  assert.equal(await siteKv.get('final.example.com'), null);
+});
+
+test('brand.js blocks website_url change and delete with 409 while custom domain is connected, allows once disconnected', async () => {
+  const clientId = '11111111-1111-4111-8111-111111111111';
+  const brandId = '22222222-2222-4222-8222-222222222222';
+  const brandKv = makeKv({
+    [`brand:${clientId}:${brandId}`]: JSON.stringify({
+      id: brandId,
+      client_id: clientId,
+      name: 'Locked Brand',
+      website_url: 'https://shop.example.com',
+      custom_domain: 'shop.example.com',
+      personal_api: false,
+      status: 'completed',
+      serial: 1,
+      brand_code: '000900',
+      brand_unique_code: BRAND,
+    }),
+  });
+  const siteKv = makeKv({
+    [`section:site:${clientId}:${brandId}:settings`]: JSON.stringify({
+      brand_id: brandId,
+      client_id: clientId,
+      domain: 'shop.example.com',
+      domain_status: 'active',
+    }),
+  });
+  const env = {
+    BRAND_KV: brandKv,
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: siteKv,
+    BRAND_ALLOCATOR: {},
+  };
+  const auth = { payload: { client_id: clientId } };
+
+  // Changing website_url while connected -> 409
+  const putBlocked = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Locked Brand', website_url: 'https://other.example.com', personal_api: false }),
+  }), env, auth);
+  assert.equal(putBlocked.status, 409);
+
+  // Updating unrelated field (name) with same website_url -> 200
+  const putSameUrl = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Renamed Brand', website_url: 'https://shop.example.com', personal_api: false }),
+  }), env, auth);
+  assert.equal(putSameUrl.status, 200);
+
+  // Deleting brand while connected -> 409
+  const delBlocked = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+    method: 'DELETE',
+  }), env, auth);
+  assert.equal(delBlocked.status, 409);
+
+  // Disconnect custom domain in both KV records -> URL change & delete now succeed
+  await siteKv.put(`section:site:${clientId}:${brandId}:settings`, JSON.stringify({
+    brand_id: brandId,
+    client_id: clientId,
+    domain: '',
+    domain_status: 'none',
+  }));
+  const currentBrand = await brandKv.get(`brand:${clientId}:${brandId}`, 'json');
+  await brandKv.put(`brand:${clientId}:${brandId}`, JSON.stringify({ ...currentBrand, custom_domain: '', hostname: '' }));
+
+  const putAllowed = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'Renamed Brand', website_url: 'https://other.example.com', personal_api: false }),
+  }), env, auth);
+  assert.equal(putAllowed.status, 200);
+
+  const delAllowed = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+    method: 'DELETE',
+  }), env, auth);
+  assert.equal(delAllowed.status, 200);
 });

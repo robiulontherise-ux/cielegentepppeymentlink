@@ -350,6 +350,8 @@ export const SITE_WRITE_ROUTES = [
       if (owned.response) return owned.response;
       const domain = normalizeDomainConfig({ ...body, brand_id: brandId, updated_at: new Date().toISOString() });
       if (!domain.hostname) return jsonError(400, 'missing_hostname', 'A hostname is required.');
+      const previousDomain = await readSettings(SITE_KV(env), key(clientId, brandId, 'domain'), null);
+      const previousSettings = await readSettingsDocument(env, clientId, brandId);
       const ok = await writeKvJson(SITE_KV(env), key(clientId, brandId, 'domain'), domain);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The domain configuration could not be saved.');
       // The hostname registry read by the No-Code Client Worker / checkoutworker.
@@ -363,7 +365,7 @@ export const SITE_WRITE_ROUTES = [
       // site_settings + gatewayworker routing record (hostname -> brand_unique_code).
       const brand = await readBrandRecord(env, clientId, brandId);
       const settings = normalizeSiteSettings({
-        ...((await readSettingsDocument(env, clientId, brandId)) || {}),
+        ...(previousSettings || {}),
         client_id: clientId,
         brand_id: brandId,
         brand_unique_code: brand?.brand_unique_code || '',
@@ -376,7 +378,13 @@ export const SITE_WRITE_ROUTES = [
         updated_at: domain.updated_at,
       });
       await writeKvJson(SITE_KV(env), settingsKey(clientId, brandId), settings);
-      await syncHostRegistries(env, { clientId, brandId, settings });
+      await syncHostRegistries(env, {
+        clientId,
+        brandId,
+        settings,
+        previousSettings,
+        previousDomain,
+      });
       await syncBrandRecord(env, { clientId, brandId, settings, brand });
       return { ok: true, domain };
     },
@@ -584,13 +592,37 @@ async function syncBrandRecord(env, { clientId, brandId, settings, brand }) {
   }
 }
 
+function hostRecordBelongsToBrand(record, { clientId, brandId, brandCode }) {
+  if (!record || typeof record !== 'object') return false;
+  if (brandId && record.brand_id) {
+    if (String(record.brand_id) !== String(brandId)) return false;
+    if (clientId && record.client_id && String(record.client_id).toLowerCase() !== String(clientId).toLowerCase()) {
+      return false;
+    }
+    return true;
+  }
+  if (brandCode && record.brand_unique_code) {
+    return String(record.brand_unique_code).trim() === String(brandCode).trim();
+  }
+  return false;
+}
+
+async function deleteHostKeyIfOwned(kv, keyName, owner) {
+  if (!kv || !keyName) return false;
+  const existing = await readKvJson(kv, keyName, null);
+  if (!hostRecordBelongsToBrand(existing, owner)) return false;
+  return deleteKvKey(kv, keyName);
+}
+
 // One KV read in gatewayworker: `hostname -> { brand_unique_code, mode, client_worker_url }`.
 // Existing fields (custom_hostname_id / ssl_status / origin / capi) are always preserved.
-async function syncHostRegistries(env, { clientId, brandId, settings }) {
+// Any previous hostname / subdomain keys belonging to this same brand are removed.
+async function syncHostRegistries(env, { clientId, brandId, settings, previousSettings = null, previousDomain = null }) {
   const kv = SITE_KV(env);
-  const code = String(settings.brand_unique_code || '').trim();
+  const code = String(settings.brand_unique_code || previousSettings?.brand_unique_code || '').trim();
   const host = normalizeHostnameValue(settings.domain);
   const subdomain = normalizeHostnameValue(settings.subdomain);
+  const owner = { clientId, brandId, brandCode: code };
   const stamp = new Date().toISOString();
   const mode = settings.site_mode === 'external_site' ? 'external_site' : 'nocode';
   const siteUrl = host ? `https://${host}` : (subdomain ? `https://${subdomain}` : '');
@@ -626,8 +658,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings }) {
     if (siteUrl) record.site_url = siteUrl;
     // Only the public custom hostname carries the routing mode. The free subdomain keeps
     // its own Worker route (written by nocode-middle-worker), so it never self-loops.
-    if (host &&
-      hostname === host) {
+    if (host && hostname === host) {
       const clientWorkerUrl = String(existing.client_worker_url || '').trim()
         || (subdomain ? `https://${subdomain}` : '');
       if (mode === 'external_site') {
@@ -642,7 +673,26 @@ async function syncHostRegistries(env, { clientId, brandId, settings }) {
     }
     await writeKvJson(kv, hostname, record);
   }
-  return { host, subdomain, mode };
+
+  const oldHosts = [...new Set([
+    normalizeHostnameValue(previousSettings?.domain),
+    normalizeHostnameValue(previousDomain?.hostname),
+  ].filter((oldHost) => oldHost && oldHost !== host))];
+
+  const oldSubdomains = [...new Set([
+    normalizeHostnameValue(previousSettings?.subdomain),
+  ].filter((oldSub) => oldSub && oldSub !== subdomain))];
+
+  const removed = [];
+  for (const oldHost of oldHosts) {
+    if (await deleteHostKeyIfOwned(kv, hostRegistryKey(oldHost), owner)) removed.push(hostRegistryKey(oldHost));
+    if (oldHost !== subdomain && await deleteHostKeyIfOwned(kv, oldHost, owner)) removed.push(oldHost);
+  }
+  for (const oldSub of oldSubdomains) {
+    if (await deleteHostKeyIfOwned(kv, subdomainRegistryKey(oldSub), owner)) removed.push(subdomainRegistryKey(oldSub));
+    if (oldSub !== host && await deleteHostKeyIfOwned(kv, oldSub, owner)) removed.push(oldSub);
+  }
+  return { host, subdomain, mode, removed };
 }
 
 // Server-Side Tracking -> the gateway hostname record's `capi` block (one KV write).
@@ -956,8 +1006,9 @@ async function saveSettingsDocument(context) {
   const { env, clientId, body } = context;
   const incoming = body?.settings && typeof body.settings === 'object' ? body.settings : body;
   const brandId = String(body?.brand_id || incoming?.brand_id || '').trim();
-  const key = settingsKey(clientId, brandId);
-  const existing = await readKvJson(SITE_KV(env), key, null);
+  const keyName = settingsKey(clientId, brandId);
+  const existing = await readKvJson(SITE_KV(env), keyName, null);
+  const previousDomain = brandId ? await readSettings(SITE_KV(env), key(clientId, brandId, 'domain'), null) : null;
   const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
   const stamp = new Date().toISOString();
   const merged = normalizeSiteSettings({
@@ -970,10 +1021,20 @@ async function saveSettingsDocument(context) {
     created_at: existing?.created_at || incoming?.created_at || stamp,
     updated_at: stamp,
   });
-  const ok = await writeKvJson(SITE_KV(env), key, merged);
+  const ok = await writeKvJson(SITE_KV(env), keyName, merged);
   if (!ok) return jsonError(503, 'kv_write_failed', 'The site settings could not be saved.');
+  // Clear the separate domain document when custom_domain is explicitly removed.
+  if (brandId && !merged.domain && (existing?.domain || previousDomain?.hostname)) {
+    await deleteKvKey(SITE_KV(env), key(clientId, brandId, 'domain'));
+  }
   // gatewayworker routing record + the brand record the Payment Hub reads.
-  const routing = await syncHostRegistries(env, { clientId, brandId, settings: merged });
+  const routing = await syncHostRegistries(env, {
+    clientId,
+    brandId,
+    settings: merged,
+    previousSettings: existing,
+    previousDomain,
+  });
   await syncBrandRecord(env, { clientId, brandId, settings: merged, brand });
   return { ok: true, created: !existing, settings: merged, routing };
 }
