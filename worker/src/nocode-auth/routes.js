@@ -190,55 +190,54 @@ function getHandoffDo(env, codeHash) {
   return binding.get(binding.idFromName(`nc-handoff:${codeHash}`));
 }
 
-// ---------- Hosted login page (Sign In / Sign Up / Forgot Password) ----------
+// ---------- Hosted login page (white-labeled Sign In / Sign Up + Forgot Password view) ----------
 
-function renderLoginPage({ brandCode, returnTo, hostname, initialTab = 'signin' }) {
-  const host = escHtml(hostname);
-  const brand = escHtml(brandCode);
+function renderLoginPage({ brandCode, returnTo, initialTab = 'signin' }) {
   const startTab = initialTab === 'signup' ? 'signup' : (initialTab === 'forgot' ? 'forgot' : 'signin');
   const activeClass = (name) => (startTab === name ? ' class="active"' : '');
   const hideClass = (name) => (startTab === name ? '' : ' class="hide"');
+  const tabsClass = startTab === 'forgot' ? ' class="tabs hide"' : ' class="tabs"';
   const hideTgBlock = startTab === 'forgot' ? ' class="hide"' : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="robots" content="noindex,nofollow" />
-<title>Sign in — ${host}</title>
+<title>Sign In</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#050505;color:#f4f4f5;font-family:system-ui,-apple-system,sans-serif;padding:20px}
-.card{width:100%;max-width:420px;background:#111113;border:1px solid rgba(255,255,255,.12);border-radius:18px;padding:26px}
-.brand{font-size:.7rem;letter-spacing:1.6px;text-transform:uppercase;color:#10b981;font-weight:700}
-h1{margin:6px 0 4px;font-size:1.3rem}
-.sub{margin:0 0 18px;font-size:.85rem;opacity:.65}
-.tabs{display:flex;gap:6px;background:#0a0a0c;border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:5px;margin-bottom:18px}
-.tabs button{flex:1;background:transparent;border:0;color:#f4f4f5;opacity:.6;font:inherit;font-size:.83rem;font-weight:600;padding:8px 4px;border-radius:9px;cursor:pointer}
-.tabs button.active{background:#10b981;color:#050505;opacity:1}
-label{display:block;font-size:.82rem;opacity:.8;margin-bottom:6px}
-input{width:100%;background:#0a0a0c;color:#f4f4f5;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:10px 12px;font:inherit;margin-bottom:12px}
-button.primary{width:100%;background:#10b981;color:#050505;border:0;border-radius:10px;padding:11px;font-weight:700;cursor:pointer;font-size:.95rem}
-button.link{background:none;border:0;color:#6ee7b7;font:inherit;font-size:.82rem;padding:10px 0 0;cursor:pointer;text-decoration:underline}
-.divider{display:flex;align-items:center;gap:10px;margin:16px 0 12px;font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;opacity:.55}
-.divider::before,.divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.14)}
-button.telegram{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border:1px solid rgba(112,174,255,.45);border-radius:10px;color:#dcebff;background:rgba(112,174,255,.12);font:inherit;font-size:.9rem;font-weight:700;cursor:pointer;transition:background .15s ease}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070a10;color:#f4f4f5;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:20px;-webkit-font-smoothing:antialiased}
+.card{width:100%;max-width:400px;background:#11151d;border:1px solid rgba(255,255,255,.11);border-radius:16px;padding:26px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.tabs{display:flex;gap:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.09);border-radius:12px;padding:4px;margin-bottom:20px}
+.tabs button{flex:1;background:transparent;border:0;color:rgba(244,244,245,.66);font:inherit;font-size:.86rem;font-weight:600;padding:9px 8px;border-radius:9px;cursor:pointer;transition:background .15s ease,color .15s ease}
+.tabs button:hover{color:#f4f4f5}
+.tabs button.active{background:#f4f4f5;color:#090d16}
+.view-head{margin:0 0 16px;font-size:1.25rem;font-weight:700;letter-spacing:-.02em;color:#f4f4f5}
+label{display:block;font-size:.8rem;font-weight:600;color:rgba(244,244,245,.82);margin-bottom:6px}
+input{width:100%;height:43px;background:#0a0e16;color:#f4f4f5;border:1px solid rgba(255,255,255,.14);border-radius:9px;padding:0 12px;font:inherit;font-size:.92rem;margin-bottom:13px;outline:none;transition:border-color .15s ease,box-shadow .15s ease}
+input::placeholder{color:rgba(244,244,245,.34)}
+input:focus{border-color:rgba(244,244,245,.55);box-shadow:0 0 0 3px rgba(244,244,245,.1)}
+button.primary{width:100%;min-height:43px;background:#f4f4f5;color:#090d16;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:.92rem;transition:background .15s ease,transform .15s ease}
+button.primary:hover:not(:disabled){background:#ffffff;transform:translateY(-1px)}
+button.primary:disabled{opacity:.6;cursor:not-allowed}
+.link-row{display:flex;justify-content:center;margin-top:12px}
+button.link{background:none;border:0;color:#cbd5e1;font:inherit;font-size:.82rem;font-weight:600;padding:4px 8px;cursor:pointer;text-decoration:none;transition:color .15s ease}
+button.link:hover{color:#ffffff;text-decoration:underline;text-underline-offset:3px}
+.divider{display:flex;align-items:center;gap:10px;margin:18px 0 14px;font-size:.7rem;text-transform:uppercase;letter-spacing:.1em;color:rgba(244,244,245,.45)}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:rgba(255,255,255,.12)}
+button.telegram{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;border:1px solid rgba(112,174,255,.45);border-radius:9px;color:#dcebff;background:rgba(112,174,255,.12);font:inherit;font-size:.88rem;font-weight:700;cursor:pointer;transition:background .15s ease}
 button.telegram:hover:not(:disabled){background:rgba(112,174,255,.22)}
 button.telegram:disabled{opacity:.6;cursor:not-allowed}
 .tg-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.tg-open{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(112,174,255,.3);border-radius:10px;padding:9px 12px;color:#93c5fd;font-size:.84rem;font-weight:600;text-decoration:none}
+.tg-open{display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(112,174,255,.3);border-radius:9px;padding:9px 12px;color:#93c5fd;font-size:.84rem;font-weight:600;text-decoration:none}
 .tg-open:hover{background:rgba(112,174,255,.1)}
-.msg{margin-top:14px;font-size:.86rem;color:#fca5a5;min-height:1.2em}
-.msg.ok{color:#6ee7b7}
+.msg{margin-top:14px;font-size:.84rem;color:#fca5a5;min-height:1.2em;text-align:center}
+.msg.ok{color:#a6e5c7}
 .hide{display:none}
-.step{font-size:.78rem;opacity:.55;margin-bottom:10px}
+.step{font-size:.78rem;color:rgba(244,244,245,.58);margin-bottom:12px}
 </style></head><body>
 <main class="card">
-<div class="brand">Social Agent Login</div>
-<h1>Sign in to ${host}</h1>
-<p class="sub">Brand ${brand}</p>
-
-<nav class="tabs" id="tabs">
+<nav id="tabs"${tabsClass} aria-label="Account access">
 <button type="button" data-tab="signin"${activeClass('signin')}>Sign In</button>
 <button type="button" data-tab="signup"${activeClass('signup')}>Sign Up</button>
-<button type="button" data-tab="forgot"${activeClass('forgot')}>Forgot Password</button>
 </nav>
 
 <section id="tab-signin"${hideClass('signin')}>
@@ -248,7 +247,7 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
 <label for="signinPassword">Password</label>
 <input id="signinPassword" type="password" autocomplete="current-password" required placeholder="Your password" />
 <button class="primary" type="submit">Sign In</button>
-<button class="link" type="button" data-tab="forgot">Forgot your password?</button>
+<div class="link-row"><button class="link" type="button" data-tab="forgot">Forgot password?</button></div>
 </form>
 </section>
 
@@ -276,6 +275,7 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
 </section>
 
 <section id="tab-forgot"${hideClass('forgot')}>
+<h1 class="view-head">Reset password</h1>
 <div class="step">Step 1 — confirm your email</div>
 <form id="forgotEmailForm">
 <label for="forgotEmail">Email</label>
@@ -296,13 +296,14 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
 <input id="forgotConfirm" type="password" autocomplete="new-password" required minlength="8" />
 <button class="primary" type="submit">Reset Password</button>
 </form>
+<div class="link-row"><button class="link" type="button" data-tab="signin">Back to Sign In</button></div>
 </section>
 
 <div id="tgBlock"${hideTgBlock}>
 <div class="divider"><span>or</span></div>
 <button id="tgStartBtn" class="telegram" type="button">
 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
-<span>Login with Telegram</span>
+<span>Continue with Telegram</span>
 </button>
 <div id="tgActions" class="tg-actions hide">
 <a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open Telegram Bot &amp; press Start</a>
@@ -317,6 +318,7 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
   var BRAND = ${JSON.stringify(brandCode)};
   var RETURN_TO = ${JSON.stringify(returnTo)};
   var msg = document.getElementById('msg');
+  var tabsNav = document.getElementById('tabs');
   var tgBlock = document.getElementById('tgBlock');
   var tgStartBtn = document.getElementById('tgStartBtn');
   var tgActions = document.getElementById('tgActions');
@@ -343,7 +345,7 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
     if (tgStartBtn) {
       tgStartBtn.disabled = false;
       var span = tgStartBtn.querySelector('span');
-      if (span) span.textContent = 'Login with Telegram';
+      if (span) span.textContent = 'Continue with Telegram';
     }
     if (tgVerifyBtn) tgVerifyBtn.disabled = false;
   }
@@ -353,6 +355,7 @@ button.telegram:disabled{opacity:.6;cursor:not-allowed}
       var section = document.getElementById('tab-' + names[i]);
       if (section) section.classList.toggle('hide', names[i] !== name);
     }
+    if (tabsNav) tabsNav.classList.toggle('hide', name === 'forgot');
     var buttons = document.querySelectorAll('#tabs button');
     for (var j = 0; j < buttons.length; j += 1) {
       buttons[j].classList.toggle('active', buttons[j].getAttribute('data-tab') === name);
@@ -1575,7 +1578,7 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
     const rawTab = String(url.searchParams.get('tab') || '').trim().toLowerCase();
     const initialTab = rawTab === 'signup' ? 'signup' : (rawTab === 'forgot' ? 'forgot' : 'signin');
     return new Response(
-      renderLoginPage({ brandCode, returnTo: returnUrl.toString(), hostname: returnUrl.hostname, initialTab }),
+      renderLoginPage({ brandCode, returnTo: returnUrl.toString(), initialTab }),
       {
         headers: {
           'content-type': 'text/html; charset=utf-8',

@@ -170,8 +170,9 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.match(header, /href="https:\/\/orders\.example\/start"[^>]*>Order Now</);
     assert.doesNotMatch(header, />Home</, 'hardcoded Home button is removed from header');
     assert.doesNotMatch(header, /href="\/shop">Products</, 'hardcoded Products button is removed from header');
-    assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
-    assert.match(header, /\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
+    assert.match(header, /class="btn-auth-in" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
+    assert.match(header, /class="btn-auth-up" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
+    assert.doesNotMatch(header, /class="btn-primary"[^>]*>Sign Up</, 'header Sign Up does not use neon primary fill');
     assert.doesNotMatch(header, /id="ncAcctBtn"/, 'logged-out header does not show profile icon');
     assert.doesNotMatch(header, /id="ncAcctMenu"/, 'logged-out header does not emit account dropdown');
 
@@ -382,3 +383,31 @@ test('/auth/callback honours a safe ?next= checkout redirect', async () => {
   }
 });
 
+test('embedded logo, siteName, favicon, footer, and categories render without any KV reads', async () => {
+  await withRuntime(async () => {
+    const branded = {
+      ...DESIGN,
+      logoUrl: 'https://cdn.example/logo.png',
+      faviconUrl: 'https://cdn.example/fav.png',
+      footerNote: 'Embedded Footer Notice',
+    };
+    const worker = await loadWorker(branded);
+    const throwingKv = {
+      get: async () => { throw new Error('KV must not be required for branding/footer/categories'); },
+    };
+    const res = await worker.fetch(
+      new Request('https://shop.example/'),
+      makeEnv({ BRAND_KV: throwingKv, SOCIAL_AGENT_WEBSITE_SERVICE_KV: throwingKv }),
+      { waitUntil() {} },
+    );
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /href="https:\/\/cdn\.example\/fav\.png"/);
+    assert.match(html, /src="https:\/\/cdn\.example\/logo\.png"/);
+    assert.match(html, />Demo Shop</);
+    assert.match(html, /Embedded Footer Notice/);
+    assert.match(html, /href="https:\/\/t\.me\/example"/);
+    assert.match(html, /href="\/category\/digital"/);
+    assert.match(html, /href="\/category\/physical"/);
+  });
+});
