@@ -1881,12 +1881,12 @@ export async function handleCreateSite(request, env) {
     }, 503, request, env);
   }
 
-  const fallbackName = typeof body.siteName === 'string' && body.siteName.trim() ? body.siteName.trim() : brandCode;
   const designInput = {
     ...(body.design && typeof body.design === 'object' ? body.design : {}),
+    ...(typeof body.siteName === 'string' ? { siteName: body.siteName } : {}),
     categories: (body.design && body.design.categories) || body.categories || [],
   };
-  const design = sanitizeDesign(designInput, { ...DEFAULT_DESIGN, siteName: fallbackName });
+  const design = sanitizeDesign(designInput, DEFAULT_DESIGN);
 
   const workerKey = randomSecret(32);
   const workerKeyHash = await sha256Hex(workerKey);

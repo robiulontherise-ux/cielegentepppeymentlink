@@ -16,8 +16,8 @@ export const DEFAULT_CATEGORIES = Object.freeze([]);
 import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
 
 export const DEFAULT_DESIGN = Object.freeze({
-  siteName: 'My Store',
-  tagline: 'Fast digital products & services',
+  siteName: '',
+  tagline: '',
   logoUrl: '',
   faviconUrl: '',
   logoPosition: 'left',
@@ -25,7 +25,7 @@ export const DEFAULT_DESIGN = Object.freeze({
   siteNameBold: true,
   siteNameColor: '',
   siteNameSize: 'normal',
-  footerNote: 'Powered by your brand',
+  footerNote: '',
   primaryColor: '#10b981',
   bgColor: '#050505',
   cardBgColor: '#111113',
@@ -41,8 +41,8 @@ export const DEFAULT_DESIGN = Object.freeze({
   desktopCols: 3,
   orderAccessLabel: 'Order Access',
   orderAccessUrl: '',
-  orderAccessEnabled: true,
-  socialLinks: [{ label: 'Support', url: '#support' }],
+  orderAccessEnabled: false,
+  socialLinks: [],
   categories: DEFAULT_CATEGORIES,
 });
 
@@ -107,6 +107,11 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     const trimmed = val.trim();
     return trimmed ? trimmed.slice(0, max) : fb;
   };
+  // Explicitly passing "" clears a text field instead of restoring the old fallback.
+  const safeClearableText = (val, fb, max = 120) => {
+    if (val === undefined || val === null || typeof val !== 'string') return fb;
+    return val.trim().slice(0, max);
+  };
   const safeLinkList = (rawList, fallbackList, max) => {
     const source = Array.isArray(rawList) ? rawList : (Array.isArray(fallbackList) ? fallbackList : []);
     return source
@@ -137,18 +142,20 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
   const pickBranding = (snakeKey, camelKey) => (
     input[snakeKey] !== undefined ? input[snakeKey] : input[camelKey]
   );
+  const rawNameColor = pickBranding('site_name_color', 'siteNameColor');
+  const nextNameColor = rawNameColor === '' ? '' : safeHex(rawNameColor, fallback.siteNameColor || '');
 
   return {
-    siteName: safeText(input.siteName, fallback.siteName, 80),
-    tagline: safeText(input.tagline, fallback.tagline, 160),
+    siteName: safeClearableText(input.siteName, fallback.siteName, 80),
+    tagline: safeClearableText(input.tagline, fallback.tagline, 160),
     logoUrl: safeAssetUrl(pickBranding('site_logo', 'logoUrl') ?? fallback.logoUrl),
     faviconUrl: safeAssetUrl(pickBranding('site_favicon', 'faviconUrl') ?? fallback.faviconUrl),
     logoPosition: safeLogoPosition(pickBranding('logo_position', 'logoPosition'), fallback.logoPosition || 'left'),
     showSiteName: parseBool(pickBranding('show_site_name', 'showSiteName'), fallback.showSiteName !== false),
     siteNameBold: parseBool(pickBranding('site_name_bold', 'siteNameBold'), fallback.siteNameBold !== false),
-    siteNameColor: safeHex(pickBranding('site_name_color', 'siteNameColor'), fallback.siteNameColor || ''),
+    siteNameColor: nextNameColor,
     siteNameSize: safeBrandNameSize(pickBranding('site_name_size', 'siteNameSize'), fallback.siteNameSize || 'normal'),
-    footerNote: safeText(input.footerNote, fallback.footerNote, 120),
+    footerNote: safeClearableText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(input.primaryColor, fallback.primaryColor),
     bgColor: safeHex(input.bgColor, fallback.bgColor),
     cardBgColor: safeHex(input.cardBgColor, fallback.cardBgColor),
@@ -161,10 +168,10 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     cardSize: safeSize(input.cardSize, fallback.cardSize),
     mobileCols: safeCols(input.mobileCols, fallback.mobileCols || 2, [1, 2, 3]),
     desktopCols: safeCols(input.desktopCols, fallback.desktopCols || 3, [2, 3, 4]),
-    orderAccessLabel: safeText(input.orderAccessLabel, fallback.orderAccessLabel, 40),
+    orderAccessLabel: safeClearableText(input.orderAccessLabel, fallback.orderAccessLabel, 40),
     orderAccessUrl: safeHref(input.orderAccessUrl ?? fallback.orderAccessUrl),
     orderAccessEnabled: input.orderAccessEnabled === undefined
-      ? fallback.orderAccessEnabled !== false
+      ? fallback.orderAccessEnabled === true
       : !(input.orderAccessEnabled === false || input.orderAccessEnabled === 'false' || input.orderAccessEnabled === 0 || input.orderAccessEnabled === '0'),
     socialLinks: safeLinkList(input.socialLinks, fallback.socialLinks, 8),
     categories,
@@ -426,7 +433,7 @@ function getThemeDesign(env) {
   };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
-    siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
+    siteName: pick(env.SITE_NAME, d.siteName || ''),
     tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
     logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
     faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
@@ -455,7 +462,7 @@ function getThemeDesign(env) {
     desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
-    orderAccessEnabled: d.orderAccessEnabled !== false,
+    orderAccessEnabled: d.orderAccessEnabled === true,
     socialLinks: links
       .filter((item) => item && item.label && item.url)
       .map((item) => ({ label: String(item.label).slice(0, 40), url: String(item.url).slice(0, 500) })),
@@ -670,9 +677,9 @@ function postHref(post) {
     + '/' + encodeURIComponent((post && post.slug) || '');
 }
 
-function renderCards(posts) {
+function renderCards(posts, emptyMessage) {
   const list = publicPosts(posts);
-  if (!list.length) return '<div class="empty">No posts published yet.</div>';
+  if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
   return '<div class="grid">' + list.map((post, index) => {
     const thumb = postThumb(post);
     return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
@@ -688,12 +695,20 @@ function renderCards(posts) {
   }).join('') + '</div>';
 }
 
+function withSiteTitle(label, design, hostname) {
+  const site = String((design && design.siteName) || '').trim();
+  const base = String(label || '').trim();
+  if (base && site) return base + ' — ' + site;
+  if (base) return base;
+  return site || String(hostname || '').trim();
+}
+
 // SSR SEO meta tags: hidden posts always get noindex,nofollow.
 function buildMeta(options) {
   const design = options.design;
   const post = options.post || null;
   const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
-  const title = options.title || (post && post.title) || design.siteName;
+  const title = options.title || (post && post.title) || design.siteName || options.hostname || '';
   const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
@@ -729,6 +744,7 @@ function renderLayout(options) {
     ogImage: options.ogImage,
     noindex: options.noindex,
     canonical: options.canonical,
+    hostname: options.hostname || '',
   });
 
   const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
@@ -736,10 +752,10 @@ function renderLayout(options) {
   const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
   const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
   const navPosClass = logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : '');
+  const trimmedSiteName = String(design.siteName || '').trim();
   const rawShowName = design.showSiteName ?? design.show_site_name;
   const showSiteNamePref = !(rawShowName === false || rawShowName === 'false' || rawShowName === 0 || rawShowName === '0');
-  // Never leave the header empty when no valid logo URL exists.
-  const showSiteName = showSiteNamePref || !safeLogoUrl;
+  const showSiteName = Boolean(trimmedSiteName) && (showSiteNamePref || !safeLogoUrl);
   const rawBold = design.siteNameBold ?? design.site_name_bold;
   const siteNameBold = !(rawBold === false || rawBold === 'false' || rawBold === 0 || rawBold === '0');
   const rawNameColor = String(design.siteNameColor ?? design.site_name_color ?? '').trim();
@@ -751,11 +767,14 @@ function renderLayout(options) {
     + (siteNameColor ? ';color:' + siteNameColor : '');
 
   const logoHtml = safeLogoUrl
-    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
-    : '<span class="brand-dot"></span>';
-  const brandNameHtml = showSiteName
-    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(design.siteName) + '</span>'
+    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(trimmedSiteName) + '" class="brand-logo" />'
     : '';
+  const brandNameHtml = showSiteName
+    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(trimmedSiteName) + '</span>'
+    : '';
+  const brandHtml = (logoHtml || brandNameHtml)
+    ? '<a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
+    : '<span class="brand-spacer" aria-hidden="true"></span>';
 
   const orderHtml = design.orderAccessEnabled && design.orderAccessUrl
     ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
@@ -824,7 +843,7 @@ function renderLayout(options) {
     + (meta.noindex
       ? '<meta name="robots" content="noindex, nofollow" />'
       : '<meta name="robots" content="index, follow" />')
-    + '<meta property="og:site_name" content="' + escHtml(design.siteName) + '" />'
+    + (trimmedSiteName ? '<meta property="og:site_name" content="' + escHtml(trimmedSiteName) + '" />' : '')
     + '<meta property="og:title" content="' + escHtml(meta.title) + '" />'
     + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
@@ -847,12 +866,14 @@ function renderLayout(options) {
     + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
     + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;position:relative}'
     + '.nav-right{flex-direction:row-reverse}'
+    + '.nav .row{margin-left:auto}'
+    + '.nav-right .row{margin-left:0;margin-right:auto}'
     + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
+    + '.brand-spacer{display:inline-block;min-height:1px}'
     + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
-    + '.brand-dot{width:14px;height:14px;border-radius:50%;background:var(--primary);display:inline-block}'
     + '.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
-    + 'main{flex:1;padding:32px 0}'
+    + 'main{flex:1 0 auto;padding:32px 0}'
     + '.hero{margin-bottom:26px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
     + '.hero h1{margin:0 0 8px;font-size:clamp(1.6rem,3vw,2.4rem)}.hero p{margin:0;opacity:.75}'
     + '.cats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}'
@@ -899,7 +920,7 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.auth-pill-btn:hover,.auth-pill-btn:focus-visible{border-color:#a9d0ff;color:#071b45;background:#cde5ff}'
     + '@media (max-width:600px){.auth-pill-btn{min-width:68px;height:31px;padding:0 11px;font-size:11px}}'
     + '.btn-sm{padding:6px 12px;font-size:.82rem}'
-    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:40px}'
+    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:auto;flex-shrink:0;position:static}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.foot-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center}'
     + '.social-link{font-size:.9rem;opacity:.8;border-bottom:1px solid transparent;transition:opacity .2s ease,border-color .2s ease}'
@@ -950,11 +971,15 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
-    + '<header><div class="wrap nav' + navPosClass + '"><a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
+    + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
-    + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
-    + '<div class="foot-links">' + socialHtml + '</div></div></footer>'
+    + ((String(design.footerNote || '').trim() || socialHtml)
+      ? '<footer><div class="wrap foot">'
+        + (String(design.footerNote || '').trim() ? '<span class="muted">' + escHtml(String(design.footerNote).trim()) + '</span>' : '<span></span>')
+        + (socialHtml ? '<div class="foot-links">' + socialHtml + '</div>' : '')
+        + '</div></footer>'
+      : '')
     + authMenuScript
     + '</body></html>';
 }
@@ -983,7 +1008,7 @@ function renderAdminHtml(options) {
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
     + '<meta name="robots" content="noindex,nofollow" />'
-    + '<title>Admin — ' + escHtml(design.siteName) + '</title>'
+    + '<title>' + escHtml(withSiteTitle('Admin', design)) + '</title>'
     + '<style>'
     + themeVars(design)
     + 'body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;font-size:.95rem}'
@@ -1015,10 +1040,11 @@ function renderAdminHtml(options) {
 
 const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div class="panel"><h2>Design, Colours &amp; Sizes</h2><form id="designForm"><div class="grid2">'
-    + '<div><label>Site name</label><input name="siteName" value="' + escHtml(design.siteName) + '" required /></div>'
-    + '<div><label>Tagline</label><input name="tagline" value="' + escHtml(design.tagline) + '" /></div>'
-    + '<div><label>Logo URL</label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
-    + '<div><label>Footer note</label><input name="footerNote" value="' + escHtml(design.footerNote) + '" /></div>'
+    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Optional" /></div>'
+    + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
+    + '<div><label>Logo URL <button type="button" class="btn-ghost" data-clear-input="logoUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
+    + '<div><label>Favicon URL <button type="button" class="btn-ghost" data-clear-input="faviconUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="faviconUrl" value="' + escHtml(design.faviconUrl || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
     + adminColorRow('primaryColor', 'Primary colour', design.primaryColor)
     + adminColorRow('bgColor', 'Background colour', design.bgColor)
     + adminColorRow('cardBgColor', 'Card colour', design.cardBgColor)
@@ -1256,6 +1282,14 @@ function saveSocial() {
 `;
 
 const RUNTIME_ADMIN_SCRIPT_B = String.raw`
+document.querySelectorAll('[data-clear-input]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    var name = btn.getAttribute('data-clear-input');
+    var input = document.querySelector('#designForm [name="' + name + '"]');
+    if (input) input.value = '';
+  });
+});
+
 document.getElementById('designForm').addEventListener('submit', function (event) {
   event.preventDefault();
   say('designMsg', 'Saving...');
@@ -1346,7 +1380,7 @@ function renderAccountNav(siteType, activePath) {
 function renderAccountPage(options) {
   const design = options.design;
   return renderLayout({
-    title: (options.title || 'My Account') + ' — ' + design.siteName,
+    title: withSiteTitle(options.title || 'My Account', design),
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1414,7 +1448,7 @@ function renderMyCoursesPage(options) {
     + '<div id="coursesList"></div></div>'
     + buildMyCoursesScript();
   return renderLayout({
-    title: 'My Courses — ' + design.siteName,
+    title: withSiteTitle('My Courses', design),
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1652,7 +1686,7 @@ function renderOrdersPage(options) {
 
 function renderLockedPage(design, loginHref, siteType, message, userInfo) {
   return renderLayout({
-    title: 'Locked — ' + design.siteName,
+    title: withSiteTitle('Locked', design),
     design: design,
     loginHref: loginHref,
     activeUser: true,
@@ -1978,7 +2012,7 @@ async function handleSiteRequest(request, env, ctx) {
     if (url.pathname === '/login') {
       if (env.AUTH_LOGIN_URL) return Response.redirect(loginHref, 302);
       return htmlResponse(renderLayout({
-        title: 'Login — ' + design.siteName,
+        title: withSiteTitle('Login', design, url.hostname),
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -2327,12 +2361,23 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       let posts = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
       if (isShop) posts = posts.filter((post) => ['physical', 'digital', 'course', 'just_form'].indexOf(postType(post)) !== -1);
       const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
+      const trimmedSite = String(design.siteName || '').trim();
+      const trimmedTag = String(design.tagline || '').trim();
       const heading = isShop
         ? 'Products'
-        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : design.siteName);
-      const hero = '<section class="hero"><h1>' + escHtml(heading) + '</h1><p>' + escHtml(design.tagline) + '</p></section>';
+        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : trimmedSite);
+      const hero = (heading || trimmedTag)
+        ? '<section class="hero">'
+          + (heading ? '<h1>' + escHtml(heading) + '</h1>' : '')
+          + (trimmedTag ? '<p>' + escHtml(trimmedTag) + '</p>' : '')
+          + '</section>'
+        : '';
+      const pageTitle = isShop
+        ? withSiteTitle('Products', design, url.hostname)
+        : (selectedCat ? withSiteTitle(heading, design, url.hostname) : withSiteTitle('', design, url.hostname));
       return htmlResponse(renderLayout({
-        title: isShop ? 'Products — ' + design.siteName : (selectedCat ? heading + ' — ' + design.siteName : design.siteName),
+        title: pageTitle,
+        hostname: url.hostname,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -2340,7 +2385,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         activeCat: selectedCat,
         siteType: siteType,
         canonical: url.origin + url.pathname,
-        body: hero + renderCards(posts),
+        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : ''),
       }));
     }
 
@@ -2358,7 +2403,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       const post = postRes && postRes.post ? postRes.post : null;
       if (!post) {
         return htmlResponse(renderLayout({
-          title: 'Not found — ' + design.siteName,
+          title: withSiteTitle('Not found', design, url.hostname),
           design: design,
           loginHref: loginHref,
           activeUser: Boolean(sessionToken),
@@ -2395,7 +2440,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         }
       }
       return htmlResponse(renderLayout({
-        title: (post.seoTitle || post.title) + ' — ' + design.siteName,
+        title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),

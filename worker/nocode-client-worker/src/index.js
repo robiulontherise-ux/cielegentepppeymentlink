@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"My Store","tagline":"Fast digital products & services","logoUrl":"","faviconUrl":"","logoPosition":"left","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameSize":"normal","footerNote":"Powered by your brand","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":true,"socialLinks":[{"label":"Support","url":"#support"}],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","logoPosition":"left","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameSize":"normal","footerNote":"","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -240,7 +240,7 @@ function getThemeDesign(env) {
   };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
-    siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
+    siteName: pick(env.SITE_NAME, d.siteName || ''),
     tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
     logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
     faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
@@ -269,7 +269,7 @@ function getThemeDesign(env) {
     desktopCols: safeCols(d.desktopCols, 3, [2, 3, 4]),
     orderAccessLabel: d.orderAccessLabel || 'Order Access',
     orderAccessUrl: pick(env.ORDER_ACCESS_URL, d.orderAccessUrl || ''),
-    orderAccessEnabled: d.orderAccessEnabled !== false,
+    orderAccessEnabled: d.orderAccessEnabled === true,
     socialLinks: links
       .filter((item) => item && item.label && item.url)
       .map((item) => ({ label: String(item.label).slice(0, 40), url: String(item.url).slice(0, 500) })),
@@ -483,9 +483,9 @@ function postHref(post) {
     + '/' + encodeURIComponent((post && post.slug) || '');
 }
 
-function renderCards(posts) {
+function renderCards(posts, emptyMessage) {
   const list = publicPosts(posts);
-  if (!list.length) return '<div class="empty">No posts published yet.</div>';
+  if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
   return '<div class="grid">' + list.map((post, index) => {
     const thumb = postThumb(post);
     return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
@@ -501,12 +501,20 @@ function renderCards(posts) {
   }).join('') + '</div>';
 }
 
+function withSiteTitle(label, design, hostname) {
+  const site = String((design && design.siteName) || '').trim();
+  const base = String(label || '').trim();
+  if (base && site) return base + ' — ' + site;
+  if (base) return base;
+  return site || String(hostname || '').trim();
+}
+
 // SSR SEO meta tags: hidden posts always get noindex,nofollow.
 function buildMeta(options) {
   const design = options.design;
   const post = options.post || null;
   const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
-  const title = options.title || (post && post.title) || design.siteName;
+  const title = options.title || (post && post.title) || design.siteName || options.hostname || '';
   const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
@@ -539,6 +547,7 @@ function renderLayout(options) {
     ogImage: options.ogImage,
     noindex: options.noindex,
     canonical: options.canonical,
+    hostname: options.hostname || '',
   });
 
   const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
@@ -546,10 +555,10 @@ function renderLayout(options) {
   const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
   const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
   const navPosClass = logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : '');
+  const trimmedSiteName = String(design.siteName || '').trim();
   const rawShowName = design.showSiteName ?? design.show_site_name;
   const showSiteNamePref = !(rawShowName === false || rawShowName === 'false' || rawShowName === 0 || rawShowName === '0');
-  // Never leave the header empty when no valid logo URL exists.
-  const showSiteName = showSiteNamePref || !safeLogoUrl;
+  const showSiteName = Boolean(trimmedSiteName) && (showSiteNamePref || !safeLogoUrl);
   const rawBold = design.siteNameBold ?? design.site_name_bold;
   const siteNameBold = !(rawBold === false || rawBold === 'false' || rawBold === 0 || rawBold === '0');
   const rawNameColor = String(design.siteNameColor ?? design.site_name_color ?? '').trim();
@@ -561,11 +570,14 @@ function renderLayout(options) {
     + (siteNameColor ? ';color:' + siteNameColor : '');
 
   const logoHtml = safeLogoUrl
-    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
-    : '<span class="brand-dot"></span>';
-  const brandNameHtml = showSiteName
-    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(design.siteName) + '</span>'
+    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(trimmedSiteName) + '" class="brand-logo" />'
     : '';
+  const brandNameHtml = showSiteName
+    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(trimmedSiteName) + '</span>'
+    : '';
+  const brandHtml = (logoHtml || brandNameHtml)
+    ? '<a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
+    : '<span class="brand-spacer" aria-hidden="true"></span>';
 
   const orderHtml = design.orderAccessEnabled && design.orderAccessUrl
     ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
@@ -634,7 +646,7 @@ function renderLayout(options) {
     + (meta.noindex
       ? '<meta name="robots" content="noindex, nofollow" />'
       : '<meta name="robots" content="index, follow" />')
-    + '<meta property="og:site_name" content="' + escHtml(design.siteName) + '" />'
+    + (trimmedSiteName ? '<meta property="og:site_name" content="' + escHtml(trimmedSiteName) + '" />' : '')
     + '<meta property="og:title" content="' + escHtml(meta.title) + '" />'
     + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
@@ -657,12 +669,14 @@ function renderLayout(options) {
     + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
     + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;position:relative}'
     + '.nav-right{flex-direction:row-reverse}'
+    + '.nav .row{margin-left:auto}'
+    + '.nav-right .row{margin-left:0;margin-right:auto}'
     + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
+    + '.brand-spacer{display:inline-block;min-height:1px}'
     + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
-    + '.brand-dot{width:14px;height:14px;border-radius:50%;background:var(--primary);display:inline-block}'
     + '.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}'
-    + 'main{flex:1;padding:32px 0}'
+    + 'main{flex:1 0 auto;padding:32px 0}'
     + '.hero{margin-bottom:26px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
     + '.hero h1{margin:0 0 8px;font-size:clamp(1.6rem,3vw,2.4rem)}.hero p{margin:0;opacity:.75}'
     + '.cats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}'
@@ -707,7 +721,7 @@ function renderLayout(options) {
     + '.auth-pill-btn:hover,.auth-pill-btn:focus-visible{border-color:#a9d0ff;color:#071b45;background:#cde5ff}'
     + '@media (max-width:600px){.auth-pill-btn{min-width:68px;height:31px;padding:0 11px;font-size:11px}}'
     + '.btn-sm{padding:6px 12px;font-size:.82rem}'
-    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:40px}'
+    + 'footer{border-top:1px solid rgba(255,255,255,.08);padding:22px 0;margin-top:auto;flex-shrink:0;position:static}'
     + '.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
     + '.foot-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center}'
     + '.social-link{font-size:.9rem;opacity:.8;border-bottom:1px solid transparent;transition:opacity .2s ease,border-color .2s ease}'
@@ -758,11 +772,15 @@ function renderLayout(options) {
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
-    + '<header><div class="wrap nav' + navPosClass + '"><a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
+    + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
-    + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
-    + '<div class="foot-links">' + socialHtml + '</div></div></footer>'
+    + ((String(design.footerNote || '').trim() || socialHtml)
+      ? '<footer><div class="wrap foot">'
+        + (String(design.footerNote || '').trim() ? '<span class="muted">' + escHtml(String(design.footerNote).trim()) + '</span>' : '<span></span>')
+        + (socialHtml ? '<div class="foot-links">' + socialHtml + '</div>' : '')
+        + '</div></footer>'
+      : '')
     + authMenuScript
     + '</body></html>';
 }
@@ -789,7 +807,7 @@ function renderAdminHtml(options) {
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
     + '<meta name="robots" content="noindex,nofollow" />'
-    + '<title>Admin — ' + escHtml(design.siteName) + '</title>'
+    + '<title>' + escHtml(withSiteTitle('Admin', design)) + '</title>'
     + '<style>'
     + themeVars(design)
     + 'body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;padding:24px;font-size:.95rem}'
@@ -819,10 +837,11 @@ function renderAdminHtml(options) {
     + '<p class="hint">Saving any panel redeploys this Client Worker with the new settings embedded. Posts stay in KV.</p>'
 
     + '<div class="panel"><h2>Design, Colours &amp; Sizes</h2><form id="designForm"><div class="grid2">'
-    + '<div><label>Site name</label><input name="siteName" value="' + escHtml(design.siteName) + '" required /></div>'
-    + '<div><label>Tagline</label><input name="tagline" value="' + escHtml(design.tagline) + '" /></div>'
-    + '<div><label>Logo URL</label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
-    + '<div><label>Footer note</label><input name="footerNote" value="' + escHtml(design.footerNote) + '" /></div>'
+    + '<div><label>Site name <button type="button" class="btn-ghost" data-clear-input="siteName" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="siteName" value="' + escHtml(design.siteName) + '" placeholder="Optional" /></div>'
+    + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
+    + '<div><label>Logo URL <button type="button" class="btn-ghost" data-clear-input="logoUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="logoUrl" value="' + escHtml(design.logoUrl) + '" placeholder="https://..." /></div>'
+    + '<div><label>Favicon URL <button type="button" class="btn-ghost" data-clear-input="faviconUrl" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="faviconUrl" value="' + escHtml(design.faviconUrl || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Footer note <button type="button" class="btn-ghost" data-clear-input="footerNote" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="footerNote" value="' + escHtml(design.footerNote) + '" placeholder="Optional" /></div>'
     + adminColorRow('primaryColor', 'Primary colour', design.primaryColor)
     + adminColorRow('bgColor', 'Background colour', design.bgColor)
     + adminColorRow('cardBgColor', 'Card colour', design.cardBgColor)
@@ -907,7 +926,7 @@ function renderAdminHtml(options) {
 }
 
 // The two admin script halves are injected at build time as JSON string literals.
-const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
+const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
 
 function buildAdminScript(design, posts) {
   return (ADMIN_PARTS[0] + ADMIN_PARTS[1])
@@ -932,7 +951,7 @@ function renderAccountNav(siteType, activePath) {
 function renderAccountPage(options) {
   const design = options.design;
   return renderLayout({
-    title: (options.title || 'My Account') + ' — ' + design.siteName,
+    title: withSiteTitle(options.title || 'My Account', design),
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1000,7 +1019,7 @@ function renderMyCoursesPage(options) {
     + '<div id="coursesList"></div></div>'
     + buildMyCoursesScript();
   return renderLayout({
-    title: 'My Courses — ' + design.siteName,
+    title: withSiteTitle('My Courses', design),
     design: design,
     loginHref: options.loginHref,
     activeUser: true,
@@ -1238,7 +1257,7 @@ function renderOrdersPage(options) {
 
 function renderLockedPage(design, loginHref, siteType, message, userInfo) {
   return renderLayout({
-    title: 'Locked — ' + design.siteName,
+    title: withSiteTitle('Locked', design),
     design: design,
     loginHref: loginHref,
     activeUser: true,
@@ -1562,7 +1581,7 @@ async function handleSiteRequest(request, env, ctx) {
     if (url.pathname === '/login') {
       if (env.AUTH_LOGIN_URL) return Response.redirect(loginHref, 302);
       return htmlResponse(renderLayout({
-        title: 'Login — ' + design.siteName,
+        title: withSiteTitle('Login', design, url.hostname),
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -1910,12 +1929,23 @@ async function handleSiteRequest(request, env, ctx) {
       let posts = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
       if (isShop) posts = posts.filter((post) => ['physical', 'digital', 'course', 'just_form'].indexOf(postType(post)) !== -1);
       const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
+      const trimmedSite = String(design.siteName || '').trim();
+      const trimmedTag = String(design.tagline || '').trim();
       const heading = isShop
         ? 'Products'
-        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : design.siteName);
-      const hero = '<section class="hero"><h1>' + escHtml(heading) + '</h1><p>' + escHtml(design.tagline) + '</p></section>';
+        : (selectedCat ? (matched && matched.name ? matched.name : selectedCat) : trimmedSite);
+      const hero = (heading || trimmedTag)
+        ? '<section class="hero">'
+          + (heading ? '<h1>' + escHtml(heading) + '</h1>' : '')
+          + (trimmedTag ? '<p>' + escHtml(trimmedTag) + '</p>' : '')
+          + '</section>'
+        : '';
+      const pageTitle = isShop
+        ? withSiteTitle('Products', design, url.hostname)
+        : (selectedCat ? withSiteTitle(heading, design, url.hostname) : withSiteTitle('', design, url.hostname));
       return htmlResponse(renderLayout({
-        title: isShop ? 'Products — ' + design.siteName : (selectedCat ? heading + ' — ' + design.siteName : design.siteName),
+        title: pageTitle,
+        hostname: url.hostname,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -1923,7 +1953,7 @@ async function handleSiteRequest(request, env, ctx) {
         activeCat: selectedCat,
         siteType: siteType,
         canonical: url.origin + url.pathname,
-        body: hero + renderCards(posts),
+        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : ''),
       }));
     }
 
@@ -1941,7 +1971,7 @@ async function handleSiteRequest(request, env, ctx) {
       const post = postRes && postRes.post ? postRes.post : null;
       if (!post) {
         return htmlResponse(renderLayout({
-          title: 'Not found — ' + design.siteName,
+          title: withSiteTitle('Not found', design, url.hostname),
           design: design,
           loginHref: loginHref,
           activeUser: Boolean(sessionToken),
@@ -1978,7 +2008,7 @@ async function handleSiteRequest(request, env, ctx) {
         }
       }
       return htmlResponse(renderLayout({
-        title: (post.seoTitle || post.title) + ' — ' + design.siteName,
+        title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),

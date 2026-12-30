@@ -413,3 +413,102 @@ test('embedded logo, siteName, favicon, footer, and categories render without an
     assert.match(html, /href="\/category\/physical"/);
   });
 });
+
+test('blank newly created site renders only clean canvas and Sign In / Sign Up pills', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  globalThis.caches = { default: { match: async () => null, put: async () => {}, delete: async () => {} } };
+  globalThis.fetch = async (input) => {
+    const href = String(input);
+    if (href.includes('/api/nc/v1/posts')) return jsonResponse({ ok: true, posts: [] });
+    return jsonResponse({ ok: true });
+  };
+  try {
+    const worker = await loadWorker(DEFAULT_DESIGN);
+    const res = await worker.fetch(new Request('https://fresh.socialagent.site/'), makeEnv(), { waitUntil() {} });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+
+    assert.match(html, /<title>fresh\.socialagent\.site<\/title>/);
+    assert.doesNotMatch(html, /My Store/i);
+    assert.doesNotMatch(html, /Fast digital products/i);
+    assert.doesNotMatch(html, /Powered by your brand/i);
+    assert.doesNotMatch(html, /Support/);
+    assert.doesNotMatch(html, /brand-dot/);
+    assert.doesNotMatch(html, /No posts published yet\./);
+    assert.doesNotMatch(html, /<footer\b/i);
+    assert.doesNotMatch(html, /<section class="hero"/i);
+    assert.doesNotMatch(html, /<a class="brand"/i);
+    assert.doesNotMatch(html, /og:site_name/i);
+    assert.match(html, /class="brand-spacer"/);
+    assert.match(html, /class="auth-pill-btn"[^>]*>Sign In<\/a>/);
+    assert.match(html, /class="auth-pill-btn"[^>]*>Sign Up<\/a>/);
+
+    // Explicitly navigated category still shows a clean empty state.
+    const catRes = await worker.fetch(new Request('https://fresh.socialagent.site/category/books'), makeEnv(), { waitUntil() {} });
+    assert.equal(catRes.status, 200);
+    assert.match(await catRes.text(), /No posts published yet\./);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+});
+
+test('footer uses non-fixed flex document flow strictly below main posts when populated', async () => {
+  await withRuntime(async () => {
+    const worker = await loadWorker({
+      ...DEFAULT_DESIGN,
+      footerNote: '© 2026 Client Brand',
+      socialLinks: [{ label: 'Docs', url: 'https://docs.example' }],
+    });
+    const res = await worker.fetch(new Request('https://shop.example/'), makeEnv(), { waitUntil() {} });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /body\{[^}]*display:flex;flex-direction:column/);
+    assert.match(html, /main\{flex:1 0 auto;/);
+    assert.match(html, /footer\{[^}]*margin-top:auto;flex-shrink:0;position:static/);
+    const mainEnd = html.indexOf('</main>');
+    const footerStart = html.indexOf('<footer>');
+    assert.ok(mainEnd > 0 && footerStart > mainEnd, 'footer renders strictly after </main>');
+  });
+});
+
+test('sanitizeDesign allows explicitly clearing siteName, tagline, logoUrl, footerNote, siteNameColor, socialLinks, and categories', () => {
+  const populated = sanitizeDesign({
+    siteName: 'Old Name',
+    tagline: 'Old Tagline',
+    logoUrl: 'https://cdn.example/logo.png',
+    faviconUrl: 'https://cdn.example/fav.png',
+    siteNameColor: '#38bdf8',
+    footerNote: 'Old Footer',
+    socialLinks: [{ label: 'X', url: 'https://x.example' }],
+    categories: [{ id: 'news', name: 'News' }],
+    orderAccessUrl: 'https://orders.example',
+    orderAccessEnabled: true,
+  }, DEFAULT_DESIGN);
+
+  const cleared = sanitizeDesign({
+    siteName: '',
+    tagline: '   ',
+    logoUrl: '',
+    faviconUrl: '',
+    siteNameColor: '',
+    footerNote: '',
+    socialLinks: [],
+    categories: [],
+    orderAccessUrl: '',
+    orderAccessEnabled: false,
+  }, populated);
+
+  assert.equal(cleared.siteName, '');
+  assert.equal(cleared.tagline, '');
+  assert.equal(cleared.logoUrl, '');
+  assert.equal(cleared.faviconUrl, '');
+  assert.equal(cleared.siteNameColor, '');
+  assert.equal(cleared.footerNote, '');
+  assert.deepEqual(cleared.socialLinks, []);
+  assert.deepEqual(cleared.categories, []);
+  assert.equal(cleared.orderAccessUrl, '');
+  assert.equal(cleared.orderAccessEnabled, false);
+});
+

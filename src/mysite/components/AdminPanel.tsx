@@ -1976,13 +1976,25 @@ ${effectiveContent}`
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Website Name</label>
-                <input
-                  type="text"
-                  value={siteName}
-                  onChange={(e) => setSiteName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
-                  placeholder="e.g. RSG SHOP"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={siteName}
+                    onChange={(e) => setSiteName(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
+                    placeholder="Optional"
+                  />
+                  {siteName && (
+                    <button
+                      type="button"
+                      onClick={() => setSiteName('')}
+                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
+                      title="Clear website name"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -1995,6 +2007,16 @@ ${effectiveContent}`
                     className="flex-1 px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-indigo-500"
                     placeholder="URL or upload..."
                   />
+                  {siteLogo && (
+                    <button
+                      type="button"
+                      onClick={() => setSiteLogo('')}
+                      className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700"
+                      title="Remove website logo"
+                    >
+                      Clear
+                    </button>
+                  )}
                   <div className="relative">
                     <input
                       type="file"

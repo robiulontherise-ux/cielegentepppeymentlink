@@ -606,7 +606,7 @@ test('hidden post pages render SSR SEO meta with noindex,nofollow', async () => 
     assert.equal(hidden.status, 200);
     const hiddenHtml = await hidden.text();
     assert.match(hiddenHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
-    assert.match(hiddenHtml, /<meta property="og:title" content="Secret Post — My Store" \/>/);
+    assert.match(hiddenHtml, /<meta property="og:title" content="Secret Post" \/>/);
 
     const publicPost = await worker.fetch(new Request('https://shop.example/category/general/public-post'), clientEnv('edtech'), { waitUntil() {} });
     const publicHtml = await publicPost.text();

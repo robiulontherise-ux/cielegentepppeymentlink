@@ -85,8 +85,8 @@ test('favicon uses site_favicon first, falls back to site_logo, and rejects unsa
   assert.doesNotMatch(unsafeFavicon, /rel="icon"/);
   assert.doesNotMatch(unsafeFavicon, /javascript:/i);
   assert.doesNotMatch(unsafeFavicon, /data:text\/html/i);
-  assert.match(unsafeFavicon, /class="brand-dot"/);
-  // Safe empty logo keeps site name visible so header is never empty.
+  assert.doesNotMatch(unsafeFavicon, /brand-dot/, 'fake green dot is never rendered when logoUrl is empty');
+  // Safe empty logo keeps site name visible so header still shows the configured brand name.
   assert.match(unsafeFavicon, /<span class="brand-name"[^>]*>Brand C<\/span>/);
 
   const sanitized = sanitizeDesign({
@@ -151,6 +151,6 @@ test('undefined branding fields preserve clean legacy defaults', async () => {
   });
   assert.match(legacyHtml, /<div class="wrap nav">/);
   assert.doesNotMatch(legacyHtml, /rel="icon"/);
-  assert.match(legacyHtml, /class="brand-dot"/);
+  assert.doesNotMatch(legacyHtml, /brand-dot/, 'no fake brand-dot on legacy sites without a logo');
   assert.match(legacyHtml, /<span class="brand-name" style="font-weight:700;font-size:1\.1rem">Legacy Shop<\/span>/);
 });
