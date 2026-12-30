@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"My Store","tagline":"Fast digital products & services","logoUrl":"","footerNote":"Powered by your brand","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":true,"socialLinks":[{"label":"Support","url":"#support"}],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"My Store","tagline":"Fast digital products & services","logoUrl":"","faviconUrl":"","logoPosition":"left","showSiteName":true,"siteNameBold":true,"siteNameColor":"","siteNameSize":"normal","footerNote":"Powered by your brand","primaryColor":"#10b981","bgColor":"#050505","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":true,"socialLinks":[{"label":"Support","url":"#support"}],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function buildPdf(lines) {\n    var content = 'BT /F1 11 Tf 50 800 Td 15 TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var lines = [\n      'INVOICE',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + String(data.status || 'pending').toUpperCase(),\n      'Date: ' + (data.paid_at || data.created_at || ''),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n      'Product price: ' + money(data.currency, data.product_price),\n      'Delivery fee: ' + money(data.currency, data.delivery_fee || data.courier_charge),\n    ];\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.cod_due) > 0) {\n      lines.push('Due on delivery (COD): ' + money(data.currency, data.cod_due));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([buildPdf(invoiceLines(data))], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -65,6 +65,17 @@ function safeUrl(value) {
     if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
   } catch (e) {}
   return '#';
+}
+
+function safeHttpOrRelativeUrl(value) {
+  const raw = String(value === null || value === undefined ? '' : value).trim();
+  if (!raw) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw.slice(0, 500);
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString().slice(0, 500);
+  } catch (e) {}
+  return '';
 }
 
 function timingSafeEqualText(a, b) {
@@ -180,11 +191,36 @@ function getThemeDesign(env) {
     const numeric = Math.trunc(Number(val));
     return allowed.includes(numeric) ? numeric : fb;
   };
+  const parseBool = (val, fb) => {
+    if (val === undefined || val === null || val === '') return fb;
+    if (val === false || val === 'false' || val === 0 || val === '0') return false;
+    if (val === true || val === 'true' || val === 1 || val === '1') return true;
+    return fb;
+  };
+  const safeLogoPosition = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'center' || norm === 'right' ? norm : 'left';
+  };
+  const safeBrandNameSize = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'small' || norm === 'large' ? norm : 'normal';
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
     tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
-    logoUrl: pick(env.LOGO_URL, d.logoUrl || ''),
+    logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
+    faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
+    logoPosition: safeLogoPosition(d.logoPosition ?? d.logo_position),
+    showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
+    siteNameBold: parseBool(d.siteNameBold ?? d.site_name_bold, true),
+    siteNameColor: safeColor(
+      typeof (d.siteNameColor ?? d.site_name_color) === 'string'
+        ? String(d.siteNameColor ?? d.site_name_color).trim()
+        : '',
+      ''
+    ),
+    siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
@@ -472,9 +508,31 @@ function renderLayout(options) {
     canonical: options.canonical,
   });
 
-  const logoHtml = design.logoUrl
-    ? '<img src="' + escHtml(safeUrl(design.logoUrl)) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
+  const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
+  const faviconUrl = safeHttpOrRelativeUrl(design.faviconUrl || design.site_favicon || '') || safeLogoUrl || '';
+  const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
+  const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
+  const navPosClass = logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : '');
+  const rawShowName = design.showSiteName ?? design.show_site_name;
+  const showSiteNamePref = !(rawShowName === false || rawShowName === 'false' || rawShowName === 0 || rawShowName === '0');
+  // Never leave the header empty when no valid logo URL exists.
+  const showSiteName = showSiteNamePref || !safeLogoUrl;
+  const rawBold = design.siteNameBold ?? design.site_name_bold;
+  const siteNameBold = !(rawBold === false || rawBold === 'false' || rawBold === 0 || rawBold === '0');
+  const rawNameColor = String(design.siteNameColor ?? design.site_name_color ?? '').trim();
+  const siteNameColor = HEX_COLOR_RE.test(rawNameColor) ? rawNameColor : '';
+  const rawNameSize = String(design.siteNameSize ?? design.site_name_size ?? 'normal').trim().toLowerCase();
+  const siteNameFontSize = rawNameSize === 'small' ? '0.95rem' : (rawNameSize === 'large' ? '1.35rem' : '1.1rem');
+  const brandNameStyle = 'font-weight:' + (siteNameBold ? '700' : '400')
+    + ';font-size:' + siteNameFontSize
+    + (siteNameColor ? ';color:' + siteNameColor : '');
+
+  const logoHtml = safeLogoUrl
+    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
     : '<span class="brand-dot"></span>';
+  const brandNameHtml = showSiteName
+    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(design.siteName) + '</span>'
+    : '';
 
   const orderHtml = design.orderAccessEnabled && design.orderAccessUrl
     ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
@@ -519,13 +577,20 @@ function renderLayout(options) {
     + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + (faviconUrl
+      ? '<link rel="icon" href="' + escHtml(faviconUrl) + '" />'
+        + '<link rel="shortcut icon" href="' + escHtml(faviconUrl) + '" />'
+        + '<link rel="apple-touch-icon" href="' + escHtml(faviconUrl) + '" />'
+      : '')
     + '<style>'
     + themeVars(design)
     + '*{box-sizing:border-box}'
     + 'body{margin:0;background:var(--bg);color:var(--text);font-size:var(--font-base);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
     + 'a{color:inherit;text-decoration:none}.wrap{width:100%;max-width:1120px;margin:0 auto;padding:0 20px}'
     + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
-    + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
+    + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;position:relative}'
+    + '.nav-right{flex-direction:row-reverse}'
+    + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
     + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
     + '.brand-dot{width:14px;height:14px;border-radius:50%;background:var(--primary);display:inline-block}'
@@ -604,7 +669,7 @@ function renderLayout(options) {
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
-    + '<header><div class="wrap nav"><a class="brand" href="/">' + logoHtml + '<span>' + escHtml(design.siteName) + '</span></a>'
+    + '<header><div class="wrap nav' + navPosClass + '"><a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
     + '<nav class="row"><a class="btn-ghost" href="/">Home</a>' + shopHtml + orderHtml + '</nav></div></header>'
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'

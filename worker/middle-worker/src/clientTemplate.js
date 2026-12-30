@@ -19,6 +19,12 @@ export const DEFAULT_DESIGN = Object.freeze({
   siteName: 'My Store',
   tagline: 'Fast digital products & services',
   logoUrl: '',
+  faviconUrl: '',
+  logoPosition: 'left',
+  showSiteName: true,
+  siteNameBold: true,
+  siteNameColor: '',
+  siteNameSize: 'normal',
   footerNote: 'Powered by your brand',
   primaryColor: '#10b981',
   bgColor: '#050505',
@@ -51,6 +57,20 @@ function safeHref(val) {
   if (!trimmed) return '';
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 500);
   if (trimmed.startsWith('#')) return trimmed.slice(0, 500);
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 500);
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function safeAssetUrl(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 500);
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 500);
@@ -99,10 +119,35 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     Array.isArray(input.categories) ? input.categories : fallback.categories,
   );
 
+  const parseBool = (val, fb) => {
+    if (val === undefined || val === null || val === '') return fb;
+    if (val === false || val === 'false' || val === 0 || val === '0') return false;
+    if (val === true || val === 'true' || val === 1 || val === '1') return true;
+    return fb;
+  };
+  const safeLogoPosition = (val, fb) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'center' || norm === 'right' || norm === 'left' ? norm : fb;
+  };
+  const safeBrandNameSize = (val, fb) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'small' || norm === 'normal' || norm === 'large' ? norm : fb;
+  };
+
+  const pickBranding = (snakeKey, camelKey) => (
+    input[snakeKey] !== undefined ? input[snakeKey] : input[camelKey]
+  );
+
   return {
     siteName: safeText(input.siteName, fallback.siteName, 80),
     tagline: safeText(input.tagline, fallback.tagline, 160),
-    logoUrl: safeHref(input.logoUrl ?? fallback.logoUrl),
+    logoUrl: safeAssetUrl(pickBranding('site_logo', 'logoUrl') ?? fallback.logoUrl),
+    faviconUrl: safeAssetUrl(pickBranding('site_favicon', 'faviconUrl') ?? fallback.faviconUrl),
+    logoPosition: safeLogoPosition(pickBranding('logo_position', 'logoPosition'), fallback.logoPosition || 'left'),
+    showSiteName: parseBool(pickBranding('show_site_name', 'showSiteName'), fallback.showSiteName !== false),
+    siteNameBold: parseBool(pickBranding('site_name_bold', 'siteNameBold'), fallback.siteNameBold !== false),
+    siteNameColor: safeHex(pickBranding('site_name_color', 'siteNameColor'), fallback.siteNameColor || ''),
+    siteNameSize: safeBrandNameSize(pickBranding('site_name_size', 'siteNameSize'), fallback.siteNameSize || 'normal'),
     footerNote: safeText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(input.primaryColor, fallback.primaryColor),
     bgColor: safeHex(input.bgColor, fallback.bgColor),
@@ -206,6 +251,17 @@ function safeUrl(value) {
     if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString();
   } catch (e) {}
   return '#';
+}
+
+function safeHttpOrRelativeUrl(value) {
+  const raw = String(value === null || value === undefined ? '' : value).trim();
+  if (!raw) return '';
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw.slice(0, 500);
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'https:' || u.protocol === 'http:') return u.toString().slice(0, 500);
+  } catch (e) {}
+  return '';
 }
 
 function timingSafeEqualText(a, b) {
@@ -321,11 +377,36 @@ function getThemeDesign(env) {
     const numeric = Math.trunc(Number(val));
     return allowed.includes(numeric) ? numeric : fb;
   };
+  const parseBool = (val, fb) => {
+    if (val === undefined || val === null || val === '') return fb;
+    if (val === false || val === 'false' || val === 0 || val === '0') return false;
+    if (val === true || val === 'true' || val === 1 || val === '1') return true;
+    return fb;
+  };
+  const safeLogoPosition = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'center' || norm === 'right' ? norm : 'left';
+  };
+  const safeBrandNameSize = (val) => {
+    const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+    return norm === 'small' || norm === 'large' ? norm : 'normal';
+  };
   const links = Array.isArray(d.socialLinks) ? d.socialLinks : [];
   return {
     siteName: pick(env.SITE_NAME, d.siteName || 'My Store'),
     tagline: pick(env.SITE_TAGLINE, d.tagline || ''),
-    logoUrl: pick(env.LOGO_URL, d.logoUrl || ''),
+    logoUrl: safeHttpOrRelativeUrl(pick(env.LOGO_URL, d.logoUrl || d.site_logo || '')),
+    faviconUrl: safeHttpOrRelativeUrl(d.faviconUrl || d.site_favicon || ''),
+    logoPosition: safeLogoPosition(d.logoPosition ?? d.logo_position),
+    showSiteName: parseBool(d.showSiteName ?? d.show_site_name, true),
+    siteNameBold: parseBool(d.siteNameBold ?? d.site_name_bold, true),
+    siteNameColor: safeColor(
+      typeof (d.siteNameColor ?? d.site_name_color) === 'string'
+        ? String(d.siteNameColor ?? d.site_name_color).trim()
+        : '',
+      ''
+    ),
+    siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
@@ -617,9 +698,31 @@ function renderLayout(options) {
     canonical: options.canonical,
   });
 
-  const logoHtml = design.logoUrl
-    ? '<img src="' + escHtml(safeUrl(design.logoUrl)) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
+  const safeLogoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
+  const faviconUrl = safeHttpOrRelativeUrl(design.faviconUrl || design.site_favicon || '') || safeLogoUrl || '';
+  const rawLogoPos = String(design.logoPosition ?? design.logo_position ?? 'left').trim().toLowerCase();
+  const logoPosition = rawLogoPos === 'center' || rawLogoPos === 'right' ? rawLogoPos : 'left';
+  const navPosClass = logoPosition === 'center' ? ' nav-center' : (logoPosition === 'right' ? ' nav-right' : '');
+  const rawShowName = design.showSiteName ?? design.show_site_name;
+  const showSiteNamePref = !(rawShowName === false || rawShowName === 'false' || rawShowName === 0 || rawShowName === '0');
+  // Never leave the header empty when no valid logo URL exists.
+  const showSiteName = showSiteNamePref || !safeLogoUrl;
+  const rawBold = design.siteNameBold ?? design.site_name_bold;
+  const siteNameBold = !(rawBold === false || rawBold === 'false' || rawBold === 0 || rawBold === '0');
+  const rawNameColor = String(design.siteNameColor ?? design.site_name_color ?? '').trim();
+  const siteNameColor = HEX_COLOR_RE.test(rawNameColor) ? rawNameColor : '';
+  const rawNameSize = String(design.siteNameSize ?? design.site_name_size ?? 'normal').trim().toLowerCase();
+  const siteNameFontSize = rawNameSize === 'small' ? '0.95rem' : (rawNameSize === 'large' ? '1.35rem' : '1.1rem');
+  const brandNameStyle = 'font-weight:' + (siteNameBold ? '700' : '400')
+    + ';font-size:' + siteNameFontSize
+    + (siteNameColor ? ';color:' + siteNameColor : '');
+
+  const logoHtml = safeLogoUrl
+    ? '<img src="' + escHtml(safeLogoUrl) + '" alt="' + escHtml(design.siteName) + '" class="brand-logo" />'
     : '<span class="brand-dot"></span>';
+  const brandNameHtml = showSiteName
+    ? '<span class="brand-name" style="' + escHtml(brandNameStyle) + '">' + escHtml(design.siteName) + '</span>'
+    : '';
 
   const orderHtml = design.orderAccessEnabled && design.orderAccessUrl
     ? '<a class="btn-ghost" href="' + escHtml(safeUrl(design.orderAccessUrl)) + '" rel="noopener">' + escHtml(design.orderAccessLabel) + '</a>'
@@ -664,13 +767,20 @@ function renderLayout(options) {
     + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + (faviconUrl
+      ? '<link rel="icon" href="' + escHtml(faviconUrl) + '" />'
+        + '<link rel="shortcut icon" href="' + escHtml(faviconUrl) + '" />'
+        + '<link rel="apple-touch-icon" href="' + escHtml(faviconUrl) + '" />'
+      : '')
     + '<style>'
     + themeVars(design)
     + '*{box-sizing:border-box}'
     + 'body{margin:0;background:var(--bg);color:var(--text);font-size:var(--font-base);font-family:system-ui,-apple-system,sans-serif;line-height:1.55;min-height:100vh;display:flex;flex-direction:column}'
     + 'a{color:inherit;text-decoration:none}.wrap{width:100%;max-width:1120px;margin:0 auto;padding:0 20px}'
     + 'header{border-bottom:1px solid rgba(255,255,255,.08);padding:16px 0;position:sticky;top:0;background:var(--bg);z-index:5}'
-    + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}'
+    + '.nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;position:relative}'
+    + '.nav-right{flex-direction:row-reverse}'
+    + '@media (min-width:641px){.nav-center .brand{position:absolute;left:50%;transform:translateX(-50%)}.nav-center .row{margin-left:auto}}'
     + '.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1.1rem}'
     + '.brand-logo{width:34px;height:34px;border-radius:calc(var(--radius-btn) / 2);object-fit:cover}'
     + '.brand-dot{width:14px;height:14px;border-radius:50%;background:var(--primary);display:inline-block}'
@@ -751,7 +861,7 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '@keyframes nc-fade-in{from{opacity:0}to{opacity:1}}'
     + '@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}'
     + '</style></head><body>'
-    + '<header><div class="wrap nav"><a class="brand" href="/">' + logoHtml + '<span>' + escHtml(design.siteName) + '</span></a>'
+    + '<header><div class="wrap nav' + navPosClass + '"><a class="brand" href="/">' + logoHtml + brandNameHtml + '</a>'
     + '<nav class="row"><a class="btn-ghost" href="/">Home</a>' + shopHtml + orderHtml + '</nav></div></header>'
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
     + '<footer><div class="wrap foot"><span class="muted">' + escHtml(design.footerNote || design.siteName) + '</span>'
