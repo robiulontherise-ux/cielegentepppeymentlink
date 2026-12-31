@@ -1292,6 +1292,7 @@ export function normalizePostRow(row = {}) {
     product_type: lower(row.product_type, 16) || 'physical',
     price: money(row.price),
     serial: int(row.serial, 0, 100000),
+    course_id: lower(row.course_id, 60),
     views_count: int(row.views_count, 0),
     is_hidden: flag(row.is_hidden ?? row.isHidden, false),
     is_custom_page: flag(row.is_custom_page, false),

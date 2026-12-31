@@ -1041,7 +1041,144 @@ async function redeployNcSiteProxy({ env, auth, request, params, body }) {
   });
 }
 
+async function proxyNcAdminToMiddleWorker({ env, auth, request, url, body }, targetPath, { raw = false } = {}) {
+  const brandCode = String(request?.headers?.get('x-brand-code') || '').trim();
+  const siteHost = String(request?.headers?.get('x-site-host') || '').trim();
+  if (brandCode) {
+    if (!NC_SITE_BRAND_CODE_RE.test(brandCode)) {
+      return jsonError(400, 'invalid_brand_code', 'Invalid x-brand-code header.');
+    }
+    const denied = await assertBrandCodeOwned(env, auth, brandCode);
+    if (denied) return denied;
+  }
+  const method = String(request?.method || 'GET').toUpperCase();
+  const headers = new Headers({
+    accept: raw ? '*/*' : 'application/json',
+    'x-requested-with': 'nc-admin',
+  });
+  if (auth?.token) {
+    headers.set('authorization', `Bearer ${auth.token}`);
+  }
+  const cookie = request?.headers?.get('cookie');
+  if (cookie) headers.set('cookie', cookie);
+  if (brandCode) headers.set('x-brand-code', brandCode);
+  if (siteHost) headers.set('x-site-host', siteHost);
+
+  const init = { method, headers };
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (raw) {
+      const contentType = request?.headers?.get('content-type');
+      if (contentType) headers.set('content-type', contentType);
+      if (request?.body !== undefined && request?.body !== null) {
+        init.body = request.body;
+      }
+    } else if (body !== undefined && !(method === 'DELETE' && Object.keys(body || {}).length === 0)) {
+      headers.set('content-type', 'application/json');
+      init.body = JSON.stringify(body);
+    }
+  }
+
+  const search = url?.search || '';
+  const fullPath = `${targetPath}${search}`;
+  const binding = env?.NC_MIDDLE_WORKER;
+  const hasBinding = binding && typeof binding.fetch === 'function';
+  const targetUrl = hasBinding
+    ? `https://nocode-middle-worker${fullPath}`
+    : `${resolveMiddleWorkerBase(env)}${fullPath}`;
+
+  try {
+    const upstream = hasBinding
+      ? await binding.fetch(new Request(targetUrl, init))
+      : await fetch(new Request(targetUrl, init));
+    if (raw) {
+      const contentType = upstream.headers.get('content-type') || '';
+      if (method === 'GET' && upstream.ok && !contentType.includes('application/json')) {
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers: {
+            'content-type': contentType || 'application/octet-stream',
+            'cache-control': 'private, no-store',
+          },
+        });
+      }
+    }
+    const text = await upstream.text().catch(() => '');
+    let parsed = null;
+    try {
+      parsed = text ? JSON.parse(text) : {};
+    } catch {
+      parsed = { ok: upstream.ok, message: text || `Upstream responded with HTTP ${upstream.status}.` };
+    }
+    return { status: upstream.status, body: parsed };
+  } catch (error) {
+    return {
+      status: 502,
+      body: {
+        ok: false,
+        error: 'middle_worker_unreachable',
+        message: `Could not reach the site admin service: ${String(error?.message || error).slice(0, 140)}`,
+      },
+    };
+  }
+}
+
+function ncAdminMatch(regex, paramNames) {
+  return (pathname) => {
+    const m = regex.exec(pathname);
+    if (!m) return null;
+    const out = {};
+    try {
+      for (let i = 0; i < paramNames.length; i += 1) {
+        out[paramNames[i]] = decodeURIComponent(m[i + 1]);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  };
+}
+
 export const SITE_BUILDER_READ_ROUTES = [
+  {
+    method: 'GET',
+    path: '/nc-admin/courses',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/courses'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/posts',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/posts'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/exams',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/coupons',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/coupons'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/courier/status',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/courier/status'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/edtech/quota',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/quota'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/account/course/:courseId/media',
+    match: ncAdminMatch(/^\/nc-admin\/account\/course\/([^/]+)\/media$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/account/course/${encodeURIComponent(ctx.params.courseId)}/media`,
+      { raw: true },
+    ),
+  },
   {
     method: 'GET',
     path: '/nc-sites/:brandCode',
@@ -1700,6 +1837,155 @@ async function metaAdsDryRunRoute({ env, auth, body }) {
 }
 
 export const SITE_BUILDER_WRITE_ROUTES = [
+  {
+    method: 'POST',
+    path: '/nc-admin/courses',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/courses'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courses/:courseId/import',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)\/import$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}/import`,
+    ),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courses/:courseId/reorder',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)\/reorder$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}/reorder`,
+    ),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courses/:courseId',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}`,
+    ),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/courses/:courseId',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}`,
+    ),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/posts',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/posts'),
+  },
+  {
+    method: 'PATCH',
+    path: '/nc-admin/posts/reorder',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/posts/reorder'),
+  },
+  {
+    method: 'PUT',
+    path: '/nc-admin/posts/:category/:slug',
+    match: ncAdminMatch(/^\/nc-admin\/posts\/([^/]+)\/([^/]+)$/, ['category', 'slug']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/posts/${encodeURIComponent(ctx.params.category)}/${encodeURIComponent(ctx.params.slug)}`,
+    ),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/posts/:category/:slug',
+    match: ncAdminMatch(/^\/nc-admin\/posts\/([^/]+)\/([^/]+)$/, ['category', 'slug']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/posts/${encodeURIComponent(ctx.params.category)}/${encodeURIComponent(ctx.params.slug)}`,
+    ),
+  },
+  {
+    method: 'PUT',
+    path: '/nc-admin/posts/:slug',
+    match: ncAdminMatch(/^\/nc-admin\/posts\/([^/]+)$/, ['slug']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/posts/${encodeURIComponent(ctx.params.slug)}`,
+    ),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/posts/:slug',
+    match: ncAdminMatch(/^\/nc-admin\/posts\/([^/]+)$/, ['slug']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/posts/${encodeURIComponent(ctx.params.slug)}`,
+    ),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/categories',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/categories'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/design',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/design'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/upload',
+    rawBody: true,
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/upload', { raw: true }),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/exams',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams'),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/exams',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/coupons',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/coupons'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/access',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/access'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courier/config',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/courier/config'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courier/send',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/courier/send'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/edtech/media-upload',
+    rawBody: true,
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/media-upload', { raw: true }),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/edtech/media',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/media'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/stream/direct-upload',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/stream/direct-upload'),
+  },
   { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
   {
     method: 'POST',

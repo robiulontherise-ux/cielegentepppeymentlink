@@ -1309,12 +1309,17 @@ export function normalizeCourseRecord(body = {}, existing = null) {
   };
 }
 
-async function ensureCourseRecord(env, brandCode, courseId, patch = {}) {
+async function ensureCourseRecord(env, brandCode, courseId, patch = {}, { onlySeedMissing = false } = {}) {
   const id = normalizeCourseId(courseId);
   if (!id) return null;
   const key = courseKeys.course(brandCode, id);
   const existing = await readBrandKv(env, key, null);
-  const record = normalizeCourseRecord({ course_id: id, ...patch }, existing);
+  const effectivePatch = { ...patch };
+  if (onlySeedMissing && existing) {
+    if (existing.title) delete effectivePatch.title;
+    if (existing.thumb_url) delete effectivePatch.thumb_url;
+  }
+  const record = normalizeCourseRecord({ course_id: id, ...effectivePatch }, existing);
   await writeBrandKv(env, key, record);
   const index = await readBrandKv(env, courseKeys.index(brandCode), []);
   const list = Array.isArray(index) ? index.slice() : [];
@@ -2863,7 +2868,9 @@ async function requireOwnedSite(request, env) {
   }
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return { error: json({ message: 'Site not found.' }, 404, request, env) };
-  if (site.owner_email !== auth.email) {
+  const ownerEmail = String(site.owner_email || '').trim().toLowerCase();
+  const authEmail = String(auth.email || '').trim().toLowerCase();
+  if (!ownerEmail || ownerEmail !== authEmail) {
     return { error: json({ message: 'Forbidden.' }, 403, request, env) };
   }
   return { auth, site, brandCode };
@@ -3409,12 +3416,13 @@ export async function handleAdminCreatePost(request, env) {
     writeCategoryIndex(env, brand, category, nextIndex),
   ]);
 
-  // EdTech course post -> hidden access page /account/course/:course_id is auto-created.
-  if (record.course_id && (normalizeSiteType(check.site.site_type) === 'edtech' || record.product_type === 'course')) {
+  // EdTech course post -> hidden access page /account/course/:course_id is auto-created (never overwrites an existing course's title/thumbnail).
+  const rawSiteType = String(check.site.site_type || '').trim().toLowerCase();
+  if (record.course_id && (normalizeSiteType(rawSiteType) === 'edtech' || rawSiteType === 'digital' || record.product_type === 'course')) {
     await ensureCourseRecord(env, brand, record.course_id, {
       title: record.title,
       thumb_url: record.thumb_url,
-    });
+    }, { onlySeedMissing: true });
   }
 
   const paylinkSync = await syncNoCodePostPaylink(request, env, check, record);
@@ -3482,7 +3490,7 @@ export async function handleAdminUpdatePost(request, env, slugParam, categoryPar
     await ensureCourseRecord(env, brand, nextPost.course_id, {
       title: nextPost.title,
       thumb_url: nextPost.thumb_url,
-    });
+    }, { onlySeedMissing: true });
   }
 
   const paylinkSync = await syncNoCodePostPaylink(request, env, check, nextPost);
@@ -4357,7 +4365,7 @@ export async function handleAdminSaveCourse(request, env, courseIdParam) {
   if (!courseId) return json({ message: 'A valid course_id or title is required.' }, 400, request, env);
   const record = await ensureCourseRecord(env, check.brandCode, courseId, body);
   await purgeClientWorkerCache(check.site, env);
-  return json({ ok: true, course: record }, 200, request, env);
+  return json({ ok: true, id: record.course_id, course_id: record.course_id, course: record }, 200, request, env);
 }
 
 // POST /api/nc/v1/admin/courses/:course_id/import -> link/import a module or lesson

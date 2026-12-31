@@ -478,6 +478,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showViews, setShowViews] = useState(true);
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [availableCourses, setAvailableCourses] = useState<Array<{ course_id: string; title?: string; state?: string; status?: string }>>([]);
+  const [availableCoursesError, setAvailableCoursesError] = useState<string | null>(null);
   const [customCourseIdMode, setCustomCourseIdMode] = useState(false);
   const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form' | 'gadget'>('physical');
   const [paymentMode, setPaymentMode] = useState<'full_advance' | 'partial_advance' | 'full_cod'>('full_advance');
@@ -1048,7 +1049,8 @@ ${defaultHomeContent}`
   const designerSiteRef = {
     brand_unique_code: (siteSettings as any)?.brand_unique_code || '',
     subdomain: (siteSettings as any)?.subdomain || '',
-    domain: (siteSettings as any)?.domain || '',
+    domain: (siteSettings as any)?.custom_domain || (siteSettings as any)?.domain || '',
+    site_type: designerSiteKind,
   };
 
   // Authoritative site_type lookup from provisioned No-Code site when siteSettings lacks it.
@@ -1079,13 +1081,24 @@ ${defaultHomeContent}`
     if (designerSiteKind !== 'edtech') return;
     if (!ncIsSiteConfigured(designerSiteRef)) return;
     let active = true;
+    setAvailableCoursesError(null);
     ncListCourses(designerSiteRef)
       .then((res) => {
-        if (!active || !res.ok) return;
+        if (!active) return;
+        if (!res.ok) {
+          setAvailableCoursesError(
+            res.data?.message || res.data?.error || `Could not load courses (HTTP ${res.status || 'error'}).`,
+          );
+          return;
+        }
         const list = Array.isArray((res.data as any)?.courses) ? (res.data as any).courses : [];
         setAvailableCourses(list);
+        setAvailableCoursesError(null);
       })
-      .catch(() => {});
+      .catch((err: any) => {
+        if (!active) return;
+        setAvailableCoursesError(err?.message || 'Could not load courses. Please retry.');
+      });
     return () => { active = false; };
   }, [designerSiteKind, designerSiteRef.brand_unique_code, designerSiteRef.subdomain, designerSiteRef.domain, activeTab]);
 
@@ -1791,7 +1804,7 @@ ${effectiveContent}`
             show_on_home: showOnHome,
             show_views: showViews,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
-            course_id: courseId.trim() || undefined,
+            course_id: courseId.trim(),
             sync_to_social_agent: syncToSocialAgent,
             video_url: trimmedVideoUrl || undefined,
             video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
@@ -1828,7 +1841,7 @@ ${effectiveContent}`
         const savedPost: Post = {
           ...newOrUpdatedPost,
           serial: typeof result.data?.serial === 'number' ? result.data.serial : newOrUpdatedPost.serial,
-          course_id: result.data?.post?.course_id || newOrUpdatedPost.course_id,
+          course_id: result.data?.post?.course_id !== undefined ? (result.data.post.course_id || undefined) : newOrUpdatedPost.course_id,
           status: result.data?.post?.status === 'draft' ? 'draft' : postStatus,
           show_on_home: result.data?.post?.show_on_home !== undefined ? result.data.post.show_on_home !== false : showOnHome,
           show_views: result.data?.post?.show_views !== undefined ? result.data.post.show_views !== false : showViews,
@@ -2586,6 +2599,10 @@ ${effectiveContent}`
           <EdTechCoursesPanel
             siteSettings={siteSettings}
             onNotice={(msg) => setStatusNotice(msg)}
+            onCoursesChanged={(nextCourses) => {
+              setAvailableCourses(nextCourses);
+              setAvailableCoursesError(null);
+            }}
           />
         )}
 
@@ -3643,6 +3660,11 @@ ${effectiveContent}`
                           <GraduationCap className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                    )}
+                    {availableCoursesError && (
+                      <p role="alert" className="mt-1.5 text-[11px] text-red-400 leading-snug">
+                        {availableCoursesError}
+                      </p>
                     )}
                     <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
                       Upload course videos, schedule live classes, and create exams in <strong className="text-emerald-300">Courses &amp; Videos</strong> — link the course here to publish its post/sales page.

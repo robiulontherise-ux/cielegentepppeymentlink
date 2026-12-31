@@ -96,6 +96,18 @@ export function ncIsSiteConfigured(site?: NcSiteRef | null): boolean {
 }
 
 
+function resolveAdminProxyUrl(path: string, method: string): string {
+  const m = String(method || 'GET').toUpperCase();
+  const base = m === 'GET' || m === 'HEAD' ? '/api/site/read/nc-admin' : '/api/site/write/nc-admin';
+  if (path.startsWith('/api/nc/v1/admin/')) {
+    return `${base}/${path.slice('/api/nc/v1/admin/'.length)}`;
+  }
+  if (path.startsWith('/api/nc/v1/account/')) {
+    return `${base}/account/${path.slice('/api/nc/v1/account/'.length)}`;
+  }
+  return `${MIDDLE_WORKER_URL}${path}`;
+}
+
 async function ncRequest<T = any>(
   path: string,
   options: { method?: string; body?: any; site?: NcSiteRef | null; form?: FormData } = {},
@@ -105,8 +117,11 @@ async function ncRequest<T = any>(
   if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) {
     throw new Error('This site has no brand code or hostname to publish to.');
   }
+  const method = (options.method || 'POST').toUpperCase();
+  const targetUrl = resolveAdminProxyUrl(path, method);
+  const isSameOriginProxy = targetUrl.startsWith('/api/site/');
   const headers: Record<string, string> = {
-    'x-requested-with': 'nc-admin',
+    'x-requested-with': isSameOriginProxy ? 'sa-section' : 'nc-admin',
     ...siteHeaders,
   };
   if (token) headers.authorization = `Bearer ${token}`;
@@ -117,10 +132,10 @@ async function ncRequest<T = any>(
     headers['content-type'] = 'application/json';
     body = JSON.stringify(options.body);
   }
-  const response = await fetch(`${MIDDLE_WORKER_URL}${path}`, {
-    method: options.method || 'POST',
+  const response = await fetch(targetUrl, {
+    method,
     headers,
-    credentials: 'include',
+    credentials: isSameOriginProxy ? 'same-origin' : 'include',
     body,
   });
   const data = await response.json().catch(() => ({}));
@@ -609,9 +624,9 @@ export function ncUploadEdtechMedia(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${MIDDLE_WORKER_URL}/api/nc/v1/admin/edtech/media-upload`, true);
+    xhr.open('POST', '/api/site/write/nc-admin/edtech/media-upload', true);
     xhr.withCredentials = true;
-    xhr.setRequestHeader('x-requested-with', 'nc-admin');
+    xhr.setRequestHeader('x-requested-with', 'sa-section');
     for (const [k, v] of Object.entries(siteHeaders)) {
       xhr.setRequestHeader(k, v);
     }
@@ -723,14 +738,14 @@ export async function ncFetchCourseMediaUrl(
   const siteHeaders = getNcSiteHeaders(site);
   if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) return null;
   const headers: Record<string, string> = {
-    'x-requested-with': 'nc-admin',
+    'x-requested-with': 'sa-section',
     ...siteHeaders,
   };
   if (token) headers.authorization = `Bearer ${token}`;
   try {
     const response = await fetch(
-      `${MIDDLE_WORKER_URL}/api/nc/v1/account/course/${encodeURIComponent(courseId)}/media?key=${encodeURIComponent(key)}`,
-      { method: 'GET', headers, credentials: 'include' },
+      `/api/site/read/nc-admin/account/course/${encodeURIComponent(courseId)}/media?key=${encodeURIComponent(key)}`,
+      { method: 'GET', headers, credentials: 'same-origin' },
     );
     if (!response.ok) return null;
     const blob = await response.blob();

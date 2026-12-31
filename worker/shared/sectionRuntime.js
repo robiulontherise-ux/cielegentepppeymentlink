@@ -92,7 +92,7 @@ export function corsHeaders(request, env) {
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-credentials': 'true',
-    'access-control-allow-headers': 'authorization,content-type,x-requested-with,x-csrf-token',
+    'access-control-allow-headers': 'authorization,content-type,x-requested-with,x-csrf-token,x-brand-code,x-site-host',
     'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
     vary: 'Origin',
   };
@@ -562,7 +562,7 @@ export function createSectionWorker({ name, section, mode, mount, routes = [], c
       }
 
       let body = {};
-      if (request.method !== 'GET' && request.method !== 'HEAD') {
+      if (request.method !== 'GET' && request.method !== 'HEAD' && !matched.route.rawBody) {
         const parsed = await readJsonBody(request);
         if (!parsed.ok) {
           return withCors(jsonError(400, parsed.error, 'The request body is not valid JSON.'), request, env);

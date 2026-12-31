@@ -44,7 +44,7 @@ import {
   ncUploadEdtechMedia,
   ncUploadToDirectUrl,
 } from '../lib/nocodeAdmin';
-import { safeHttpsUrl } from '../lib/mediaUtils';
+import { resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import { showConfirm } from '../../components/my-site/siteBridge';
 
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -160,6 +160,7 @@ function createEmptyQuestion(index: number): ExamQuestionItem {
 interface EdTechCoursesPanelProps {
   siteSettings?: SiteSettings | null;
   onNotice?: (message: string) => void;
+  onCoursesChanged?: (courses: EdTechCourse[]) => void;
 }
 
 function slugifyId(value: string, fallback = ''): string {
@@ -278,13 +279,14 @@ const PrivateLessonThumb: React.FC<{
 export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   siteSettings,
   onNotice,
+  onCoursesChanged,
 }) => {
   const siteRef = useMemo<NcSiteRef>(
     () => ({
       brand_unique_code: siteSettings?.brand_unique_code || null,
       subdomain: siteSettings?.subdomain || null,
       domain: (siteSettings as any)?.custom_domain || siteSettings?.domain || null,
-      site_type: siteSettings?.site_type || null,
+      site_type: resolveSiteKind(siteSettings?.site_type),
     }),
     [siteSettings],
   );
@@ -292,6 +294,13 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const liveBaseUrl = useMemo(() => resolveLiveBaseUrl(siteSettings), [siteSettings]);
 
   const [courses, setCourses] = useState<EdTechCourse[]>([]);
+  const coursesLoadedRef = useRef(false);
+  const onCoursesChangedRef = useRef(onCoursesChanged);
+  onCoursesChangedRef.current = onCoursesChanged;
+  useEffect(() => {
+    if (!coursesLoadedRef.current) return;
+    onCoursesChangedRef.current?.(courses);
+  }, [courses]);
   const [loadingCourses, setLoadingCourses] = useState(false);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -419,10 +428,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     try {
       const res = await ncListCourses(siteRef);
       if (!res.ok) {
-        setPanelError(mapUploadError(res.status, res.data?.message));
+        setPanelError(mapUploadError(res.status, res.data?.message || res.data?.error, res.data?.code || res.data?.error));
         return;
       }
       const list = Array.isArray(res.data?.courses) ? (res.data.courses as EdTechCourse[]) : [];
+      coursesLoadedRef.current = true;
       setCourses(list);
       setSelectedCourseId((prev) => {
         const target = keepSelectedId || prev;
@@ -596,12 +606,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     e.preventDefault();
     setPanelError(null);
     setPanelSuccess(null);
-    const id = slugifyId(newCourseId || newCourseTitle);
-    if (!id) {
-      setPanelError('Please enter a valid Course ID (letters, numbers, hyphens).');
+    const rawTitle = newCourseTitle.trim();
+    const rawId = newCourseId.trim();
+    if (!rawTitle && !rawId) {
+      setPanelError('Please enter a course title.');
       return;
     }
-    const title = newCourseTitle.trim() || id;
+    const id = slugifyId(rawId || rawTitle, `course-${Date.now().toString(36)}`);
+    const title = rawTitle || id;
     setCreatingCourse(true);
     try {
       const res = await ncSaveCourse(siteRef, id, {
@@ -610,16 +622,23 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         state: 'active',
       });
       if (!res.ok) {
-        setPanelError(mapUploadError(res.status, res.data?.message));
+        setPanelError(mapUploadError(res.status, res.data?.message || res.data?.error, res.data?.code || res.data?.error));
         return;
       }
-      const created = res.data?.course as EdTechCourse;
+      const created = (res.data?.course || null) as EdTechCourse | null;
+      const createdId = created?.course_id || res.data?.course_id || res.data?.id || '';
+      if (!created || !createdId) {
+        setPanelError('Server did not return the created course record. Please refresh and try again.');
+        return;
+      }
+      const normalizedCreated: EdTechCourse = { ...created, course_id: createdId };
+      coursesLoadedRef.current = true;
       setCourses((prev) => {
-        const filtered = prev.filter((c) => c.course_id !== created.course_id);
-        return [created, ...filtered];
+        const filtered = prev.filter((c) => c.course_id !== normalizedCreated.course_id);
+        return [normalizedCreated, ...filtered];
       });
-      setSelectedCourseId(created.course_id);
-      setSubjectName(created.subjects?.[0]?.name || 'Main Lessons');
+      setSelectedCourseId(normalizedCreated.course_id);
+      setSubjectName(normalizedCreated.subjects?.[0]?.name || 'Main Lessons');
       setCourseTab('videos');
       setNewCourseId('');
       setNewCourseTitle('');
