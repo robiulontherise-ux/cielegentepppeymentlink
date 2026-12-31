@@ -89,7 +89,7 @@ import {
   pushStoreRecord,
   storeSignatureText,
 } from './live-sync.js';
-import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown } from './product.js';
+import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown, isDigitalOrder } from './product.js';
 import { validateOrderItems } from '../../shared/productVariants.js';
 import {
   normalizeHostedPgwId,
@@ -522,9 +522,17 @@ async function handleInvoiceCreate(request, env) {
       ? { success_page: paylink.success_page }
       : {}),
     report_origin: String(env?.SUPPORT_BASE_URL || 'https://socialagent.site').replace(/\/+$/, ''),
-    telegram_chat_id: paylink.telegram_chat_id || '',
-    drive_url: paylink.drive_url || '',
-    links: { telegram_link: '', facebook_group_link: '', google_drive_link: paylink.drive_url || '' },
+    ...(isDigitalOrder({ product_type: pricing.product_type, product_category: paylink.product_category, course_id: paylink.course_id })
+      ? {
+          telegram_chat_id: paylink.telegram_chat_id || '',
+          drive_url: paylink.drive_url || '',
+          links: { telegram_link: '', facebook_group_link: '', google_drive_link: paylink.drive_url || '' },
+        }
+      : {
+          telegram_chat_id: '',
+          drive_url: '',
+          links: { telegram_link: '', facebook_group_link: '', google_drive_link: '' },
+        }),
     web_ts: web.ts,
     social_ts: social.ts,
     created_at: now,
@@ -567,7 +575,7 @@ async function handleInvoiceCreate(request, env) {
         invoice: updatedInvoice,
         brand,
         courier,
-        digitalAccessUrl: updatedInvoice.drive_url || '',
+        digitalAccessUrl: '',
       });
     } catch {
       // Notification errors must never block Full COD order creation.
@@ -910,26 +918,39 @@ async function handleCheckoutPage(request, env, parsed) {
   }
 
   if (invoice.status === 'paid') {
+    const digitalOrder = isDigitalOrder(invoice);
     const hostname = String(brand.hostname || '').trim();
-    const courseUrl = invoice.course_id && hostname
-      ? `https://${hostname}/account/course/${encodeURIComponent(invoice.course_id)}`
+    const isEdTechCategory = String(invoice.product_category || '').trim().toLowerCase() === 'edtech';
+    const courseUrl = digitalOrder && hostname
+      ? (invoice.course_id
+        ? `https://${hostname}/account/course/${encodeURIComponent(invoice.course_id)}`
+        : (isEdTechCategory ? `https://${hostname}/account/courses` : ''))
       : '';
-    const delivery = invoice.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {};
-    const externalUrl = String(
-      delivery.telegram_invite_link
-      || delivery.drive_url
-      || invoice.drive_url
-      || invoice.success_url
-      || '',
-    ).trim();
-    // No-Code EdTech -> straight into the gated course page; external delivery -> the
-    // client's own link / one-time Telegram invite. A stored URL that is not on the
-    // brand's registered domain is NEVER followed (open-redirect guard).
+    const rawDelivery = digitalOrder && invoice.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {};
+    const delivery = digitalOrder
+      ? {
+          telegram_invite_link: String(rawDelivery.telegram_invite_link || '').trim(),
+          drive_url: String(rawDelivery.drive_url || invoice.drive_url || '').trim(),
+        }
+      : { telegram_invite_link: '', drive_url: '' };
+    const externalUrl = digitalOrder
+      ? String(
+          delivery.telegram_invite_link
+          || delivery.drive_url
+          || invoice.success_url
+          || '',
+        ).trim()
+      : String(invoice.success_url || '').trim();
+    // No-Code EdTech -> straight into /account/course/:id (or /account/courses); external
+    // digital delivery -> client's link / one-time Telegram invite. Physical orders NEVER
+    // expose or redirect to Telegram/Drive digital delivery links. A stored URL that is not
+    // on the brand's registered domain is NEVER followed (open-redirect guard).
     const externalAllowed = externalUrl ? await isAllowedRedirect(env, brand, externalUrl) : false;
     const redirectUrl = courseUrl || (externalAllowed ? externalUrl : '');
     const body = renderPaidPage({
       invoice: {
         ...invoice,
+        delivery,
         public: publicInvoice(invoice),
         course_url: courseUrl,
         redirect_url: redirectUrl,

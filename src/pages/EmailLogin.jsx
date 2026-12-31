@@ -485,7 +485,10 @@ export default function EmailLogin() {
               onClick={() => void startTelegramLogin()}
               disabled={busy || Boolean(tgChallenge)}
             >
-              {tgChallenge ? 'Waiting for Telegram…' : 'Continue with Telegram'}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ width: 18, height: 18, flexShrink: 0, display: 'block' }}>
+                <path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z" />
+              </svg>
+              <span>{tgChallenge ? 'Waiting for Telegram…' : 'Continue with Telegram'}</span>
             </button>
             {tgUrl && (
               <button
@@ -523,7 +526,7 @@ export default function EmailLogin() {
             <div className="builder-section"><h3>Social Section</h3><div className="builder-row base-row"><span className="tick checked">✓</span><div><strong>{activeCatalog.base.title}</strong><small>{activeCatalog.base.description}</small></div><b>{money(activeCatalog.base.priceUsd)} <small>({formatUsd(activeCatalog.base.priceUsd)})</small></b></div>
               {activeCatalog.orderModes && <div className="choice-block"><div className="choice-title">Order Mode <small>যেকোনো ১টি select করুন</small></div><div className="choice-grid">{activeCatalog.orderModes.map(([key, title, description, price]) => <label className={`choice-card ${orderMode === key ? 'selected' : ''}`} key={key}><input type="radio" name="order-mode" checked={orderMode === key} onChange={() => setOrderMode(key)} /><span><strong>{title}</strong><small>{description}</small></span><b>{price ? `+ ${money(price)} (${formatUsd(price)})` : '+ ৳০ ($0.00)'}</b></label>)}</div></div>}
               {activeCatalog.options.slice(0, 1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
-              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description="FB, IG বা Telegram-এর অতিরিক্ত channel" price={extraChannelPriceUsd} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
+              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description={category === 'digital' ? 'FB, IG বা Telegram-এর অতিরিক্ত channel' : 'FB বা IG-এর অতিরিক্ত channel'} price={extraChannelPriceUsd} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
               {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
             </div>
             <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} features={key === 'nocodeWebsite' ? NOCODE_WEBSITE_FEATURES : undefined} />)}</div>

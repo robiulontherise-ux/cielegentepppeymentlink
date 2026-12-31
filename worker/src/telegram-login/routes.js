@@ -174,11 +174,25 @@ async function handleRequestLink(request, env, helpers) {
     return helpers.json({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }, 403);
   }
   const { botToken, botUsername } = telegramConfig(env);
-  if (!botToken || !botUsername || typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) {
-    return helpers.json({ ok: false, error: 'TELEGRAM_LOGIN_NOT_CONFIGURED' }, 503);
+  const missing = [];
+  if (!botToken) missing.push('TELEGRAM_AUTH_BOT_TOKEN');
+  if (!botUsername) missing.push('TELEGRAM_AUTH_BOT_USERNAME');
+  if (!env.AUTH_VERIFY_OBJECT) missing.push('AUTH_VERIFY_OBJECT');
+  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) missing.push('JWT_Secret');
+  if (missing.length > 0) {
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
+      missing,
+      message: `Telegram login is not configured (missing: ${missing.join(', ')}).`,
+    }, 503);
   }
   if (!BOT_USERNAME_RE.test(botUsername)) {
-    return helpers.json({ ok: false, error: 'TELEGRAM_AUTH_BOT_USERNAME_INVALID' }, 503);
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_AUTH_BOT_USERNAME_INVALID',
+      message: 'Telegram login bot username (TELEGRAM_AUTH_BOT_USERNAME) is invalid.',
+    }, 503);
   }
 
   const flow = await createFlowSession(request, env, helpers);
@@ -249,8 +263,16 @@ async function handleRequestLink(request, env, helpers) {
 
 async function handleWebhook(request, env, helpers) {
   const { botToken, webhookSecret } = telegramConfig(env);
-  if (!botToken || !webhookSecret) {
-    return helpers.json({ ok: false, error: 'TELEGRAM_LOGIN_NOT_CONFIGURED' }, 503);
+  const missing = [];
+  if (!botToken) missing.push('TELEGRAM_AUTH_BOT_TOKEN');
+  if (!webhookSecret) missing.push('TELEGRAM_WEBHOOK_SECRET');
+  if (missing.length > 0) {
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
+      missing,
+      message: `Telegram webhook is not configured (missing: ${missing.join(', ')}).`,
+    }, 503);
   }
   const suppliedSecret = request.headers.get('x-telegram-bot-api-secret-token') || '';
   if (!helpers.timingSafeEqualText(suppliedSecret, webhookSecret)) {

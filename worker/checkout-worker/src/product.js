@@ -26,6 +26,20 @@ import {
   roundMoney,
 } from '../../shared/orderPricing.js';
 
+// Physical/e-commerce orders NEVER receive digital delivery links (Telegram invite,
+// Google Drive, PDF file delivery, or course unlock). Only digital / EdTech / course
+// orders are eligible — and strictly once `status === 'paid'`.
+export function isDigitalOrder(record) {
+  if (!record || typeof record !== 'object') return false;
+  const type = String(record.product_type || '').trim().toLowerCase();
+  if (type.startsWith('physical_')) return false;
+  const category = String(record.product_category || '').trim().toLowerCase();
+  if (type === 'digital') return true;
+  if (category === 'edtech' || category === 'digital') return true;
+  if (String(record.course_id || '').trim()) return true;
+  return false;
+}
+
 // For a paylink the merchant already decided the amount the customer pays now; the
 // product type only changes the explanation shown on Step 2 and what is due later.
 export function describePayable({ productType, payableAmount }) {

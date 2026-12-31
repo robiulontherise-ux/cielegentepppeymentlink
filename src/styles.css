@@ -64,7 +64,8 @@ button { -webkit-tap-highlight-color: transparent; }
 .primary-button:hover:not(:disabled) { background: #fff; transform: translateY(-1px); }
 .auth-shell button:disabled { opacity: .6; cursor: wait; }
 .text-button { align-self: center; margin-top: 3px; padding: 5px 8px; border: 0; color: #abd0fa; background: transparent; font-size: 11px; font-weight: 700; cursor: pointer; }
-.telegram-button { min-height: 41px; margin-top: 10px; border: 1px solid rgba(112, 174, 255, .45); border-radius: 8px; color: #dcebff; background: rgba(112, 174, 255, .12); font-size: 12px; font-weight: 800; cursor: pointer; transition: .15s; }
+.telegram-button { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap; min-height: 44px; padding: 0 16px; margin-top: 10px; border: 1px solid rgba(112, 174, 255, .45); border-radius: 8px; color: #dcebff; background: rgba(112, 174, 255, .12); font-size: 12px; font-weight: 800; line-height: 1; overflow: visible; cursor: pointer; transition: .15s; }
+.telegram-button svg { width: 18px; height: 18px; flex-shrink: 0; display: block; }
 .telegram-button:hover:not(:disabled) { background: rgba(112, 174, 255, .22); }
 .auth-divider { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: #7e9cc4; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: rgba(177, 211, 251, .22); }

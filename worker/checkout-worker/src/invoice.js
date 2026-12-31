@@ -17,6 +17,7 @@ import { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey } 
 import { markBrandInvoicePaid, clientMfsStub, syncBrandInvoice } from './brand-invoices.js';
 import { queuePurchaseCapi } from './purchase-capi.js';
 import { buildReportUrl, normalizeSuccessPage } from '../../shared/successPage.js';
+import { isDigitalOrder } from './product.js';
 
 export { INVOICE_PREFIX, ORDER_PREFIX, invoiceKey, invoiceLookupKey, orderKey };
 
@@ -237,7 +238,7 @@ export function publicInvoice(invoice) {
     gateway_trx_id: invoice.gateway_trx_id || '',
     created_at: invoice.created_at || '',
     paid_at: invoice.paid_at || '',
-    links: isPaid
+    links: isPaid && isDigitalOrder(invoice)
       ? {
           telegram_link: links.telegram_link || '',
           facebook_group_link: links.facebook_group_link || '',

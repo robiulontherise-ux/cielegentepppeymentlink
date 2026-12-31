@@ -250,13 +250,14 @@ button{-webkit-tap-highlight-color:transparent}
 .auth-shell button:disabled{opacity:.6;cursor:wait}
 .text-button{align-self:center;margin-top:3px;padding:5px 8px;border:0;color:#abd0fa;background:transparent;font-size:11px;font-weight:700;cursor:pointer;text-decoration:none}
 .text-button:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
-.telegram-button{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:41px;margin-top:10px;border:1px solid rgba(112,174,255,.45);border-radius:8px;color:#dcebff;background:rgba(112,174,255,.12);font-size:12px;font-weight:800;cursor:pointer;transition:.15s}
+.telegram-button{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;min-height:44px;padding:0 16px;margin-top:10px;border:1px solid rgba(112,174,255,.45);border-radius:8px;color:#dcebff;background:rgba(112,174,255,.12);font-size:12px;font-weight:800;line-height:1;overflow:visible;cursor:pointer;transition:.15s}
+.telegram-button svg{width:18px;height:18px;flex-shrink:0;display:block}
 .telegram-button:hover:not(:disabled){background:rgba(112,174,255,.22)}
 .auth-divider{display:flex;align-items:center;gap:8px;margin:14px 0 0;color:#7e9cc4;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
 .auth-divider::before,.auth-divider::after{content:'';flex:1;height:1px;background:rgba(177,211,251,.22)}
 .tg-actions{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.tg-open{display:inline-flex;align-items:center;justify-content:center;padding:6px 8px;color:#abd0fa;font-size:11px;font-weight:700;text-decoration:none}
-.tg-open:hover{color:#fff;text-decoration:underline;text-underline-offset:3px}
+.tg-open{width:100%;min-height:40px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;border:1px solid rgba(112,174,255,.5);border-radius:8px;color:#dcebff;background:rgba(42,171,238,.18);font-size:12px;font-weight:700;text-decoration:none;transition:.15s}
+.tg-open:hover{color:#fff;background:rgba(42,171,238,.3)}
 .message-area{min-height:22px;margin-top:14px}
 .message{margin:0;font-size:11px;line-height:1.45;text-align:center}
 .message.error{color:#ffadad}
@@ -330,11 +331,11 @@ button{-webkit-tap-highlight-color:transparent}
 <div id="tgBlock"${hideTgBlock}>
 <div class="auth-divider"><span>or</span></div>
 <button id="tgStartBtn" class="telegram-button" type="button">
-<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
+<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:18px;height:18px;flex-shrink:0;display:block"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg>
 <span>Continue with Telegram</span>
 </button>
 <div id="tgActions" class="tg-actions hide">
-<a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open the Telegram bot again</a>
+<a id="tgOpenLink" class="tg-open" href="#" target="_blank" rel="noopener noreferrer">Open Telegram Bot</a>
 <button id="tgVerifyBtn" class="primary-button" type="button">Verify and sign in</button>
 </div>
 </div>
@@ -355,7 +356,7 @@ button{-webkit-tap-highlight-color:transparent}
   var tgActions = document.getElementById('tgActions');
   var tgOpenLink = document.getElementById('tgOpenLink');
   var tgVerifyBtn = document.getElementById('tgVerifyBtn');
-  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '' };
+  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '', tgPollTimer: null, tgPollAttempts: 0 };
   var COPY = {
     signin: ['Welcome back', 'Sign in to continue', 'Sign in with your email and password.', 'Sign In'],
     signup: ['Create your account', 'Join the platform', 'Use your email to receive a secure verification code.', 'Sign Up'],
@@ -386,7 +387,15 @@ button{-webkit-tap-highlight-color:transparent}
       setHeader(COPY[prefix][0], COPY[prefix][1], COPY[prefix][2], COPY[prefix][3]);
     }
   }
+  function stopTelegramPoll() {
+    if (state.tgPollTimer) {
+      clearInterval(state.tgPollTimer);
+      state.tgPollTimer = null;
+    }
+    state.tgPollAttempts = 0;
+  }
   function resetTelegram() {
+    stopTelegramPoll();
     state.tgChallengeId = '';
     state.tgLoginUrl = '';
     if (tgActions) tgActions.classList.add('hide');
@@ -415,6 +424,7 @@ button{-webkit-tap-highlight-color:transparent}
   function post(path, body) {
     return fetch(path, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }).then(function (res) {
@@ -555,6 +565,60 @@ button{-webkit-tap-highlight-color:transparent}
     });
   });
 
+  function checkTelegramVerify(manual) {
+    if (!state.tgChallengeId) {
+      if (manual) show('Request a Telegram login link first.', false);
+      return;
+    }
+    if (manual && tgVerifyBtn) tgVerifyBtn.disabled = true;
+    if (manual) show('Checking Telegram confirmation...', true);
+    post('/api/auth/nc/telegram/verify', {
+      brand_unique_code: BRAND,
+      return_to: RETURN_TO,
+      challenge_id: state.tgChallengeId,
+    }).then(function (result) {
+      if (result.ok && result.data.status === 'pending') {
+        if (manual) {
+          if (tgVerifyBtn) tgVerifyBtn.disabled = false;
+          show(result.data.message || 'Open Telegram, press Start, then verify here.', true);
+        }
+        return;
+      }
+      if (result.ok && result.data.redirect_url) {
+        stopTelegramPoll();
+        finish(result);
+        return;
+      }
+      if (result.status === 401 || result.status === 410) {
+        resetTelegram();
+        fail(result, 'Your Telegram login link expired. Please request a new one.');
+        return;
+      }
+      if (manual) {
+        if (tgVerifyBtn) tgVerifyBtn.disabled = false;
+        fail(result, 'Unable to verify Telegram login.');
+      }
+    }).catch(function () {
+      if (manual) {
+        if (tgVerifyBtn) tgVerifyBtn.disabled = false;
+        show('Unable to reach the server. Please try again.', false);
+      }
+    });
+  }
+
+  function startTelegramPoll() {
+    stopTelegramPoll();
+    state.tgPollTimer = setInterval(function () {
+      state.tgPollAttempts += 1;
+      if (state.tgPollAttempts > 40) {
+        resetTelegram();
+        show('Telegram confirmation timed out. Please try again.', false);
+        return;
+      }
+      checkTelegramVerify(false);
+    }, 3000);
+  }
+
   if (tgStartBtn) {
     tgStartBtn.addEventListener('click', function () {
       tgStartBtn.disabled = true;
@@ -571,8 +635,10 @@ button{-webkit-tap-highlight-color:transparent}
           tgOpenLink.setAttribute('href', loginUrl);
           tgActions.classList.remove('hide');
           var span = tgStartBtn.querySelector('span');
-          if (span) span.textContent = 'Waiting for Telegram confirmation…';
-          show('Open Telegram, press Start, then click "Verify and sign in".', true);
+          if (span) span.textContent = 'Waiting for Telegram…';
+          try { window.open(loginUrl, '_blank', 'noopener,noreferrer'); } catch (e) {}
+          show('Open Telegram Bot, press Start, and return here to sign in automatically.', true);
+          startTelegramPoll();
           return;
         }
         resetTelegram();
@@ -586,34 +652,7 @@ button{-webkit-tap-highlight-color:transparent}
 
   if (tgVerifyBtn) {
     tgVerifyBtn.addEventListener('click', function () {
-      if (!state.tgChallengeId) {
-        show('Request a Telegram login link first.', false);
-        return;
-      }
-      tgVerifyBtn.disabled = true;
-      show('Checking Telegram confirmation...', true);
-      post('/api/auth/nc/telegram/verify', {
-        brand_unique_code: BRAND,
-        return_to: RETURN_TO,
-        challenge_id: state.tgChallengeId,
-      }).then(function (result) {
-        if (result.ok && result.data.status === 'pending') {
-          tgVerifyBtn.disabled = false;
-          show(result.data.message || 'Open Telegram, press Start, then verify here.', true);
-          return;
-        }
-        if (finish(result)) return;
-        if (result.status === 401 || result.status === 410) {
-          resetTelegram();
-          fail(result, 'Your Telegram login link expired. Please request a new one.');
-          return;
-        }
-        tgVerifyBtn.disabled = false;
-        fail(result, 'Unable to verify Telegram login.');
-      }).catch(function () {
-        tgVerifyBtn.disabled = false;
-        show('Unable to reach the server. Please try again.', false);
-      });
+      checkTelegramVerify(true);
     });
   }
 })();
@@ -1219,18 +1258,24 @@ async function handleNoCodeTelegramRequestLink(request, env, helpers) {
 
   const { botToken, botUsername } = tgConfig(env);
   const store = tgGetFlowStore(env);
-  if (!botToken || !botUsername || !store || typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) {
+  const missing = [];
+  if (!botToken) missing.push('TELEGRAM_AUTH_BOT_TOKEN');
+  if (!botUsername) missing.push('TELEGRAM_AUTH_BOT_USERNAME');
+  if (!store) missing.push('AUTH_VERIFY_OBJECT');
+  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) missing.push('JWT_Secret');
+  if (missing.length > 0) {
     return helpers.json({
       ok: false,
       error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
-      message: 'Telegram login is not configured right now.',
+      missing,
+      message: `Telegram login is not configured (missing: ${missing.join(', ')}).`,
     }, 503);
   }
   if (!TG_BOT_USERNAME_RE.test(botUsername)) {
     return helpers.json({
       ok: false,
       error: 'TELEGRAM_AUTH_BOT_USERNAME_INVALID',
-      message: 'Telegram login is not configured properly.',
+      message: 'Telegram login bot username (TELEGRAM_AUTH_BOT_USERNAME) is invalid.',
     }, 503);
   }
 
@@ -1315,7 +1360,12 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
   }
   const store = tgGetFlowStore(env);
   if (!store) {
-    return helpers.json({ ok: false, error: 'TELEGRAM_LOGIN_NOT_CONFIGURED' }, 503);
+    return helpers.json({
+      ok: false,
+      error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
+      missing: ['AUTH_VERIFY_OBJECT'],
+      message: 'Telegram login is not configured (missing: AUTH_VERIFY_OBJECT).',
+    }, 503);
   }
 
   const ctx = await resolveBrandContext(request, env, helpers, { requireEmail: false });

@@ -17,6 +17,7 @@ import { readBrandWebhook, validateWebhookUrl } from '../../shared/webhookUrl.js
 import { saveInvoice } from './invoice.js';
 import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
+import { isDigitalOrder } from './product.js';
 // Customer order notification now goes through `order-notify-queue` (DLQ `notify-dlq`) so a
 // slow mail API can never delay a paid order. The inline send is only the dev fallback.
 import { enqueueOrderNotification, enqueueSocialPaidConfirm } from './order-notify-queue.js';
@@ -141,6 +142,13 @@ export async function runNoCodeHook(env, invoice) {
 }
 
 export async function deliverDigital(env, invoice) {
+  const emptyDelivery = { drive_url: '', telegram_invite_link: '' };
+  if (!isDigitalOrder(invoice)) {
+    return { skipped: true, reason: 'physical_order', ...emptyDelivery };
+  }
+  if (invoice?.status !== 'paid') {
+    return { skipped: true, reason: 'not_paid', ...emptyDelivery };
+  }
   const delivery = {
     drive_url: invoice.drive_url || invoice?.links?.google_drive_link || '',
     telegram_invite_link: '',
@@ -173,16 +181,19 @@ export async function runFulfillment(env, invoice) {
   if (!invoice?.invoice_no) return { skipped: true, reason: 'missing_invoice' };
   if (invoice.fulfilled_at) return { skipped: true, reason: 'already_fulfilled' };
 
+  const digitalAllowed = isDigitalOrder(invoice) && invoice.status === 'paid';
   const [noCode, webhook, delivery, courier] = await Promise.all([
     runNoCodeHook(env, invoice),
     sendSignedWebhook(env, invoice),
-    deliverDigital(env, invoice),
+    digitalAllowed
+      ? deliverDigital(env, invoice)
+      : Promise.resolve({ skipped: true, reason: isDigitalOrder(invoice) ? 'not_paid' : 'physical_order', drive_url: '', telegram_invite_link: '' }),
     maybeAutoBookCourier(env, invoice),
   ]);
 
   // Customer order notification (only when the merchant switched it ON). Queued on
   // `order-notify-queue` with the real courier tracking from the booking above, or the
-  // digital access link; the consumer sends the email + Telegram copy.
+  // digital access link (strictly for paid digital/EdTech orders); the consumer sends the email + Telegram copy.
   let notification = { skipped: true, reason: 'not_attempted' };
   try {
     const brand = await readBrandRecord(env, invoice.brand_unique_code);
@@ -190,7 +201,7 @@ export async function runFulfillment(env, invoice) {
       invoice,
       brand,
       courier,
-      digitalAccessUrl: delivery?.drive_url || delivery?.telegram_invite_link || '',
+      digitalAccessUrl: digitalAllowed ? (delivery?.drive_url || delivery?.telegram_invite_link || '') : '',
     });
   } catch (error) {
     notification = { skipped: true, reason: 'notification_failed', error: String(error?.message || error).slice(0, 160) };

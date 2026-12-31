@@ -16,6 +16,7 @@ import {
   DEFAULT_DELIVERY_FEES,
   PRODUCT_CATEGORY_LABELS,
   PRODUCT_TYPE_LABELS,
+  isDigitalOrder,
 } from './product.js';
 import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
 import { buildReportUrl, normalizeSuccessPage } from '../../shared/successPage.js';
@@ -1096,12 +1097,18 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
 //   - external       -> the client's success/drive URL or the 1-time Telegram invite
 export function renderPaidPage({ invoice, brand, reportOrigin = 'https://socialagent.site' }) {
   const publicData = invoice.public;
-  const delivery = invoice.delivery || {};
-  const invite = String(delivery.telegram_invite_link || '').trim();
-  const drive = String(delivery.drive_url || publicData.links?.google_drive_link || '').trim();
-  const courseUrl = String(invoice.course_url || '').trim();
-  const redirectUrl = String(invoice.redirect_url || courseUrl || '').trim();
+  const isPaidDigital = publicData.status === 'paid' && isDigitalOrder(publicData);
+  const delivery = isPaidDigital && invoice.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {};
+  const invite = isPaidDigital ? String(delivery.telegram_invite_link || '').trim() : '';
+  const drive = isPaidDigital ? String(delivery.drive_url || publicData.links?.google_drive_link || '').trim() : '';
+  const courseUrl = isPaidDigital ? String(invoice.course_url || '').trim() : '';
+  const rawRedirectUrl = String(invoice.redirect_url || '').trim();
   const successUrl = String(publicData.success_url || '').trim();
+  // Physical orders may only auto-redirect to the merchant's own configured success_url,
+  // never to a Telegram invite, Drive link, or course route.
+  const redirectUrl = isPaidDigital
+    ? (rawRedirectUrl || courseUrl)
+    : (rawRedirectUrl && rawRedirectUrl === successUrl ? successUrl : '');
   const reportUrl = buildReportUrl(publicData.invoice_no, reportOrigin);
   const sp = normalizeSuccessPage(publicData.success_page || brand.public?.success_page);
   const brandLogoUrl = safeHttpsImg(brand.public?.logo_url);

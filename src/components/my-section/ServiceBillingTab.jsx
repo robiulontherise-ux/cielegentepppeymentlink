@@ -82,40 +82,40 @@ const SERVICE_COPY = {
     en: '1 base channel included (add extra channels as add-ons), 3,000 AI reply credits, and a smart product catalog',
   },
   digital_social_base: {
-    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog এবং Telegram automation, PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
-    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, plus Telegram automation, PDF files, Google Drive links, and digital download links (included free with Payment Link)',
+    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog এবং Telegram automation (one-time invite links), PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
+    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, plus Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links (included free with Payment Link)',
   },
   order_mode_full_cod: {
-    bn: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
-    en: 'Collect Full COD orders using only name and address',
+    bn: 'শুধু নাম-ঠিকানা নিয়ে multi-variant cart ও Full COD order নেওয়া',
+    en: 'Collect multi-variant cart and Full COD orders using only name and address',
   },
   order_mode_payment_link: {
-    bn: 'Payment Link (Advance / Full Pay + Buyer Protection) — Telegram automation, PDF files, Google Drive ও digital download links ফ্রি',
-    en: 'Payment Link (Advance / Full Pay + Buyer Protection) — includes Telegram automation, PDF files, Google Drive links, and digital download links free',
+    bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support',
+    en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support',
   },
   social_capi: {
     bn: '100,000 events / 30 days — paid purchase event server-side পাঠায় (CNAME লাগে না)',
     en: '100,000 events / 30 days — sends paid purchase events server-side (no CNAME required)',
   },
   extra_channel: {
-    bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
-    en: 'Additional FB, IG, or Telegram channel',
+    bn: 'FB বা IG-এর অতিরিক্ত channel',
+    en: 'Additional FB or IG channel',
   },
   extra_ai_credits_3k: {
     bn: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
     en: '3,000 extra AI reply credits per pack',
   },
   ai_ad_guard: {
-    bn: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
-    en: '6-hour ads audit with Telegram alerts',
+    bn: '৬-ঘণ্টা অন্তর ads audit ও তাৎক্ষণিক সতর্কবার্তা',
+    en: '6-hour ads audit with instant alerts',
   },
   nocode_website: {
     bn: 'Free subdomain, custom domain readiness ও built-in CMS-সহ দ্রুত storefront',
     en: 'Embedded fast storefront with free subdomain, custom domain readiness & built-in CMS',
   },
   site_payment: {
-    bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation, PDF files, Google Drive ও digital download links ফ্রি',
-    en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation, PDF files, Google Drive links, and digital download links free',
+    bn: 'Payment Link বা custom-website API checkout, Personal MFS ও local gateway flow, clickable PDF invoice ও /report support',
+    en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support',
   },
   web_ai_agent_widget: {
     bn: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
@@ -132,6 +132,45 @@ const SERVICE_COPY = {
   extra_capi_events_100k: {
     bn: 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events / 30 days',
     en: '+100,000 extra CAPI events per 30 days',
+  },
+};
+
+const CATEGORY_SERVICE_COPY = {
+  ecommerce: {
+    order_mode_payment_link: {
+      bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support',
+      en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support',
+    },
+    site_payment: {
+      bn: 'Payment Link বা custom-website API checkout, Personal MFS ও local gateway flow, clickable PDF invoice ও /report support',
+      en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support',
+    },
+    extra_channel: {
+      bn: 'FB বা IG-এর অতিরিক্ত channel',
+      en: 'Additional FB or IG channel',
+    },
+    ai_ad_guard: {
+      bn: '৬-ঘণ্টা অন্তর ads audit ও তাৎক্ষণিক সতর্কবার্তা',
+      en: '6-hour ads audit with instant alerts',
+    },
+  },
+  digital: {
+    order_mode_payment_link: {
+      bn: 'Payment Link (Full Pay + Buyer Protection) — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি',
+      en: 'Payment Link (Full Pay + Buyer Protection) — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free',
+    },
+    site_payment: {
+      bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি',
+      en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free',
+    },
+    extra_channel: {
+      bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
+      en: 'Additional FB, IG, or Telegram channel',
+    },
+    ai_ad_guard: {
+      bn: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
+      en: '6-hour ads audit with Telegram alerts',
+    },
   },
 };
 
@@ -299,9 +338,14 @@ export default function ServiceBillingTab({
         ? resolveDualPrice(override.price ?? def.price, entryCurrency, override.price_usd, override.price_bdt)
         : resolveDualPrice(def.price, entryCurrency, def.priceUsd, def.price);
       const available = hasOverride ? override.available !== false && override.visible !== false : def.visible !== false;
+      const catCopy = CATEGORY_SERVICE_COPY[category]?.[def.id] || SERVICE_COPY[def.id];
+      const rawName = (hasOverride && override.name) || def.name;
+      const displayName = category === 'ecommerce' && def.id === 'ai_ad_guard'
+        ? 'AI Ad Guard (6-hr audit + alerts)'
+        : rawName;
       map[def.id] = {
         id: def.id,
-        name: (hasOverride && override.name) || def.name,
+        name: displayName,
         price: dual.bdt,
         priceBdt: dual.bdt,
         priceUsd: dual.usd,
@@ -310,11 +354,11 @@ export default function ServiceBillingTab({
         currency: 'BDT',
         sourceCurrency: entryCurrency,
         fromServer: hasOverride,
-        description: SERVICE_COPY[def.id] ? tGuide(SERVICE_COPY[def.id].bn, SERVICE_COPY[def.id].en) : '',
+        description: catCopy ? tGuide(catCopy.bn, catCopy.en) : '',
       };
     }
     return map;
-  }, [serverPricingMap, serverCurrency, tGuide]);
+  }, [serverPricingMap, serverCurrency, tGuide, category]);
 
   const activeCategoryConfig = CATEGORY_ADDONS[category] || CATEGORY_ADDONS.ecommerce;
   const activePlanMeta = SOCIAL_AGENT_PLANS[category] || SOCIAL_AGENT_PLANS.ecommerce;
