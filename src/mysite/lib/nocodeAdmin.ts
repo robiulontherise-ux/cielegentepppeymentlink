@@ -706,15 +706,20 @@ export function ncStreamDirectUpload(
 
 export function ncCreateLiveRoom(
   site: NcSiteRef | null,
-  payload: { title?: string; duration_mins?: number; course_id?: string },
+  payload: { title?: string; duration_mins?: number; course_id?: string; live_class_id?: string },
 ) {
   return ncRequest<{
     ok?: boolean;
     configured?: boolean;
+    private_room?: boolean;
     state?: string;
     code?: string;
+    missing_env?: string[];
+    upstream_status?: number;
+    upstream_code?: string | number;
     meeting_id?: string;
     join_url?: string;
+    live_class_id?: string;
     message?: string;
     quota?: NcEdtechQuota;
   }>('/api/nc/v1/admin/live/room', {

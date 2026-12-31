@@ -1241,6 +1241,7 @@ export function normalizeCourseRecord(body = {}, existing = null) {
       schedule_at: safeText(entry.schedule_at, 40),
       join_url: safeHttpsUrl(entry.join_url),
       replay_url: safeHttpsUrl(entry.replay_url),
+      meeting_id: safeText(entry.meeting_id, 128),
       placeholder: safeText(entry.placeholder, 200),
     };
   };
@@ -1806,11 +1807,16 @@ export async function handleAdminLiveRoom(request, env) {
     title: body.title,
   });
   if (!requestSpec.ok) {
+    const missingEnv = Array.isArray(requestSpec.missing_env) && requestSpec.missing_env.length > 0
+      ? requestSpec.missing_env
+      : ['REALTIMEKIT_ACCOUNT_ID', 'REALTIMEKIT_APP_ID', 'REALTIMEKIT_API_TOKEN'];
     return json({
       ok: true,
       configured: false,
       state: 'clean_setup',
-      message: 'Add REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID and REALTIMEKIT_API_TOKEN to enable SFU live classes.',
+      code: 'realtimekit_not_configured',
+      missing_env: missingEnv,
+      message: `missing_env: ${missingEnv.join(', ')}`,
       required_env: ['REALTIMEKIT_ACCOUNT_ID', 'REALTIMEKIT_APP_ID', 'REALTIMEKIT_API_TOKEN'],
       quota: view,
       media: EDTECH_MEDIA_PRESET,
@@ -1835,7 +1841,7 @@ export async function handleAdminLiveRoom(request, env) {
       error.upstreamStatus = formatted.upstream_status;
       throw error;
     }
-    return data.result || {};
+    return data.result || data.data || {};
   }, { attempts: CALL_RETRY_POLICY.attempts, delayMs: CALL_RETRY_POLICY.delay_ms });
 
   if (!created.ok) {
@@ -1895,11 +1901,33 @@ export async function handleAdminLiveRoom(request, env) {
       packages,
     }).catch(() => {});
   }
+  const meetingId = String(result.id || result.meeting_id || '').trim();
+  let joinUrl = safeHttpsUrl(result.join_link || result.link || result.url || '');
+  // Cloudflare RealtimeKit POST .../meetings returns { result: { id, title } } without a join_link.
+  // When no external link is present, mint a signed private teacher join URL when HMAC_SECRET + course_id exist.
+  if (!joinUrl && meetingId && roomCourseId && env?.HMAC_SECRET) {
+    const built = buildTeacherJoinClaims({
+      brand: check.brandCode,
+      courseId: roomCourseId,
+      role: 'speaker',
+      name: check.auth?.email || 'Host',
+      email: check.auth?.email || '',
+      ttlMinutes: Math.max(durationMins + 60, 120),
+    });
+    if (built.ok) {
+      const token = await signTeacherJoinToken(built.claims, String(env.HMAC_SECRET));
+      if (token) {
+        const base = String(env.MIDDLE_WORKER_URL || new URL(request.url).origin);
+        joinUrl = teacherJoinUrl(base, token);
+      }
+    }
+  }
   return json({
     ok: true,
     configured: true,
-    meeting_id: result.id || result.meeting_id || '',
-    join_url: result.join_link || result.link || result.url || '',
+    private_room: true,
+    meeting_id: meetingId,
+    join_url: joinUrl,
     live_class_id: roomLiveId,
     billing_mode: deferBilling ? 'actual' : 'upfront_capped',
     upfront_billed_minutes: upfrontMins,

@@ -85,7 +85,7 @@ test('EdTechCoursesPanel is white-labeled with zero internal infra/secret names'
   }
   assert.match(src, /Standard upload supports up to 100 MB per video\. For larger HD or multi-GB course videos, choose/);
   assert.match(src, /Start \/ Open Live Class/);
-  assert.match(src, /Create Live Room/);
+  assert.match(src, /Start Private Live Class/);
 });
 
 test('MediaHelper shows site-specific promo video recommendations', () => {

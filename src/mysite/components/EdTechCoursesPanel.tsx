@@ -95,6 +95,7 @@ interface EdTechLiveClass {
   schedule_at: string;
   join_url: string;
   replay_url?: string;
+  meeting_id?: string;
 }
 
 interface EdTechCourse {
@@ -355,15 +356,15 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   // Live Classes tab state (subject-wise array, backwards-compatible with legacy live_class)
   const [liveClasses, setLiveClasses] = useState<EdTechLiveClass[]>([]);
   const [editingLiveId, setEditingLiveId] = useState<string | null>(null);
-  const [liveSubjectId, setLiveSubjectId] = useState('');
+  const [liveSubjectName, setLiveSubjectName] = useState('');
   const [liveClassNumber, setLiveClassNumber] = useState('');
   const [liveTitle, setLiveTitle] = useState('');
   const [liveScheduleMode, setLiveScheduleMode] = useState<'now' | 'later'>('now');
   const [liveScheduleAt, setLiveScheduleAt] = useState('');
   const [liveJoinUrl, setLiveJoinUrl] = useState('');
   const [liveReplayUrl, setLiveReplayUrl] = useState('');
+  const [liveMeetingId, setLiveMeetingId] = useState('');
   const [savingLive, setSavingLive] = useState(false);
-  const [creatingLiveRoom, setCreatingLiveRoom] = useState(false);
   const [startingLiveId, setStartingLiveId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
@@ -1305,17 +1306,44 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   const resetLiveForm = () => {
     setEditingLiveId(null);
-    setLiveSubjectId('');
+    setLiveSubjectName('');
     setLiveClassNumber('');
     setLiveTitle('');
     setLiveScheduleMode('now');
     setLiveScheduleAt('');
     setLiveJoinUrl('');
     setLiveReplayUrl('');
+    setLiveMeetingId('');
   };
 
-  const persistLiveClasses = async (nextList: EdTechLiveClass[], successMsg: string) => {
-    if (!selectedCourse) return;
+  const resolveLiveSubject = (rawName: string): { subjectId: string; nextSubjects?: EdTechSubject[] } => {
+    const clean = rawName.trim();
+    if (!clean) return { subjectId: '' };
+    const lower = clean.toLowerCase();
+    const existing = selectedSubjects.find(
+      (s) => s.name.trim().toLowerCase() === lower || s.id.trim().toLowerCase() === lower,
+    );
+    if (existing) {
+      return { subjectId: existing.id };
+    }
+    const baseId = slugifyId(clean, `subject-${selectedSubjects.length + 1}`);
+    const usedIds = new Set(selectedSubjects.map((s) => s.id));
+    let newId = baseId;
+    let suffix = 2;
+    while (usedIds.has(newId)) {
+      newId = `${baseId}-${suffix}`;
+      suffix += 1;
+    }
+    const added: EdTechSubject = { id: newId, name: clean, lessons: [] };
+    return { subjectId: newId, nextSubjects: [...selectedSubjects, added] };
+  };
+
+  const persistLiveClasses = async (
+    nextList: EdTechLiveClass[],
+    successMsg: string,
+    extraPayload?: { subjects?: EdTechSubject[] },
+  ) => {
+    if (!selectedCourse) return false;
     setSavingLive(true);
     setLiveError(null);
     setLiveSuccess(null);
@@ -1323,10 +1351,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       const res = await ncSaveCourse(siteRef, selectedCourse.course_id, {
         title: selectedCourse.title || selectedCourse.course_id,
         live_classes: nextList,
+        ...(extraPayload?.subjects ? { subjects: extraPayload.subjects } : {}),
       });
       if (!res.ok) {
-        setLiveError(mapUploadError(res.status, res.data?.message));
-        return;
+        setLiveError(mapUploadError(res.status, res.data?.message, res.data?.code));
+        return false;
       }
       const updated = res.data?.course as EdTechCourse;
       if (updated) {
@@ -1336,11 +1365,54 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       resetLiveForm();
       setLiveSuccess(successMsg);
       onNotice?.(successMsg);
+      return true;
     } catch (err: any) {
       setLiveError(err?.message || 'Failed to save live class schedule.');
+      return false;
     } finally {
       setSavingLive(false);
     }
+  };
+
+  const sanitizeLiveError = (
+    status: number,
+    data?: {
+      configured?: boolean;
+      state?: string;
+      message?: string;
+      code?: string;
+      missing_env?: string[];
+      upstream_status?: number;
+      upstream_code?: string | number;
+    },
+  ) => {
+    if (Array.isArray(data?.missing_env) && data.missing_env.length > 0) {
+      return `missing_env: ${data.missing_env.join(', ')}`;
+    }
+    if (data?.configured === false || data?.state === 'clean_setup') {
+      const rawMissing = String(data?.message || '').trim();
+      return rawMissing || 'missing_env: REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID, REALTIMEKIT_API_TOKEN';
+    }
+    if (data?.code === 'quota_exhausted' || status === 402) {
+      return data?.message || 'quota_exhausted: Live class minutes are exhausted. Top up to start a new live class.';
+    }
+    if (data?.code === 'line_busy') {
+      return data?.message || 'line_busy (HTTP 503): Live room service is temporarily busy. Please try again.';
+    }
+    const code = String(data?.code || '').trim();
+    const raw = String(data?.message || '').trim();
+    if (/^realtimekit_/i.test(code) || /realtimekit_/i.test(raw)) {
+      if (raw) return raw;
+      const upstreamTag = data?.upstream_status ? `HTTP ${data.upstream_status}` : `HTTP ${status || 502}`;
+      const cfTag = data?.upstream_code ? ` code ${data.upstream_code}` : '';
+      return `${code || 'realtimekit_api_error'}: ${upstreamTag}${cfTag}`;
+    }
+    if (status === 503) {
+      return raw || 'Live room service returned HTTP 503. Please try again.';
+    }
+    if (raw) return raw;
+    if (code) return `${code} (HTTP ${status || 'error'})`;
+    return `Live room request failed (HTTP ${status || 'error'}).`;
   };
 
   const handleSaveLiveClass = async (e: React.FormEvent) => {
@@ -1353,8 +1425,6 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     const title = classNum && !new RegExp(`^class\\s*#?\\s*${classNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(rawTitle)
       ? `Class #${classNum} — ${rawTitle}`
       : rawTitle;
-    const joinClean = liveJoinUrl.trim();
-    const replayClean = liveReplayUrl.trim();
     if (!rawTitle) {
       setLiveError('Please enter a session title.');
       return;
@@ -1363,38 +1433,67 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setLiveError('Please pick a date and time for the scheduled session, or switch to Start Live Now.');
       return;
     }
-    if (joinClean && !safeHttpsUrl(joinClean)) {
-      setLiveError('Live class join URL must start with https://');
-      return;
-    }
-    if (replayClean && !safeHttpsUrl(replayClean)) {
-      setLiveError('Replay URL must start with https://');
-      return;
-    }
+
+    const { subjectId, nextSubjects } = resolveLiveSubject(liveSubjectName);
     const entryId = editingLiveId || `live-${Date.now().toString(36).slice(-5)}`;
     const scheduleIso = liveScheduleMode === 'now'
       ? new Date().toISOString()
       : localDatetimeInputToIso(liveScheduleAt);
+
+    let joinUrl = safeHttpsUrl(liveJoinUrl.trim());
+    let meetingId = liveMeetingId.trim();
+    const shouldCreateRoom = liveScheduleMode === 'now' && !joinUrl && !meetingId;
+
+    if (shouldCreateRoom) {
+      setSavingLive(true);
+      try {
+        const res = await ncCreateLiveRoom(siteRef, {
+          title,
+          duration_mins: 60,
+          course_id: selectedCourse.course_id,
+          live_class_id: entryId,
+        });
+        if (!res.ok || res.data?.configured === false || (!res.data?.join_url && !res.data?.meeting_id)) {
+          setLiveError(sanitizeLiveError(res.status, res.data));
+          return;
+        }
+        joinUrl = safeHttpsUrl(res.data?.join_url || '');
+        meetingId = String(res.data?.meeting_id || '').trim();
+        if (res.data?.quota) setQuota(res.data.quota);
+      } catch (err: any) {
+        setLiveError(err?.message || 'Live room request failed.');
+        return;
+      } finally {
+        setSavingLive(false);
+      }
+    }
+
     const record: EdTechLiveClass = {
       id: entryId,
-      subject_id: liveSubjectId,
+      subject_id: subjectId,
       title,
       schedule_at: scheduleIso,
-      join_url: joinClean ? safeHttpsUrl(joinClean) : '',
-      replay_url: replayClean ? safeHttpsUrl(replayClean) : '',
+      join_url: joinUrl,
+      replay_url: safeHttpsUrl(liveReplayUrl.trim()),
+      ...(meetingId ? { meeting_id: meetingId } : {}),
     };
     const nextList = editingLiveId
       ? liveClasses.map((item) => (item.id === editingLiveId ? record : item))
       : [...liveClasses, record];
-    await persistLiveClasses(
-      nextList,
-      editingLiveId ? `Updated live class "${title}".` : `Added live class "${title}".`,
-    );
+    const successMsg = editingLiveId
+      ? `Updated private live class "${title}".`
+      : shouldCreateRoom
+        ? `Private live class "${title}" started and saved.`
+        : `Scheduled private live class "${title}".`;
+    await persistLiveClasses(nextList, successMsg, nextSubjects ? { subjects: nextSubjects } : undefined);
   };
 
   const handleEditLiveClass = (entry: EdTechLiveClass) => {
     setEditingLiveId(entry.id);
-    setLiveSubjectId(entry.subject_id || '');
+    const matchedSubj = entry.subject_id
+      ? selectedSubjects.find((s) => s.id === entry.subject_id)
+      : null;
+    setLiveSubjectName(matchedSubj ? matchedSubj.name : (entry.subject_id || ''));
     const classMatch = /^Class\s*#?([A-Za-z0-9.-]+)\s*[—–-]\s*(.+)$/i.exec(entry.title || '');
     if (classMatch) {
       setLiveClassNumber(classMatch[1]);
@@ -1409,6 +1508,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setLiveScheduleAt(toLocalDatetimeInput(entry.schedule_at || ''));
     setLiveJoinUrl(entry.join_url || '');
     setLiveReplayUrl(entry.replay_url || '');
+    setLiveMeetingId(entry.meeting_id || '');
     setLiveError(null);
     setLiveSuccess(null);
   };
@@ -1424,63 +1524,6 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     await persistLiveClasses(nextList, `Deleted live class "${entry.title || 'session'}".`);
   };
 
-  const sanitizeLiveError = (status: number, data?: { configured?: boolean; state?: string; message?: string; code?: string; upstream_status?: number; upstream_code?: string | number }) => {
-    if (data?.configured === false || data?.state === 'clean_setup') {
-      return 'Built-in live rooms are not activated on this site yet. Paste your Zoom, Google Meet, or YouTube Live https:// link below and click Add Live Class.';
-    }
-    if (data?.code === 'quota_exhausted' || status === 402) {
-      return data?.message || 'Live class minutes are exhausted. Top up your plan to start a new live class.';
-    }
-    if (data?.code === 'realtimekit_auth_failed' || data?.code === 'realtimekit_forbidden' || data?.code === 'realtimekit_api_error') {
-      return String(data.message || `${data.code}: HTTP ${data.upstream_status || status || 502}`).trim();
-    }
-    const raw = String(data?.message || '').trim();
-    if (/realtimekit_(?:auth_failed|forbidden|api_error)/i.test(raw)) {
-      return raw;
-    }
-    if (/REALTIMEKIT|ACCOUNT_ID|API_TOKEN|APP_ID|R2_|Cloudflare|Worker/i.test(raw)) {
-      return 'Built-in live rooms are not activated on this site yet. Paste a Zoom, Google Meet, or YouTube Live https:// link instead.';
-    }
-    return mapUploadError(status, raw || 'Could not create live room right now.');
-  };
-
-  const handleGenerateLiveRoom = async () => {
-    if (!selectedCourse) return;
-    setCreatingLiveRoom(true);
-    setLiveError(null);
-    setLiveSuccess(null);
-    try {
-      const res = await ncCreateLiveRoom(siteRef, {
-        title: liveTitle.trim() || `${selectedCourse.title || selectedCourse.course_id} Live Class`,
-        duration_mins: 60,
-        course_id: selectedCourse.course_id,
-      });
-      if (!res.ok) {
-        setLiveError(sanitizeLiveError(res.status, res.data));
-        return;
-      }
-      if (res.data?.configured === false || !res.data?.join_url) {
-        setLiveError(sanitizeLiveError(res.status, res.data));
-        return;
-      }
-      const cleanUrl = safeHttpsUrl(res.data.join_url);
-      if (!cleanUrl) {
-        setLiveError('Live room returned an invalid URL. Please paste a Zoom/Meet/YouTube Live https:// link.');
-        return;
-      }
-      setLiveJoinUrl(cleanUrl);
-      if (!liveScheduleAt) {
-        setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()));
-      }
-      if (res.data.quota) setQuota(res.data.quota);
-      setLiveSuccess('Built-in live room created and filled in below. Click Add / Update Live Class to publish it to students.');
-    } catch (err: any) {
-      setLiveError(err?.message || 'Could not create live room right now.');
-    } finally {
-      setCreatingLiveRoom(false);
-    }
-  };
-
   const handleStartLiveEntry = async (entry: EdTechLiveClass) => {
     if (!selectedCourse) return;
     setStartingLiveId(entry.id);
@@ -1491,23 +1534,31 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         title: entry.title || `${selectedCourse.title || selectedCourse.course_id} Live Class`,
         duration_mins: 60,
         course_id: selectedCourse.course_id,
+        live_class_id: entry.id,
       });
-      if (!res.ok || res.data?.configured === false || !res.data?.join_url) {
+      if (!res.ok || res.data?.configured === false || (!res.data?.join_url && !res.data?.meeting_id)) {
         setLiveError(sanitizeLiveError(res.status, res.data));
         return;
       }
-      const cleanUrl = safeHttpsUrl(res.data.join_url);
-      if (!cleanUrl) {
-        setLiveError('Live room returned an invalid URL. Click Edit to paste a Zoom/Meet/YouTube Live https:// link.');
-        return;
-      }
+      const cleanUrl = safeHttpsUrl(res.data?.join_url || '');
+      const meetingId = String(res.data?.meeting_id || '').trim();
       const nowIso = new Date().toISOString();
       const nextList = liveClasses.map((item) => (
         item.id === entry.id
-          ? { ...item, join_url: cleanUrl, schedule_at: item.schedule_at && Date.parse(item.schedule_at) <= Date.now() ? item.schedule_at : nowIso }
+          ? {
+              ...item,
+              ...(cleanUrl ? { join_url: cleanUrl } : {}),
+              ...(meetingId ? { meeting_id: meetingId } : {}),
+              schedule_at: item.schedule_at && Date.parse(item.schedule_at) <= Date.now() ? item.schedule_at : nowIso,
+            }
           : item
       ));
-      await persistLiveClasses(nextList, `Live room ready for "${entry.title}". Click Open Live Class to enter.`);
+      await persistLiveClasses(
+        nextList,
+        cleanUrl
+          ? `Private live room ready for "${entry.title}". Click Start / Open Live Class to enter.`
+          : `Private live room created (${meetingId}) for "${entry.title}".`,
+      );
       if (res.data.quota) setQuota(res.data.quota);
     } catch (err: any) {
       setLiveError(err?.message || 'Could not start live class right now.');
@@ -2899,17 +2950,20 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
                     <div className="grid sm:grid-cols-12 gap-3">
                       <div className="sm:col-span-4">
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject</label>
-                        <select
-                          value={liveSubjectId}
-                          onChange={(e) => setLiveSubjectId(e.target.value)}
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject <span className="text-slate-500">(pick or type new)</span></label>
+                        <input
+                          type="text"
+                          list="live-subject-options"
+                          value={liveSubjectName}
+                          onChange={(e) => setLiveSubjectName(e.target.value)}
+                          placeholder="General / All Subjects"
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
-                        >
-                          <option value="">General / All Subjects</option>
+                        />
+                        <datalist id="live-subject-options">
                           {selectedSubjects.map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
+                            <option key={s.id} value={s.name} />
                           ))}
-                        </select>
+                        </datalist>
                       </div>
                       <div className="sm:col-span-2">
                         <label className="block text-[11px] font-medium text-slate-300 mb-1">Class # <span className="text-slate-500">(optional)</span></label>
@@ -2986,39 +3040,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       )}
                     </div>
 
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="text-[11px] font-medium text-slate-300">Live Join URL (Zoom / Meet / YouTube Live)</label>
-                          <button
-                            type="button"
-                            disabled={creatingLiveRoom || savingLive}
-                            onClick={() => void handleGenerateLiveRoom()}
-                            className="whitespace-nowrap px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
-                          >
-                            {creatingLiveRoom ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
-                            <span>{creatingLiveRoom ? 'Creating…' : 'Create Live Room'}</span>
-                          </button>
-                        </div>
-                        <input
-                          type="url"
-                          value={liveJoinUrl}
-                          onChange={(e) => setLiveJoinUrl(e.target.value)}
-                          placeholder="https://meet.google.com/..."
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Replay Video URL (optional, after class ends)</label>
-                        <input
-                          type="url"
-                          value={liveReplayUrl}
-                          onChange={(e) => setLiveReplayUrl(e.target.value)}
-                          placeholder="https://youtu.be/... or direct MP4 URL"
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
-                        />
-                      </div>
-                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Private built-in live rooms are created automatically for enrolled students only—no public Zoom, Meet, or YouTube link needed.
+                    </p>
 
                     {liveError && (
                       <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
@@ -3039,8 +3063,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         disabled={savingLive}
                         className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                       >
-                        {savingLive && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                        <span>{editingLiveId ? 'Update Live Class' : '+ Add Live Class'}</span>
+                        {savingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5" />}
+                        <span>
+                          {editingLiveId
+                            ? 'Update Private Live Class'
+                            : liveScheduleMode === 'now'
+                              ? 'Start Private Live Class'
+                              : 'Schedule Private Live Class'}
+                        </span>
                       </button>
                     </div>
                   </form>

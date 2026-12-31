@@ -373,19 +373,19 @@ async function handleVerify(request, env, helpers) {
   const store = getFlowStore(env);
   const challenge = parseChallenge(await store.kvGet(challengeKey(challengeId)));
   if (!challenge || challenge.expiresAt <= Date.now()) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_EXPIRED' }, 410);
+    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_EXPIRED', message: 'The Telegram login link expired. Please request a new one.' }, 410);
   }
   if (challenge.sessionId !== sessionId) {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH' }, 403);
+    return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH', message: 'This Telegram login request does not match your browser session.' }, 403);
   }
   if (challenge.scope === 'nocode') {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH' }, 403);
+    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH', message: 'This Telegram login request belongs to a different login page.' }, 403);
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     return helpers.json({
       ok: true,
       status: 'pending',
-      message: 'Open Telegram, press Start, then verify here.',
+      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.',
     }, 200);
   }
 
@@ -398,7 +398,7 @@ async function handleVerify(request, env, helpers) {
     || !consumed.confirmed
     || !consumed.telegramChatId
   ) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED' }, 410);
+    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED', message: 'This Telegram login link was already used. Please request a new one.' }, 410);
   }
   const activeKeyName = activeKey(sessionId);
   const active = parseChallenge(await store.kvGet(activeKeyName));

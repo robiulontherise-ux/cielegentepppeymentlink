@@ -848,11 +848,28 @@ export function formatRealtimeKitError({ status = 0, data = null } = {}) {
       message: `realtimekit_forbidden: HTTP 403${codeTag}${msgPart}. Check that REALTIMEKIT_API_TOKEN includes RealtimeKit Edit scope for this account and app.`,
     };
   }
+  if (httpStatus === 404) {
+    return {
+      code: 'realtimekit_not_found',
+      upstream_status: 404,
+      upstream_code: cfCode,
+      message: `realtimekit_http_404: HTTP 404${codeTag}${msgPart || ' (RealtimeKit app or endpoint not found)'}. Verify REALTIMEKIT_ACCOUNT_ID and REALTIMEKIT_APP_ID.`,
+    };
+  }
+  if (httpStatus === 400 || httpStatus === 422) {
+    return {
+      code: `realtimekit_http_${httpStatus}`,
+      upstream_status: httpStatus,
+      upstream_code: cfCode,
+      message: `realtimekit_http_${httpStatus}: HTTP ${httpStatus}${codeTag}${msgPart || ' (Invalid meeting request payload)'}.`,
+    };
+  }
+  const effectiveStatus = httpStatus || 502;
   return {
     code: 'realtimekit_api_error',
-    upstream_status: httpStatus || 502,
+    upstream_status: effectiveStatus,
     upstream_code: cfCode,
-    message: `realtimekit_api_error: HTTP ${httpStatus || 502}${codeTag}${msgPart || ' (Live room could not be created.)'}`,
+    message: `realtimekit_api_error: HTTP ${effectiveStatus}${codeTag}${msgPart || ' (Live room could not be created.)'}`,
   };
 }
 
@@ -905,7 +922,17 @@ export function buildRealtimeKitRoomRequest({ accountId, appId, token, title = '
   const cleanAccountId = sanitizeCredential(accountId, 128);
   const cleanAppId = sanitizeCredential(appId, 128);
   const cleanToken = sanitizeCredential(token, 512, { stripBearer: true });
-  if (!cleanAccountId || !cleanAppId || !cleanToken) return { ok: false, error: 'realtimekit_not_configured' };
+  const missingEnv = [];
+  if (!cleanAccountId) missingEnv.push('REALTIMEKIT_ACCOUNT_ID');
+  if (!cleanAppId) missingEnv.push('REALTIMEKIT_APP_ID');
+  if (!cleanToken) missingEnv.push('REALTIMEKIT_API_TOKEN');
+  if (missingEnv.length > 0) {
+    return {
+      ok: false,
+      error: 'realtimekit_not_configured',
+      missing_env: missingEnv,
+    };
+  }
   return {
     ok: true,
     url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cleanAccountId)}/realtime/kit/${encodeURIComponent(cleanAppId)}/meetings`,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 import EdTechMediaPricing from '../components/EdTechMediaPricing.jsx';
@@ -82,6 +82,9 @@ export default function EmailLogin() {
   const [tgChallenge, setTgChallenge] = useState('');
   const [tgUrl, setTgUrl] = useState('');
   const [tgStatus, setTgStatus] = useState('');
+  const [tgVerifying, setTgVerifying] = useState(false);
+  const tgVerifyingRef = useRef(false);
+  const tgVerifiedRef = useRef(false);
   const [orderMode, setOrderMode] = useState('cod');
   const [extraChannels, setExtraChannels] = useState(0);
   const [enabled, setEnabled] = useState({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
@@ -159,8 +162,65 @@ export default function EmailLogin() {
     return () => { active = false; };
   }, [navigate]);
 
-  // Poll the live authworker verify endpoint until the Telegram bot confirmed the /start.
-  // No WebSocket and no bot token in the browser: only the opaque challenge id.
+  async function verifyTelegramLogin(manual = false) {
+    if (!tgChallenge || tgVerifyingRef.current || tgVerifiedRef.current) return;
+    tgVerifyingRef.current = true;
+    if (manual) {
+      setError('');
+      setNotice('');
+      setTgVerifying(true);
+      setTgStatus('Checking Telegram confirmation…');
+    }
+    try {
+      const response = await fetch('/api/auth/telegram/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ challenge_id: tgChallenge }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (tgVerifiedRef.current) return;
+      if (response.ok && data.status === 'verified' && data.user?.email) {
+        tgVerifiedRef.current = true;
+        setTgChallenge('');
+        setTgStatus('');
+        if (data.token) setAuthToken(data.token);
+        setCurrentUser(data.user);
+        setMode(null);
+        setNotice('Signed in with Telegram.');
+        navigate(dashboardTarget(), { replace: true });
+        return;
+      }
+      if (response.ok && data.status === 'pending') {
+        if (manual) {
+          setTgStatus('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.');
+        }
+        return;
+      }
+      if (data.status === 'expired' || response.status === 401 || response.status === 410) {
+        setTgChallenge('');
+        setTgStatus('');
+        setError(data.message || data.error || 'The Telegram login link expired. Please request a new one.');
+        return;
+      }
+      if (manual) {
+        const detail = data.message || data.error || `Telegram verification failed (HTTP ${response.status}).`;
+        setError(detail);
+        setTgStatus('');
+      }
+    } catch (err) {
+      if (manual) {
+        setError(err?.message || 'Could not reach the server to verify Telegram login. Please try again.');
+        setTgStatus('');
+      }
+    } finally {
+      tgVerifyingRef.current = false;
+      if (manual) setTgVerifying(false);
+    }
+  }
+
+  // Poll the live authworker verify endpoint until the Telegram bot confirms /start.
+  // Users can also click "I clicked Start — Verify & Sign In" at any time.
   useEffect(() => {
     if (!tgChallenge) return undefined;
     let active = true;
@@ -169,13 +229,15 @@ export default function EmailLogin() {
       attempts += 1;
       if (attempts > 40) {
         window.clearInterval(timer);
-        if (active) {
+        if (active && !tgVerifiedRef.current) {
           setTgChallenge('');
           setTgStatus('');
           setError('Telegram confirmation timed out. Please try again.');
         }
         return;
       }
+      if (!active || tgVerifyingRef.current || tgVerifiedRef.current) return;
+      tgVerifyingRef.current = true;
       try {
         const response = await fetch('/api/auth/telegram/verify', {
           method: 'POST',
@@ -184,8 +246,9 @@ export default function EmailLogin() {
           body: JSON.stringify({ challenge_id: tgChallenge }),
         });
         const data = await response.json().catch(() => ({}));
-        if (!active) return;
+        if (!active || tgVerifiedRef.current) return;
         if (response.ok && data.status === 'verified' && data.user?.email) {
+          tgVerifiedRef.current = true;
           window.clearInterval(timer);
           setTgChallenge('');
           setTgStatus('');
@@ -200,10 +263,12 @@ export default function EmailLogin() {
           window.clearInterval(timer);
           setTgChallenge('');
           setTgStatus('');
-          setError('The Telegram login link expired. Please request a new one.');
+          setError(data.message || data.error || 'The Telegram login link expired. Please request a new one.');
         }
       } catch {
         // keep polling: a transient network error must not cancel the login
+      } finally {
+        tgVerifyingRef.current = false;
       }
     }, 3000);
     return () => {
@@ -355,16 +420,17 @@ export default function EmailLogin() {
 
   async function startTelegramLogin() {
     setError(''); setNotice(''); setTgStatus('');
+    tgVerifiedRef.current = false;
+    tgVerifyingRef.current = false;
     setBusy(true);
     try {
       const data = await postJson('/api/auth/telegram/request-link', {});
       if (!data?.login_url || !data?.challenge_id) {
-        throw new Error('Telegram login is not available right now.');
+        throw new Error(data?.message || data?.error || 'Telegram login is not available right now.');
       }
       setTgChallenge(data.challenge_id);
       setTgUrl(data.login_url);
-      setTgStatus('Telegram opened. Press “Start” in the bot, then come back — this page signs you in automatically.');
-      setNotice('Waiting for the Telegram confirmation…');
+      setTgStatus('Telegram opened. Tap “Start” in the bot, then click “I clicked Start — Verify & Sign In” below.');
       window.open(data.login_url, '_blank', 'noopener,noreferrer');
     } catch (err) {
       setError(err.message || 'Telegram login is not available right now.');
@@ -482,13 +548,19 @@ export default function EmailLogin() {
             <button
               className="telegram-button"
               type="button"
-              onClick={() => void startTelegramLogin()}
-              disabled={busy || Boolean(tgChallenge)}
+              onClick={() => (tgChallenge ? void verifyTelegramLogin(true) : void startTelegramLogin())}
+              disabled={busy || tgVerifying}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ width: 18, height: 18, flexShrink: 0, display: 'block' }}>
                 <path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z" />
               </svg>
-              <span>{tgChallenge ? 'Waiting for Telegram…' : 'Continue with Telegram'}</span>
+              <span>
+                {tgVerifying
+                  ? 'Verifying…'
+                  : tgChallenge
+                    ? 'I clicked Start — Verify & Sign In'
+                    : 'Continue with Telegram'}
+              </span>
             </button>
             {tgUrl && (
               <button
