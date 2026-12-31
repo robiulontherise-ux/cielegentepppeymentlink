@@ -2062,6 +2062,11 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     path: '/nc-admin/edtech/r2-presign',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/r2-presign'),
   },
+  {
+    method: 'POST',
+    path: '/nc-admin/live/room',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/live/room'),
+  },
   { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
   {
     method: 'POST',

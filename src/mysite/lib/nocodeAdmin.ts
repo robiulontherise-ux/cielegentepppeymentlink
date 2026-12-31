@@ -674,6 +674,26 @@ export function ncStreamDirectUpload(
   });
 }
 
+export function ncCreateLiveRoom(
+  site: NcSiteRef | null,
+  payload: { title?: string; duration_mins?: number; course_id?: string },
+) {
+  return ncRequest<{
+    ok?: boolean;
+    configured?: boolean;
+    state?: string;
+    code?: string;
+    meeting_id?: string;
+    join_url?: string;
+    message?: string;
+    quota?: NcEdtechQuota;
+  }>('/api/nc/v1/admin/live/room', {
+    method: 'POST',
+    site,
+    body: payload,
+  });
+}
+
 export function ncGetEdtechQuota(site: NcSiteRef | null) {
   return ncRequest<{ ok?: boolean; quota?: NcEdtechQuota; integrations?: Record<string, any>; message?: string }>(
     '/api/nc/v1/admin/edtech/quota',

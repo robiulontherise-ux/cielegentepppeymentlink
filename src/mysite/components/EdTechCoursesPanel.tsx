@@ -19,6 +19,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  Radio,
   RefreshCw,
   Trash2,
   UploadCloud,
@@ -29,6 +30,7 @@ import { SiteSettings } from '../types';
 import {
   NcEdtechQuota,
   NcSiteRef,
+  ncCreateLiveRoom,
   ncDeleteCourse,
   ncDeleteEdtechMedia,
   ncDeleteExam,
@@ -339,6 +341,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [liveJoinUrl, setLiveJoinUrl] = useState('');
   const [liveReplayUrl, setLiveReplayUrl] = useState('');
   const [savingLive, setSavingLive] = useState(false);
+  const [creatingLiveRoom, setCreatingLiveRoom] = useState(false);
+  const [startingLiveId, setStartingLiveId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
 
@@ -411,12 +415,6 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   const [quota, setQuota] = useState<NcEdtechQuota | null>(null);
   const [r2DirectConfigured, setR2DirectConfigured] = useState(false);
-  const [r2MissingEnv, setR2MissingEnv] = useState<string[]>([
-    'R2_ACCOUNT_ID',
-    'R2_ACCESS_KEY_ID',
-    'R2_SECRET_ACCESS_KEY',
-    'R2_BUCKET_NAME',
-  ]);
 
   const loadQuota = useCallback(async () => {
     if (!siteConfigured) return;
@@ -428,9 +426,6 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       const r2Info = (res.data as any)?.integrations?.r2;
       if (r2Info && typeof r2Info === 'object') {
         setR2DirectConfigured(r2Info.direct_upload_configured === true);
-        if (Array.isArray(r2Info.missing_direct_upload_env)) {
-          setR2MissingEnv(r2Info.missing_direct_upload_env);
-        }
       }
     } catch {
       // Keep UI functional even if quota endpoint is temporarily unreachable.
@@ -883,7 +878,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       }
       if (!r2DirectConfigured && file.size > VIDEO_MAX_BYTES) {
         setFormError(
-          `Direct-to-R2 multi-GB upload needs env secrets (${r2MissingEnv.join(', ')}). Without them, private R2 uploads go through the Worker proxy (100 MB max; selected ${formatBytes(file.size)}). Switch to Option B — Adaptive Streaming for multi-GB videos.`,
+          `Standard upload supports up to 100 MB per video (selected ${formatBytes(file.size)}). For larger HD or multi-GB course videos, choose Option B — Adaptive Streaming.`,
         );
         if (videoInputRef.current) videoInputRef.current.value = '';
         setVideoFile(null);
@@ -1362,6 +1357,92 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     if (!confirmed) return;
     const nextList = liveClasses.filter((item) => item.id !== entry.id);
     await persistLiveClasses(nextList, `Deleted live class "${entry.title || 'session'}".`);
+  };
+
+  const sanitizeLiveError = (status: number, data?: { configured?: boolean; message?: string; code?: string }) => {
+    if (data?.configured === false || data?.state === 'clean_setup') {
+      return 'Built-in live rooms are not activated on this site yet. Paste your Zoom, Google Meet, or YouTube Live https:// link below and click Add Live Class.';
+    }
+    if (data?.code === 'quota_exhausted' || status === 402) {
+      return data?.message || 'Live class minutes are exhausted. Top up your plan to start a new live class.';
+    }
+    const raw = String(data?.message || '').trim();
+    if (/REALTIMEKIT|ACCOUNT_ID|API_TOKEN|APP_ID|R2_|Cloudflare|Worker/i.test(raw)) {
+      return 'Built-in live rooms are not activated on this site yet. Paste a Zoom, Google Meet, or YouTube Live https:// link instead.';
+    }
+    return mapUploadError(status, raw || 'Could not create live room right now.');
+  };
+
+  const handleGenerateLiveRoom = async () => {
+    if (!selectedCourse) return;
+    setCreatingLiveRoom(true);
+    setLiveError(null);
+    setLiveSuccess(null);
+    try {
+      const res = await ncCreateLiveRoom(siteRef, {
+        title: liveTitle.trim() || `${selectedCourse.title || selectedCourse.course_id} Live Class`,
+        duration_mins: 60,
+        course_id: selectedCourse.course_id,
+      });
+      if (!res.ok) {
+        setLiveError(sanitizeLiveError(res.status, res.data));
+        return;
+      }
+      if (res.data?.configured === false || !res.data?.join_url) {
+        setLiveError(sanitizeLiveError(res.status, res.data));
+        return;
+      }
+      const cleanUrl = safeHttpsUrl(res.data.join_url);
+      if (!cleanUrl) {
+        setLiveError('Live room returned an invalid URL. Please paste a Zoom/Meet/YouTube Live https:// link.');
+        return;
+      }
+      setLiveJoinUrl(cleanUrl);
+      if (!liveScheduleAt) {
+        setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()));
+      }
+      if (res.data.quota) setQuota(res.data.quota);
+      setLiveSuccess('Built-in live room created and filled in below. Click Add / Update Live Class to publish it to students.');
+    } catch (err: any) {
+      setLiveError(err?.message || 'Could not create live room right now.');
+    } finally {
+      setCreatingLiveRoom(false);
+    }
+  };
+
+  const handleStartLiveEntry = async (entry: EdTechLiveClass) => {
+    if (!selectedCourse) return;
+    setStartingLiveId(entry.id);
+    setLiveError(null);
+    setLiveSuccess(null);
+    try {
+      const res = await ncCreateLiveRoom(siteRef, {
+        title: entry.title || `${selectedCourse.title || selectedCourse.course_id} Live Class`,
+        duration_mins: 60,
+        course_id: selectedCourse.course_id,
+      });
+      if (!res.ok || res.data?.configured === false || !res.data?.join_url) {
+        setLiveError(sanitizeLiveError(res.status, res.data));
+        return;
+      }
+      const cleanUrl = safeHttpsUrl(res.data.join_url);
+      if (!cleanUrl) {
+        setLiveError('Live room returned an invalid URL. Click Edit to paste a Zoom/Meet/YouTube Live https:// link.');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const nextList = liveClasses.map((item) => (
+        item.id === entry.id
+          ? { ...item, join_url: cleanUrl, schedule_at: item.schedule_at && Date.parse(item.schedule_at) <= Date.now() ? item.schedule_at : nowIso }
+          : item
+      ));
+      await persistLiveClasses(nextList, `Live room ready for "${entry.title}". Click Open Live Class to enter.`);
+      if (res.data.quota) setQuota(res.data.quota);
+    } catch (err: any) {
+      setLiveError(err?.message || 'Could not start live class right now.');
+    } finally {
+      setStartingLiveId(null);
+    }
   };
 
   const handleSaveCourseInfo = async (e: React.FormEvent) => {
@@ -2268,14 +2349,13 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         <span>Option B — Adaptive Streaming (Recommended for multi-GB)</span>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">
-                        Browser-to-Cloudflare direct upload (no Worker RAM limit) · Gated by watch-minute quota
+                        Fast direct HD / multi-GB upload with adaptive playback · Uses watch-minute quota
                       </p>
                     </button>
                   </div>
                   {uploadMode === 'private' && !r2DirectConfigured && (
                     <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
-                      <strong>Honest limit:</strong> Cloudflare Workers cannot buffer multi-GB uploads through RAM. To unlock direct-to-R2 multi-GB uploads, set these 4 secrets:{' '}
-                      <span className="font-mono text-amber-100">{r2MissingEnv.join(', ')}</span>. Meanwhile, use <strong>Option B — Adaptive Streaming</strong> for multi-GB course videos.
+                      Standard upload supports up to 100 MB per video. For larger HD or multi-GB course videos, choose <strong>Option B — Adaptive Streaming</strong>.
                     </div>
                   )}
                 </div>
@@ -2288,7 +2368,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         <Film className="w-3.5 h-3.5 text-emerald-400" />
                         <span>
                           {uploadMode === 'private'
-                            ? (r2DirectConfigured ? 'Video File (MP4 / WebM, direct multi-GB)' : 'Video File (MP4 / WebM, proxy max 100 MB)')
+                            ? (r2DirectConfigured ? 'Video File (MP4 / WebM, direct multi-GB)' : 'Video File (MP4 / WebM, max 100 MB)')
                             : 'Video File (Adaptive Streaming, multi-GB)'}
                         </span>
                       </span>
@@ -2707,7 +2787,18 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
                     <div className="grid sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Live Join URL (https:// Zoom / Meet / YouTube Live)</label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-medium text-slate-300">Live Join URL (https:// Zoom / Meet / YouTube Live)</label>
+                          <button
+                            type="button"
+                            disabled={creatingLiveRoom || savingLive}
+                            onClick={() => void handleGenerateLiveRoom()}
+                            className="px-2 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                          >
+                            {creatingLiveRoom ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
+                            <span>{creatingLiveRoom ? 'Creating…' : 'Create Live Room'}</span>
+                          </button>
+                        </div>
                         <input
                           type="url"
                           value={liveJoinUrl}
@@ -2776,7 +2867,28 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                   {entry.join_url && <span className="text-sky-300">· Join link set</span>}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {safeHttpsUrl(entry.join_url) ? (
+                                  <a
+                                    href={safeHttpsUrl(entry.join_url)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ExternalLink className="w-3 h-3" />
+                                    <span>Start / Open Live Class</span>
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={startingLiveId === entry.id || savingLive}
+                                    onClick={() => void handleStartLiveEntry(entry)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    {startingLiveId === entry.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
+                                    <span>{startingLiveId === entry.id ? 'Starting…' : 'Start / Open Live Class'}</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleEditLiveClass(entry)}

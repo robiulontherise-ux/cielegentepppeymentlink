@@ -3433,6 +3433,13 @@ export async function handleAdminCreatePost(request, env) {
   const existing = location
     ? await readBrandKv(env, postKeys.post(brand, location.category, slug), null)
     : null;
+  if (existing && body.allow_upsert !== true) {
+    return json({
+      ok: false,
+      error: 'duplicate_slug',
+      message: 'A post with this slug already exists in this brand. Choose a unique slug or edit the existing post.',
+    }, 409, request, env);
+  }
   const merged = existing ? { ...existing, ...fields } : fields;
   const targetIndex = await readCategoryIndex(env, brand, category);
   const previousSerial = location && location.category === category

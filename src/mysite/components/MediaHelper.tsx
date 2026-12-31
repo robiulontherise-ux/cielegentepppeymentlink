@@ -718,6 +718,14 @@ export default function MediaHelper({
             </div>
           )}
 
+          <p className="text-[10px] text-slate-400 leading-snug">
+            {isEdtech ? (
+              <>Recommended: 2–3 min intro / how-to-enroll video. Upload full private classes in <strong>Courses &amp; Videos</strong>.</>
+            ) : (
+              <>Recommended: up to 1 min product demo (max 25 MB).</>
+            )}
+          </p>
+
           {videoError && (
             <p role="alert" className="text-[11px] text-amber-300 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />

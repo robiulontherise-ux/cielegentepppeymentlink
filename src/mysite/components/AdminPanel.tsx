@@ -74,7 +74,9 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
-  ShoppingCart
+  ShoppingCart,
+  Monitor,
+  Smartphone,
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -542,6 +544,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [textAnimChoice, setTextAnimChoice] = useState<TextAnimationId>('none');
   const [cardAnimation, setCardAnimation] = useState<CardAnimationId>('none');
   const [dragBlockIdx, setDragBlockIdx] = useState<number | null>(null);
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const [hiddenEditorBlocks, setHiddenEditorBlocks] = useState<Record<number, boolean>>({});
   const [showVideoDetailsBuilder, setShowVideoDetailsBuilder] = useState(false);
   const [vdAsButton, setVdAsButton] = useState(false);
   const [vdLabel, setVdLabel] = useState('Watch Video & Details');
@@ -560,6 +564,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [lastCroppedVariant, setLastCroppedVariant] = useState<{ idx: number; url: string; label: string } | null>(null);
   // Phase 3 Multi-Variant Product Gallery, BD + International Delivery Zones & Customer Fields (1 main link_id).
   const [showVariantsPanel, setShowVariantsPanel] = useState(false);
+  const [edtechAskOptionalInfo, setEdtechAskOptionalInfo] = useState(false);
   const [sliderIntervalMs, setSliderIntervalMs] = useState<number>(3000);
   const [soldBadge, setSoldBadge] = useState('');
   const [stockStatus, setStockStatus] = useState<'in_stock' | 'low_stock' | 'out_of_stock'>('in_stock');
@@ -1461,6 +1466,9 @@ ${defaultHomeContent}`
     setPostVideoRadius(0);
     setCardAnimation('none');
     setDragBlockIdx(null);
+    setHiddenEditorBlocks({});
+    setPreviewDevice('desktop');
+    setEdtechAskOptionalInfo(false);
     setVdAsButton(false);
     setVdBtnColor('#10b981');
     setVdBtnSize('md');
@@ -1710,6 +1718,14 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     if (!postContent.trim()) {
       showNotice('Please provide content before publishing.');
       return;
+    }
+    const candidateSlug = postSlug.trim().toLowerCase();
+    if (!editingPost && candidateSlug) {
+      const existingSameSlug = posts.find((p) => String(p.slug || '').trim().toLowerCase() === candidateSlug);
+      if (existingSameSlug) {
+        showNotice(`Duplicate slug "${candidateSlug}" — already used by "${existingSameSlug.title || existingSameSlug.slug}" in this brand.`);
+        return;
+      }
     }
 
     const isPhysicalFlow = productType !== 'digital';
@@ -3648,6 +3664,9 @@ ${effectiveContent}`
                         : 'border-slate-700'
                     }`}
                   />
+                  <p className="mt-1 text-[10px] text-slate-400 leading-snug">
+                    Must be unique within this website/brand.
+                  </p>
                   {(() => {
                     const normalized = postSlug.trim().toLowerCase();
                     const duplicate = normalized
@@ -4703,6 +4722,25 @@ ${effectiveContent}`
                               </div>
                             </div>
                           )}
+                          {(() => {
+                            const rawBlocksForHide = postContent
+                              .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-(?:video-embed|buy-btn-wrap)")[^>]*>)/i)
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            const hideSelectors = rawBlocksForHide
+                              .map((blk, bi) => {
+                                if (!hiddenEditorBlocks[bi] || !/<img\b/i.test(blk)) return '';
+                                const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
+                                const safeSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
+                                if (!safeSrc) return '';
+                                const escaped = safeSrc.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                                return `.sa-editor-wrap img[src="${escaped}"]{display:none!important;}`;
+                              })
+                              .filter(Boolean)
+                              .join('');
+                            return hideSelectors ? <style>{hideSelectors}</style> : null;
+                          })()}
+                          <div className="sa-editor-wrap">
                           <Editor
                             value={postContent}
                             onChange={(e) => setPostContent(e.target.value)}
@@ -4736,9 +4774,10 @@ ${effectiveContent}`
                               <BtnStyles />
                             </Toolbar>
                           </Editor>
+                          </div>
                         </div>
 
-                        {/* Reorderable Content Blocks (Size Slider 25–100%, Align Left/Center/Right, Move Up/Down, Drag-and-Drop, Animate) */}
+                        {/* Reorderable Content Blocks (Size/Zoom 20–100%, Hide in Editor, Text Font Size/Offset/Color, Align, Move Up/Down, Drag-and-Drop, Animate) */}
                         {(() => {
                           const rawBlocks = postContent
                             .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-(?:video-embed|buy-btn-wrap)")[^>]*>)/i)
@@ -4755,6 +4794,14 @@ ${effectiveContent}`
                             const [item] = next.splice(from, 1);
                             next.splice(to, 0, item);
                             commitReorder(next);
+                            setHiddenEditorBlocks((prev) => {
+                              const updated: Record<number, boolean> = {};
+                              const keys = rawBlocks.map((_, i) => Boolean(prev[i]));
+                              const [moved] = keys.splice(from, 1);
+                              keys.splice(to, 0, moved);
+                              keys.forEach((v, i) => { if (v) updated[i] = true; });
+                              return updated;
+                            });
                           };
                           const applyAnimToBlock = (idx: number) => {
                             const opt = TEXT_ANIMATION_OPTIONS.find((item) => item.id === textAnimChoice);
@@ -4773,7 +4820,7 @@ ${effectiveContent}`
                             const styleMatch = /style=["']([^"']*)["']/i.exec(blk);
                             const existingStyle = styleMatch ? styleMatch[1] : '';
                             const curWidthMatch = /(?:^|;)\s*width\s*:\s*(\d+)%/i.exec(existingStyle);
-                            const widthPct = Math.max(25, Math.min(100, Math.round(opts.widthPct ?? (curWidthMatch ? Number(curWidthMatch[1]) : 100))));
+                            const widthPct = Math.max(20, Math.min(100, Math.round(opts.widthPct ?? (curWidthMatch ? Number(curWidthMatch[1]) : 100))));
                             const curMargin = /(?:^|;)\s*margin\s*:\s*([^;]+)/i.exec(existingStyle)?.[1]?.trim() || '12px auto';
                             const detectedAlign: 'left' | 'center' | 'right' = curMargin.includes('auto 12px 0') || curMargin === '12px auto 12px 0'
                               ? 'left'
@@ -4788,27 +4835,57 @@ ${effectiveContent}`
                               : blk.replace(/<img\b/i, `<img style="${newStyle}"`);
                             commitReorder(next);
                           };
-                          const updateTextBlockAlign = (idx: number, align: 'left' | 'center' | 'right') => {
+                          const parseTextBlockStyle = (blk: string) => {
+                            const wrapMatch = /^<div\s+data-sa-tb="1"\s+style="([^"]*)">([\s\S]*)<\/div>$/i.exec(blk);
+                            const legacyAlignMatch = !wrapMatch ? /^<div\s+style="text-align:(left|center|right);">([\s\S]*)<\/div>$/i.exec(blk) : null;
+                            const styleStr = wrapMatch ? wrapMatch[1] : '';
+                            const inner = wrapMatch ? wrapMatch[2] : (legacyAlignMatch ? legacyAlignMatch[2] : blk);
+                            const alignMatch = /text-align\s*:\s*(left|center|right)/i.exec(styleStr);
+                            const align: 'left' | 'center' | 'right' = alignMatch
+                              ? (alignMatch[1].toLowerCase() as 'left' | 'center' | 'right')
+                              : (legacyAlignMatch ? (legacyAlignMatch[1].toLowerCase() as 'left' | 'center' | 'right') : 'left');
+                            const sizeMatch = /font-size\s*:\s*(\d+)px/i.exec(styleStr);
+                            const fontSize = sizeMatch ? Math.max(12, Math.min(64, Number(sizeMatch[1]))) : 16;
+                            const offsetMatch = /padding-(?:left|right)\s*:\s*(\d+)%/i.exec(styleStr);
+                            const offsetPct = offsetMatch ? Math.max(0, Math.min(60, Number(offsetMatch[1]))) : 0;
+                            const colorMatch = /(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{3,6})/i.exec(styleStr);
+                            const color = colorMatch ? colorMatch[1] : '';
+                            return { inner, align, fontSize, offsetPct, color, hasCustomSize: Boolean(sizeMatch) };
+                          };
+                          const updateTextBlockStyle = (
+                            idx: number,
+                            patch: { align?: 'left' | 'center' | 'right'; fontSize?: number; offsetPct?: number; color?: string },
+                          ) => {
                             const next = [...rawBlocks];
-                            const stripped = next[idx].replace(/^<div\s+style="text-align:(?:left|center|right);">([\s\S]*)<\/div>$/i, '$1');
-                            next[idx] = align === 'left' ? stripped : `<div style="text-align:${align};">${stripped}</div>`;
+                            const cur = parseTextBlockStyle(next[idx]);
+                            const align = patch.align ?? cur.align;
+                            const fontSize = patch.fontSize !== undefined ? Math.max(12, Math.min(64, Math.round(patch.fontSize))) : (cur.hasCustomSize ? cur.fontSize : 0);
+                            const offsetPct = patch.offsetPct !== undefined ? Math.max(0, Math.min(60, Math.round(patch.offsetPct))) : cur.offsetPct;
+                            const color = patch.color !== undefined ? patch.color : cur.color;
+                            const rules: string[] = [`text-align:${align}`];
+                            if (fontSize > 0) rules.push(`font-size:${fontSize}px;line-height:1.35`);
+                            if (offsetPct > 0) rules.push(align === 'right' ? `padding-right:${offsetPct}%` : `padding-left:${offsetPct}%`);
+                            if (color && /^#[0-9a-fA-F]{3,6}$/.test(color)) rules.push(`color:${color}`);
+                            next[idx] = `<div data-sa-tb="1" style="${rules.join(';')};">${cur.inner}</div>`;
                             commitReorder(next);
                           };
                           return (
                             <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold text-slate-200">Blocks: Size, Align &amp; Order ({rawBlocks.length})</span>
-                                <span className="text-[10px] text-slate-400">Drag or use ↑/↓ · Resize images 25%–100% · Align Left/Center/Right</span>
+                                <span className="text-[11px] font-bold text-slate-200">Blocks: Size, Position, Hide &amp; Order ({rawBlocks.length})</span>
+                                <span className="text-[10px] text-slate-400">Drag or ↑/↓ · Image zoom 20%–100% · Hide in editor only · Text size &amp; offset</span>
                               </div>
-                              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                              <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
                                 {rawBlocks.map((blk, bi) => {
                                   const isImg = /<img\b/i.test(blk);
                                   const isBuyBtn = /sa-buy-btn-wrap/i.test(blk);
                                   const isVid = /<(?:video|iframe)\b/i.test(blk) || /sa-video-btn-details/i.test(blk);
+                                  const isHiddenInEditor = Boolean(hiddenEditorBlocks[bi]);
                                   const plain = blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
                                   const label = isBuyBtn ? (plain || 'Buy / Enroll button') : isVid ? 'Video block' : isImg ? 'Image block' : (plain.slice(0, 60) || 'Text block');
                                   const imgWidthMatch = isImg ? /width\s*:\s*(\d+)%/i.exec(blk) : null;
-                                  const imgWidthPct = imgWidthMatch ? Math.max(25, Math.min(100, Number(imgWidthMatch[1]))) : 100;
+                                  const imgWidthPct = imgWidthMatch ? Math.max(20, Math.min(100, Number(imgWidthMatch[1]))) : 100;
+                                  const tbStyle = !isImg && !isVid && !isBuyBtn ? parseTextBlockStyle(blk) : null;
                                   return (
                                     <div
                                       key={bi}
@@ -4830,19 +4907,30 @@ ${effectiveContent}`
                                       }`}>
                                         {isBuyBtn ? 'CTA' : isVid ? 'Video' : isImg ? 'Image' : 'Text'}
                                       </span>
-                                      {isImg && (() => {
+                                      {isImg && !isHiddenInEditor && (() => {
                                         const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
                                         const safeThumbSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
                                         return safeThumbSrc ? (
                                           <img src={safeThumbSrc} alt="" className="w-8 h-6 rounded object-contain bg-slate-900 border border-slate-700 shrink-0" />
                                         ) : null;
                                       })()}
-                                      <span className="truncate flex-1 min-w-[100px] text-slate-200">{label}</span>
+                                      <span className={`truncate flex-1 min-w-[90px] ${isHiddenInEditor ? 'text-slate-500 italic' : 'text-slate-200'}`}>
+                                        {label}{isHiddenInEditor ? ' (hidden in editor)' : ''}
+                                      </span>
                                       {isImg && (
-                                        <div className="flex items-center gap-1.5 shrink-0" title="Image width (25%–100%)">
+                                        <div className="flex flex-wrap items-center gap-1 shrink-0" title="Image zoom (20%–100%) and visibility in editor">
+                                          <button
+                                            type="button"
+                                            onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct - 5 })}
+                                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
+                                            aria-label="Zoom image out"
+                                            title="Zoom out (-5%)"
+                                          >
+                                            −
+                                          </button>
                                           <input
                                             type="range"
-                                            min={25}
+                                            min={20}
                                             max={100}
                                             step={5}
                                             value={imgWidthPct}
@@ -4850,17 +4938,92 @@ ${effectiveContent}`
                                             className="w-16 accent-emerald-500 cursor-pointer"
                                             aria-label="Image width percent"
                                           />
-                                          <span className="text-[10px] font-mono text-emerald-300 w-8">{imgWidthPct}%</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct + 5 })}
+                                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
+                                            aria-label="Zoom image in"
+                                            title="Zoom in (+5%)"
+                                          >
+                                            +
+                                          </button>
+                                          <span className="text-[10px] font-mono text-emerald-300 w-8 text-center">{imgWidthPct}%</span>
                                           <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'left' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Left">L</button>
                                           <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'center' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Center">C</button>
                                           <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'right' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Right">R</button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setHiddenEditorBlocks((prev) => ({ ...prev, [bi]: !prev[bi] }))}
+                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
+                                              isHiddenInEditor
+                                                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/40'
+                                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                            }`}
+                                            title="Hides image only inside editor — always visible on Live Preview & live post"
+                                          >
+                                            {isHiddenInEditor ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                            <span>{isHiddenInEditor ? 'Show in Editor' : 'Hide in Editor'}</span>
+                                          </button>
                                         </div>
                                       )}
-                                      {!isImg && !isVid && !isBuyBtn && (
-                                        <div className="flex items-center gap-0.5 shrink-0">
-                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'left')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Left">L</button>
-                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'center')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Center">C</button>
-                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'right')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Right">R</button>
+                                      {tbStyle && (
+                                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                          <div className="flex items-center gap-0.5" title="Text font size (12px–64px)">
+                                            <button
+                                              type="button"
+                                              onClick={() => updateTextBlockStyle(bi, { fontSize: tbStyle.fontSize - 2 })}
+                                              className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
+                                              aria-label="Decrease text size"
+                                            >
+                                              −
+                                            </button>
+                                            <input
+                                              type="range"
+                                              min={12}
+                                              max={64}
+                                              step={1}
+                                              value={tbStyle.fontSize}
+                                              onChange={(ev) => updateTextBlockStyle(bi, { fontSize: Number(ev.target.value) })}
+                                              className="w-14 accent-indigo-500 cursor-pointer"
+                                              aria-label="Text font size"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => updateTextBlockStyle(bi, { fontSize: tbStyle.fontSize + 2 })}
+                                              className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
+                                              aria-label="Increase text size"
+                                            >
+                                              +
+                                            </button>
+                                            <span className="text-[10px] font-mono text-indigo-300 w-7 text-center">{tbStyle.fontSize}px</span>
+                                          </div>
+                                          <div className="flex items-center gap-1" title="Horizontal offset (0%–60%)">
+                                            <span className="text-[9px] text-slate-400">Move</span>
+                                            <input
+                                              type="range"
+                                              min={0}
+                                              max={60}
+                                              step={2}
+                                              value={tbStyle.offsetPct}
+                                              onChange={(ev) => updateTextBlockStyle(bi, { offsetPct: Number(ev.target.value) })}
+                                              className="w-12 accent-cyan-500 cursor-pointer"
+                                              aria-label="Horizontal offset percent"
+                                            />
+                                            <span className="text-[10px] font-mono text-cyan-300 w-7">{tbStyle.offsetPct}%</span>
+                                          </div>
+                                          <input
+                                            type="color"
+                                            value={tbStyle.color || '#f1f5f9'}
+                                            onChange={(ev) => updateTextBlockStyle(bi, { color: ev.target.value })}
+                                            className="w-5 h-5 p-0 border border-slate-700 rounded cursor-pointer bg-slate-900"
+                                            title="Text color"
+                                            aria-label="Text block color"
+                                          />
+                                          <div className="flex items-center gap-0.5">
+                                            <button type="button" onClick={() => updateTextBlockStyle(bi, { align: 'left' })} className={`px-1 py-0.5 rounded text-[9px] font-bold cursor-pointer ${tbStyle.align === 'left' ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Left">L</button>
+                                            <button type="button" onClick={() => updateTextBlockStyle(bi, { align: 'center' })} className={`px-1 py-0.5 rounded text-[9px] font-bold cursor-pointer ${tbStyle.align === 'center' ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Center">C</button>
+                                            <button type="button" onClick={() => updateTextBlockStyle(bi, { align: 'right' })} className={`px-1 py-0.5 rounded text-[9px] font-bold cursor-pointer ${tbStyle.align === 'right' ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Right">R</button>
+                                          </div>
                                         </div>
                                       )}
                                       <button
@@ -4919,13 +5082,37 @@ ${effectiveContent}`
                               <Eye className="w-3.5 h-3.5 text-emerald-400" />
                               <span>Live Output Preview</span>
                             </span>
-                            <span className="text-[11px] text-slate-400">
-                              Updates live as you type, style text, or insert media
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <div className="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5 text-[11px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewDevice('desktop')}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                                    previewDevice === 'desktop' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  <Monitor className="w-3.5 h-3.5" />
+                                  <span>Desktop</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewDevice('mobile')}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                                    previewDevice === 'mobile' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  <Smartphone className="w-3.5 h-3.5" />
+                                  <span>Mobile (390px)</span>
+                                </button>
+                              </div>
+                            </div>
                           </div>
-                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                          <div className={previewDevice === 'mobile'
+                            ? 'max-w-[390px] w-full mx-auto rounded-2xl border-2 border-slate-600 bg-slate-950 p-3 space-y-4 shadow-2xl'
+                            : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-start'}
+                          >
                             {/* Home Grid Card Preview — STRICTLY uses Thumbnail slot only (never Inside Images!) */}
-                            <div className="lg:col-span-4 space-y-1.5">
+                            <div className={previewDevice === 'mobile' ? 'space-y-1.5' : 'lg:col-span-4 space-y-1.5'}>
                               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                 Card Preview {showOnHome ? `(${cardAspect})` : '(Hidden on Home)'} {cardAnimation !== 'none' ? `· ${CARD_ANIMATION_OPTIONS.find((o) => o.id === cardAnimation)?.label}` : ''}
                               </div>
@@ -4995,9 +5182,9 @@ ${effectiveContent}`
                             </div>
 
                             {/* Full Post Preview */}
-                            <div className="lg:col-span-8 space-y-1.5">
+                            <div className={previewDevice === 'mobile' ? 'space-y-1.5' : 'lg:col-span-8 space-y-1.5'}>
                               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                Full Post Preview
+                                Full Post Preview {previewDevice === 'mobile' ? '(390px Phone)' : '(Desktop)'}
                               </div>
                               <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3 max-h-[380px] overflow-y-auto text-slate-100">
                                 {!postContent.trim() && (
@@ -5817,7 +6004,206 @@ ${effectiveContent}`
               </div>
             )}
 
-            {/* Phase 3: Multi-Variant Product Gallery, BD Delivery Zones & Customer Fields */}
+            {/* Customer Order Fields (Checkout Form) — ALWAYS visible inside Post Editor */}
+            {!isCustomPage && (() => {
+              const isEdtechCheckout = productType === 'digital' || designerSiteKind === 'edtech';
+              const hasField = (name: string) => customerFieldsList.some((f) => f.name === name);
+              const togglePresetField = (preset: CustomerFieldConfig) => {
+                setCustomerFieldsList((prev) => (
+                  prev.some((f) => f.name === preset.name)
+                    ? prev.filter((f) => f.name !== preset.name)
+                    : [...prev, preset]
+                ));
+              };
+              const isDirectEdtech = isEdtechCheckout && !edtechAskOptionalInfo && customerFieldsList.length === 0;
+              return (
+                <div className="mt-6 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
+                        <ShoppingCart className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-slate-100">
+                          Customer Order Fields (Checkout Form)
+                        </h4>
+                        <p className="text-[11px] text-slate-400">
+                          Buyers fill in these selected fields on the checkout page before paying; all values save onto the Invoice.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isEdtechCheckout) setEdtechAskOptionalInfo(true);
+                        setCustomerFieldsList((prev) => [
+                          ...prev,
+                          { name: `custom_${prev.length + 1}`, label: '', type: 'text', required: false, placeholder: '' },
+                        ]);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/35 text-xs font-semibold text-cyan-200 cursor-pointer"
+                    >
+                      + Custom Field
+                    </button>
+                  </div>
+
+                  {isEdtechCheckout ? (
+                    <div className="space-y-3">
+                      <label className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-100 font-semibold">
+                        <input type="checkbox" checked readOnly disabled className="accent-emerald-500 w-4 h-4" />
+                        <span>Require Student Login before Checkout</span>
+                        <span className="ml-auto text-[10px] font-mono text-emerald-300">ON (Auto-attached to /account/courses)</span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEdtechAskOptionalInfo(false);
+                            setCustomerFieldsList([]);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                            isDirectEdtech
+                              ? 'bg-emerald-600 border-emerald-500 text-white'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          Direct Buy Now (no extra form)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEdtechAskOptionalInfo(true);
+                            setCustomerFieldsList((prev) => (
+                              prev.length > 0
+                                ? prev.filter((f) => f.name !== 'customer_address')
+                                : [
+                                    { name: 'customer_name', label: 'Student Name', type: 'text', required: false, placeholder: 'Full name' },
+                                    { name: 'customer_phone', label: 'Phone number', type: 'tel', required: false, placeholder: '01XXXXXXXXX' },
+                                  ]
+                            ));
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                            !isDirectEdtech
+                              ? 'bg-cyan-600 border-cyan-500 text-white'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          Ask Optional Info
+                        </button>
+                      </div>
+                      {!isDirectEdtech && (
+                        <div className="flex flex-wrap gap-2">
+                          {[
+                            { name: 'customer_name', label: 'Student Name', type: 'text' as const, required: false, placeholder: 'Full name' },
+                            { name: 'customer_phone', label: 'Phone number', type: 'tel' as const, required: false, placeholder: '01XXXXXXXXX' },
+                            { name: 'customer_email', label: 'Email address', type: 'email' as const, required: false, placeholder: 'student@example.com' },
+                          ].map((preset) => (
+                            <label key={preset.name} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={hasField(preset.name)}
+                                onChange={() => togglePresetField(preset)}
+                                className="accent-cyan-500"
+                              />
+                              <span>{preset.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { name: 'customer_name', label: 'Name', type: 'text' as const, required: true, placeholder: 'Full name' },
+                        { name: 'customer_phone', label: 'Phone', type: 'tel' as const, required: true, placeholder: '01XXXXXXXXX' },
+                        { name: 'customer_address', label: 'Address', type: 'textarea' as const, required: true, placeholder: 'House, road, area, district' },
+                        { name: 'customer_email', label: 'Email (optional)', type: 'email' as const, required: false, placeholder: 'buyer@example.com' },
+                      ].map((preset) => (
+                        <label key={preset.name} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={hasField(preset.name)}
+                            onChange={() => togglePresetField(preset)}
+                            className="accent-emerald-500"
+                          />
+                          <span>{preset.label}{preset.required ? ' *' : ''}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                  {customerFieldsList.length > 0 && (
+                    <div className="space-y-2">
+                      {customerFieldsList.map((cf, fi) => (
+                        <div key={fi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">
+                          <input
+                            type="text"
+                            placeholder="field_name"
+                            value={cf.name}
+                            onChange={(e) => {
+                              const next = [...customerFieldsList];
+                              next[fi] = { ...next[fi], name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') };
+                              setCustomerFieldsList(next);
+                            }}
+                            className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Label"
+                            value={cf.label}
+                            onChange={(e) => {
+                              const next = [...customerFieldsList];
+                              next[fi] = { ...next[fi], label: e.target.value };
+                              setCustomerFieldsList(next);
+                            }}
+                            className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                          />
+                          <select
+                            value={cf.type}
+                            onChange={(e) => {
+                              const next = [...customerFieldsList];
+                              next[fi] = { ...next[fi], type: e.target.value as CustomerFieldConfig['type'] };
+                              setCustomerFieldsList(next);
+                            }}
+                            className="sm:col-span-2 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                          >
+                            <option value="text">Text</option>
+                            <option value="tel">Phone</option>
+                            <option value="email">Email</option>
+                            <option value="textarea">Address/Area</option>
+                            <option value="number">Number</option>
+                          </select>
+                          <label className="sm:col-span-2 flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={cf.required}
+                              onChange={(e) => {
+                                const next = [...customerFieldsList];
+                                next[fi] = { ...next[fi], required: e.target.checked };
+                                setCustomerFieldsList(next);
+                              }}
+                              className="accent-emerald-500"
+                            />
+                            Required
+                          </label>
+                          <div className="sm:col-span-2 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setCustomerFieldsList((prev) => prev.filter((_, i) => i !== fi))}
+                              className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Phase 3: Multi-Variant Product Gallery & BD Delivery */}
             {!isCustomPage && (
               <div className="mt-6 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
                 <button
@@ -6389,104 +6775,6 @@ ${effectiveContent}`
                             className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 font-mono"
                           />
                         </div>
-                      </div>
-                    </div>
-
-                    {/* Customer Fields Builder */}
-                    <div className="space-y-3 border-t border-slate-800 pt-4">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Customer Order Fields</h4>
-                        <button
-                          type="button"
-                          onClick={() => setCustomerFieldsList((prev) => [
-                            ...prev,
-                            { name: `custom_${prev.length + 1}`, label: '', type: 'text', required: false, placeholder: '' },
-                          ])}
-                          className="text-xs text-cyan-300 hover:text-cyan-200 cursor-pointer"
-                        >
-                          + Add Field
-                        </button>
-                      </div>
-                      <div className="text-[11px] text-emerald-200/95 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2.5 space-y-1 leading-relaxed">
-                        <p>
-                          <strong>Where Buy Now appears &amp; Invoice fields:</strong> On the published post page, buyers click <strong>Buy Now</strong> (or <strong>Buy / Access Course</strong>) and fill in the fields listed below before payment. Every submitted value is saved directly onto the order Invoice.
-                        </p>
-                        <p className="text-emerald-300/90">
-                          Active fields saved to Invoice:{' '}
-                          <span className="font-mono">
-                            {customerFieldsList.filter((f) => f.label.trim()).map((f) => f.label.trim() + (f.required ? '*' : '')).join(', ') || 'Direct Buy Now (no extra fields required)'}
-                          </span>
-                        </p>
-                        {productType === 'digital' && (
-                          <p className="text-cyan-200">
-                            Course checkout automatically requires student <strong>Sign In</strong> so the purchased course attaches cleanly to <span className="font-mono">/account/courses</span>. No shipping address is needed for digital/course posts.
-                          </p>
-                        )}
-                      </div>
-                      <div className="space-y-2">
-                        {customerFieldsList.map((cf, fi) => (
-                          <div key={fi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">
-                            <input
-                              type="text"
-                              placeholder="field_name"
-                              value={cf.name}
-                              onChange={(e) => {
-                                const next = [...customerFieldsList];
-                                next[fi] = { ...next[fi], name: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') };
-                                setCustomerFieldsList(next);
-                              }}
-                              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
-                            />
-                            <input
-                              type="text"
-                              placeholder="Label"
-                              value={cf.label}
-                              onChange={(e) => {
-                                const next = [...customerFieldsList];
-                                next[fi] = { ...next[fi], label: e.target.value };
-                                setCustomerFieldsList(next);
-                              }}
-                              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            />
-                            <select
-                              value={cf.type}
-                              onChange={(e) => {
-                                const next = [...customerFieldsList];
-                                next[fi] = { ...next[fi], type: e.target.value as CustomerFieldConfig['type'] };
-                                setCustomerFieldsList(next);
-                              }}
-                              className="sm:col-span-2 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            >
-                              <option value="text">Text</option>
-                              <option value="tel">Phone</option>
-                              <option value="email">Email</option>
-                              <option value="textarea">Address/Area</option>
-                              <option value="number">Number</option>
-                            </select>
-                            <label className="sm:col-span-2 flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={cf.required}
-                                onChange={(e) => {
-                                  const next = [...customerFieldsList];
-                                  next[fi] = { ...next[fi], required: e.target.checked };
-                                  setCustomerFieldsList(next);
-                                }}
-                                className="accent-emerald-500"
-                              />
-                              Required
-                            </label>
-                            <div className="sm:col-span-2 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => setCustomerFieldsList((prev) => prev.filter((_, i) => i !== fi))}
-                                className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        ))}
                       </div>
                     </div>
                   </div>
