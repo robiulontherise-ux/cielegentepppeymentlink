@@ -11,6 +11,7 @@ import { resolveFaviconUrl } from '../lib/faviconHelper';
 import { clampVideoRadius, isDirectVideoUrl, resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import MediaHelper from './MediaHelper';
 import EdTechCoursesPanel from './EdTechCoursesPanel';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 import { 
   ShieldCheck, Box, UploadCloud, FolderGit2,  
   Plus, 
@@ -280,6 +281,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   userEmail,
   disableExternalEffects = false,
 }) => {
+  const { tGuide } = useLanguage();
   const [activeTab, setActiveTab] = useState<'posts' | 'pages' | 'categories' | 'courses' | 'new-post' | 'edit-post' | 'site-settings' | 'apps'>('posts');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
@@ -2328,7 +2330,12 @@ ${effectiveContent}`
                     onChange={(e) => setCatIconImage(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                   />
-                  <p className="text-[10px] text-slate-500 mt-1">বাচ্চাদের বা মেয়েদের পোশাক ইত্যাদির ছোট আইকন/ছবি দেওয়ার জন্য</p>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    {tGuide(
+                      'বাচ্চাদের বা মেয়েদের পোশাক ইত্যাদির ছোট আইকন/ছবি দেওয়ার জন্য',
+                      'Optional small icon or image for categories like kids or women wear.',
+                    )}
+                  </p>
                 </div>
 
                 <div>
@@ -3676,14 +3683,19 @@ ${effectiveContent}`
                   ) : (
                     <div className="space-y-5">
                       <div className="flex items-center justify-between border-b border-slate-800 pb-3 flex-wrap gap-2">
-                        <p className="text-xs text-slate-400">গুগল ও সোশ্যাল মিডিয়ায় কাস্টমাররা আপনার এই পোস্টটি ঠিক কেমন দেখবে তা নিয়ন্ত্রণ করুন।</p>
+                        <p className="text-xs text-slate-400">
+                          {tGuide(
+                            'গুগল ও সোশ্যাল মিডিয়ায় কাস্টমাররা আপনার এই পোস্টটি ঠিক কেমন দেখবে তা নিয়ন্ত্রণ করুন।',
+                            'Control how this post appears to customers on Google and social media.',
+                          )}
+                        </p>
                         <button
                           type="button"
                           onClick={() => setActiveGuideModal(guideDictionary.overview)}
                           className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center gap-1.5 cursor-pointer bg-indigo-500/10 px-3 py-1.5 rounded-lg border border-indigo-500/20 transition-colors hover:bg-indigo-500/20"
                         >
                           <BookOpen className="w-3.5 h-3.5" />
-                          <span>SEO গাইডলাইন</span>
+                          <span>SEO Guide</span>
                         </button>
                       </div>
 
@@ -3715,7 +3727,12 @@ ${effectiveContent}`
                               onChange={(e) => setSeoTitle(e.target.value)}
                               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                             />
-                            <p className="text-[11px] text-slate-500 mt-1">ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে মূল পোস্টের টাইটেলটি ব্যবহৃত হবে।</p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              {tGuide(
+                                'ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে মূল পোস্টের টাইটেলটি ব্যবহৃত হবে।',
+                                'Leave blank to automatically use the main post title.',
+                              )}
+                            </p>
                           </div>
 
                           {/* 2. Meta Description */}
@@ -3745,7 +3762,12 @@ ${effectiveContent}`
                             />
                             <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-emerald-400/90">
                               <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                              <span>খালি রাখলে কন্টেন্টের প্রথম ১০০ অক্ষর স্বয়ংক্রিয়ভাবে ডেসক্রিপশন হিসেবে যুক্ত হবে।</span>
+                              <span>
+                                {tGuide(
+                                  'খালি রাখলে কন্টেন্টের প্রথম ১০০ অক্ষর স্বয়ংক্রিয়ভাবে ডেসক্রিপশন হিসেবে যুক্ত হবে।',
+                                  'Leave blank to automatically use the first 100 characters of the content.',
+                                )}
+                              </span>
                             </div>
                           </div>
 
@@ -3771,7 +3793,12 @@ ${effectiveContent}`
                               onChange={(e) => setSeoKeywords(e.target.value)}
                               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
                             />
-                            <p className="text-[11px] text-slate-500 mt-1">শব্দগুলোর মাঝে কমা ( , ) ব্যবহার করে কি-ওয়ার্ড লিখুন।</p>
+                            <p className="text-[11px] text-slate-500 mt-1">
+                              {tGuide(
+                                'শব্দগুলোর মাঝে কমা ( , ) ব্যবহার করে কি-ওয়ার্ড লিখুন।',
+                                'Separate keywords using commas ( , ).',
+                              )}
+                            </p>
                           </div>
                         </div>
 

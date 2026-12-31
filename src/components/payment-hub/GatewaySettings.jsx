@@ -13,6 +13,7 @@ import {
 } from "../../lib/brandSelection";
 import { payApi } from "../../lib/sectionApi";
 import { ArrowUp, ArrowDown, Edit, Trash2 } from "lucide-react";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 
 // Payment numbers / merchant gateways live in KV (`section:pay:{client}:payment_numbers`)
 // and are served by `/api/pay/read|write/*`. Brand-level flags go through
@@ -48,6 +49,7 @@ export default function GatewaySettings({
   selectedBrandId: sharedBrandId = "",
   setSelectedBrandId: setSharedBrandId,
 }) {
+  const { tGuide } = useLanguage();
   const [gateways, setGateways] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -261,18 +263,21 @@ export default function GatewaySettings({
               className="mt-0.5 accent-amber-500"
             />
             <span>
-              বাধ্যতামূলক সতর্কবার্তা: এখানে কোনো Personal Bangla QR আপলোড করবেন না। এই সেকশনটি শুধুমাত্র
-              Trade License-এর মাধ্যমে ব্যাংক বা MFS প্ল্যাটফর্ম থেকে ভেরিফায়েড Business Bangla QR-এর
-              জন্য (আমাদের এখানে Trade License আপলোড করার প্রয়োজন নেই)। আমাদের প্ল্যাটফর্ম থেকে এখানে
-              কোনো লিমিট রাখা হয়নি। তবুও যদি আপনি এখানে Personal Bangla QR ব্যবহার করে আনলিমিটেড
-              ট্রানজেকশন নেন এবং এর ফলে MFS লিমিট অতিক্রম, আপনার নাম্বার ব্লক বা টাকা আটকে যাওয়ার মতো
-              কোনো সমস্যা হয় — তার জন্য Social Agent কোনোভাবেই দায়ী থাকবে না।
+              {tGuide(
+                'বাধ্যতামূলক সতর্কবার্তা: এখানে কোনো Personal Bangla QR আপলোড করবেন না। এই সেকশনটি শুধুমাত্র Trade License-এর মাধ্যমে ব্যাংক বা MFS প্ল্যাটফর্ম থেকে ভেরিফায়েড Business Bangla QR-এর জন্য (আমাদের এখানে Trade License আপলোড করার প্রয়োজন নেই)। আমাদের প্ল্যাটফর্ম থেকে এখানে কোনো লিমিট রাখা হয়নি। তবুও যদি আপনি এখানে Personal Bangla QR ব্যবহার করে আনলিমিটেড ট্রানজেকশন নেন এবং এর ফলে MFS লিমিট অতিক্রম, আপনার নাম্বার ব্লক বা টাকা আটকে যাওয়ার মতো কোনো সমস্যা হয় — তার জন্য Social Agent কোনোভাবেই দায়ী থাকবে না।',
+                'Mandatory warning: Do not upload any Personal Bangla QR here. This section is strictly for Trade License verified Business Bangla QR issued by a bank or MFS platform (you do not need to upload the Trade License here). Our platform enforces no limit here; if you use a Personal Bangla QR and hit MFS limits, number blocks, or held funds, Social Agent is not liable.',
+              )}
             </span>
           </label>
         )}
 
         {!isPersonal && (
-          <p className="text-xs font-bold text-emerald-300">Unlimited — আমাদের প্ল্যাটফর্ম বা MFS থেকে কোনো লিমিট নেই (শুধুমাত্র Business QR আপলোড করুন)</p>
+          <p className="text-xs font-bold text-emerald-300">
+            {tGuide(
+              'Unlimited — আমাদের প্ল্যাটফর্ম বা MFS থেকে কোনো লিমিট নেই (শুধুমাত্র Business QR আপলোড করুন)',
+              'Unlimited — no platform or MFS limit (upload Business QR only)',
+            )}
+          </p>
         )}
 
         <div className="flex flex-wrap items-center gap-3">
@@ -1122,11 +1127,17 @@ export default function GatewaySettings({
                         </div>
                         {disabled ? (
                           <p className="mt-2 text-[11px] text-rose-300">
-                            Personal MFS স্থায়ীভাবে বন্ধ ({p.disabled_at ? String(p.disabled_at).slice(0, 10) : 'cap reached'})। Business Bangla QR ও লোকাল গেটওয়ে চালু আছে।
+                            {tGuide(
+                              `Personal MFS স্থায়ীভাবে বন্ধ (${p.disabled_at ? String(p.disabled_at).slice(0, 10) : 'cap reached'})। Business Bangla QR ও লোকাল গেটওয়ে চালু আছে।`,
+                              `Personal MFS permanently disabled (${p.disabled_at ? String(p.disabled_at).slice(0, 10) : 'cap reached'}). Business Bangla QR and local gateways remain active.`,
+                            )}
                           </p>
                         ) : (warning ? (
                           <p className="mt-2 text-[11px] text-amber-300">
-                            ৳{warningLimit.toLocaleString('en-US')} ছাড়িয়েছে — আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন।
+                            {tGuide(
+                              `৳${warningLimit.toLocaleString('en-US')} ছাড়িয়েছে — আগেই লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন।`,
+                              `Crossed ৳${warningLimit.toLocaleString('en-US')} — connect a local merchant gateway ahead of time.`,
+                            )}
                           </p>
                         ) : null)}
                       </div>
@@ -1134,8 +1145,8 @@ export default function GatewaySettings({
                   })()}
 
                   <div className="grid gap-3 lg:grid-cols-2">
-                    {renderBanglaQrCard("personal_bangla_qr", "Personal Bangla QR", "Nagad / CellFin / Custom limit · 10-min number lock")}
-                    {renderBanglaQrCard("business_bangla_qr", "Business Bangla QR", "Unlimited · 10-min number lock · yearly total-এ গুনবে না")}
+                    {renderBanglaQrCard("personal_bangla_qr", "Personal Bangla QR", tGuide("Nagad / CellFin / Custom limit · ১০ মিনিট number lock", "Nagad / CellFin / Custom limit · 10-min number lock"))}
+                    {renderBanglaQrCard("business_bangla_qr", "Business Bangla QR", tGuide("Unlimited · ১০ মিনিট number lock · yearly total-এ গুনবে না", "Unlimited · 10-min number lock · excluded from yearly total"))}
                   </div>
                 </div> : activeCategory === "Merchant" ? <div className="space-y-4">
                   <div className="flex items-center gap-2">
@@ -1259,10 +1270,22 @@ export default function GatewaySettings({
                       </div>
 
                       <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4">
-                        <div className="text-sm font-bold text-cyan-200 mb-1">Social Agent Webhook URL — provider dashboard-এ বসাবেন</div>
-                        <div className="text-xs text-cyan-100/80 mb-3">Client এই URL নিজের provider account-এর Webhooks / Callback / Notification settings-এ যোগ করবে। Client-এর নিজের webhook URL এখানে দেওয়ার দরকার নেই; provider event আগে Social Agent-তে আসবে, তারপর Social Agent client website-এ configured merchant webhook পাঠাবে।</div>
+                        <div className="text-sm font-bold text-cyan-200 mb-1">
+                          {tGuide('Social Agent Webhook URL — provider dashboard-এ বসাবেন', 'Social Agent Webhook URL — paste in provider dashboard')}
+                        </div>
+                        <div className="text-xs text-cyan-100/80 mb-3">
+                          {tGuide(
+                            'Client এই URL নিজের provider account-এর Webhooks / Callback / Notification settings-এ যোগ করবে। Client-এর নিজের webhook URL এখানে দেওয়ার দরকার নেই; provider event আগে Social Agent-তে আসবে, তারপর Social Agent client website-এ configured merchant webhook পাঠাবে।',
+                            'Add this URL in your provider account Webhooks / Callback / Notification settings. Provider events arrive at Social Agent first, then forward to your configured merchant webhook.',
+                          )}
+                        </div>
                         <code className="block rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-emerald-300 break-all">{webhookEndpoint}</code>
-                        <div className="text-[11px] text-slate-400 mt-2">Provider dashboard-এ payment completed/succeeded এবং refund/failed events enable করুন। Secret/signature verification Social Agent backend-এ হবে।</div>
+                        <div className="text-[11px] text-slate-400 mt-2">
+                          {tGuide(
+                            'Provider dashboard-এ payment completed/succeeded এবং refund/failed events enable করুন। Secret/signature verification Social Agent backend-এ হবে।',
+                            'Enable payment completed/succeeded and refund/failed events in the provider dashboard. Secret/signature verification runs on the Social Agent backend.',
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

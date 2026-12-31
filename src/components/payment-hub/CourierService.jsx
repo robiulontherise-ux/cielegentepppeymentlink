@@ -26,6 +26,7 @@ import { notifyMerchantWebhook } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import { payApi } from "../../lib/sectionApi";
 import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 // Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
 // no Neon. Provider credentials never come back to the browser (has_api_key only).
 export default function CourierService({
@@ -35,6 +36,7 @@ export default function CourierService({
   selectedBrandId: sharedBrandId = "",
   setSelectedBrandId: setSharedBrandId,
 }) {
+  const { tGuide } = useLanguage();
   const [localBrandId, setLocalBrandId] = useState("");
   const isSharedLocked = Boolean(sharedContext?.brandId);
   const hasSharedBrandSetter = typeof setSharedBrandId === "function";
@@ -375,7 +377,10 @@ export default function CourierService({
             Courier Service & Fulfillment
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            Book delivery parcels via Steadfast, Pathao, or RedX Courier and manage consignment tracking for your orders.
+            {tGuide(
+              'Steadfast, Pathao বা RedX Courier-এর মাধ্যমে পার্সেল বুক করুন এবং অর্ডারের consignment tracking পরিচালনা করুন।',
+              'Book delivery parcels via Steadfast, Pathao, or RedX Courier and manage consignment tracking for your orders.',
+            )}
           </p>
         </div>
 
@@ -749,7 +754,10 @@ export default function CourierService({
                     <span className="text-sm font-bold text-white">Auto Courier Booking on "Advance Pay" Orders</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                    অন থাকলে: কাস্টমার অগ্রিম টাকা পরিশোধ করলেই Social Agent ব্যাকগ্রাউন্ডে স্বয়ংক্রিয়ভাবে কুরিয়ার পার্সেল বুকিং করে ফেলবে।
+                    {tGuide(
+                      'অন থাকলে: কাস্টমার অগ্রিম টাকা পরিশোধ করলেই Social Agent ব্যাকগ্রাউন্ডে স্বয়ংক্রিয়ভাবে কুরিয়ার পার্সেল বুকিং করে ফেলবে।',
+                      'When enabled: as soon as a customer completes advance payment, Social Agent automatically books the courier parcel in the background.',
+                    )}
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
@@ -773,7 +781,10 @@ export default function CourierService({
                     <span className="text-sm font-bold text-white">Auto Courier Booking on 100% Full COD</span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed max-w-xl">
-                    অন থাকলে: WordPress বা কাস্টম সাইট থেকে ১০০% COD ফর্ম সাবমিট হওয়ামাত্রই Social Agent স্বয়ংক্রিয়ভাবে কুরিয়ার বুকিং সম্পন্ন করবে। (অফ থাকলে আপনি ম্যানুয়ালি বুক করবেন)।
+                    {tGuide(
+                      'অন থাকলে: WordPress বা কাস্টম সাইট থেকে ১০০% COD ফর্ম সাবমিট হওয়ামাত্রই Social Agent স্বয়ংক্রিয়ভাবে কুরিয়ার বুকিং সম্পন্ন করবে। (অফ থাকলে আপনি ম্যানুয়ালি বুক করবেন)।',
+                      'When enabled: as soon as a 100% COD form is submitted from WordPress or a custom site, Social Agent automatically books the courier. When off, book manually.',
+                    )}
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">

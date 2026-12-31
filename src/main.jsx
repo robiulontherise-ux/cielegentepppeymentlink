@@ -5,6 +5,7 @@ import EmailLogin from './pages/EmailLogin.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import LegalPages from './pages/LegalPages.jsx';
 import ReportPage from './pages/ReportPage.jsx';
+import { LanguageProvider } from './context/LanguageContext.jsx';
 import './tailwind.css';
 import './styles.css';
 
@@ -21,6 +22,8 @@ const router = createBrowserRouter([
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <RouterProvider router={router} />
+    <LanguageProvider>
+      <RouterProvider router={router} />
+    </LanguageProvider>
   </React.StrictMode>,
 );

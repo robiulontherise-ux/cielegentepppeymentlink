@@ -776,10 +776,17 @@ async function getProfile(request, env) {
   return json({ ok: true, profile: profileResponse(await auth.record.getProfile()) });
 }
 
-async function getProfileLocation(request) {
-  const countryIso = typeof request.cf?.country === 'string' && /^[A-Z]{2}$/.test(request.cf.country)
+function readRequestCountry(request) {
+  const raw = typeof request.cf?.country === 'string' && request.cf.country
     ? request.cf.country
-    : '';
+    : (request.headers?.get?.('cf-ipcountry') || '');
+  const code = String(raw).trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code) || code === 'XX' || code === 'T1') return '';
+  return code;
+}
+
+async function getProfileLocation(request) {
+  const countryIso = readRequestCountry(request);
   return json({ ok: true, countryIso });
 }
 
@@ -867,6 +874,7 @@ async function getCurrentUser(request, env) {
   if (!auth) return json({ message: 'Not authenticated.' }, 401);
   return json({
     ok: true,
+    country: readRequestCountry(request),
     user: {
       email: auth.payload.sub,
       client_id: typeof auth.payload.client_id === 'string' ? auth.payload.client_id : '',

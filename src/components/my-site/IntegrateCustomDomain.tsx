@@ -33,6 +33,7 @@ import {
   pickReadyBrandId,
 } from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 
 interface IntegrateCustomDomainProps {
   user: any;
@@ -49,6 +50,7 @@ export default function IntegrateCustomDomain({
   setSelectedBrandId: setSharedBrandId,
   sharedContext,
 }: IntegrateCustomDomainProps) {
+  const { tGuide } = useLanguage();
   const [brandList, setBrandList] = useState<any[]>(brands);
   const [localBrandId, setLocalBrandId] = useState<string>('');
   const isSharedLocked = Boolean(sharedContext?.brandId);
@@ -547,7 +549,10 @@ export default function IntegrateCustomDomain({
             Integrate Custom Domain
           </h2>
           <p className="text-slate-400 text-sm mt-1">
-            Connect your branded domain with automatic SSL, high-speed edge caching, and enterprise bot protection.
+            {tGuide(
+              'স্বয়ংক্রিয় SSL, দ্রুত edge caching এবং enterprise bot protection-সহ আপনার ব্র্যান্ডের custom domain কানেক্ট করুন।',
+              'Connect your branded domain with automatic SSL, high-speed edge caching, and enterprise bot protection.',
+            )}
           </p>
         </div>
 
@@ -621,7 +626,10 @@ export default function IntegrateCustomDomain({
           </div>
           <h4 className="text-sm font-bold text-white mb-1">Free Lifetime SSL</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Automated 256-bit TLS 1.3 certificate with instant auto-renewal. No paid SSL needed.
+            {tGuide(
+              'স্বয়ংক্রিয় 256-bit TLS 1.3 সার্টিফিকেট ও ইনস্ট্যান্ট auto-renewal। কোনো paid SSL লাগবে না।',
+              'Automated 256-bit TLS 1.3 certificate with instant auto-renewal. No paid SSL needed.',
+            )}
           </p>
         </div>
 
@@ -631,7 +639,10 @@ export default function IntegrateCustomDomain({
           </div>
           <h4 className="text-sm font-bold text-white mb-1">Fast Global Cloud Network</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Social Agent&apos;s interconnected global and local cloud server network serves your store at lightning speed with 99.99% uptime.
+            {tGuide(
+              'Social Agent-এর গ্লোবাল ও লোকাল ক্লাউড নেটওয়ার্ক ৯৯.৯৯% আপটাইমসহ আপনার স্টোর দ্রুত লোড করায়।',
+              "Social Agent's interconnected global and local cloud server network serves your store at lightning speed with 99.99% uptime.",
+            )}
           </p>
         </div>
 
@@ -641,7 +652,10 @@ export default function IntegrateCustomDomain({
           </div>
           <h4 className="text-sm font-bold text-white mb-1">Free Bot Protection</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Built-in WAF & Bot Fight Mode blocks spam orders, fake checkouts, and malicious scrapers.
+            {tGuide(
+              'Built-in WAF ও Bot Fight Mode স্প্যাম অর্ডার, ভুয়া চেকআউট ও ক্ষতিকর স্ক্র্যাপার ব্লক করে।',
+              'Built-in WAF & Bot Fight Mode blocks spam orders, fake checkouts, and malicious scrapers.',
+            )}
           </p>
         </div>
 
@@ -651,7 +665,10 @@ export default function IntegrateCustomDomain({
           </div>
           <h4 className="text-sm font-bold text-white mb-1">Full DNS Security</h4>
           <p className="text-xs text-slate-400 leading-relaxed">
-            No extra DNS security subscription required. Enterprise Anycast DNS & DNSSEC are included free.
+            {tGuide(
+              'আলাদা DNS সিকিউরিটি সাবস্ক্রিপশন লাগে না। Enterprise Anycast DNS ও DNSSEC সম্পূর্ণ ফ্রি।',
+              'No extra DNS security subscription required. Enterprise Anycast DNS & DNSSEC are included free.',
+            )}
           </p>
         </div>
       </div>

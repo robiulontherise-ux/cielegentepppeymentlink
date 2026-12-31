@@ -229,7 +229,9 @@ function createMockAuthMiddleware() {
       if (req.method === 'GET' && url.pathname === '/api/auth/me') {
         const email = getSessionEmail(req);
         if (!email) return sendJson(res, 401, { message: 'Not authenticated.' });
-        return sendJson(res, 200, { ok: true, user: { email } });
+        const rawCountry = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+        const country = /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' && rawCountry !== 'T1' ? rawCountry : '';
+        return sendJson(res, 200, { ok: true, country, user: { email } });
       }
 
       if (req.method === 'POST' && url.pathname === '/api/auth/logout') {
@@ -245,7 +247,9 @@ function createMockAuthMiddleware() {
       }
 
       if (req.method === 'GET' && url.pathname === '/api/auth/profile/location') {
-        return sendJson(res, 200, { ok: true, countryIso: '' });
+        const rawCountry = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+        const countryIso = /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'XX' && rawCountry !== 'T1' ? rawCountry : '';
+        return sendJson(res, 200, { ok: true, countryIso });
       }
 
       if (req.method === 'PUT' && url.pathname === '/api/auth/profile') {

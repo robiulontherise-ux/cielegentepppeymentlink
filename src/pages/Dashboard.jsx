@@ -19,6 +19,7 @@ import {
   readBrandsCache,
   writeBrandsCache,
 } from '../lib/brandSelection';
+import { useLanguage } from '../context/LanguageContext.jsx';
 
 const MY_SECTION_TABS = new Set([
   'Dashboard',
@@ -106,19 +107,9 @@ const MY_SITE_SECTION_TABS = new Set([
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
 const BRAND_POLL_INTERVAL_MS = 2500;
 
-const COUNTRIES = [
-  { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' },
-  { iso: 'PK', flag: '🇵🇰', name: 'Pakistan', dialCode: '+92' },
-  { iso: 'IN', flag: '🇮🇳', name: 'India', dialCode: '+91' },
-  { iso: 'NP', flag: '🇳🇵', name: 'Nepal', dialCode: '+977' },
-  { iso: 'LK', flag: '🇱🇰', name: 'Sri Lanka', dialCode: '+94' },
-  { iso: 'MY', flag: '🇲🇾', name: 'Malaysia', dialCode: '+60' },
-  { iso: 'VN', flag: '🇻🇳', name: 'Vietnam', dialCode: '+84' },
-  { iso: 'PH', flag: '🇵🇭', name: 'Philippines', dialCode: '+63' },
-  { iso: 'ID', flag: '🇮🇩', name: 'Indonesia', dialCode: '+62' },
-];
+const BANGLADESH_COUNTRY = { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' };
 
-const EMPTY_PROFILE = { name: '', telegramCountryIso: '', telegramDialCode: '', telegramNumber: '', avatarUrl: '' };
+const EMPTY_PROFILE = { name: '', telegramCountryIso: 'BD', telegramDialCode: '+880', telegramNumber: '', avatarUrl: '' };
 
 // Deep link support: `/dashboard?section=payment&sub=Service%20%26%20Billing` opens
 // that tab right away. A logged-out visitor who picks a plan on /login is sent here
@@ -188,6 +179,13 @@ export default function Dashboard() {
   const pendingRoleTabRef = useRef(initialTabRef.current.pendingRoleTab || '');
   const [roleAccess, setRoleAccess] = useState(EMPTY_ROLE_ACCESS);
 
+  const {
+    preference: languagePreference,
+    setPreference: setLanguagePreference,
+    resolvedLanguage,
+    setCountry: setLanguageCountry,
+    tGuide,
+  } = useLanguage();
   const userEmail = user?.email || '';
 
   const clearBrandNotice = useCallback(() => {
@@ -250,15 +248,15 @@ export default function Dashboard() {
         ]);
         if (!active) return;
         const savedProfile = result.profile || {};
-        const detectedIso = typeof location.countryIso === 'string' ? location.countryIso.toUpperCase() : '';
-        const detectedCountry = COUNTRIES.find((country) => country.iso === detectedIso);
+        const detectedIso = String(session.country || location.countryIso || '').trim().toUpperCase();
         setUser(session.user);
         setIpCountryIso(detectedIso);
+        if (detectedIso) setLanguageCountry(detectedIso);
         setProfile({
           ...EMPTY_PROFILE,
           ...savedProfile,
-          telegramCountryIso: savedProfile.telegramCountryIso || detectedCountry?.iso || '',
-          telegramDialCode: savedProfile.telegramDialCode || detectedCountry?.dialCode || '',
+          telegramCountryIso: BANGLADESH_COUNTRY.iso,
+          telegramDialCode: BANGLADESH_COUNTRY.dialCode,
         });
       } catch (requestError) {
         if (requestError.status === 401) {
@@ -271,7 +269,7 @@ export default function Dashboard() {
       }
     })();
     return () => { active = false; };
-  }, [navigate]);
+  }, [navigate, setLanguageCountry]);
 
   // Fetch GET /api/brands ONCE per login/refresh; tabs consume shared React state.
   useEffect(() => {
@@ -445,10 +443,10 @@ export default function Dashboard() {
     }
   }, [activeSection, pollingActive, readyBrandIdsKey, roleAccess, userEmail]);
 
-  const selectedCountry = COUNTRIES.find((country) => country.iso === profile.telegramCountryIso) || null;
+  const selectedCountry = BANGLADESH_COUNTRY;
   const detectedCountryName = (() => {
     if (!ipCountryIso) return '';
-    try { return new Intl.DisplayNames(['bn'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
+    try { return new Intl.DisplayNames([resolvedLanguage === 'bn' ? 'bn' : 'en'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
     catch { return ipCountryIso; }
   })();
 
@@ -458,21 +456,26 @@ export default function Dashboard() {
     setError('');
     const name = profile.name.trim();
     const number = profile.telegramNumber.replace(/\D/g, '');
-    if (!name) return setError('আপনার নাম লিখুন।');
-    if (!selectedCountry) return setError('দেশের country code নির্বাচন করুন।');
-    if (number.length < 4) return setError('সঠিক Mobile নম্বর লিখুন।');
+    if (!name) return setError(tGuide('আপনার নাম লিখুন।', 'Enter your name.'));
+    if (number.length < 4) return setError(tGuide('সঠিক Bangladesh Mobile নম্বর লিখুন।', 'Enter a valid Bangladesh mobile number.'));
     const fullDigits = `${selectedCountry.dialCode.replace(/\D/g, '')}${number}`;
-    if (fullDigits.length > 15) return setError('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।');
+    if (fullDigits.length > 15) return setError(tGuide('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।', 'Keep the full number within 15 digits.'));
 
     setSaving(true);
     try {
       const result = await requestJson('/api/auth/profile', {
         method: 'PUT',
         headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
-        body: JSON.stringify({ name, telegramCountryIso: selectedCountry.iso, telegramNumber: number }),
+        body: JSON.stringify({ name, telegramCountryIso: BANGLADESH_COUNTRY.iso, telegramNumber: number }),
       });
-      setProfile((current) => ({ ...current, ...(result.profile || {}), name }));
-      setMessage('প্রোফাইল সফলভাবে সংরক্ষণ হয়েছে।');
+      setProfile((current) => ({
+        ...current,
+        ...(result.profile || {}),
+        name,
+        telegramCountryIso: BANGLADESH_COUNTRY.iso,
+        telegramDialCode: BANGLADESH_COUNTRY.dialCode,
+      }));
+      setMessage(tGuide('প্রোফাইল সফলভাবে সংরক্ষণ হয়েছে।', 'Profile saved successfully.'));
     } catch (requestError) {
       if (requestError.status === 401) navigate('/login', { replace: true });
       else setError(requestError.message);
@@ -621,12 +624,12 @@ export default function Dashboard() {
           <div className="profile-page-heading">
             <div>
               <h1 id="profile-page-title">Account information</h1>
-              <p>আপনার নাম, Mobile নম্বর ও ছবি এখানে সংরক্ষণ করুন।</p>
+              <p>{tGuide('আপনার নাম, Mobile নম্বর ও ছবি এখানে সংরক্ষণ করুন।', 'Save your name, mobile number, and profile photo here.')}</p>
             </div>
           </div>
 
           {loading ? (
-            <div className="profile-card profile-loading" role="status">প্রোফাইল লোড হচ্ছে…</div>
+            <div className="profile-card profile-loading" role="status">{tGuide('প্রোফাইল লোড হচ্ছে…', 'Loading profile…')}</div>
           ) : (
             <div className="profile-card">
               <div className="profile-avatar-area">
@@ -679,53 +682,94 @@ export default function Dashboard() {
 
                 <label className="profile-field">
                   <span>Mobile number</span>
-                  <div className="telegram-number-control">
-                    <select
-                      aria-label="Mobile country code"
-                      value={profile.telegramCountryIso || ''}
-                      onChange={(event) => {
-                        const country = COUNTRIES.find((item) => item.iso === event.target.value);
-                        if (!country) return;
-                        setProfile((current) => ({ ...current, telegramCountryIso: country.iso, telegramDialCode: country.dialCode }));
-                      }}
-                      disabled={loading}
+                  <div className="telegram-number-control telegram-number-control-bd">
+                    <div
+                      className="telegram-country-locked"
+                      aria-label="Bangladesh country code (+880)"
                     >
-                      <option value="" disabled>Select country</option>
-                      {COUNTRIES.map((country) => (
-                        <option key={country.iso} value={country.iso}>{country.flag} {country.name} ({country.dialCode})</option>
-                      ))}
-                    </select>
-                    <span className="telegram-dial-code">{selectedCountry?.dialCode || '+--'}</span>
+                      <span aria-hidden="true">{BANGLADESH_COUNTRY.flag}</span>
+                      <strong>{BANGLADESH_COUNTRY.dialCode}</strong>
+                    </div>
                     <input
                       type="tel"
                       inputMode="numeric"
                       autoComplete="tel-national"
-                      maxLength={15}
-                      placeholder="নম্বরের বাকি ডিজিট"
+                      maxLength={11}
+                      placeholder={tGuide('1XXXXXXXXX (BD নম্বর)', '1XXXXXXXXX (BD number)')}
                       value={profile.telegramNumber || ''}
-                      onChange={(event) => setProfile((current) => ({ ...current, telegramNumber: event.target.value.replace(/\D/g, '').slice(0, 15) }))}
+                      onChange={(event) => setProfile((current) => ({ ...current, telegramNumber: event.target.value.replace(/\D/g, '').slice(0, 11) }))}
                       disabled={loading}
                       required
                     />
                   </div>
                   <div className="profile-ip-note" role="status">
                     {detectedCountryName
-                      ? `আমরা আপনার IP address detect করেছি যে এটি ${detectedCountryName}। আপনি যদি এটি incorrect মনে করেন, তাহলে উপরের তালিকা থেকে আপনার দেশ select করুন।`
-                      : 'আমরা আপনার IP address থেকে দেশ detect করতে পারিনি। অনুগ্রহ করে উপরের তালিকা থেকে আপনার দেশ select করুন।'}
-                  </div>
-                  <div className="profile-region-grid">
-                    <div className="profile-server-note">
-                      <strong>Service location</strong>
-                      <span>Global — serving merchants, agencies, and freelancers worldwide</span>
-                    </div>
-                    <div className="profile-server-note">
-                      <strong>Server locations</strong>
-                      <span>South Asia: Bangladesh, India</span>
-                      <span>Southeast Asia: Singapore, Malaysia</span>
-                      <span>Global: Interconnected global cloud server centers</span>
-                    </div>
+                      ? tGuide(
+                        `আমরা আপনার IP address detect করেছি যে এটি ${detectedCountryName}। শুধু বাংলাদেশি মোবাইল নম্বর (+880) সাপোর্টেড।`,
+                        `Detected region from your IP: ${detectedCountryName}. Only Bangladesh mobile numbers (+880) are supported.`,
+                      )
+                      : tGuide(
+                        'শুধু বাংলাদেশি মোবাইল নম্বর (+880) সাপোর্টেড। আপনার লোকাল BD নম্বর লিখুন।',
+                        'Only Bangladesh mobile numbers (+880) are supported. Enter your local BD number.',
+                      )}
                   </div>
                 </label>
+
+                <div className="profile-field">
+                  <span>Language</span>
+                  <div className="profile-language-control" role="radiogroup" aria-label="Guide language">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={languagePreference === 'auto'}
+                      className={`profile-language-option ${languagePreference === 'auto' ? 'active' : ''}`}
+                      onClick={() => setLanguagePreference('auto')}
+                    >
+                      Auto (Country/IP) — {resolvedLanguage === 'bn' ? 'বাংলা' : 'English'}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={languagePreference === 'bn'}
+                      className={`profile-language-option ${languagePreference === 'bn' ? 'active' : ''}`}
+                      onClick={() => setLanguagePreference('bn')}
+                    >
+                      বাংলা
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={languagePreference === 'en'}
+                      className={`profile-language-option ${languagePreference === 'en' ? 'active' : ''}`}
+                      onClick={() => setLanguagePreference('en')}
+                    >
+                      English
+                    </button>
+                  </div>
+                  <p className="profile-language-hint">
+                    {tGuide(
+                      'শুধু গাইড, ব্যাখ্যা ও সহায়তা নোটগুলো সাথে সাথে বাংলা বা ইংরেজিতে বদলাবে। মূল মেনু ও বাটনের নাম ইংরেজিতেই থাকবে।',
+                      'Only guides, explanations, and helper notes switch live between Bangla and English. Core menus and button labels stay in English.',
+                    )}
+                  </p>
+                </div>
+
+                <div className="profile-bd-only-notice" role="note">
+                  <strong>This platform is only for Bangladeshi entrepreneurs and Bangladeshi freelancers.</strong>
+                </div>
+
+                <div className="profile-region-grid">
+                  <div className="profile-server-note">
+                    <strong>Service location</strong>
+                    <span>{tGuide('বাংলাদেশি উদ্যোক্তা এবং বাংলাদেশি ফ্রিল্যান্সারদের জন্য তৈরি।', 'Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.')}</span>
+                  </div>
+                  <div className="profile-server-note">
+                    <strong>Server locations</strong>
+                    <span>South Asia: Bangladesh, India</span>
+                    <span>Southeast Asia: Singapore, Malaysia</span>
+                    <span>Global: Interconnected global cloud server centers</span>
+                  </div>
+                </div>
 
                 <div className="profile-save-row">
                   <button className="profile-save-button" type="submit" disabled={saving || loading}>

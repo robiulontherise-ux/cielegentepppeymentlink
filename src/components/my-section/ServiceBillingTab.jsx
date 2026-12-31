@@ -42,6 +42,7 @@ import {
   isBrandFailed,
   isBrandProcessing,
 } from '../../lib/brandSelection';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 const SERVICE_ICONS = {
   social_bot_base: Bot,
@@ -75,19 +76,58 @@ const CATEGORY_ADDONS = {
 };
 
 const SERVICE_COPY = {
-  social_bot_base: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
-  digital_social_base: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
-  order_mode_full_cod: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
-  order_mode_payment_link: 'Advance / delivery charge + Full COD এবং Buyer Protection',
-  social_capi: 'Paid purchase event server-side পাঠায় (CNAME লাগে না)',
-  extra_channel: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
-  extra_ai_credits_3k: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
-  ai_ad_guard: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
-  nocode_website: 'Embedded fast storefront with free subdomain, custom domain readiness & built-in CMS',
-  site_payment: 'Payment Link বা API, Personal MFS ও local gateway flow',
-  web_ai_agent_widget: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
-  cname_edge_cache: 'Custom domain caching ও দ্রুত page load',
-  site_capi: 'Website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+  social_bot_base: {
+    bn: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
+    en: '1 free channel, 3,000 AI reply credits, and a smart product catalog',
+  },
+  digital_social_base: {
+    bn: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
+    en: '1 free channel, 3,000 credits, catalog, and Telegram one-time link',
+  },
+  order_mode_full_cod: {
+    bn: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
+    en: 'Collect Full COD orders using only name and address',
+  },
+  order_mode_payment_link: {
+    bn: 'Advance / delivery charge + Full COD এবং Buyer Protection',
+    en: 'Advance / delivery charge + Full COD and Buyer Protection',
+  },
+  social_capi: {
+    bn: 'Paid purchase event server-side পাঠায় (CNAME লাগে না)',
+    en: 'Sends paid purchase events server-side (no CNAME required)',
+  },
+  extra_channel: {
+    bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
+    en: 'Additional FB, IG, or Telegram channel',
+  },
+  extra_ai_credits_3k: {
+    bn: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
+    en: '3,000 extra AI reply credits per pack',
+  },
+  ai_ad_guard: {
+    bn: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
+    en: '6-hour ads audit with Telegram alerts',
+  },
+  nocode_website: {
+    bn: 'Free subdomain, custom domain readiness ও built-in CMS-সহ দ্রুত storefront',
+    en: 'Embedded fast storefront with free subdomain, custom domain readiness & built-in CMS',
+  },
+  site_payment: {
+    bn: 'Payment Link বা API, Personal MFS ও local gateway flow',
+    en: 'Payment Link or API, Personal MFS, and local gateway flow',
+  },
+  web_ai_agent_widget: {
+    bn: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
+    en: 'Embeddable AI chat widget for No-Code and custom websites',
+  },
+  cname_edge_cache: {
+    bn: 'Custom domain caching ও দ্রুত page load',
+    en: 'Custom domain caching and faster page loads',
+  },
+  site_capi: {
+    bn: 'Website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+    en: 'Website purchase server-side tracking (requires CNAME Edge Cache)',
+  },
 };
 
 const SERVICE_FEATURES = {
@@ -155,6 +195,7 @@ export default function ServiceBillingTab({
   setSelectedBrandId,
   showToast,
 }) {
+  const { tGuide } = useLanguage();
   const [category, setCategory] = useState('ecommerce');
   const [orderModeId, setOrderModeId] = useState('order_mode_full_cod');
   const [selectedAddonIds, setSelectedAddonIds] = useState([]);
@@ -254,11 +295,11 @@ export default function ServiceBillingTab({
         currency: 'BDT',
         sourceCurrency: entryCurrency,
         fromServer: hasOverride,
-        description: SERVICE_COPY[def.id] || '',
+        description: SERVICE_COPY[def.id] ? tGuide(SERVICE_COPY[def.id].bn, SERVICE_COPY[def.id].en) : '',
       };
     }
     return map;
-  }, [serverPricingMap, serverCurrency]);
+  }, [serverPricingMap, serverCurrency, tGuide]);
 
   const activeCategoryConfig = CATEGORY_ADDONS[category] || CATEGORY_ADDONS.ecommerce;
   const activePlanMeta = SOCIAL_AGENT_PLANS[category] || SOCIAL_AGENT_PLANS.ecommerce;
@@ -489,7 +530,10 @@ export default function ServiceBillingTab({
             )}
           </div>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Unified 30-day pricing catalog · 1 USD = ৳{USD_TO_BDT} · Dual BDT / USD plain rounding
+            {tGuide(
+              `একীভূত ৩০-দিনের pricing catalog · 1 USD = ৳${USD_TO_BDT} · BDT ও USD-এ সরল হিসাব`,
+              `Unified 30-day pricing catalog · 1 USD = ৳${USD_TO_BDT} · Dual BDT / USD plain rounding`,
+            )}
           </p>
         </div>
 
@@ -787,7 +831,9 @@ export default function ServiceBillingTab({
                         <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
                           Order Mode
                         </span>
-                        <span className="text-[11px] text-slate-400">যেকোনো ১টি select করুন</span>
+                        <span className="text-[11px] text-slate-400">
+                          {tGuide('যেকোনো ১টি select করুন', 'Select any 1 option')}
+                        </span>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {activeCategoryConfig.orderModeIds.map((id) => {

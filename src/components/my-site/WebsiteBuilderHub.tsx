@@ -14,6 +14,7 @@ import {
   pickReadyBrandId,
 } from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 
 interface WebsiteBuilderHubProps {
   user: any;
@@ -32,6 +33,7 @@ export default function WebsiteBuilderHub({
   setSelectedBrandId: setSharedBrandId,
   sharedContext,
 }: WebsiteBuilderHubProps) {
+  const { tGuide } = useLanguage();
   const isSharedMode = Boolean(sharedContext);
   const [activeView, setActiveView] = useState('hub'); // 'hub', 'brand_selection', 'no_code', 'upload'
   const [brands, setBrands] = useState<any[]>(isSharedMode ? [sharedContext!.brand] : suppliedBrands);
@@ -861,7 +863,10 @@ const { row } = await res.json()`}
       <div className="mb-10">
         <h1 className="text-3xl font-bold text-white mb-3">Website Builder Hub</h1>
         <p className="text-slate-400 max-w-2xl text-lg">
-          Build and manage your brand&apos;s storefront with our lightning-fast No-Code builder powered by Social Agent Cloud.
+          {tGuide(
+            'Social Agent Cloud-এর দ্রুত No-Code builder দিয়ে আপনার ব্র্যান্ডের storefront তৈরি ও পরিচালনা করুন।',
+            "Build and manage your brand's storefront with our lightning-fast No-Code builder powered by Social Agent Cloud.",
+          )}
         </p>
       </div>
       <div className="grid grid-cols-1 gap-6">
@@ -877,7 +882,10 @@ const { row } = await res.json()`}
             Build No-Code Website
           </h2>
           <p className="text-slate-400 mb-6 max-w-2xl">
-            Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global Social Agent Edge Network for infinite scalability.
+            {tGuide(
+              'কোনো কোডিং ছাড়াই কয়েক মিনিটে প্রফেশনাল storefront তৈরি করুন। দ্রুত লোডিংয়ের জন্য এটি সরাসরি আমাদের Social Agent Edge Network-এ হোস্ট হয়।',
+              'Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global Social Agent Edge Network for infinite scalability.',
+            )}
           </p>
           <div className="flex items-center text-cyan-400 font-medium group-hover:gap-2 transition-all">
             Start Building <ArrowRight className="w-4 h-4 ml-1" />
