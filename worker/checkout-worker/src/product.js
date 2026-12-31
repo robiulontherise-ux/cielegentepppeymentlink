@@ -34,7 +34,7 @@ export function isDigitalOrder(record) {
   const type = String(record.product_type || '').trim().toLowerCase();
   if (type.startsWith('physical_')) return false;
   const category = String(record.product_category || '').trim().toLowerCase();
-  if (type === 'digital') return true;
+  if (type === 'digital' || type.startsWith('digital_') || type === 'course' || type.startsWith('course_')) return true;
   if (category === 'edtech' || category === 'digital') return true;
   if (String(record.course_id || '').trim()) return true;
   return false;

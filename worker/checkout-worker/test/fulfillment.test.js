@@ -117,6 +117,7 @@ test('deliverDigital creates a Telegram invite with member_limit: 1', async () =
   }));
   try {
     const invoice = makeInvoice({
+      status: 'paid',
       telegram_chat_id: '-1001234567890',
       drive_url: 'https://drive.google.com/file/demo',
     });

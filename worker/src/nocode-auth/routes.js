@@ -356,7 +356,7 @@ button{-webkit-tap-highlight-color:transparent}
   var tgActions = document.getElementById('tgActions');
   var tgOpenLink = document.getElementById('tgOpenLink');
   var tgVerifyBtn = document.getElementById('tgVerifyBtn');
-  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '', tgPollTimer: null, tgPollAttempts: 0 };
+  var state = { signupEmail: '', signupToken: '', forgotEmail: '', forgotToken: '', tgChallengeId: '', tgLoginUrl: '', tgPollTimer: null, tgPollAttempts: 0, tgVerifying: false, tgRedirecting: false };
   var COPY = {
     signin: ['Welcome back', 'Sign in to continue', 'Sign in with your email and password.', 'Sign In'],
     signup: ['Create your account', 'Join the platform', 'Use your email to receive a secure verification code.', 'Sign Up'],
@@ -398,6 +398,8 @@ button{-webkit-tap-highlight-color:transparent}
     stopTelegramPoll();
     state.tgChallengeId = '';
     state.tgLoginUrl = '';
+    state.tgVerifying = false;
+    state.tgRedirecting = false;
     if (tgActions) tgActions.classList.add('hide');
     if (tgOpenLink) tgOpenLink.setAttribute('href', '#');
     if (tgStartBtn) {
@@ -566,10 +568,12 @@ button{-webkit-tap-highlight-color:transparent}
   });
 
   function checkTelegramVerify(manual) {
+    if (state.tgRedirecting || state.tgVerifying) return;
     if (!state.tgChallengeId) {
       if (manual) show('Request a Telegram login link first.', false);
       return;
     }
+    state.tgVerifying = true;
     if (manual && tgVerifyBtn) tgVerifyBtn.disabled = true;
     if (manual) show('Checking Telegram confirmation...', true);
     post('/api/auth/nc/telegram/verify', {
@@ -577,6 +581,8 @@ button{-webkit-tap-highlight-color:transparent}
       return_to: RETURN_TO,
       challenge_id: state.tgChallengeId,
     }).then(function (result) {
+      state.tgVerifying = false;
+      if (state.tgRedirecting) return;
       if (result.ok && result.data.status === 'pending') {
         if (manual) {
           if (tgVerifyBtn) tgVerifyBtn.disabled = false;
@@ -585,6 +591,7 @@ button{-webkit-tap-highlight-color:transparent}
         return;
       }
       if (result.ok && result.data.redirect_url) {
+        state.tgRedirecting = true;
         stopTelegramPoll();
         finish(result);
         return;
@@ -599,7 +606,8 @@ button{-webkit-tap-highlight-color:transparent}
         fail(result, 'Unable to verify Telegram login.');
       }
     }).catch(function () {
-      if (manual) {
+      state.tgVerifying = false;
+      if (manual && !state.tgRedirecting) {
         if (tgVerifyBtn) tgVerifyBtn.disabled = false;
         show('Unable to reach the server. Please try again.', false);
       }
