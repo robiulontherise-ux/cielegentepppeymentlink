@@ -528,6 +528,35 @@ export const PAY_WRITE_ROUTES = [
         });
         return { ok: true, deleted: id };
       }
+      // Website-only clients (nocode_website active or site_payment explicitly off/expired
+      // without active non-expired site_payment) cannot create payment links.
+      // Legacy accounts with no services record stay unaffected.
+      const servicesState = await readKvJson(PAY_KV(env), `client:${clientId}:services`).catch(() => null);
+      if (servicesState && typeof servicesState === 'object') {
+        const services = servicesState.services && typeof servicesState.services === 'object' ? servicesState.services : null;
+        if (services && Object.keys(services).length > 0) {
+          const isEntActive = (entry) => {
+            if (!entry || typeof entry !== 'object') return false;
+            const st = String(entry.status || '').trim().toLowerCase();
+            if (!(st === 'on' || st === 'active' || entry.active === true)) return false;
+            const rawExp = String(entry.expires_at || '').trim();
+            if (!rawExp) return true;
+            const expMs = Date.parse(rawExp);
+            return Number.isFinite(expMs) && expMs > Date.now();
+          };
+          const sitePaymentEntry = services.site_payment;
+          const sitePaymentActive = isEntActive(sitePaymentEntry);
+          const hasExplicitOff = Boolean(sitePaymentEntry && typeof sitePaymentEntry === 'object');
+          const hasNocodeWebsite = isEntActive(services.nocode_website);
+          if (!sitePaymentActive && (hasNocodeWebsite || hasExplicitOff)) {
+            return jsonError(
+              402,
+              'site_payment_required',
+              'Activate Payment service to create payment links and accept orders.',
+            );
+          }
+        }
+      }
       const source = { ...(body?.row || body), brand_id: brandId, client_id: clientId, brand_unique_code: brandCode };
       const normalized = normalizePaymentLink({
         ...source,

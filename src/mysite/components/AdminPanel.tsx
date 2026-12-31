@@ -4783,8 +4783,7 @@ ${effectiveContent}`
                             .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-(?:video-embed|buy-btn-wrap)")[^>]*>)/i)
                             .map((s) => s.trim())
                             .filter(Boolean);
-                          const hasMediaOrMulti = rawBlocks.length >= 2 || rawBlocks.some((b) => /<(?:img|video|iframe)\b|sa-(?:video-btn-details|buy-btn-wrap)/i.test(b));
-                          if (!hasMediaOrMulti) return null;
+                          if (rawBlocks.length === 0) return null;
                           const commitReorder = (nextBlocks: string[]) => {
                             setPostContent(nextBlocks.join('\n\n'));
                           };
@@ -4803,14 +4802,17 @@ ${effectiveContent}`
                               return updated;
                             });
                           };
+                          const unwrapAnim = (html: string): { animClass: string; inner: string } => {
+                            const m = /^<(?:div|span)\s+class="(sa-anim-[a-z-]+)">([\s\S]*)<\/(?:div|span)>$/i.exec(html.trim());
+                            return m ? { animClass: m[1], inner: m[2] } : { animClass: '', inner: html };
+                          };
                           const applyAnimToBlock = (idx: number) => {
                             const opt = TEXT_ANIMATION_OPTIONS.find((item) => item.id === textAnimChoice);
                             const next = [...rawBlocks];
-                            const stripped = next[idx]
-                              .replace(/^<(?:div|span)\s+class="sa-anim-[a-z-]+">([\s\S]*)<\/(?:div|span)>$/i, '$1');
+                            const { inner } = unwrapAnim(next[idx]);
                             next[idx] = opt && opt.className
-                              ? `<div class="${opt.className}">${stripped}</div>`
-                              : stripped;
+                              ? `<div class="${opt.className}">${inner}</div>`
+                              : inner;
                             commitReorder(next);
                             showNotice(opt && opt.className ? `Applied ${opt.label} to block ${idx + 1}.` : `Cleared animation on block ${idx + 1}.`);
                           };
@@ -4836,22 +4838,32 @@ ${effectiveContent}`
                             commitReorder(next);
                           };
                           const parseTextBlockStyle = (blk: string) => {
-                            const wrapMatch = /^<div\s+data-sa-tb="1"\s+style="([^"]*)">([\s\S]*)<\/div>$/i.exec(blk);
-                            const legacyAlignMatch = !wrapMatch ? /^<div\s+style="text-align:(left|center|right);">([\s\S]*)<\/div>$/i.exec(blk) : null;
+                            const outerAnim = unwrapAnim(blk);
+                            const target = outerAnim.inner;
+                            const wrapMatch = /^<div\s+data-sa-tb="1"\s+style="([^"]*)">([\s\S]*)<\/div>$/i.exec(target.trim());
+                            const legacyAlignMatch = !wrapMatch ? /^<div\s+style="text-align:(left|center|right);">([\s\S]*)<\/div>$/i.exec(target.trim()) : null;
                             const styleStr = wrapMatch ? wrapMatch[1] : '';
-                            const inner = wrapMatch ? wrapMatch[2] : (legacyAlignMatch ? legacyAlignMatch[2] : blk);
+                            const rawInner = wrapMatch ? wrapMatch[2] : (legacyAlignMatch ? legacyAlignMatch[2] : target);
+                            const innerAnim = unwrapAnim(rawInner);
+                            const animClass = outerAnim.animClass || innerAnim.animClass;
+                            const inner = innerAnim.inner;
                             const alignMatch = /text-align\s*:\s*(left|center|right)/i.exec(styleStr);
                             const align: 'left' | 'center' | 'right' = alignMatch
                               ? (alignMatch[1].toLowerCase() as 'left' | 'center' | 'right')
                               : (legacyAlignMatch ? (legacyAlignMatch[1].toLowerCase() as 'left' | 'center' | 'right') : 'left');
-                            const sizeMatch = /font-size\s*:\s*(\d+)px/i.exec(styleStr);
-                            const fontSize = sizeMatch ? Math.max(12, Math.min(64, Number(sizeMatch[1]))) : 16;
+                            const sizeMatch = /font-size\s*:\s*(\d+(?:\.\d+)?)px/i.exec(styleStr);
+                            const fontSize = sizeMatch ? Math.max(12, Math.min(64, Math.round(Number(sizeMatch[1])))) : 16;
                             const offsetMatch = /padding-(?:left|right)\s*:\s*(\d+)%/i.exec(styleStr);
                             const offsetPct = offsetMatch ? Math.max(0, Math.min(60, Number(offsetMatch[1]))) : 0;
                             const colorMatch = /(?:^|;)\s*color\s*:\s*(#[0-9a-fA-F]{3,6})/i.exec(styleStr);
                             const color = colorMatch ? colorMatch[1] : '';
-                            return { inner, align, fontSize, offsetPct, color, hasCustomSize: Boolean(sizeMatch) };
+                            return { inner, animClass, align, fontSize, offsetPct, color, hasCustomSize: Boolean(sizeMatch) };
                           };
+                          const stripOverridingFontSizes = (html: string) =>
+                            html
+                              .replace(/\s+size=["'][1-7]["']/gi, '')
+                              .replace(/\b(font-size|line-height)\s*:\s*[^;"']+;?/gi, '')
+                              .replace(/\s+style=["']\s*["']/gi, '');
                           const updateTextBlockStyle = (
                             idx: number,
                             patch: { align?: 'left' | 'center' | 'right'; fontSize?: number; offsetPct?: number; color?: string },
@@ -4866,16 +4878,18 @@ ${effectiveContent}`
                             if (fontSize > 0) rules.push(`font-size:${fontSize}px;line-height:1.35`);
                             if (offsetPct > 0) rules.push(align === 'right' ? `padding-right:${offsetPct}%` : `padding-left:${offsetPct}%`);
                             if (color && /^#[0-9a-fA-F]{3,6}$/.test(color)) rules.push(`color:${color}`);
-                            next[idx] = `<div data-sa-tb="1" style="${rules.join(';')};">${cur.inner}</div>`;
+                            const cleanedInner = patch.fontSize !== undefined ? stripOverridingFontSizes(cur.inner) : cur.inner;
+                            const wrappedTb = `<div data-sa-tb="1" style="${rules.join(';')};">${cleanedInner}</div>`;
+                            next[idx] = cur.animClass ? `<div class="${cur.animClass}">${wrappedTb}</div>` : wrappedTb;
                             commitReorder(next);
                           };
                           return (
                             <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-[11px] font-bold text-slate-200">Blocks: Size, Position, Hide &amp; Order ({rawBlocks.length})</span>
-                                <span className="text-[10px] text-slate-400">Drag or ↑/↓ · Image zoom 20%–100% · Hide in editor only · Text size &amp; offset</span>
+                                <span className="text-[10px] text-slate-400">Drag or ↑/↓ · Image controls on header bar · Text size 12px–64px</span>
                               </div>
-                              <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                              <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
                                 {rawBlocks.map((blk, bi) => {
                                   const isImg = /<img\b/i.test(blk);
                                   const isBuyBtn = /sa-buy-btn-wrap/i.test(blk);
@@ -4883,9 +4897,93 @@ ${effectiveContent}`
                                   const isHiddenInEditor = Boolean(hiddenEditorBlocks[bi]);
                                   const plain = blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
                                   const label = isBuyBtn ? (plain || 'Buy / Enroll button') : isVid ? 'Video block' : isImg ? 'Image block' : (plain.slice(0, 60) || 'Text block');
-                                  const imgWidthMatch = isImg ? /width\s*:\s*(\d+)%/i.exec(blk) : null;
+                                  const imgStyleStr = isImg ? (/style=["']([^"']*)["']/i.exec(blk)?.[1] || '') : '';
+                                  const imgWidthMatch = isImg ? /(?:^|;)\s*width\s*:\s*(\d+)%/i.exec(imgStyleStr) : null;
                                   const imgWidthPct = imgWidthMatch ? Math.max(20, Math.min(100, Number(imgWidthMatch[1]))) : 100;
+                                  const imgAlign: 'left' | 'center' | 'right' = imgStyleStr.includes('12px auto 12px 0') || imgStyleStr.includes('auto 12px 0')
+                                    ? 'left'
+                                    : imgStyleStr.includes('12px 0 12px auto') || imgStyleStr.includes('0 12px auto')
+                                      ? 'right'
+                                      : 'center';
                                   const tbStyle = !isImg && !isVid && !isBuyBtn ? parseTextBlockStyle(blk) : null;
+
+                                  if (isImg) {
+                                    const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
+                                    const safeThumbSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
+                                    return (
+                                      <div
+                                        key={bi}
+                                        draggable
+                                        onDragStart={() => setDragBlockIdx(bi)}
+                                        onDragOver={(ev) => ev.preventDefault()}
+                                        onDrop={() => {
+                                          if (dragBlockIdx !== null) moveBlock(dragBlockIdx, bi);
+                                          setDragBlockIdx(null);
+                                        }}
+                                        onDragEnd={() => setDragBlockIdx(null)}
+                                        className={`rounded-lg border overflow-hidden cursor-grab active:cursor-grabbing ${
+                                          dragBlockIdx === bi ? 'border-indigo-500 bg-indigo-500/15' : 'border-emerald-500/30 bg-slate-950/90'
+                                        }`}
+                                      >
+                                        {/* Unmistakable Image Header Bar */}
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-slate-900 border-b border-slate-800">
+                                          <div className="flex items-center gap-1.5 min-w-0">
+                                            <span className="font-mono text-[10px] text-slate-500">{bi + 1}.</span>
+                                            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase bg-emerald-500/15 text-emerald-300 shrink-0">Image</span>
+                                            <span className="text-[10px] font-mono text-emerald-300">{imgWidthPct}%</span>
+                                            {isHiddenInEditor && <span className="text-[10px] text-slate-400 italic">(hidden in editor)</span>}
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-1 shrink-0">
+                                            <button type="button" disabled={bi === 0} onClick={() => moveBlock(bi, bi - 1)} className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-35" aria-label="Move image up" title="Move Up">↑</button>
+                                            <button type="button" disabled={bi === rawBlocks.length - 1} onClick={() => moveBlock(bi, bi + 1)} className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-white text-[10px] font-bold cursor-pointer disabled:opacity-35" aria-label="Move image down" title="Move Down">↓</button>
+                                            <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'left' })} className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${imgAlign === 'left' ? 'bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Left">L</button>
+                                            <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'center' })} className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${imgAlign === 'center' ? 'bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Center">C</button>
+                                            <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'right' })} className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${imgAlign === 'right' ? 'bg-emerald-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`} title="Align Right">R</button>
+                                            <button type="button" onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct - 5 })} className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold leading-none cursor-pointer" aria-label="Zoom image out" title="Zoom out (-5%)">−</button>
+                                            <button type="button" onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct + 5 })} className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold leading-none cursor-pointer" aria-label="Zoom image in" title="Zoom in (+5%)">+</button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setHiddenEditorBlocks((prev) => ({ ...prev, [bi]: !prev[bi] }))}
+                                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                                                isHiddenInEditor
+                                                  ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/40'
+                                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-100'
+                                              }`}
+                                              title="Hides image only inside editor — always visible on Live Preview & live post"
+                                              aria-label={isHiddenInEditor ? 'Show in Editor' : 'Hide in Editor'}
+                                            >
+                                              {isHiddenInEditor ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                              <span>{isHiddenInEditor ? 'Show' : 'Hide'}</span>
+                                            </button>
+                                          </div>
+                                        </div>
+                                        <div className="flex items-center gap-2.5 px-2.5 py-2">
+                                          {!isHiddenInEditor && safeThumbSrc && (
+                                            <img src={safeThumbSrc} alt="" className="w-10 h-8 rounded object-contain bg-slate-900 border border-slate-700 shrink-0" />
+                                          )}
+                                          <input
+                                            type="range"
+                                            min={20}
+                                            max={100}
+                                            step={5}
+                                            value={imgWidthPct}
+                                            onChange={(ev) => updateImageBlockStyle(bi, { widthPct: Number(ev.target.value) })}
+                                            className="flex-1 max-w-[160px] accent-emerald-500 cursor-pointer"
+                                            aria-label="Image width percent"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() => applyAnimToBlock(bi)}
+                                            className="ml-auto px-1.5 py-0.5 rounded bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                                            title="Apply selected Give Animation style to this block"
+                                          >
+                                            Animate
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  }
+
                                   return (
                                     <div
                                       key={bi}
@@ -4903,69 +5001,13 @@ ${effectiveContent}`
                                     >
                                       <span className="font-mono text-[10px] text-slate-500 w-5">{bi + 1}.</span>
                                       <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                        isBuyBtn ? 'bg-amber-500/15 text-amber-300' : isVid ? 'bg-cyan-500/15 text-cyan-300' : isImg ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-300'
+                                        isBuyBtn ? 'bg-amber-500/15 text-amber-300' : isVid ? 'bg-cyan-500/15 text-cyan-300' : 'bg-slate-800 text-slate-300'
                                       }`}>
-                                        {isBuyBtn ? 'CTA' : isVid ? 'Video' : isImg ? 'Image' : 'Text'}
+                                        {isBuyBtn ? 'CTA' : isVid ? 'Video' : 'Text'}
                                       </span>
-                                      {isImg && !isHiddenInEditor && (() => {
-                                        const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
-                                        const safeThumbSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
-                                        return safeThumbSrc ? (
-                                          <img src={safeThumbSrc} alt="" className="w-8 h-6 rounded object-contain bg-slate-900 border border-slate-700 shrink-0" />
-                                        ) : null;
-                                      })()}
                                       <span className={`truncate flex-1 min-w-[90px] ${isHiddenInEditor ? 'text-slate-500 italic' : 'text-slate-200'}`}>
                                         {label}{isHiddenInEditor ? ' (hidden in editor)' : ''}
                                       </span>
-                                      {isImg && (
-                                        <div className="flex flex-wrap items-center gap-1 shrink-0" title="Image zoom (20%–100%) and visibility in editor">
-                                          <button
-                                            type="button"
-                                            onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct - 5 })}
-                                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
-                                            aria-label="Zoom image out"
-                                            title="Zoom out (-5%)"
-                                          >
-                                            −
-                                          </button>
-                                          <input
-                                            type="range"
-                                            min={20}
-                                            max={100}
-                                            step={5}
-                                            value={imgWidthPct}
-                                            onChange={(ev) => updateImageBlockStyle(bi, { widthPct: Number(ev.target.value) })}
-                                            className="w-16 accent-emerald-500 cursor-pointer"
-                                            aria-label="Image width percent"
-                                          />
-                                          <button
-                                            type="button"
-                                            onClick={() => updateImageBlockStyle(bi, { widthPct: imgWidthPct + 5 })}
-                                            className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold leading-none cursor-pointer"
-                                            aria-label="Zoom image in"
-                                            title="Zoom in (+5%)"
-                                          >
-                                            +
-                                          </button>
-                                          <span className="text-[10px] font-mono text-emerald-300 w-8 text-center">{imgWidthPct}%</span>
-                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'left' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Left">L</button>
-                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'center' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Center">C</button>
-                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'right' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Right">R</button>
-                                          <button
-                                            type="button"
-                                            onClick={() => setHiddenEditorBlocks((prev) => ({ ...prev, [bi]: !prev[bi] }))}
-                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer ${
-                                              isHiddenInEditor
-                                                ? 'bg-emerald-600/25 text-emerald-200 border border-emerald-500/40'
-                                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                                            }`}
-                                            title="Hides image only inside editor — always visible on Live Preview & live post"
-                                          >
-                                            {isHiddenInEditor ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                                            <span>{isHiddenInEditor ? 'Show in Editor' : 'Hide in Editor'}</span>
-                                          </button>
-                                        </div>
-                                      )}
                                       {tbStyle && (
                                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                           <div className="flex items-center gap-0.5" title="Text font size (12px–64px)">

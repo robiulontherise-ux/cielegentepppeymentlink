@@ -2017,6 +2017,12 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams'),
   },
   {
+    method: 'POST',
+    path: '/nc-admin/exams/pdf-upload',
+    rawBody: true,
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams/pdf-upload', { raw: true }),
+  },
+  {
     method: 'DELETE',
     path: '/nc-admin/exams',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/exams'),

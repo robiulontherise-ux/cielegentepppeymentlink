@@ -813,12 +813,103 @@ export function applyRecordingToCourse(course, {
 }
 
 
+function sanitizeCredential(value, max = 256, { stripBearer = false } = {}) {
+  let out = String(value === null || value === undefined ? '' : value).trim();
+  if ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith("'") && out.endsWith("'"))) {
+    out = out.slice(1, -1).trim();
+  }
+  if (stripBearer) {
+    out = out.replace(/^Bearer\s+/i, '').trim();
+  }
+  return out.slice(0, max);
+}
+
+// Formats an upstream Cloudflare RealtimeKit HTTP error safely without ever printing secrets/tokens.
+export function formatRealtimeKitError({ status = 0, data = null } = {}) {
+  const httpStatus = Number(status) || 0;
+  const firstErr = Array.isArray(data?.errors) ? data.errors[0] : null;
+  const cfCode = firstErr && firstErr.code !== undefined && firstErr.code !== null ? String(firstErr.code).trim() : '';
+  const rawMsg = String(firstErr?.message || data?.message || data?.error || '').trim().slice(0, 180);
+  const codeTag = cfCode ? ` code ${cfCode}` : '';
+  const msgPart = rawMsg ? ` (${rawMsg})` : '';
+  if (httpStatus === 401 || cfCode === '10000' || /authentication error|invalid token|unauthorized/i.test(rawMsg)) {
+    return {
+      code: 'realtimekit_auth_failed',
+      upstream_status: httpStatus || 401,
+      upstream_code: cfCode || '10000',
+      message: `realtimekit_auth_failed: HTTP ${httpStatus || 401}${codeTag}${msgPart}. Verify REALTIMEKIT_API_TOKEN is a Cloudflare API Token with RealtimeKit Edit permission (not a legacy Basic secret) matching REALTIMEKIT_ACCOUNT_ID and REALTIMEKIT_APP_ID.`,
+    };
+  }
+  if (httpStatus === 403) {
+    return {
+      code: 'realtimekit_forbidden',
+      upstream_status: 403,
+      upstream_code: cfCode,
+      message: `realtimekit_forbidden: HTTP 403${codeTag}${msgPart}. Check that REALTIMEKIT_API_TOKEN includes RealtimeKit Edit scope for this account and app.`,
+    };
+  }
+  return {
+    code: 'realtimekit_api_error',
+    upstream_status: httpStatus || 502,
+    upstream_code: cfCode,
+    message: `realtimekit_api_error: HTTP ${httpStatus || 502}${codeTag}${msgPart || ' (Live room could not be created.)'}`,
+  };
+}
+
+// Pure payment-service gate helper for website-only clients.
+// Legacy / existing accounts with no services record or no explicit nocode_website entry
+// stay unaffected (allowed: true). Only clients whose services record explicitly enables
+// nocode_website (or explicitly disables site_payment) without an active non-expired
+// site_payment entitlement are blocked from creating payment links / accepting checkout orders.
+export const SITE_PAYMENT_REQUIRED_MESSAGE = 'Activate Payment service to create payment links and accept orders.';
+
+function isEntitlementActive(entry, now = Date.now()) {
+  if (!entry || typeof entry !== 'object') return false;
+  const status = String(entry.status || '').trim().toLowerCase();
+  const flaggedOn = status === 'on' || status === 'active' || entry.active === true;
+  if (!flaggedOn) return false;
+  const rawExpiry = String(entry.expires_at || '').trim();
+  if (!rawExpiry) return true;
+  const expiresMs = Date.parse(rawExpiry);
+  return Number.isFinite(expiresMs) && expiresMs > now;
+}
+
+export function checkSitePaymentGate(servicesState, now = Date.now()) {
+  if (!servicesState || typeof servicesState !== 'object') {
+    return { allowed: true, reason: 'no_services_record' };
+  }
+  const services = servicesState.services && typeof servicesState.services === 'object'
+    ? servicesState.services
+    : null;
+  if (!services || Object.keys(services).length === 0) {
+    return { allowed: true, reason: 'empty_services' };
+  }
+  const sitePaymentEntry = services.site_payment;
+  if (isEntitlementActive(sitePaymentEntry, now)) {
+    return { allowed: true, reason: 'site_payment_active' };
+  }
+  const hasExplicitPaymentOff = Boolean(sitePaymentEntry && typeof sitePaymentEntry === 'object');
+  const hasNocodeWebsite = isEntitlementActive(services.nocode_website, now);
+  if (hasNocodeWebsite || hasExplicitPaymentOff) {
+    return {
+      allowed: false,
+      code: 'site_payment_required',
+      reason: hasNocodeWebsite ? 'website_only_no_site_payment' : 'site_payment_inactive_or_expired',
+      message: SITE_PAYMENT_REQUIRED_MESSAGE,
+    };
+  }
+  return { allowed: true, reason: 'legacy_unscoped' };
+}
+
 export function buildRealtimeKitRoomRequest({ accountId, appId, token, title = '' }) {
-  if (!accountId || !appId || !token) return { ok: false, error: 'realtimekit_not_configured' };
+  const cleanAccountId = sanitizeCredential(accountId, 128);
+  const cleanAppId = sanitizeCredential(appId, 128);
+  const cleanToken = sanitizeCredential(token, 512, { stripBearer: true });
+  if (!cleanAccountId || !cleanAppId || !cleanToken) return { ok: false, error: 'realtimekit_not_configured' };
   return {
     ok: true,
-    url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/realtime/kit/${encodeURIComponent(appId)}/meetings`,
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cleanAccountId)}/realtime/kit/${encodeURIComponent(cleanAppId)}/meetings`,
+    headers: { authorization: `Bearer ${cleanToken}`, 'content-type': 'application/json' },
     body: { title: text(title, 120) || 'Live class' },
   };
 }

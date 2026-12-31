@@ -442,6 +442,36 @@ export function ncDeleteExam(site: NcSiteRef | null, courseId: string, examId: s
   );
 }
 
+export async function ncUploadExamPdf(
+  site: NcSiteRef | null,
+  payload: { course_id: string; exam_id?: string; file: File },
+): Promise<NcResult<{ ok: boolean; pdf_key?: string; filename?: string; size_bytes?: number; storage?: string; message?: string; code?: string }>> {
+  const token = getNcSessionToken();
+  const siteHeaders = getNcSiteHeaders(site);
+  if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) {
+    return { ok: false, status: 400, data: { ok: false, message: 'This site has no brand code or hostname configured.' } };
+  }
+  const form = new FormData();
+  form.append('course_id', payload.course_id);
+  if (payload.exam_id) form.append('exam_id', payload.exam_id);
+  form.append('file', payload.file);
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    'x-requested-with': 'nc-admin',
+    ...siteHeaders,
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const path = '/api/nc/v1/admin/exams/pdf-upload';
+  const res = await fetch(resolveNcAdminUrl(path), {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && data?.ok !== false, status: res.status, data };
+}
+
 // Coupons (ecommerce + edtech). Validation and used_count happen on the server.
 export function ncListCoupons(site: NcSiteRef | null) {
   return ncRequest('/api/nc/v1/admin/coupons', { method: 'GET', site });

@@ -45,6 +45,7 @@ import {
   ncSaveExam,
   ncStreamDirectUpload,
   ncUploadEdtechMedia,
+  ncUploadExamPdf,
   ncUploadToDirectUrl,
   ncUploadToPresignedPut,
 } from '../lib/nocodeAdmin';
@@ -155,10 +156,12 @@ interface CourseExamGroup {
   mode: 'mcq' | 'offline';
   duration_mins: number;
   grace_mins?: number;
+  upload_grace_min?: number;
   negative_mark?: number;
   pass_marks?: number;
   status?: 'draft' | 'published';
   questions: ExamQuestionItem[];
+  pdf_key?: string;
   pdf_url?: string;
   updated_at?: string;
 }
@@ -353,7 +356,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [liveClasses, setLiveClasses] = useState<EdTechLiveClass[]>([]);
   const [editingLiveId, setEditingLiveId] = useState<string | null>(null);
   const [liveSubjectId, setLiveSubjectId] = useState('');
+  const [liveClassNumber, setLiveClassNumber] = useState('');
   const [liveTitle, setLiveTitle] = useState('');
+  const [liveScheduleMode, setLiveScheduleMode] = useState<'now' | 'later'>('now');
   const [liveScheduleAt, setLiveScheduleAt] = useState('');
   const [liveJoinUrl, setLiveJoinUrl] = useState('');
   const [liveReplayUrl, setLiveReplayUrl] = useState('');
@@ -384,10 +389,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [examChapter, setExamChapter] = useState('');
   const [examMode, setExamMode] = useState<'mcq' | 'offline'>('mcq');
   const [examDurationMins, setExamDurationMins] = useState('30');
+  const [examUploadGraceMin, setExamUploadGraceMin] = useState('10');
   const [examNegativeMark, setExamNegativeMark] = useState('0');
   const [examPassMarks, setExamPassMarks] = useState('0');
   const [examStatus, setExamStatus] = useState<'published' | 'draft'>('published');
+  const [examPdfKey, setExamPdfKey] = useState('');
+  const [examPdfFilename, setExamPdfFilename] = useState('');
   const [examPdfUrl, setExamPdfUrl] = useState('');
+  const [uploadingExamPdf, setUploadingExamPdf] = useState(false);
   const [examQuestions, setExamQuestions] = useState<ExamQuestionItem[]>([createEmptyQuestion(0)]);
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -419,6 +428,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const videoInputRef = useRef<HTMLInputElement>(null);
   const thumbInputRef = useRef<HTMLInputElement>(null);
   const notesInputRef = useRef<HTMLInputElement>(null);
+  const examPdfInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!thumbFile) {
@@ -540,7 +550,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setLiveClasses([]);
       setEditingLiveId(null);
       setLiveSubjectId('');
+      setLiveClassNumber('');
       setLiveTitle('');
+      setLiveScheduleMode('now');
       setLiveScheduleAt('');
       setLiveJoinUrl('');
       setLiveReplayUrl('');
@@ -572,7 +584,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setLiveClasses(hydrated);
     setEditingLiveId(null);
     setLiveSubjectId('');
+    setLiveClassNumber('');
     setLiveTitle('');
+    setLiveScheduleMode('now');
     setLiveScheduleAt('');
     setLiveJoinUrl('');
     setLiveReplayUrl('');
@@ -619,10 +633,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setExamChapter('');
     setExamMode('mcq');
     setExamDurationMins('30');
+    setExamUploadGraceMin('10');
     setExamNegativeMark('0');
     setExamPassMarks('0');
     setExamStatus('published');
+    setExamPdfKey('');
+    setExamPdfFilename('');
     setExamPdfUrl('');
+    if (examPdfInputRef.current) examPdfInputRef.current.value = '';
     setExamQuestions([createEmptyQuestion(0)]);
     setExamsError(null);
     setExamsSuccess(null);
@@ -1288,7 +1306,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const resetLiveForm = () => {
     setEditingLiveId(null);
     setLiveSubjectId('');
+    setLiveClassNumber('');
     setLiveTitle('');
+    setLiveScheduleMode('now');
     setLiveScheduleAt('');
     setLiveJoinUrl('');
     setLiveReplayUrl('');
@@ -1328,11 +1348,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     if (!selectedCourse) return;
     setLiveError(null);
     setLiveSuccess(null);
-    const title = liveTitle.trim();
+    const rawTitle = liveTitle.trim();
+    const classNum = liveClassNumber.trim();
+    const title = classNum && !new RegExp(`^class\\s*#?\\s*${classNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(rawTitle)
+      ? `Class #${classNum} — ${rawTitle}`
+      : rawTitle;
     const joinClean = liveJoinUrl.trim();
     const replayClean = liveReplayUrl.trim();
-    if (!title) {
-      setLiveError('Please enter a live class title.');
+    if (!rawTitle) {
+      setLiveError('Please enter a session title.');
+      return;
+    }
+    if (liveScheduleMode === 'later' && !liveScheduleAt) {
+      setLiveError('Please pick a date and time for the scheduled session, or switch to Start Live Now.');
       return;
     }
     if (joinClean && !safeHttpsUrl(joinClean)) {
@@ -1344,11 +1372,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       return;
     }
     const entryId = editingLiveId || `live-${Date.now().toString(36).slice(-5)}`;
+    const scheduleIso = liveScheduleMode === 'now'
+      ? new Date().toISOString()
+      : localDatetimeInputToIso(liveScheduleAt);
     const record: EdTechLiveClass = {
       id: entryId,
       subject_id: liveSubjectId,
       title,
-      schedule_at: localDatetimeInputToIso(liveScheduleAt),
+      schedule_at: scheduleIso,
       join_url: joinClean ? safeHttpsUrl(joinClean) : '',
       replay_url: replayClean ? safeHttpsUrl(replayClean) : '',
     };
@@ -1364,7 +1395,17 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const handleEditLiveClass = (entry: EdTechLiveClass) => {
     setEditingLiveId(entry.id);
     setLiveSubjectId(entry.subject_id || '');
-    setLiveTitle(entry.title || '');
+    const classMatch = /^Class\s*#?([A-Za-z0-9.-]+)\s*[—–-]\s*(.+)$/i.exec(entry.title || '');
+    if (classMatch) {
+      setLiveClassNumber(classMatch[1]);
+      setLiveTitle(classMatch[2]);
+    } else {
+      setLiveClassNumber('');
+      setLiveTitle(entry.title || '');
+    }
+    const schedMs = entry.schedule_at ? Date.parse(entry.schedule_at) : NaN;
+    const isFuture = Number.isFinite(schedMs) && schedMs > Date.now() + 60 * 1000;
+    setLiveScheduleMode(isFuture ? 'later' : 'now');
     setLiveScheduleAt(toLocalDatetimeInput(entry.schedule_at || ''));
     setLiveJoinUrl(entry.join_url || '');
     setLiveReplayUrl(entry.replay_url || '');
@@ -1383,14 +1424,20 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     await persistLiveClasses(nextList, `Deleted live class "${entry.title || 'session'}".`);
   };
 
-  const sanitizeLiveError = (status: number, data?: { configured?: boolean; message?: string; code?: string }) => {
+  const sanitizeLiveError = (status: number, data?: { configured?: boolean; state?: string; message?: string; code?: string; upstream_status?: number; upstream_code?: string | number }) => {
     if (data?.configured === false || data?.state === 'clean_setup') {
       return 'Built-in live rooms are not activated on this site yet. Paste your Zoom, Google Meet, or YouTube Live https:// link below and click Add Live Class.';
     }
     if (data?.code === 'quota_exhausted' || status === 402) {
       return data?.message || 'Live class minutes are exhausted. Top up your plan to start a new live class.';
     }
+    if (data?.code === 'realtimekit_auth_failed' || data?.code === 'realtimekit_forbidden' || data?.code === 'realtimekit_api_error') {
+      return String(data.message || `${data.code}: HTTP ${data.upstream_status || status || 502}`).trim();
+    }
     const raw = String(data?.message || '').trim();
+    if (/realtimekit_(?:auth_failed|forbidden|api_error)/i.test(raw)) {
+      return raw;
+    }
     if (/REALTIMEKIT|ACCOUNT_ID|API_TOKEN|APP_ID|R2_|Cloudflare|Worker/i.test(raw)) {
       return 'Built-in live rooms are not activated on this site yet. Paste a Zoom, Google Meet, or YouTube Live https:// link instead.';
     }
@@ -1516,10 +1563,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setExamChapter(group.chapter || '');
     setExamMode(group.mode === 'offline' ? 'offline' : 'mcq');
     setExamDurationMins(String(group.duration_mins || 30));
+    setExamUploadGraceMin(String(group.upload_grace_min ?? group.grace_mins ?? 10));
     setExamNegativeMark(String(group.negative_mark || 0));
     setExamPassMarks(String(group.pass_marks ?? 0));
     setExamStatus(group.status === 'draft' ? 'draft' : 'published');
+    setExamPdfKey(group.pdf_key || '');
+    setExamPdfFilename(group.pdf_key ? (group.pdf_key.split('/').pop() || 'question-paper.pdf') : '');
     setExamPdfUrl(group.pdf_url || '');
+    if (examPdfInputRef.current) examPdfInputRef.current.value = '';
     setExamQuestions(
       Array.isArray(group.questions) && group.questions.length > 0
         ? group.questions.map((q, i) => ({
@@ -1538,6 +1589,45 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     );
     setExamsError(null);
     setExamsSuccess(null);
+  };
+
+  const handleUploadExamPdf = async (file: File | null) => {
+    if (!file || !selectedCourse) return;
+    setExamsError(null);
+    setExamsSuccess(null);
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      setExamsError('Please choose a valid PDF file (.pdf).');
+      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setExamsError('Question PDF must be 25 MB or smaller.');
+      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+      return;
+    }
+    const targetExamId = editingExamId || slugifyId(examTitle.trim(), `exam-${Date.now().toString(36).slice(-5)}`);
+    setUploadingExamPdf(true);
+    try {
+      const res = await ncUploadExamPdf(siteRef, {
+        course_id: selectedCourse.course_id,
+        exam_id: targetExamId,
+        file,
+      });
+      if (!res.ok || !res.data?.pdf_key) {
+        setExamsError(mapUploadError(res.status, res.data?.message || 'Could not upload PDF privately to EXAM_FILES.', res.data?.code));
+        return;
+      }
+      setExamPdfKey(res.data.pdf_key);
+      setExamPdfFilename(res.data.filename || file.name);
+      setExamPdfUrl('');
+      setExamsSuccess(`Uploaded "${res.data.filename || file.name}" privately to EXAM_FILES. Click Save Exam to attach it.`);
+    } catch (err: any) {
+      setExamsError(err?.message || 'Failed to upload question PDF.');
+    } finally {
+      setUploadingExamPdf(false);
+      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+    }
   };
 
   const handleDeleteExam = async (group: CourseExamGroup) => {
@@ -1583,13 +1673,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setExamsError('Please enter an exam or quiz title.');
       return;
     }
+    const cleanPdfKey = examPdfKey.trim();
     const cleanPdf = examPdfUrl.trim();
-    if (examMode === 'offline' && cleanPdf && !safeHttpsUrl(cleanPdf)) {
-      setExamsError('Exam PDF URL must start with https://');
+    if (examMode === 'offline' && !cleanPdfKey && !cleanPdf) {
+      setExamsError('Please upload a question paper PDF privately to EXAM_FILES before saving.');
+      return;
+    }
+    if (examMode === 'offline' && !cleanPdfKey && cleanPdf && !safeHttpsUrl(cleanPdf)) {
+      setExamsError('Legacy exam PDF URL must start with https://');
       return;
     }
     const examId = editingExamId || slugifyId(title, `exam-${Date.now().toString(36).slice(-5)}`);
     const durationMinsVal = Math.min(Math.max(Math.floor(Number(examDurationMins) || 30), 1), 1440);
+    const graceMinsVal = Math.min(Math.max(Math.floor(Number(examUploadGraceMin) || 0), 0), 180);
     const negMarkVal = Math.max(0, Number(examNegativeMark) || 0);
     const passMarksVal = Math.min(Math.max(0, Math.round((Number(examPassMarks) || 0) * 100) / 100), 10000);
     const cleanQuestions = examMode === 'mcq'
@@ -1619,11 +1715,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         chapter: examChapter.trim(),
         mode: examMode,
         duration_mins: durationMinsVal,
+        grace_mins: graceMinsVal,
+        upload_grace_min: graceMinsVal,
         negative_mark: negMarkVal,
         pass_marks: passMarksVal,
         status: examStatus,
         questions: cleanQuestions,
-        pdf_url: examMode === 'offline' && cleanPdf ? safeHttpsUrl(cleanPdf) : '',
+        pdf_key: examMode === 'offline' ? cleanPdfKey : '',
+        pdf_url: examMode === 'offline' && !cleanPdfKey && cleanPdf ? safeHttpsUrl(cleanPdf) : '',
       });
       if (!res.ok) {
         setExamsError(mapUploadError(res.status, res.data?.message));
@@ -2798,9 +2897,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       )}
                     </div>
 
-                    <div className="grid sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject (optional)</label>
+                    <div className="grid sm:grid-cols-12 gap-3">
+                      <div className="sm:col-span-4">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject</label>
                         <select
                           value={liveSubjectId}
                           onChange={(e) => setLiveSubjectId(e.target.value)}
@@ -2812,56 +2911,90 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           ))}
                         </select>
                       </div>
-                      <div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Class # <span className="text-slate-500">(optional)</span></label>
+                        <input
+                          type="text"
+                          value={liveClassNumber}
+                          onChange={(e) => setLiveClassNumber(e.target.value)}
+                          placeholder="01"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                      <div className="sm:col-span-6">
                         <label className="block text-[11px] font-medium text-slate-300 mb-1">Session Title *</label>
                         <input
                           type="text"
                           required
                           value={liveTitle}
                           onChange={(e) => setLiveTitle(e.target.value)}
-                          placeholder="Week 3 Live Q&A & Problem Solving"
+                          placeholder="Live Q&A & Problem Solving"
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
                         />
                       </div>
-                      <div>
-                        <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="text-[11px] font-medium text-slate-300">Date &amp; Time</label>
-                          <span className="text-[10px] font-mono text-sky-300">{getLocalTzLabel()}</span>
-                        </div>
-                        <input
-                          type="datetime-local"
-                          value={liveScheduleAt}
-                          onChange={(e) => setLiveScheduleAt(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
-                        />
-                        <div className="flex items-center gap-1.5 mt-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()))}
-                            className="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold cursor-pointer"
-                          >
-                            Start Live Now
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setLiveScheduleAt(toLocalDatetimeInput(new Date(Date.now() + 15 * 60 * 1000).toISOString()))}
-                            className="px-2 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 text-[10px] font-bold cursor-pointer"
-                          >
-                            +15 min
-                          </button>
-                        </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLiveScheduleMode('now');
+                            setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()));
+                          }}
+                          className={`whitespace-nowrap px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            liveScheduleMode === 'now'
+                              ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          <Radio className="w-3.5 h-3.5 shrink-0" />
+                          <span>Start Live Now</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLiveScheduleMode('later');
+                            if (!liveScheduleAt || Date.parse(liveScheduleAt) < Date.now()) {
+                              setLiveScheduleAt(toLocalDatetimeInput(new Date(Date.now() + 30 * 60 * 1000).toISOString()));
+                            }
+                          }}
+                          className={`whitespace-nowrap px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            liveScheduleMode === 'later'
+                              ? 'bg-sky-600/25 border-sky-500/60 text-sky-200'
+                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+                          <span>Schedule Later</span>
+                        </button>
                       </div>
+                      {liveScheduleMode === 'later' && (
+                        <div className="max-w-sm pt-1">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="text-[11px] font-medium text-slate-300">Date &amp; Time *</label>
+                            <span className="text-[10px] font-mono text-sky-300">{getLocalTzLabel()}</span>
+                          </div>
+                          <input
+                            type="datetime-local"
+                            required
+                            value={liveScheduleAt}
+                            onChange={(e) => setLiveScheduleAt(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="grid sm:grid-cols-2 gap-3">
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1">
-                          <label className="text-[11px] font-medium text-slate-300">Live Join URL (https:// Zoom / Meet / YouTube Live)</label>
+                          <label className="text-[11px] font-medium text-slate-300">Live Join URL (Zoom / Meet / YouTube Live)</label>
                           <button
                             type="button"
                             disabled={creatingLiveRoom || savingLive}
                             onClick={() => void handleGenerateLiveRoom()}
-                            className="px-2 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                            className="whitespace-nowrap px-2.5 py-1 rounded bg-sky-600/25 hover:bg-sky-600/40 border border-sky-500/40 text-sky-200 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
                           >
                             {creatingLiveRoom ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
                             <span>{creatingLiveRoom ? 'Creating…' : 'Create Live Room'}</span>
@@ -3011,7 +3144,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           <span>{editingExamId ? `Edit Exam: ${editingExamId}` : 'Create Exam or Quiz'}</span>
                         </h4>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Supports auto-graded MCQ and Offline PDF exams with pass marks and Draft/Published visibility. Students see published results at /account/results. (Manual grading UI for offline written scripts is not yet included on this tab.)
+                          Supports auto-graded MCQ and private Offline PDF exams stored in EXAM_FILES R2. Written answer uploads enter the AI auto-evaluation queue (EXAM_EVAL_QUEUE) with server-timed auto-hide and grace upload windows.
                         </p>
                       </div>
                       {editingExamId && (
@@ -3073,7 +3206,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Duration (mins)</label>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Exam Duration (min)</label>
                         <input
                           type="number"
                           min={1}
@@ -3083,17 +3216,31 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Negative Mark</label>
-                        <input
-                          type="number"
-                          min={0}
-                          step="0.25"
-                          value={examNegativeMark}
-                          onChange={(e) => setExamNegativeMark(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
-                        />
-                      </div>
+                      {examMode === 'offline' ? (
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Extra Photo-Upload Grace Time (min)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={180}
+                            value={examUploadGraceMin}
+                            onChange={(e) => setExamUploadGraceMin(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Negative Mark</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.25"
+                            value={examNegativeMark}
+                            onChange={(e) => setExamNegativeMark(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-[11px] font-medium text-slate-300 mb-1">Pass Marks (0 = off)</label>
                         <input
@@ -3120,15 +3267,61 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     </div>
 
                     {examMode === 'offline' ? (
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Question Paper PDF URL (https://)</label>
-                        <input
-                          type="url"
-                          value={examPdfUrl}
-                          onChange={(e) => setExamPdfUrl(e.target.value)}
-                          placeholder="https://.../question-paper.pdf"
-                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
-                        />
+                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-violet-400" />
+                              <span>Question Paper PDF (Private EXAM_FILES R2)</span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 mt-0.5">
+                              Stored privately — served only to enrolled students while their server-side exam timer is running. Auto-hides at timeout.
+                            </p>
+                          </div>
+                          <input
+                            ref={examPdfInputRef}
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="hidden"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] || null;
+                              void handleUploadExamPdf(picked);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={uploadingExamPdf || savingExam}
+                            onClick={() => examPdfInputRef.current?.click()}
+                            className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {uploadingExamPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                            <span>{uploadingExamPdf ? 'Uploading PDF…' : (examPdfKey ? 'Replace Private PDF' : 'Upload Question PDF')}</span>
+                          </button>
+                        </div>
+                        {examPdfKey ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px]">
+                            <div className="flex items-center gap-2 min-w-0 text-emerald-200">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                              <span className="truncate font-semibold">{examPdfFilename || 'question-paper.pdf'}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-[9px] font-bold uppercase text-emerald-300 shrink-0">Stored privately in EXAM_FILES</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => { setExamPdfKey(''); setExamPdfFilename(''); }}
+                              className="text-slate-300 hover:text-red-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : examPdfUrl ? (
+                          <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                            Legacy external PDF link is currently attached. Upload a private PDF above to store it inside EXAM_FILES R2.
+                          </div>
+                        ) : (
+                          <div className="px-3 py-2 rounded-lg border border-dashed border-slate-700 text-[11px] text-slate-400">
+                            No question PDF uploaded yet (max 25 MB, .pdf only).
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="space-y-3">
@@ -3299,6 +3492,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                   {group.mode}
                                 </span>
                                 <span>{group.duration_mins} mins</span>
+                                {group.mode === 'offline' && (
+                                  <span>· +{group.upload_grace_min ?? group.grace_mins ?? 10}m upload grace</span>
+                                )}
+                                {group.mode === 'offline' && group.pdf_key && (
+                                  <span className="text-emerald-300">· Private R2 PDF</span>
+                                )}
                                 {Number(group.pass_marks) > 0 && <span>· Pass: {group.pass_marks}</span>}
                                 {group.mode === 'mcq' && <span>· {group.questions?.length || 0} questions</span>}
                                 {group.subject_name && <span>· {group.subject_name}</span>}

@@ -255,16 +255,68 @@ export function sessionTimeState(session, now = Date.now()) {
   const startedAt = Number(session?.started_at) || 0;
   const deadlineAt = Number(session?.deadline_at) || 0;
   const graceDeadlineAt = Number(session?.grace_deadline_at) || deadlineAt;
-  if (!startedAt || !deadlineAt) return { phase: 'not_started', seconds_left: 0, warning: 0 };
-  if (now >= graceDeadlineAt) return { phase: 'expired', seconds_left: 0, warning: 0 };
+  if (!startedAt || !deadlineAt) {
+    return { phase: 'not_started', seconds_left: 0, warning: 0, started_at: 0, deadline_at: 0, grace_deadline_at: 0 };
+  }
+  if (now >= graceDeadlineAt) {
+    return {
+      phase: 'expired',
+      seconds_left: 0,
+      warning: 0,
+      started_at: startedAt,
+      deadline_at: deadlineAt,
+      grace_deadline_at: graceDeadlineAt,
+    };
+  }
   if (now >= deadlineAt) {
-    return { phase: 'grace', seconds_left: Math.max(Math.floor((graceDeadlineAt - now) / 1000), 0), warning: 1 };
+    return {
+      phase: 'grace',
+      seconds_left: Math.max(Math.floor((graceDeadlineAt - now) / 1000), 0),
+      warning: 1,
+      started_at: startedAt,
+      deadline_at: deadlineAt,
+      grace_deadline_at: graceDeadlineAt,
+    };
   }
   const secondsLeft = Math.max(Math.floor((deadlineAt - now) / 1000), 0);
   const minutesLeft = secondsLeft / 60;
   // The 30 / 15 / 1 minute warning that is currently crossing (0 when none).
   const warning = EXAM_WARNING_MINUTES.find((m) => minutesLeft <= m && minutesLeft > m - 1) || 0;
-  return { phase: 'live', seconds_left: secondsLeft, warning };
+  return {
+    phase: 'live',
+    seconds_left: secondsLeft,
+    warning,
+    started_at: startedAt,
+    deadline_at: deadlineAt,
+    grace_deadline_at: graceDeadlineAt,
+  };
+}
+
+// Server-side guard for private offline exam question PDFs in EXAM_FILES R2.
+// Strictly blocks access once now >= deadline_at (grace / expired) or before Start Exam.
+export function canAccessOfflineExamPdf(session, now = Date.now()) {
+  const state = sessionTimeState(session, now);
+  if (state.phase === 'not_started') {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'exam_not_started',
+      message: 'Click Start Exam first to unlock the question PDF and start your timer.',
+      time_state: state,
+    };
+  }
+  if (state.phase === 'grace' || state.phase === 'expired') {
+    return {
+      allowed: false,
+      status: 403,
+      code: 'exam_time_up',
+      message: state.phase === 'grace'
+        ? 'Exam time is over. The question PDF is now hidden — upload your answer sheet before extra upload time ends.'
+        : 'Exam and extra upload time have ended. The question PDF is closed.',
+      time_state: state,
+    };
+  }
+  return { allowed: true, status: 200, code: 'ok', message: '', time_state: state };
 }
 
 // Official first attempt counts for ranking; every later attempt is a practice/retake.

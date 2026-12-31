@@ -20,6 +20,7 @@ export default function MySiteWorkspace({
   setSelectedBrandId,
   setBrands,
   refreshBrands,
+  onOpenSocialCapiBilling,
 }) {
   const [toast, setToast] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -76,15 +77,14 @@ export default function MySiteWorkspace({
         refreshBrands={refreshBrands}
       />
     );
-  } else if (activeSubSection === 'Server Side Tracking') {
+  } else if (activeSubSection === 'Server Side Tracking' || activeSubSection === 'Social CAPI') {
     content = (
       <ServerSideTrackingSettings
         user={user}
         brands={brands}
         selectedBrandId={selectedBrandId}
         setSelectedBrandId={setSelectedBrandId}
-        setBrands={setBrands}
-        refreshBrands={refreshBrands}
+        onOpenSocialCapiBilling={onOpenSocialCapiBilling}
       />
     );
   } else if (activeSubSection === 'Web Custom Agent') {

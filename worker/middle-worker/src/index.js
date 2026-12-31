@@ -40,6 +40,7 @@ import {
   buildTeacherJoinClaims,
   bytesToGb,
   CALL_RETRY_POLICY,
+  checkSitePaymentGate,
   courseReferencesMediaKey,
   creditQuota,
   EDTECH_MEDIA_PRESET,
@@ -47,6 +48,7 @@ import {
   emptyRoomState,
   emptyStudentCourseProgress,
   ENROLLMENT_MAX_LIST,
+  formatRealtimeKitError,
   importCurriculumFromCourse,
   integrationState,
   isStreamSigningConfigured,
@@ -120,6 +122,7 @@ import {
   buildAnalytics,
   buildExamEvalJob,
   buildRanking,
+  canAccessOfflineExamPdf,
   evaluatePassStatus,
   examQueueFor,
   examReportIndexKey,
@@ -1824,8 +1827,12 @@ export async function handleAdminLiveRoom(request, env) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.success !== true) {
-      const error = new Error(data?.errors?.[0]?.message || 'Live room could not be created.');
+      const formatted = formatRealtimeKitError({ status: response.status, data });
+      const error = new Error(formatted.message);
       error.status = response.status;
+      error.code = formatted.code;
+      error.upstreamCode = formatted.upstream_code;
+      error.upstreamStatus = formatted.upstream_status;
       throw error;
     }
     return data.result || {};
@@ -1841,11 +1848,18 @@ export async function handleAdminLiveRoom(request, env) {
         quota: view,
       }, 503, request, env);
     }
+    const errCode = String(created.error?.code || 'realtimekit_api_error');
+    const upstreamStatus = Number(created.error?.upstreamStatus || created.error?.status || 502);
+    const upstreamCode = String(created.error?.upstreamCode || '');
+    const httpOut = (upstreamStatus === 401 || upstreamStatus === 403) ? 502 : 502;
     return json({
       ok: false,
+      code: errCode,
+      upstream_status: upstreamStatus,
+      ...(upstreamCode ? { upstream_code: upstreamCode } : {}),
       message: String(created.error?.message || 'Live room creation failed.'),
       retry: { attempts: created.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
-    }, 502, request, env);
+    }, httpOut, request, env);
   }
 
   const result = created.value;
@@ -3376,6 +3390,28 @@ async function syncNoCodePostPaylink(request, env, check, record) {
   const clientId = String(
     brandRecord?.client_id || brandRecord?.clientId || check.site?.client_id || check.auth?.clientId || '',
   ).trim().toLowerCase();
+  // Payment-service gate: website-only clients (nocode_website active without active site_payment)
+  // can still publish posts/pages, while payment link creation is blocked cleanly.
+  if (clientId && env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV && typeof env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get === 'function') {
+    try {
+      const rawServices = await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get(`client:${clientId}:services`);
+      if (rawServices) {
+        const servicesState = typeof rawServices === 'string' ? JSON.parse(rawServices) : rawServices;
+        const gate = checkSitePaymentGate(servicesState);
+        if (!gate.allowed) {
+          return {
+            synced: false,
+            status: 'payment_service_required',
+            code: gate.code,
+            reason: gate.reason,
+            message: gate.message,
+          };
+        }
+      }
+    } catch {
+      // Malformed services doc should not break existing active merchants.
+    }
+  }
   const brandId = String(brandRecord?.brand_id || brandRecord?.id || check.site?.brand_id || '').trim();
   const linkId = derivePostLinkId(record.slug, record.link_id);
   const siteUrl = String(check.site?.site_url || '').replace(/\/+$/, '');
@@ -4933,7 +4969,8 @@ export async function handleAccountCourse(request, env, courseIdParam) {
         status: group.status || 'published',
         pass_marks: Number(group.pass_marks) || 0,
         duration_mins: group.duration_mins,
-        has_pdf: Boolean(group.pdf_url),
+        upload_grace_min: Number(group.upload_grace_min ?? 10),
+        has_pdf: Boolean(group.pdf_key || group.pdf_url),
         questions_count: Array.isArray(group.questions) ? group.questions.length : 0,
       })),
   });
@@ -5678,7 +5715,8 @@ export async function handleAccountCourses(request, env) {
         status: group.status || 'published',
         pass_marks: Number(group.pass_marks) || 0,
         duration_mins: group.duration_mins,
-        has_pdf: Boolean(group.pdf_url),
+        upload_grace_min: Number(group.upload_grace_min ?? 10),
+        has_pdf: Boolean(group.pdf_key || group.pdf_url),
         questions_count: Array.isArray(group.questions) ? group.questions.length : 0,
       })),
     });
@@ -5698,8 +5736,50 @@ export async function handleAccountCourseExamPdf(request, env, courseIdParam, ur
   if (access.error) return access.error;
   const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
   const exam = findExamGroup(doc, examId);
+  if (!exam || (!access.admin && exam.status === 'draft')) {
+    return json({ message: 'Exam PDF not found.' }, 404, request, env);
+  }
+  // Enforce server-side timer auto-hide for students once now >= deadline_at.
+  if (!access.admin) {
+    const studentId = String(access.auth.email || '').trim();
+    const stub = examStub(env, { brand: access.brandCode, courseId, examId, studentId });
+    if (stub && typeof stub.getSession === 'function') {
+      const sessionData = await stub.getSession().catch(() => null);
+      const guard = canAccessOfflineExamPdf(sessionData?.session || null, Date.now());
+      if (!guard.allowed) {
+        return json({
+          ok: false,
+          code: guard.code,
+          message: guard.message,
+          time_state: guard.time_state,
+        }, guard.status, request, env);
+      }
+    }
+  }
+  const pdfKey = String(exam.pdf_key || '').trim();
+  const expectedPrefix = `${access.brandCode}/${courseId}/exams/`;
+  if (pdfKey) {
+    if (pdfKey.includes('..') || !pdfKey.startsWith(expectedPrefix)) {
+      return json({ message: 'Invalid exam PDF key.' }, 403, request, env);
+    }
+    if (!env?.EXAM_FILES || typeof env.EXAM_FILES.get !== 'function') {
+      return json({ message: 'Private exam file storage (EXAM_FILES) is not configured.' }, 503, request, env);
+    }
+    const obj = await env.EXAM_FILES.get(pdfKey);
+    if (!obj || !obj.body) return json({ message: 'Exam PDF not found in private storage.' }, 404, request, env);
+    return new Response(obj.body, {
+      status: 200,
+      headers: {
+        'content-type': 'application/pdf',
+        'cache-control': 'private, no-store, max-age=0',
+        'content-disposition': 'inline',
+        'x-content-type-options': 'nosniff',
+        'x-student-id': String(access.auth.email || ''),
+      },
+    });
+  }
   const pdfUrl = exam?.pdf_url || '';
-  if (!exam || !pdfUrl) return json({ message: 'Exam PDF not found.' }, 404, request, env);
+  if (!pdfUrl) return json({ message: 'Exam PDF not found.' }, 404, request, env);
   let upstream;
   try {
     upstream = await fetch(pdfUrl, { redirect: 'follow' });
@@ -5711,12 +5791,84 @@ export async function handleAccountCourseExamPdf(request, env, courseIdParam, ur
     status: 200,
     headers: {
       'content-type': 'application/pdf',
-      'cache-control': 'no-store',
+      'cache-control': 'private, no-store, max-age=0',
       'content-disposition': 'inline',
       'x-content-type-options': 'nosniff',
       'x-student-id': String(access.auth.email || ''),
     },
   });
+}
+
+const EXAM_PDF_MAX_BYTES = 25 * 1024 * 1024;
+
+// POST /api/nc/v1/admin/exams/pdf-upload -> uploads an offline exam question PDF privately into EXAM_FILES R2.
+export async function handleAdminUploadExamPdf(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  if (!env?.EXAM_FILES || typeof env.EXAM_FILES.put !== 'function') {
+    return json({
+      ok: false,
+      code: 'exam_files_not_configured',
+      message: 'Private exam file storage (EXAM_FILES R2) is not configured on this worker.',
+    }, 503, request, env);
+  }
+  const contentType = String(request.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('multipart/form-data')) {
+    return json({ ok: false, message: 'Send a multipart/form-data request with a PDF file field named "file".' }, 400, request, env);
+  }
+  let form;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ ok: false, message: 'Could not parse uploaded PDF form data.' }, 400, request, env);
+  }
+  const courseId = normalizeCourseId(String(form.get('course_id') || ''));
+  const rawExamId = String(form.get('exam_id') || 'exam').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 64) || 'exam';
+  if (!courseId) {
+    return json({ ok: false, message: 'A valid course_id is required.' }, 400, request, env);
+  }
+  const file = form.get('file');
+  if (!file || typeof file.arrayBuffer !== 'function') {
+    return json({ ok: false, message: 'Choose a question paper PDF file to upload.' }, 400, request, env);
+  }
+  const fileName = String(file.name || 'question-paper.pdf').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  const declaredType = String(file.type || '').toLowerCase();
+  if (declaredType && declaredType !== 'application/pdf' && !fileName.toLowerCase().endsWith('.pdf')) {
+    return json({ ok: false, message: 'Only PDF files (.pdf) are allowed for question papers.' }, 415, request, env);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!bytes.length) return json({ ok: false, message: 'Uploaded PDF file is empty.' }, 400, request, env);
+  if (bytes.length > EXAM_PDF_MAX_BYTES) {
+    return json({ ok: false, message: 'Question PDF must be 25 MB or smaller.' }, 413, request, env);
+  }
+  // Check PDF magic header (%PDF-) to reject spoofed non-PDF files.
+  const isPdfMagic = bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  if (!isPdfMagic) {
+    return json({ ok: false, message: 'The uploaded file is not a valid PDF document.' }, 415, request, env);
+  }
+  const pdfKey = `${check.brandCode}/${courseId}/exams/${rawExamId}/question-${Date.now()}.pdf`;
+  try {
+    await env.EXAM_FILES.put(pdfKey, bytes, {
+      httpMetadata: { contentType: 'application/pdf' },
+      customMetadata: {
+        brand_code: check.brandCode,
+        course_id: courseId,
+        exam_id: rawExamId,
+        original_name: fileName,
+        uploaded_by: String(check.auth?.email || ''),
+        uploaded_at: new Date().toISOString(),
+      },
+    });
+  } catch (error) {
+    return json({ ok: false, message: `Private R2 upload failed: ${String(error?.message || error).slice(0, 160)}` }, 502, request, env);
+  }
+  return json({
+    ok: true,
+    pdf_key: pdfKey,
+    filename: fileName,
+    size_bytes: bytes.length,
+    storage: 'EXAM_FILES',
+  }, 201, request, env);
 }
 
 // ---------- EdTech exam routes (MCQ + offline Vision queue + ranking) ----------
@@ -5837,14 +5989,17 @@ export async function handleAdminExamOverride(request, env) {
 }
 
 function parseAnswerImage(dataUrl) {
-  const match = /^data:(image\/(?:png|jpe?g|webp));base64,(.+)$/i.exec(String(dataUrl || '').trim());
+  const match = /^data:(image\/(?:png|jpe?g|webp)|application\/pdf);base64,(.+)$/i.exec(String(dataUrl || '').trim());
   if (!match) return null;
   try {
     const binary = atob(match[2]);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    if (!bytes.length || bytes.length > 5 * 1024 * 1024) return null;
-    return { contentType: match[1], extension: match[1] === 'image/png' ? 'png' : (match[1] === 'image/webp' ? 'webp' : 'jpg'), bytes };
+    const mime = match[1].toLowerCase();
+    const maxBytes = mime === 'application/pdf' ? 15 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (!bytes.length || bytes.length > maxBytes) return null;
+    const extension = mime === 'application/pdf' ? 'pdf' : (mime === 'image/png' ? 'png' : (mime === 'image/webp' ? 'webp' : 'jpg'));
+    return { contentType: mime, extension, bytes };
   } catch {
     return null;
   }
@@ -5878,14 +6033,26 @@ export async function handleExamStart(request, env) {
     live_window_start: exam.live_window_start,
     live_window_end: exam.live_window_end,
   });
+  const canViewPdfNow = started.time_state?.phase === 'live' && Boolean(exam.pdf_key || exam.pdf_url);
   return json({
     ok: true,
-    exam: { id: exam.id, title: exam.title, mode: exam.mode, duration_mins: exam.duration_mins, questions: isMcqExam(exam) ? exam.questions.map(({ correct_index, ...rest }) => rest) : [] },
+    exam: {
+      id: exam.id,
+      title: exam.title,
+      mode: exam.mode,
+      duration_mins: exam.duration_mins,
+      grace_mins: exam.grace_mins,
+      upload_grace_min: exam.upload_grace_min,
+      has_pdf: Boolean(exam.pdf_key || exam.pdf_url),
+      questions: isMcqExam(exam) ? exam.questions.map(({ correct_index, ...rest }) => rest) : [],
+    },
+    student_email: studentId,
     official: started.official,
     attempt: started.attempt,
     reused: started.reused,
     time_state: started.time_state,
-    pdf_url: exam.pdf_url,
+    pdf_available: canViewPdfNow,
+    pdf_url: canViewPdfNow ? (exam.pdf_url || `/account/api/course/${encodeURIComponent(courseId)}/exam-pdf?exam_id=${encodeURIComponent(exam.id)}`) : '',
     warnings: exam.warnings,
   }, 200, request, env);
 }
@@ -5951,14 +6118,22 @@ export async function handleExamSubmit(request, env) {
     attempt: queued.attempt?.attempt || 1,
   });
   const examQueue = examQueueFor(env, job);
-  if (examQueue && typeof examQueue.send === 'function') {
+  const queuedForEval = Boolean(examQueue && typeof examQueue.send === 'function');
+  if (queuedForEval) {
     await examQueue.send(job);
   }
   await upsertExamResult(env, {
     brand: access.brandCode, courseId, examId,
     attempt: { ...queued.attempt, subject_id: exam.subject_id },
   });
-  return json({ ok: true, mode: 'offline', status: 'queued', attempt_id: queued.attempt_id, images: imageKeys.length }, 200, request, env);
+  return json({
+    ok: true,
+    mode: 'offline',
+    status: 'queued',
+    ai_eval_queued: queuedForEval,
+    attempt_id: queued.attempt_id,
+    images: imageKeys.length,
+  }, 200, request, env);
 }
 
 // GET /api/nc/v1/exams/result?course_id=&exam_id= -> this student's latest attempt.
@@ -6385,6 +6560,7 @@ export default {
       if (method === 'GET' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
       if (method === 'DELETE' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/exams/pdf-upload') return await handleAdminUploadExamPdf(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/account/results') return await handleAccountResults(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/exams/override') return await handleAdminExamOverride(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/admin/exams/analytics') return await handleAdminExamAnalytics(request, env, url);

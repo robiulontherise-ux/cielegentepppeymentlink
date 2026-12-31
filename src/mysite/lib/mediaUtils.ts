@@ -143,6 +143,7 @@ export const TEXT_ANIMATION_OPTIONS = [
   { id: 'pulse', label: 'Soft Pulse', className: 'sa-anim-pulse' },
   { id: 'shimmer', label: 'Color Shimmer', className: 'sa-anim-shimmer' },
   { id: 'glow', label: 'Glow', className: 'sa-anim-glow' },
+  { id: 'wave', label: 'Wave', className: 'sa-anim-wave' },
 ] as const;
 
 export type TextAnimationId = (typeof TEXT_ANIMATION_OPTIONS)[number]['id'];

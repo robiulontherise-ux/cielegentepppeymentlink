@@ -7,6 +7,7 @@
 @keyframes sa-soft-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.62; } }
 @keyframes sa-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 @keyframes sa-text-glow-kf { 0%, 100% { text-shadow: 0 0 0 rgba(52, 211, 153, 0); } 50% { text-shadow: 0 0 14px rgba(52, 211, 153, 0.85), 0 0 26px rgba(56, 189, 248, 0.55); } }
+@keyframes sa-wave-kf { 0%, 100% { transform: translateY(0) rotate(0deg); } 25% { transform: translateY(-5px) rotate(-1.2deg); } 75% { transform: translateY(4px) rotate(1.2deg); } }
 
 .sa-anim-fade { animation: sa-fade-in 0.7s ease both; }
 .sa-anim-slide-up { animation: sa-slide-up 0.65s cubic-bezier(0.22, 0.61, 0.36, 1) both; display: inline-block; }
@@ -22,6 +23,8 @@
   animation: sa-shimmer 3.6s linear infinite;
 }
 .sa-anim-glow { animation: sa-text-glow-kf 2.1s ease-in-out infinite; }
+.sa-anim-wave { display: inline-block; animation: sa-wave-kf 2.2s ease-in-out infinite; transform-origin: center; }
+[data-sa-tb="1"] p, [data-sa-tb="1"] div, [data-sa-tb="1"] span, [data-sa-tb="1"] font { font-size: inherit; line-height: inherit; }
 
 .sa-card-fade-up { animation: sa-slide-up 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
 .sa-card-slide-left { animation: sa-slide-left 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
@@ -47,7 +50,7 @@
 .sa-video-btn-details > summary::-webkit-details-marker { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sa-anim-fade, .sa-anim-slide-up, .sa-anim-slide-left, .sa-anim-slide-right, .sa-anim-pulse, .sa-anim-shimmer, .sa-anim-glow,
+  .sa-anim-fade, .sa-anim-slide-up, .sa-anim-slide-left, .sa-anim-slide-right, .sa-anim-pulse, .sa-anim-shimmer, .sa-anim-glow, .sa-anim-wave,
   .sa-card-fade-up, .sa-card-slide-left, .sa-card-slide-right, .sa-card-hover-lift, .sa-card-zoom-soft .sa-card-media, .sa-card-glow-border,
   .sa-btn-pulse, .sa-btn-glow, .sa-btn-bounce, .sa-btn-shimmer {
     animation: none !important;

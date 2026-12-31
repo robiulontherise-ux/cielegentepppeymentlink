@@ -98,6 +98,7 @@ const MY_SITE_SECTION_TABS = new Set([
   'Custom Domain Buy',
   'Integrate Custom Domain',
   'Server Side Tracking',
+  'Social CAPI',
   'Web Custom Agent',
   'Social Custom Agent',
   'Web Chat History',
@@ -549,7 +550,7 @@ export default function Dashboard() {
       id: 'site',
       label: 'Site',
       fullLabel: 'My site section',
-      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control'],
+      items: ['Website Builder', 'Custom Domain Buy', 'Integrate Custom Domain', 'Server Side Tracking', 'Social CAPI', 'Web Custom Agent', 'Social Custom Agent', 'Web Chat History', 'Meta Ads Control'],
     },
     ...(roleAccess.hasAdmin ? [{ id: 'admin', label: 'Admin', fullLabel: 'Admin', isRoleTab: true, items: [] }] : []),
     ...(roleAccess.hasInfluencer ? [{ id: 'influencer', label: 'Inf', fullLabel: 'Influencer', isRoleTab: true, items: [] }] : []),
@@ -823,6 +824,12 @@ export default function Dashboard() {
             setSelectedBrandId={setSelectedBrandId}
             setBrands={setBrands}
             refreshBrands={refreshBrands}
+            onOpenSocialCapiBilling={() => {
+              pendingRoleTabRef.current = '';
+              setActiveSection('my');
+              setActiveSubSection('Service & Billing');
+              setSectionMenuOpen(false);
+            }}
           />
         ) : activeSubSection ? (
           <section className="profile-content" aria-labelledby="module-page-title">

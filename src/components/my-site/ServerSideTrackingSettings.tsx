@@ -19,6 +19,7 @@ interface ServerSideTrackingSettingsProps {
   selectedBrandId?: string;
   setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
+  onOpenSocialCapiBilling?: () => void;
 }
 
 export default function ServerSideTrackingSettings({
@@ -27,6 +28,7 @@ export default function ServerSideTrackingSettings({
   selectedBrandId: sharedBrandId = '',
   setSelectedBrandId: setSharedBrandId,
   sharedContext,
+  onOpenSocialCapiBilling,
 }: ServerSideTrackingSettingsProps) {
   const [brandList, setBrandList] = useState<any[]>(brands);
   const [localBrandId, setLocalBrandId] = useState<string>('');
@@ -106,58 +108,12 @@ export default function ServerSideTrackingSettings({
     }
   };
 
-  // Helper: check if a platform's expiry date is passed
-  const isExpired = (expiresAt: string | null) => {
-    if (!expiresAt) return false;
-    return new Date(expiresAt).getTime() < Date.now();
-  };
-
-  // Helper: format remaining days badge
-  const getRemainingDaysText = (expiresAt: string | null, enabled: boolean) => {
-    if (!enabled) {
-      return { label: 'Off / Paused', color: 'text-slate-400 bg-slate-800/80 border-slate-700' };
-    }
-    if (!expiresAt) {
-      return { label: 'Active (Always On)', color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' };
-    }
-    const diffMs = new Date(expiresAt).getTime() - Date.now();
-    if (diffMs <= 0) {
-      return { label: 'Expired (Auto Off)', color: 'text-rose-400 bg-rose-500/10 border-rose-500/20' };
-    }
-    const days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-    return { 
-      label: `Active (${days}d left)`, 
-      color: days <= 3 ? 'text-amber-400 bg-amber-500/10 border-amber-500/20' : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' 
-    };
-  };
-
-  // Handle adding days to a platform
-  const handleExtendDuration = (platform: string, days: number) => {
-    const currentExpiry = (
-      platform === 'meta' ? metaExpiresAt :
-      platform === 'ga4' ? ga4ExpiresAt :
-      platform === 'tiktok' ? tiktokExpiresAt :
-      platform === 'twitter' ? twitterExpiresAt :
-      platform === 'linkedin' ? linkedinExpiresAt :
-      pinterestExpiresAt
-    );
-
-    // If currently active with time left, add on top; otherwise start from today
-    const baseTime = currentExpiry && new Date(currentExpiry).getTime() > Date.now() 
-      ? new Date(currentExpiry).getTime() 
-      : Date.now();
-
-    const newDate = new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
-
-    if (platform === 'meta') { setMetaExpiresAt(newDate); setMetaEnabled(true); }
-    if (platform === 'ga4') { setGa4ExpiresAt(newDate); setGa4Enabled(true); }
-    if (platform === 'tiktok') { setTiktokExpiresAt(newDate); setTiktokEnabled(true); }
-    if (platform === 'twitter') { setTwitterExpiresAt(newDate); setTwitterEnabled(true); }
-    if (platform === 'linkedin') { setLinkedinExpiresAt(newDate); setLinkedinEnabled(true); }
-    if (platform === 'pinterest') { setPinterestExpiresAt(newDate); setPinterestEnabled(true); }
-
-    showToast(`+${days} days added to ${platform.toUpperCase()} tracking!`, 'success');
-  };
+  // Per-platform day limits have been replaced by a single monthly event quota (100K events / 30 days).
+  const getPlatformStatusBadge = (enabled: boolean) => (
+    enabled
+      ? { label: 'Enabled', color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' }
+      : { label: 'Off', color: 'text-slate-400 bg-slate-800/80 border-slate-700' }
+  );
 
   // Sync brand list directly from shared Dashboard state (zero redundant /api/brands fetch).
   useEffect(() => {
@@ -301,39 +257,39 @@ export default function ServerSideTrackingSettings({
       domain: activeDomain || 'default',
 
       // Meta
-      meta_enabled: metaEnabled && !isExpired(metaExpiresAt),
-      meta_expires_at: metaExpiresAt,
+      meta_enabled: metaEnabled,
+      meta_expires_at: null,
       meta_pixel_id: metaPixelId.trim(),
       meta_access_token: metaAccessToken.trim(),
       meta_test_code: metaTestCode.trim(),
 
       // GA4
-      ga4_enabled: ga4Enabled && !isExpired(ga4ExpiresAt),
-      ga4_expires_at: ga4ExpiresAt,
+      ga4_enabled: ga4Enabled,
+      ga4_expires_at: null,
       ga4_measurement_id: ga4MeasurementId.trim(),
       ga4_api_secret: ga4ApiSecret.trim(),
 
       // TikTok
-      tiktok_enabled: tiktokEnabled && !isExpired(tiktokExpiresAt),
-      tiktok_expires_at: tiktokExpiresAt,
+      tiktok_enabled: tiktokEnabled,
+      tiktok_expires_at: null,
       tiktok_pixel_id: tiktokPixelId.trim(),
       tiktok_access_token: tiktokAccessToken.trim(),
 
       // Twitter / X
-      twitter_enabled: twitterEnabled && !isExpired(twitterExpiresAt),
-      twitter_expires_at: twitterExpiresAt,
+      twitter_enabled: twitterEnabled,
+      twitter_expires_at: null,
       twitter_pixel_id: twitterPixelId.trim(),
       twitter_token: twitterToken.trim(),
 
       // LinkedIn
-      linkedin_enabled: linkedinEnabled && !isExpired(linkedinExpiresAt),
-      linkedin_expires_at: linkedinExpiresAt,
+      linkedin_enabled: linkedinEnabled,
+      linkedin_expires_at: null,
       linkedin_partner_id: linkedinPartnerId.trim(),
       linkedin_access_token: linkedinAccessToken.trim(),
 
       // Pinterest
-      pinterest_enabled: pinterestEnabled && !isExpired(pinterestExpiresAt),
-      pinterest_expires_at: pinterestExpiresAt,
+      pinterest_enabled: pinterestEnabled,
+      pinterest_expires_at: null,
       pinterest_tag_id: pinterestTagId.trim(),
       pinterest_access_token: pinterestAccessToken.trim(),
       pinterest_ad_account_id: pinterestAdAccountId.trim(),
@@ -370,17 +326,16 @@ export default function ServerSideTrackingSettings({
     }
   };
 
-  // Reusable Platform Header with On/Off Toggle and Duration Control
+  // Reusable Platform Header with clean On/Off Toggle (no per-platform day limits)
   const renderPlatformHeader = (
-    platformKey: string,
+    _platformKey: string,
     name: string,
     icon: React.ReactNode,
     enabled: boolean,
     setEnabled: (val: boolean) => void,
-    expiresAt: string | null
+    _expiresAt?: string | null
   ) => {
-    const statusInfo = getRemainingDaysText(expiresAt, enabled);
-    const expired = isExpired(expiresAt);
+    const statusInfo = getPlatformStatusBadge(enabled);
 
     return (
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
@@ -394,49 +349,21 @@ export default function ServerSideTrackingSettings({
               <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${statusInfo.color}`}>
                 {statusInfo.label}
               </span>
-              {expiresAt && (
-                <span className="text-[11px] text-slate-500 font-mono">
-                  Ends: {new Date(expiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
-                </span>
-              )}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
-          {/* Quick Duration Add Buttons */}
-          <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl p-1 gap-1">
-            <span className="text-[10px] text-slate-400 font-medium px-1 hidden md:inline">Add Days:</span>
-            {[7, 15, 30, 90].map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => handleExtendDuration(platformKey, d)}
-                className="px-2 py-1 text-[11px] font-bold rounded-lg bg-slate-800/80 hover:bg-emerald-600/40 text-slate-300 hover:text-emerald-400 transition-all cursor-pointer"
-                title={`Add ${d} days to ${name}`}
-              >
-                +{d}d
-              </button>
-            ))}
-          </div>
-
-          {/* Toggle Switch */}
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
           <label className="relative inline-flex items-center cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={enabled && !expired}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setEnabled(checked);
-                if (checked && (!expiresAt || expired)) {
-                  handleExtendDuration(platformKey, 30);
-                }
-              }}
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
               className="sr-only peer"
             />
             <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
             <span className="ml-2 text-xs font-semibold text-slate-300">
-              {enabled && !expired ? 'ON' : 'OFF'}
+              {enabled ? 'ON' : 'OFF'}
             </span>
           </label>
         </div>
@@ -456,6 +383,35 @@ export default function ServerSideTrackingSettings({
             Bypass browser ad-blockers and iOS privacy restrictions with Social Agent Server-Side Tracking Engine.
           </p>
         </div>
+        {onOpenSocialCapiBilling && (
+          <button
+            type="button"
+            onClick={onOpenSocialCapiBilling}
+            className="whitespace-nowrap inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-200 text-xs font-bold transition-colors cursor-pointer shrink-0"
+          >
+            <Zap className="w-3.5 h-3.5 text-indigo-300" />
+            <span>Social CAPI Plan &amp; Billing</span>
+          </button>
+        )}
+      </div>
+
+      {/* Calm unified quota notice */}
+      <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 text-xs text-emerald-100 leading-relaxed">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <span>
+            You can connect all tracking platforms together — there is no platform/channel limit. Your limit is the monthly event quota (<strong>100K events / 30 days</strong>, with optional top-up).
+          </span>
+        </div>
+        {onOpenSocialCapiBilling && (
+          <button
+            type="button"
+            onClick={onOpenSocialCapiBilling}
+            className="whitespace-nowrap text-[11px] font-bold text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer self-start sm:self-center shrink-0"
+          >
+            Manage Social CAPI →
+          </button>
+        )}
       </div>
 
       {/* Brand Selector & Active Domain Card */}
