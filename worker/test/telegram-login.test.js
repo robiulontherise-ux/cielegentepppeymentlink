@@ -455,7 +455,7 @@ test('webhook trims secret/bot username whitespace and exposes safe tg_debug:las
     assert.equal(pendingJson.status, 'pending');
     assert.equal(pendingJson.last_webhook_status, 403);
     assert.equal(pendingJson.last_webhook_reason, '403_secret_mismatch');
-    assert.match(pendingJson.message, /last_webhook: 403_secret_mismatch/);
+    assert.match(pendingJson.message, /webhook: 403 \(403_secret_mismatch\)/);
 
     const ok = await handleTelegramAuthRoute(
       webhookRequest(startUpdate(5550002, startToken), `  ${WEBHOOK_SECRET}  `),
@@ -471,4 +471,39 @@ test('webhook trims secret/bot username whitespace and exposes safe tg_debug:las
   }
 });
 
+test('SuperAdmin /api/admin/telegram/* routes enforce auth, use fixed webhook URL, never leak secrets, and route through gateway-worker', async () => {
+  const { readFileSync } = await import('node:fs');
+  const authSrc = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  const gatewaySrc = readFileSync(new URL('../gateway-worker/src/index.js', import.meta.url), 'utf8');
+  const wranglerSrc = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  const panelSrc = readFileSync(new URL('../../src/components/payment-hub/SuperAdminPanel.jsx', import.meta.url), 'utf8');
+  const loginSrc = readFileSync(new URL('../../src/pages/EmailLogin.jsx', import.meta.url), 'utf8');
+  const ncRoutesSrc = readFileSync(new URL('../src/nocode-auth/routes.js', import.meta.url), 'utf8');
 
+  // Fixed outbound webhook URL & allowed_updates: ['message'] (no user-supplied URL -> SSRF-safe)
+  assert.match(authSrc, /const FIXED_TELEGRAM_WEBHOOK_URL = 'https:\/\/socialagent\.site\/api\/auth\/telegram\/webhook'/);
+  assert.match(authSrc, /export async function handleAdminTelegramStatus\(/);
+  assert.match(authSrc, /export async function handleAdminTelegramRegisterWebhook\(/);
+  assert.match(authSrc, /allowed_updates:\s*\['message'\]/);
+  assert.match(authSrc, /url\.pathname === '\/api\/admin\/telegram\/status'/);
+  assert.match(authSrc, /url\.pathname === '\/api\/admin\/telegram\/register-webhook'/);
+  assert.match(authSrc, /sanitizeTelegramDiagText\(sanitizeTelegramDiagText\(/);
+
+  // Gateway & wrangler mount /api/admin/telegram/* to authworker
+  assert.match(gatewaySrc, /export function isAdminTelegramPath\(/);
+  assert.match(gatewaySrc, /isAuthPath\(url\.pathname\) \|\| isAdminTelegramPath\(url\.pathname\)/);
+  assert.match(wranglerSrc, /socialagent\.site\/api\/admin\/telegram\/\*/);
+
+  // SuperAdminPanel health card buttons & pending webhook format in login UIs
+  assert.match(panelSrc, /Telegram Login Health/);
+  assert.match(panelSrc, /Check Telegram Webhook/);
+  assert.match(panelSrc, /Fix \/ Register Telegram Webhook/);
+  assert.match(loginSrc, /webhook:/);
+  assert.match(ncRoutesSrc, /webhook: \$\{whStatus\} \(\$\{whReason\}\)/);
+
+  // Both handlers must call requireMotherSuperAdmin before touching Telegram API
+  const statusFn = authSrc.slice(authSrc.indexOf('export async function handleAdminTelegramStatus'));
+  const regFn = authSrc.slice(authSrc.indexOf('export async function handleAdminTelegramRegisterWebhook'));
+  assert.match(statusFn.slice(0, 220), /const check = await requireMotherSuperAdmin\(request, env\);/);
+  assert.match(regFn.slice(0, 220), /const check = await requireMotherSuperAdmin\(request, env\);/);
+});

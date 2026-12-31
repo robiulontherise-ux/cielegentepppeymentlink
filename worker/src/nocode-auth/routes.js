@@ -595,9 +595,10 @@ button{-webkit-tap-highlight-color:transparent}
           if (tgStartBtn) tgStartBtn.disabled = false;
           setTgLabel('I clicked Start — Verify & Sign In');
           var pendState = (result.data && (result.data.state || result.data.status)) || 'pending';
-          var lastReason = result.data && result.data.last_webhook_reason ? String(result.data.last_webhook_reason) : '';
+          var lastStatus = result.data && result.data.last_webhook_status ? String(result.data.last_webhook_status) : 'none';
+          var lastReason = result.data && result.data.last_webhook_reason ? String(result.data.last_webhook_reason) : 'no_webhook_hit_yet';
           var pendMsg = (result.data && result.data.message)
-            || ('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + (lastReason ? ', last_webhook: ' + lastReason : '') + ']');
+            || ('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + ', webhook: ' + lastStatus + ' (' + lastReason + ')]');
           show(pendMsg, true);
         }
         return;
@@ -1424,7 +1425,9 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     const lastWebhook = await readLastTelegramWebhookDebug(env);
-    const diagState = lastWebhook?.reason ? `pending, last_webhook: ${lastWebhook.reason}` : 'pending';
+    const whStatus = lastWebhook?.status ? String(lastWebhook.status) : 'none';
+    const whReason = lastWebhook?.reason || 'no_webhook_hit_yet';
+    const diagState = `pending, webhook: ${whStatus} (${whReason})`;
     return helpers.json({
       ok: true,
       status: 'pending',

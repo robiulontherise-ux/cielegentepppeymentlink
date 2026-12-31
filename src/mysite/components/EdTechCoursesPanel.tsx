@@ -1489,6 +1489,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           duration_mins: requestedRoomMins,
           course_id: selectedCourse.course_id,
           live_class_id: entryId,
+          defer_billing: true,
+          billing_mode: 'actual',
         });
         if (!res.ok || res.data?.configured === false || (!res.data?.join_url && !res.data?.meeting_id)) {
           setLiveError(sanitizeLiveError(res.status, res.data));
@@ -1575,6 +1577,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         duration_mins: requestedRoomMins,
         course_id: selectedCourse.course_id,
         live_class_id: entry.id,
+        defer_billing: true,
+        billing_mode: 'actual',
       });
       if (!res.ok || res.data?.configured === false || (!res.data?.join_url && !res.data?.meeting_id)) {
         setLiveError(sanitizeLiveError(res.status, res.data));

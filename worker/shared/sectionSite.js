@@ -1063,6 +1063,8 @@ async function proxyNcAdminToMiddleWorker({ env, auth, request, url, body }, tar
   }
   const cookie = request?.headers?.get('cookie');
   if (cookie) headers.set('cookie', cookie);
+  const range = request?.headers?.get('range');
+  if (range) headers.set('range', range);
   if (brandCode) headers.set('x-brand-code', brandCode);
   if (siteHost) headers.set('x-site-host', siteHost);
 
@@ -1094,13 +1096,18 @@ async function proxyNcAdminToMiddleWorker({ env, auth, request, url, body }, tar
       : await fetch(new Request(targetUrl, init));
     if (raw) {
       const contentType = upstream.headers.get('content-type') || '';
-      if (method === 'GET' && upstream.ok && !contentType.includes('application/json')) {
-        return new Response(upstream.body, {
+      if ((method === 'GET' || method === 'HEAD') && (upstream.ok || upstream.status === 206 || upstream.status === 416) && !contentType.includes('application/json')) {
+        const resHeaders = {
+          'content-type': contentType || 'application/octet-stream',
+          'cache-control': 'private, no-store',
+        };
+        for (const h of ['content-length', 'content-range', 'accept-ranges', 'content-disposition', 'access-control-expose-headers', 'x-content-type-options']) {
+          const val = upstream.headers.get(h);
+          if (val) resHeaders[h] = val;
+        }
+        return new Response(method === 'HEAD' ? null : upstream.body, {
           status: upstream.status,
-          headers: {
-            'content-type': contentType || 'application/octet-stream',
-            'cache-control': 'private, no-store',
-          },
+          headers: resHeaders,
         });
       }
     }

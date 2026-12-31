@@ -1881,7 +1881,9 @@ export async function handleAdminLiveRoom(request, env) {
   }
 
   const result = created.value;
-  const deferBilling = body.defer_billing === true || body.billing_mode === 'actual';
+  // Default to actual/deferred billing so creating or scheduling a room never burns 60 min upfront.
+  // Callers that explicitly want upfront reservation must pass billing_mode: 'upfront_capped'.
+  const deferBilling = body.billing_mode === 'upfront_capped' ? false : body.defer_billing !== false;
   const upfrontMins = deferBilling ? 0 : durationMins;
   const used = upfrontMins > 0
     ? await writeEdtechQuota(
@@ -4491,6 +4493,29 @@ export async function handleAccountCourseMedia(request, env, courseIdParam, url)
   }
   const isNotes = rest[0] === 'notes';
   const wantsDownload = url?.searchParams?.get('download') === '1';
+  const isHead = request.method.toUpperCase() === 'HEAD';
+  const cors = getCorsHeaders(request, env);
+  const baseHeaders = {
+    'accept-ranges': 'bytes',
+    'access-control-expose-headers': 'content-length,content-range,accept-ranges',
+    'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff',
+    ...cors,
+  };
+
+  if (isHead) {
+    const meta = typeof env.EDTECH_MEDIA.head === 'function'
+      ? await env.EDTECH_MEDIA.head(key)
+      : await env.EDTECH_MEDIA.get(key);
+    if (!meta) return json({ message: 'Media not found.' }, 404, request, env);
+    const totalSize = Number(meta.size) || 0;
+    const headers = new Headers({
+      ...baseHeaders,
+      'content-length': String(totalSize),
+      'content-type': meta.httpMetadata?.contentType || inferEdtechMime(key),
+    });
+    return new Response(null, { status: 200, headers });
+  }
 
   const rangeHeader = request.headers.get('range');
   if (rangeHeader) {
@@ -4504,42 +4529,55 @@ export async function handleAccountCourseMedia(request, env, courseIdParam, url)
       return new Response(null, {
         status: 416,
         headers: {
+          ...baseHeaders,
           'content-range': `bytes */${totalSize}`,
-          'accept-ranges': 'bytes',
-          'cache-control': 'private, no-store',
         },
       });
     }
     const object = await env.EDTECH_MEDIA.get(key, { range: { offset: parsed.offset, length: parsed.length } });
     if (!object) return json({ message: 'Media not found.' }, 404, request, env);
+    let bodyOut = object.body;
+    // Fallback for stores/mocks that ignore the `range` option and return the full byte buffer.
+    if (!object.range && bodyOut && (bodyOut instanceof Uint8Array || bodyOut instanceof ArrayBuffer)) {
+      const bytes = bodyOut instanceof Uint8Array ? bodyOut : new Uint8Array(bodyOut);
+      if (bytes.byteLength !== parsed.length) {
+        bodyOut = bytes.slice(parsed.offset, parsed.end + 1);
+      }
+    }
     const headers = new Headers({
-      'accept-ranges': 'bytes',
+      ...baseHeaders,
       'content-range': `bytes ${parsed.offset}-${parsed.end}/${totalSize}`,
       'content-length': String(parsed.length),
       'content-type': object.httpMetadata?.contentType || meta.httpMetadata?.contentType || inferEdtechMime(key),
-      'cache-control': 'private, no-store',
-      'x-content-type-options': 'nosniff',
     });
     if (typeof object.writeHttpMetadata === 'function') object.writeHttpMetadata(headers);
+    const resolvedRangeType = (headers.get('content-type') || '').toLowerCase();
+    if (!resolvedRangeType || resolvedRangeType === 'application/octet-stream') {
+      headers.set('content-type', inferEdtechMime(key));
+    }
     headers.set('cache-control', 'private, no-store');
     headers.set('accept-ranges', 'bytes');
     headers.set('content-range', `bytes ${parsed.offset}-${parsed.end}/${totalSize}`);
     headers.set('content-length', String(parsed.length));
-    return new Response(object.body, { status: 206, headers });
+    headers.set('access-control-expose-headers', 'content-length,content-range,accept-ranges');
+    return new Response(bodyOut, { status: 206, headers });
   }
 
   const object = await env.EDTECH_MEDIA.get(key);
   if (!object) return json({ message: 'Media not found.' }, 404, request, env);
   const headers = new Headers({
-    'accept-ranges': 'bytes',
+    ...baseHeaders,
     'content-length': String(Number(object.size) || 0),
     'content-type': object.httpMetadata?.contentType || inferEdtechMime(key),
-    'cache-control': 'private, no-store',
-    'x-content-type-options': 'nosniff',
   });
   if (typeof object.writeHttpMetadata === 'function') object.writeHttpMetadata(headers);
+  const resolvedFullType = (headers.get('content-type') || '').toLowerCase();
+  if (!resolvedFullType || resolvedFullType === 'application/octet-stream') {
+    headers.set('content-type', inferEdtechMime(key));
+  }
   headers.set('cache-control', 'private, no-store');
   headers.set('accept-ranges', 'bytes');
+  headers.set('access-control-expose-headers', 'content-length,content-range,accept-ranges');
   if (isNotes) {
     const safeName = String(object.customMetadata?.filename || rest[2] || 'notes.pdf')
       .replace(/[^a-zA-Z0-9._ -]/g, '_')
@@ -5021,9 +5059,16 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   // are configured and the video was uploaded with requireSignedURLs: true. Legacy unsigned
   // lessons stay backwards-compatible (empty token -> fallback to video_uid).
   const attachStreamPlaybackTokens = async (payload) => {
-    const signingConfigured = isStreamSigningConfigured(env);
+    const [signingConfigured, streamEnabled] = await Promise.all([
+      Promise.resolve(isStreamSigningConfigured(env)),
+      readEdtechStreamEnabled(env),
+    ]);
     if (!signingConfigured || !payload) {
-      return { ...payload, stream_signing_configured: signingConfigured };
+      return {
+        ...payload,
+        edtech_stream_enabled: streamEnabled,
+        stream_signing_configured: signingConfigured,
+      };
     }
     const mintFor = async (uid, signed) => {
       if (!uid || !signed) return { token: '', exp: 0 };
@@ -5053,6 +5098,7 @@ export async function handleAccountCourse(request, env, courseIdParam) {
       : [];
     return {
       ...payload,
+      edtech_stream_enabled: streamEnabled,
       stream_signing_configured: true,
       ...(topToken.token
         ? { video_playback_token: topToken.token, video_playback_expires_at: topToken.exp }
@@ -6514,7 +6560,7 @@ export default {
         return await handleAccountCourseExamPdf(request, env, decodeURIComponent(accountCourseExamPdfMatch[1]), url);
       }
       const accountCourseMediaMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/media$/);
-      if (accountCourseMediaMatch && method === 'GET') {
+      if (accountCourseMediaMatch && (method === 'GET' || method === 'HEAD')) {
         return await handleAccountCourseMedia(request, env, decodeURIComponent(accountCourseMediaMatch[1]), url);
       }
       const accountCourseMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)$/);

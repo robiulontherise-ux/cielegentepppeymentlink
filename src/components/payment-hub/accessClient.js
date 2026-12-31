@@ -107,6 +107,48 @@ export const updateEdtechStreamFlag = (enabled) => accessRequest('/billing-setti
 export const fetchSubAdmins = () => accessRequest('/subadmins');
 export const upsertSubAdmin = (payload) => accessRequest('/subadmins', { method: 'POST', body: payload });
 
+// Super Admin: inspect/adjust per-brand EdTech quota (`edtech_quota:{brand}`).
+export const fetchAdminEdtechQuota = (brand) => accessRequest(
+  `/admin/edtech/quota?brand=${encodeURIComponent(String(brand || '').trim())}`,
+);
+export const adjustAdminEdtechQuota = (payload) => accessRequest('/admin/edtech/quota', {
+  method: 'POST',
+  body: payload,
+});
+
+// Super Admin: Telegram login webhook diagnostics (authworker — booleans and safe metadata only).
+async function authAdminRequest(path) {
+  const headers = { 'x-requested-with': 'sa-access', accept: 'application/json' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`/api/auth/admin/telegram${path}`, {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchTelegramDebug = () => authAdminRequest('/debug');
+export const fetchTelegramWebhookInfo = () => authAdminRequest('/webhook-info');
+
+async function adminTelegramRequest(path, { method = 'GET' } = {}) {
+  const headers = { 'x-requested-with': 'sa-access', accept: 'application/json' };
+  const token = getBillingSessionToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const response = await fetch(`/api/admin/telegram${path}`, {
+    method,
+    headers,
+    credentials: 'include',
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data: data || {} };
+}
+
+export const fetchAdminTelegramStatus = () => adminTelegramRequest('/status', { method: 'GET' });
+export const registerAdminTelegramWebhook = () => adminTelegramRequest('/register-webhook', { method: 'POST' });
+
 // Teachers (email only: live class + syllabus, never payments/invoices/orders)
 export const fetchTeachers = (brandId) => accessRequest(`/teachers?brand_id=${encodeURIComponent(brandId)}`);
 export const grantTeacher = (payload) => accessRequest('/teachers', { method: 'POST', body: payload });
@@ -362,6 +404,10 @@ export default {
   updateBillingSettings,
   fetchSubAdmins,
   upsertSubAdmin,
+  fetchAdminEdtechQuota,
+  adjustAdminEdtechQuota,
+  fetchTelegramDebug,
+  fetchTelegramWebhookInfo,
   fetchTeachers,
   grantTeacher,
   revokeTeacher,

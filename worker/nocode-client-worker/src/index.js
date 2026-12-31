@@ -2028,12 +2028,18 @@ function renderCourseVideo(course, progressMap) {
     + '<span class="lp-done" data-progress-done' + (done ? '' : ' hidden') + '>Completed &#10003;</span>'
     + '</div>';
   const streamRef = course.video_playback_token || course.video_uid;
-  if (streamRef) {
+  const preferR2 = course.edtech_stream_enabled === false;
+  const privateSrc = resolvePrivateVideoSrc(course, course.course_id);
+  if (!preferR2 && streamRef) {
     return progressBar + '<iframe class="course-video" data-stream-lesson="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Course video"></iframe>';
   }
-  if (course.video_url) {
-    return progressBar + '<video class="course-video" data-video-lesson="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
+  if (privateSrc) {
+    return progressBar + '<video class="course-video" data-video-lesson="course-video" controls playsinline preload="metadata" src="' + escHtml(privateSrc) + '"></video>';
+  }
+  if (streamRef) {
+    return progressBar + '<iframe class="course-video" data-stream-lesson="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
+      + '" allow="autoplay; fullscreen; encrypted-media" title="Course video"></iframe>';
   }
   return '<div class="empty">Video will be added by the teacher.</div>';
 }
@@ -2102,16 +2108,34 @@ function renderCourseAdminPanel(course) {
     + renderQuotaCard();
 }
 
-function lessonVideoHtml(lesson) {
+function resolvePrivateVideoSrc(item, courseId) {
+  if (!item || typeof item !== 'object') return '';
+  if (item.video_r2_key && courseId) {
+    return '/account/api/course/' + encodeURIComponent(courseId) + '/media?key=' + encodeURIComponent(item.video_r2_key);
+  }
+  const rawUrl = String(item.video_url || '').trim();
+  if (rawUrl.startsWith('/api/nc/v1/account/course/')) {
+    return rawUrl.replace('/api/nc/v1/account/course/', '/account/api/course/');
+  }
+  return rawUrl ? safeUrl(rawUrl) : '';
+}
+
+function lessonVideoHtml(lesson, courseId, streamEnabled) {
   const lid = escHtml(String((lesson && lesson.id) || '').toLowerCase());
   const durSecs = Math.max(0, Math.floor((Number(lesson && lesson.duration_mins) || 0) * 60));
   const streamRef = lesson.video_playback_token || lesson.video_uid;
-  if (streamRef) {
+  const preferR2 = streamEnabled === false;
+  const privateSrc = resolvePrivateVideoSrc(lesson, courseId);
+  if (!preferR2 && streamRef) {
     return '<iframe class="course-video" data-stream-lesson="' + lid + '" data-duration-secs="' + durSecs + '" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Lesson video"></iframe>';
   }
-  if (lesson.video_url) {
-    return '<video class="course-video" data-video-lesson="' + lid + '" data-duration-secs="' + durSecs + '" controls playsinline preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
+  if (privateSrc) {
+    return '<video class="course-video" data-video-lesson="' + lid + '" data-duration-secs="' + durSecs + '" controls playsinline preload="metadata" src="' + escHtml(privateSrc) + '"></video>';
+  }
+  if (streamRef) {
+    return '<iframe class="course-video" data-stream-lesson="' + lid + '" data-duration-secs="' + durSecs + '" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
+      + '" allow="autoplay; fullscreen; encrypted-media" title="Lesson video"></iframe>';
   }
   return '';
 }
@@ -2131,7 +2155,7 @@ function renderCurriculum(course, progressMap) {
         const pRow = lidKey && pm[lidKey] ? pm[lidKey] : null;
         const pct = pRow ? Math.min(100, Math.max(0, Number(pRow.percent) || 0)) : 0;
         const done = Boolean(pRow && pRow.completed === true);
-        const hasVideo = Boolean(lesson.video_playback_token || lesson.video_uid || lesson.video_url);
+        const hasVideo = Boolean(lesson.video_playback_token || lesson.video_uid || lesson.video_r2_key || lesson.video_url);
         const privateNotesHref = lesson.notes_key
           ? '/account/api/course/' + courseIdEnc + '/media?key=' + encodeURIComponent(lesson.notes_key)
           : '';
@@ -2153,7 +2177,7 @@ function renderCurriculum(course, progressMap) {
           + (done ? '<span class="lp-done" data-title-done="' + escHtml(lidKey) + '">Completed &#10003;</span>' : '') + '</p>'
           + progressHtml
           + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
-          + lessonVideoHtml(lesson)
+          + lessonVideoHtml(lesson, course.course_id || '', course.edtech_stream_enabled)
           + notesHtml
           + (lesson.type === 'live' && lesson.live && lesson.live.join_url
             ? '<p class="row"><a class="btn-primary" href="' + escHtml(safeUrl(lesson.live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
@@ -2374,7 +2398,7 @@ function buildCourseScript(course, progressMap) {
     + '}'
     + 'function msg(s,l,text){var node=document.querySelector("[data-msg=\\""+s+"-"+l+"\\"]");if(node)node.textContent=text;}'
     + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Adaptive Streaming is currently unavailable. Please use Direct Upload or try again later.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;CURRICULUM.subjects[s].lessons[l].video_signed=r.data.signed_playback===true;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
-    + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
+    + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60,defer_billing:true,billing_mode:"actual"}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
     + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var lesson=CURRICULUM.subjects[s].lessons[l];var body=new FormData();if(kind==="notes"){body.append("notes",file);body.append("course_id",COURSE_ID);body.append("lesson_id",lesson.id||"");fetch("/admin/api/edtech/media-upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.notes_key=r.data.notes_key||r.data.notes_r2_key||"";lesson.notes_name=r.data.notes_name||file.name||"notes.pdf";lesson.notes_url="";renderCurriculumEditor();msg(s,l,"Private PDF/notes uploaded. Save curriculum.");});return;}body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.thumb_url=r.data.url;renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
     + 'function saveOrder(kind,subjectId){var payload=kind==="subjects"?{subjects:CURRICULUM.subjects.map(function(s){return s.id;})}:{subject_id:subjectId,lessons:(CURRICULUM.subjects.filter(function(s){return s.id===subjectId;})[0].lessons||[]).map(function(l){return l.id;})};postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID)+"/reorder",payload).then(function(r){say("curriculumMsg",r.ok?"Order saved.":(r.data.message||"Order save failed."));});}'
     + 'function saveCurriculum(){var payload={course_id:COURSE_ID,class_name:el("curClass").value,subject:el("curSubject").value,subjects:CURRICULUM.subjects,display:{lessons_per_page:el("curLessonsPerPage").value,subjects_per_page:el("curSubjectsPerPage").value}};say("curriculumMsg","Saving...");postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),payload).then(function(r){say("curriculumMsg",r.ok?"Saved!":(r.data.message||"Save failed."));if(r.ok)setTimeout(function(){location.reload();},700);});}'
@@ -2686,25 +2710,34 @@ async function handleSiteRequest(request, env, ctx) {
       };
       const rangeHeader = request.headers.get('range');
       if (rangeHeader) upstreamHeaders.range = rangeHeader;
+      const originHeader = request.headers.get('origin');
+      if (originHeader) upstreamHeaders.origin = originHeader;
+      const reqMethod = request.method === 'HEAD' ? 'HEAD' : 'GET';
       const upstream = await fetch(getMiddleBase(env) + subPath, {
-        method: 'GET',
+        method: reqMethod,
         headers: upstreamHeaders,
         redirect: 'manual',
       });
       const headers = { 'cache-control': 'private, no-store' };
       const ct = upstream.headers.get('content-type');
       if (ct) headers['content-type'] = ct;
+      const cl = upstream.headers.get('content-length');
+      if (cl) headers['content-length'] = cl;
       const cr = upstream.headers.get('content-range');
       if (cr) headers['content-range'] = cr;
       const ar = upstream.headers.get('accept-ranges');
       if (ar) headers['accept-ranges'] = ar;
       const cd = upstream.headers.get('content-disposition');
       if (cd) headers['content-disposition'] = cd;
+      const acao = upstream.headers.get('access-control-allow-origin');
+      if (acao) headers['access-control-allow-origin'] = acao;
+      const aceh = upstream.headers.get('access-control-expose-headers');
+      if (aceh) headers['access-control-expose-headers'] = aceh;
       const xcto = upstream.headers.get('x-content-type-options');
       if (xcto) headers['x-content-type-options'] = xcto;
       const loc = upstream.headers.get('location');
       if (loc) headers.location = loc;
-      return new Response(upstream.body, { status: upstream.status, headers: headers });
+      return new Response(reqMethod === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: headers });
     }
 
     // Customer-side account API (1-time Telegram invite) — same JWT, no WORKER_API_KEY exposed.

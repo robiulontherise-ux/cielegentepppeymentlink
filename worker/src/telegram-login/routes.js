@@ -464,7 +464,9 @@ async function handleVerify(request, env, helpers) {
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     const lastWebhook = await readLastTelegramWebhookDebug(env);
-    const diagState = lastWebhook?.reason ? `pending, last_webhook: ${lastWebhook.reason}` : 'pending';
+    const whStatus = lastWebhook?.status ? String(lastWebhook.status) : 'none';
+    const whReason = lastWebhook?.reason || 'no_webhook_hit_yet';
+    const diagState = `pending, webhook: ${whStatus} (${whReason})`;
     return helpers.json({
       ok: true,
       status: 'pending',

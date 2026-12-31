@@ -24,6 +24,9 @@ routes = [
   # Billing tab (invoices, pay-methods, the influencer coupon box) cannot load.
   { pattern = "socialagent.site/api/billing/*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/api/billing/*", zone_name = "socialagent.site" },
+  # SuperAdmin Telegram login webhook status & 1-click registration endpoints.
+  { pattern = "socialagent.site/api/admin/telegram/*", zone_name = "socialagent.site" },
+  { pattern = "www.socialagent.site/api/admin/telegram/*", zone_name = "socialagent.site" },
 ]
 
 [vars]

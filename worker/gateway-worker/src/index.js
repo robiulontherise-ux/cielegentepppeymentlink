@@ -97,6 +97,10 @@ export function isAuthPath(pathname) {
   return pathname === '/api/auth' || pathname.startsWith('/api/auth/');
 }
 
+export function isAdminTelegramPath(pathname) {
+  return pathname === '/api/admin/telegram' || pathname.startsWith('/api/admin/telegram/');
+}
+
 function htmlCacheTtl(env) {
   const parsed = Number(env?.GATEWAY_HTML_CACHE_TTL);
   if (Number.isFinite(parsed) && parsed >= 0) return Math.min(Math.floor(parsed), 300);
@@ -490,8 +494,8 @@ async function proxyToService(binding, request, name) {
 }
 
 export async function handleMotherRequest(request, env = {}, url = new URL(request.url)) {
-  // 1. Auth API only — and never anything else — goes to authworker.
-  if (isAuthPath(url.pathname)) {
+  // 1. Auth API and SuperAdmin Telegram webhook health routes go to authworker.
+  if (isAuthPath(url.pathname) || isAdminTelegramPath(url.pathname)) {
     return proxyToService(env?.AUTH_WORKER, request, 'AUTH_WORKER');
   }
 

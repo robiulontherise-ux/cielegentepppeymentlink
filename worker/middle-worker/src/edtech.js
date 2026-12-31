@@ -1181,6 +1181,8 @@ export function emptyLiveAttendance(courseId = '', liveClassId = 'live-1') {
     total_participant_seconds: 0,
     upfront_billed_minutes: 0,
     billed_minutes: 0,
+    ended: false,
+    ended_at: 0,
     updated_at: '',
   };
 }
@@ -1205,8 +1207,35 @@ export function applyLiveAttendanceEvent(rawDoc, {
   let totalSec = Math.max(0, Math.floor(Number(base.total_participant_seconds) || 0));
   const upfrontBilled = Math.max(0, Math.floor(Number(base.upfront_billed_minutes) || 0));
   const prevBilled = Math.max(0, Math.floor(Number(base.billed_minutes) || 0));
+  const wasEnded = base.ended === true;
+  let ended = wasEnded;
+  let endedAt = Number(base.ended_at) || 0;
   let deltaSec = 0;
   let rateLimited = false;
+
+  // Ghost/late heartbeats or joins after the room ended must never bill additional minutes.
+  if (wasEnded && (act === 'heartbeat' || act === 'join')) {
+    const state = {
+      course_id: String(courseId || base.course_id || ''),
+      live_class_id: lid,
+      sessions,
+      total_participant_seconds: totalSec,
+      upfront_billed_minutes: upfrontBilled,
+      billed_minutes: prevBilled,
+      ended: true,
+      ended_at: endedAt,
+      updated_at: String(base.updated_at || new Date(now).toISOString()),
+    };
+    return {
+      ok: true,
+      state,
+      room_ended: true,
+      delta_seconds: 0,
+      rate_limited: false,
+      billable_minutes_delta: 0,
+      summary: liveAttendanceSummary(state, now),
+    };
+  }
 
   if (act === 'join') {
     if (!prev && Object.keys(sessions).length >= LIVE_MAX_SESSIONS) {
@@ -1248,8 +1277,7 @@ export function applyLiveAttendanceEvent(rawDoc, {
         };
       }
     }
-  } else {
-    // leave / end
+  } else if (act === 'leave') {
     if (prev) {
       const lastPing = Number(prev.last_ping_at) || now;
       const gapMs = Math.max(0, now - lastPing);
@@ -1266,6 +1294,32 @@ export function applyLiveAttendanceEvent(rawDoc, {
         active: false,
       };
     }
+  } else {
+    // end: close the caller's session and mark the entire room ended so ghost pings stop billing
+    ended = true;
+    endedAt = endedAt || now;
+    if (prev && !wasEnded) {
+      const lastPing = Number(prev.last_ping_at) || now;
+      const gapMs = Math.max(0, now - lastPing);
+      deltaSec = prev.active
+        ? Math.min(Math.floor(gapMs / 1000), LIVE_HEARTBEAT_MAX_DELTA_SECONDS)
+        : 0;
+      const nextWatched = Math.max(0, Math.floor(Number(prev.watched_seconds) || 0)) + deltaSec;
+      totalSec += deltaSec;
+      sessions[sid] = {
+        ...prev,
+        last_ping_at: now,
+        left_at: now,
+        watched_seconds: nextWatched,
+        active: false,
+      };
+    }
+    for (const key of Object.keys(sessions)) {
+      const item = sessions[key];
+      if (item && typeof item === 'object' && item.active === true) {
+        sessions[key] = { ...item, active: false, left_at: item.left_at || now };
+      }
+    }
   }
 
   const totalMins = Math.floor(totalSec / 60);
@@ -1280,12 +1334,15 @@ export function applyLiveAttendanceEvent(rawDoc, {
     total_participant_seconds: totalSec,
     upfront_billed_minutes: upfrontBilled,
     billed_minutes: nextBilled,
+    ended,
+    ended_at: endedAt,
     updated_at: new Date(now).toISOString(),
   };
 
   return {
     ok: true,
     state,
+    ...(ended ? { room_ended: true } : {}),
     delta_seconds: deltaSec,
     rate_limited: rateLimited,
     billable_minutes_delta: billableMinutesDelta,
@@ -1299,11 +1356,13 @@ export function liveAttendanceSummary(rawDoc, nowMs = Date.now()) {
   const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const entries = Object.values(sessions).filter((item) => item && typeof item === 'object');
   const uniqueJoined = entries.length;
-  const currentlyActive = entries.filter((item) => {
-    if (item.active !== true) return false;
-    const lastPing = Number(item.last_ping_at) || 0;
-    return lastPing > 0 && (now - lastPing) <= LIVE_ACTIVE_WINDOW_MS;
-  }).length;
+  const currentlyActive = doc.ended === true
+    ? 0
+    : entries.filter((item) => {
+      if (item.active !== true) return false;
+      const lastPing = Number(item.last_ping_at) || 0;
+      return lastPing > 0 && (now - lastPing) <= LIVE_ACTIVE_WINDOW_MS;
+    }).length;
   const totalSec = Math.max(0, Math.floor(Number(doc.total_participant_seconds) || 0));
   return {
     live_class_id: normalizeLiveClassId(doc.live_class_id || 'live-1'),
@@ -1313,6 +1372,7 @@ export function liveAttendanceSummary(rawDoc, nowMs = Date.now()) {
     total_participant_minutes: Math.round((totalSec / 60) * 10) / 10,
     upfront_billed_minutes: Math.max(0, Math.floor(Number(doc.upfront_billed_minutes) || 0)),
     billed_minutes: Math.max(0, Math.floor(Number(doc.billed_minutes) || 0)),
+    ended: doc.ended === true,
   };
 }
 

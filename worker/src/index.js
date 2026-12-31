@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { handleBrandRoutes, listBrands } from './brand.js';
 import { handleNoCodeAuthRoute } from './nocode-auth/routes.js';
-import { handleTelegramAuthRoute } from './telegram-login/routes.js';
+import { handleTelegramAuthRoute, readLastTelegramWebhookDebug } from './telegram-login/routes.js';
 import { handleAlertRoute } from './alerts/routes.js';
 import { handleAppRoutes } from './app/routes.js';
 import { listDeviceRules } from './app/devices.js';
@@ -17,7 +17,7 @@ import { isHmacSecret } from './mother-client/secret.js';
 import { clientEndpoints } from './mother-client/endpoints.js';
 import { ensureMotherIdentity, regenerateMotherHmacSecret } from './mother-client/identity.js';
 import { mirrorClientIdentity } from './mother-client/kv-sync.js';
-import { rotateProfileSecret, upsertProfileIdentity } from './mother-client/neon.js';
+import { rotateProfileSecret, upsertProfileIdentity, withNeonClient } from './mother-client/neon.js';
 import { buildOtpLoginEmail } from '../shared/emailTemplates.js';
 
 // No-Code customer accounts live in their own SQLite Durable Object. It is re-exported
@@ -669,6 +669,295 @@ async function getAuthenticatedSession(request, env) {
   return { payload, record };
 }
 
+async function isMotherSuperAdmin(env, email) {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return false;
+  try {
+    const row = await withNeonClient(env, async (client) => {
+      const result = await client.query(
+        'SELECT is_super_admin FROM public.profiles WHERE LOWER(email) = LOWER($1) LIMIT 1',
+        [normalized],
+      );
+      return result?.rows?.[0] || null;
+    });
+    return row?.is_super_admin === true;
+  } catch {
+    return false;
+  }
+}
+
+async function requireMotherSuperAdmin(request, env) {
+  const auth = await getAuthenticatedSession(request, env);
+  if (!auth) return { error: json({ ok: false, error: 'unauthorized', message: 'Not authenticated.' }, 401) };
+  const email = normalizeEmail(auth.payload?.sub);
+  const superAdmin = await isMotherSuperAdmin(env, email);
+  if (!superAdmin) {
+    return { error: json({ ok: false, error: 'super_admin_required', message: 'Only a Super Admin can access Telegram diagnostics.' }, 403) };
+  }
+  return { auth, email };
+}
+
+function sanitizeTelegramDiagText(raw, secretToken = '') {
+  let out = typeof raw === 'string' ? raw : '';
+  if (secretToken && out.includes(secretToken)) out = out.split(secretToken).join('[redacted]');
+  return out.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot[redacted]').slice(0, 300);
+}
+
+async function handleAdminTelegramDebug(request, env) {
+  const check = await requireMotherSuperAdmin(request, env);
+  if (check.error) return check.error;
+  const lastWebhook = await readLastTelegramWebhookDebug(env);
+  const token = typeof env?.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
+  const botUsername = typeof env?.TELEGRAM_AUTH_BOT_USERNAME === 'string' ? env.TELEGRAM_AUTH_BOT_USERNAME.replace(/^@+/, '').trim() : '';
+  const webhookSecret = typeof env?.TELEGRAM_WEBHOOK_SECRET === 'string' ? env.TELEGRAM_WEBHOOK_SECRET.trim() : '';
+  return json({
+    ok: true,
+    last_webhook: lastWebhook || null,
+    bot_username_set: Boolean(botUsername),
+    token_set: Boolean(token),
+    webhook_secret_set: Boolean(webhookSecret),
+  });
+}
+
+async function handleAdminTelegramWebhookInfo(request, env) {
+  const check = await requireMotherSuperAdmin(request, env);
+  if (check.error) return check.error;
+  const token = typeof env?.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
+  if (!token) {
+    return json({ ok: false, error: 'missing_bot_token', message: 'TELEGRAM_AUTH_BOT_TOKEN is not configured.' }, 503);
+  }
+  if (!/^[0-9]+:[A-Za-z0-9_-]+$/.test(token)) {
+    return json({ ok: false, error: 'invalid_bot_token_format', message: 'TELEGRAM_AUTH_BOT_TOKEN format is invalid.' }, 503);
+  }
+  let upstream;
+  try {
+    upstream = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    });
+  } catch (error) {
+    return json({
+      ok: false,
+      error: 'telegram_unreachable',
+      message: sanitizeTelegramDiagText(error?.message || 'Unable to reach Telegram API.', token),
+    }, 502);
+  }
+  let payload = null;
+  try {
+    payload = await upstream.json();
+  } catch {
+    payload = null;
+  }
+  if (!upstream.ok || !payload || payload.ok !== true || !payload.result) {
+    return json({
+      ok: false,
+      error: 'telegram_api_error',
+      status: upstream.status,
+      description: sanitizeTelegramDiagText(payload?.description || 'Telegram getWebhookInfo failed.', token),
+    }, 502);
+  }
+  const info = payload.result;
+  return json({
+    ok: true,
+    url: sanitizeTelegramDiagText(info.url || '', token),
+    pending_update_count: Number.isFinite(Number(info.pending_update_count)) ? Number(info.pending_update_count) : 0,
+    last_error_message: sanitizeTelegramDiagText(info.last_error_message || '', token),
+    last_error_date: Number.isFinite(Number(info.last_error_date)) ? Number(info.last_error_date) : null,
+  });
+}
+
+const FIXED_TELEGRAM_WEBHOOK_URL = 'https://socialagent.site/api/auth/telegram/webhook';
+
+async function fetchTelegramWebhookInfoSafe(token, webhookSecret = '') {
+  const upstream = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+    method: 'GET',
+    headers: { accept: 'application/json' },
+  });
+  const payload = await upstream.json().catch(() => null);
+  if (!upstream.ok || !payload || payload.ok !== true || !payload.result) {
+    const rawDesc = payload?.description || 'Telegram getWebhookInfo failed.';
+    return {
+      ok: false,
+      status: upstream.status,
+      error: 'telegram_api_error',
+      description: sanitizeTelegramDiagText(sanitizeTelegramDiagText(rawDesc, token), webhookSecret),
+    };
+  }
+  const info = payload.result;
+  return {
+    ok: true,
+    webhook_url: sanitizeTelegramDiagText(sanitizeTelegramDiagText(info.url || '', token), webhookSecret),
+    pending_update_count: Number.isFinite(Number(info.pending_update_count)) ? Number(info.pending_update_count) : 0,
+    last_error_message: sanitizeTelegramDiagText(sanitizeTelegramDiagText(info.last_error_message || '', token), webhookSecret),
+    last_error_date: Number.isFinite(Number(info.last_error_date)) ? Number(info.last_error_date) : null,
+  };
+}
+
+export async function handleAdminTelegramStatus(request, env) {
+  const check = await requireMotherSuperAdmin(request, env);
+  if (check.error) return check.error;
+  const token = typeof env?.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
+  const botUsername = typeof env?.TELEGRAM_AUTH_BOT_USERNAME === 'string'
+    ? env.TELEGRAM_AUTH_BOT_USERNAME.trim().replace(/^@+/, '').trim()
+    : '';
+  const webhookSecret = typeof env?.TELEGRAM_WEBHOOK_SECRET === 'string' ? env.TELEGRAM_WEBHOOK_SECRET.trim() : '';
+  const lastWebhook = await readLastTelegramWebhookDebug(env);
+
+  if (!token) {
+    return json({
+      ok: false,
+      error: 'missing_bot_token',
+      bot_username: botUsername,
+      token_set: false,
+      webhook_secret_set: Boolean(webhookSecret),
+      webhook_url: '',
+      pending_update_count: 0,
+      last_error_message: 'TELEGRAM_AUTH_BOT_TOKEN is not configured.',
+      last_error_date: null,
+      last_webhook: lastWebhook || null,
+    }, 503);
+  }
+  if (!/^[0-9]+:[A-Za-z0-9_-]+$/.test(token)) {
+    return json({
+      ok: false,
+      error: 'invalid_bot_token_format',
+      bot_username: botUsername,
+      token_set: true,
+      webhook_secret_set: Boolean(webhookSecret),
+      webhook_url: '',
+      pending_update_count: 0,
+      last_error_message: 'TELEGRAM_AUTH_BOT_TOKEN format is invalid.',
+      last_error_date: null,
+      last_webhook: lastWebhook || null,
+    }, 503);
+  }
+
+  try {
+    const info = await fetchTelegramWebhookInfoSafe(token, webhookSecret);
+    if (!info.ok) {
+      return json({
+        ok: false,
+        error: info.error,
+        bot_username: botUsername,
+        token_set: true,
+        webhook_secret_set: Boolean(webhookSecret),
+        webhook_url: '',
+        pending_update_count: 0,
+        last_error_message: info.description,
+        last_error_date: null,
+        last_webhook: lastWebhook || null,
+      }, 502);
+    }
+    return json({
+      ok: true,
+      bot_username: botUsername,
+      token_set: true,
+      webhook_secret_set: Boolean(webhookSecret),
+      webhook_url: info.webhook_url,
+      pending_update_count: info.pending_update_count,
+      last_error_message: info.last_error_message,
+      last_error_date: info.last_error_date,
+      last_webhook: lastWebhook || null,
+    });
+  } catch (error) {
+    return json({
+      ok: false,
+      error: 'telegram_unreachable',
+      bot_username: botUsername,
+      token_set: true,
+      webhook_secret_set: Boolean(webhookSecret),
+      webhook_url: '',
+      pending_update_count: 0,
+      last_error_message: sanitizeTelegramDiagText(sanitizeTelegramDiagText(error?.message || 'Unable to reach Telegram API.', token), webhookSecret),
+      last_error_date: null,
+      last_webhook: lastWebhook || null,
+    }, 502);
+  }
+}
+
+export async function handleAdminTelegramRegisterWebhook(request, env) {
+  const check = await requireMotherSuperAdmin(request, env);
+  if (check.error) return check.error;
+  const token = typeof env?.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
+  const botUsername = typeof env?.TELEGRAM_AUTH_BOT_USERNAME === 'string'
+    ? env.TELEGRAM_AUTH_BOT_USERNAME.trim().replace(/^@+/, '').trim()
+    : '';
+  const webhookSecret = typeof env?.TELEGRAM_WEBHOOK_SECRET === 'string' ? env.TELEGRAM_WEBHOOK_SECRET.trim() : '';
+  const lastWebhook = await readLastTelegramWebhookDebug(env);
+
+  if (!token) {
+    return json({ ok: false, error: 'missing_bot_token', message: 'TELEGRAM_AUTH_BOT_TOKEN is not configured.' }, 503);
+  }
+  if (!/^[0-9]+:[A-Za-z0-9_-]+$/.test(token)) {
+    return json({ ok: false, error: 'invalid_bot_token_format', message: 'TELEGRAM_AUTH_BOT_TOKEN format is invalid.' }, 503);
+  }
+  if (!webhookSecret) {
+    return json({ ok: false, error: 'missing_webhook_secret', message: 'TELEGRAM_WEBHOOK_SECRET is not configured.' }, 503);
+  }
+
+  let setPayload = null;
+  let setUpstream;
+  try {
+    setUpstream = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        url: FIXED_TELEGRAM_WEBHOOK_URL,
+        secret_token: webhookSecret,
+        allowed_updates: ['message'],
+      }),
+    });
+    setPayload = await setUpstream.json().catch(() => null);
+  } catch (error) {
+    return json({
+      ok: false,
+      error: 'telegram_unreachable',
+      description: sanitizeTelegramDiagText(sanitizeTelegramDiagText(error?.message || 'Unable to reach Telegram API.', token), webhookSecret),
+      webhook_url: FIXED_TELEGRAM_WEBHOOK_URL,
+    }, 502);
+  }
+
+  const description = sanitizeTelegramDiagText(
+    sanitizeTelegramDiagText(setPayload?.description || (setPayload?.ok ? 'Webhook was set' : 'Telegram setWebhook failed.'), token),
+    webhookSecret,
+  );
+  if (!setUpstream.ok || !setPayload || setPayload.ok !== true) {
+    return json({
+      ok: false,
+      error: 'telegram_set_webhook_failed',
+      status: setUpstream.status,
+      description,
+      webhook_url: FIXED_TELEGRAM_WEBHOOK_URL,
+    }, 502);
+  }
+
+  let info = {
+    ok: false,
+    webhook_url: FIXED_TELEGRAM_WEBHOOK_URL,
+    pending_update_count: 0,
+    last_error_message: '',
+    last_error_date: null,
+  };
+  try {
+    info = await fetchTelegramWebhookInfoSafe(token, webhookSecret);
+  } catch {
+    // Return setWebhook success even if follow-up info probe temporarily fails.
+  }
+
+  return json({
+    ok: true,
+    description,
+    bot_username: botUsername,
+    token_set: true,
+    webhook_secret_set: true,
+    webhook_url: info.ok ? info.webhook_url : FIXED_TELEGRAM_WEBHOOK_URL,
+    pending_update_count: info.ok ? info.pending_update_count : 0,
+    last_error_message: info.ok ? info.last_error_message : '',
+    last_error_date: info.ok ? info.last_error_date : null,
+    last_webhook: lastWebhook || null,
+  });
+}
+
 // ---------- client `hmac_secret` (dashboard / Android app) ----------
 // Only the client's OWN per-account secret is returned. `JWT_Secret` and the
 // global `HMAC_SECRET` are never exposed to a browser, Neon or a No-Code Worker.
@@ -1086,7 +1375,8 @@ export default {
     const isAlertPath = url.pathname.startsWith('/api/alerts/');
     // App Bootstrap + Android device management (JWT required inside the module).
     const isAppPath = url.pathname === '/api/app' || url.pathname.startsWith('/api/app/');
-    if (!isAuthPath && !isBrandPath && !isBillingPath && !isAlertPath && !isAppPath) {
+    const isAdminTelegramPath = url.pathname.startsWith('/api/admin/telegram/');
+    if (!isAuthPath && !isBrandPath && !isBillingPath && !isAlertPath && !isAppPath && !isAdminTelegramPath) {
       return new Response('Not found', { status: 404 });
     }
 
@@ -1197,7 +1487,7 @@ export default {
     // request still must come from our own dashboard origin.
     const isMutation = request.method === 'POST' || request.method === 'PUT' || request.method === 'PATCH' || request.method === 'DELETE';
     const hasBearer = (request.headers.get('authorization') || '').startsWith('Bearer ');
-    const bearerAppMutation = isAppPath && isMutation && hasBearer;
+    const bearerAppMutation = (isAppPath || isAdminTelegramPath) && isMutation && hasBearer;
     if (!isOriginAllowed(request, env, { requireOrigin: isMutation && !bearerAppMutation })) {
       return json({ message: 'Requests from this origin are not allowed.' }, 403);
     }
@@ -1265,6 +1555,18 @@ export default {
     }
     if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
       try { return await logout(request, env); } catch (error) { console.error(error); return json({ message: 'Unable to sign out.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/admin/telegram/debug') {
+      try { return await handleAdminTelegramDebug(request, env); } catch { return json({ ok: false, error: 'telegram_debug_error', message: 'Unable to read Telegram diagnostics.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/auth/admin/telegram/webhook-info') {
+      try { return await handleAdminTelegramWebhookInfo(request, env); } catch { return json({ ok: false, error: 'telegram_webhook_info_error', message: 'Unable to read Telegram webhook info.' }, 503); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/admin/telegram/status') {
+      try { return await handleAdminTelegramStatus(request, env); } catch { return json({ ok: false, error: 'telegram_status_error', message: 'Unable to read Telegram webhook status.' }, 503); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/admin/telegram/register-webhook') {
+      try { return await handleAdminTelegramRegisterWebhook(request, env); } catch { return json({ ok: false, error: 'telegram_register_webhook_error', message: 'Unable to register Telegram webhook.' }, 503); }
     }
     // GET /api/auth/health — booleans only (never a secret value), so the blueprint's
     // global health matrix can verify bindings + configured secrets without a session.

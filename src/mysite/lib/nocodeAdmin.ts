@@ -711,7 +711,14 @@ export function ncStreamDirectUpload(
 
 export function ncCreateLiveRoom(
   site: NcSiteRef | null,
-  payload: { title?: string; duration_mins?: number; course_id?: string; live_class_id?: string },
+  payload: {
+    title?: string;
+    duration_mins?: number;
+    course_id?: string;
+    live_class_id?: string;
+    defer_billing?: boolean;
+    billing_mode?: 'actual' | 'upfront_capped';
+  },
 ) {
   return ncRequest<{
     ok?: boolean;

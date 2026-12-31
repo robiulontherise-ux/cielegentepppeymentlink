@@ -201,10 +201,11 @@ export default function EmailLogin() {
       if (response.ok && data.status === 'pending') {
         if (manual) {
           const pendState = data.state || data.status || 'pending';
-          const lastTag = data.last_webhook_reason ? `, last_webhook: ${data.last_webhook_reason}` : '';
-          setTgStatus(
-            data.message || `Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${pendState}${lastTag}]`,
-          );
+          const lastStatus = data.last_webhook_status ? String(data.last_webhook_status) : 'none';
+          const lastReason = data.last_webhook_reason || 'no_webhook_hit_yet';
+          const fallbackMsg = `Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${pendState}, webhook: ${lastStatus} (${lastReason})]`;
+          const msg = data.message && String(data.message).includes('webhook:') ? data.message : fallbackMsg;
+          setTgStatus(msg);
         }
         return;
       }

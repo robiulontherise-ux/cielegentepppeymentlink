@@ -344,7 +344,7 @@ test('80% EdTech video & live quota Telegram alerts fire once per threshold and 
     const l1 = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
       method: 'POST',
       headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
-      body: JSON.stringify({ duration_mins: 5, title: 'Live 1' }),
+      body: JSON.stringify({ duration_mins: 5, title: 'Live 1', billing_mode: 'upfront_capped' }),
     }), env);
     assert.equal(l1.status, 201);
     assert.equal(sentMessages.length, 2);
@@ -354,7 +354,7 @@ test('80% EdTech video & live quota Telegram alerts fire once per threshold and 
     const l2 = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
       method: 'POST',
       headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
-      body: JSON.stringify({ duration_mins: 5, title: 'Live 2' }),
+      body: JSON.stringify({ duration_mins: 5, title: 'Live 2', billing_mode: 'upfront_capped' }),
     }), env);
     assert.equal(l2.status, 201);
     assert.equal(sentMessages.length, 2);
@@ -521,7 +521,7 @@ test('5 free trial live class minutes are granted once per brand, cap duration, 
     const firstRoom = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
       method: 'POST',
       headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
-      body: JSON.stringify({ duration_mins: 60, title: 'Trial Live Class' }),
+      body: JSON.stringify({ duration_mins: 60, title: 'Trial Live Class', billing_mode: 'upfront_capped' }),
     }), env);
     assert.equal(firstRoom.status, 201);
     const firstJson = await firstRoom.json();
@@ -616,4 +616,92 @@ test('5 free trial live class minutes are granted once per brand, cap duration, 
   }
 });
 
+test('omitting defer_billing on live room creation defaults to 0 minutes deducted upfront', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).includes('/realtime/kit/')) {
+      return new Response(JSON.stringify({ success: true, result: { id: 'default-defer-room', join_link: 'https://live.example/defer' } }), { status: 200 });
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const env = makeRichEnv();
+    const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+    await env.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
+      video_total: 60,
+      video_used: 0,
+      live_total: 60,
+      live_used: 0,
+      live_trial_granted: true,
+      live_trial_total: 5,
+    }));
+    const res = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 60, title: 'Omits Defer Flag' }),
+    }), env);
+    assert.equal(res.status, 201);
+    const saved = JSON.parse(await env.BRAND_KV.get(`edtech_quota:${BRAND}`));
+    assert.equal(saved.live_used, 0);
+    assert.equal(saved.live_total, 60);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
 
+test('R2 course media restores inferred video/mp4 Content-Type when writeHttpMetadata sets application/octet-stream, and client workers wire video_r2_key + Stream-OFF fallback', async () => {
+  const bytes = new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const key = `client-42/${BRAND}/course-a/videos/lesson-1/clip.mp4`;
+  const r2 = {
+    async head(k) {
+      if (k !== key) return null;
+      return { size: bytes.byteLength, httpMetadata: { contentType: 'application/octet-stream' } };
+    },
+    async get(k) {
+      if (k !== key) return null;
+      return {
+        size: bytes.byteLength,
+        body: bytes,
+        httpMetadata: { contentType: 'application/octet-stream' },
+        writeHttpMetadata(h) { h.set('content-type', 'application/octet-stream'); },
+        customMetadata: {},
+      };
+    },
+  };
+  const env = makeRichEnv({ EDTECH_MEDIA: r2, ALLOWED_ORIGINS: 'https://school.example.com' });
+  const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+  const reqUrl = new URL(`https://nc-middle.example/api/nc/v1/account/course/course-a/media?key=${encodeURIComponent(key)}`);
+  const res = await handleAccountCourseMedia(
+    new Request(reqUrl, {
+      method: 'GET',
+      headers: {
+        authorization: `Bearer ${ownerJwt}`,
+        'x-brand-code': BRAND,
+        origin: 'https://school.example.com',
+        range: 'bytes=0-3',
+      },
+    }),
+    env,
+    'course-a',
+    reqUrl,
+  );
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get('content-type'), 'video/mp4');
+  assert.equal(res.headers.get('accept-ranges'), 'bytes');
+  assert.equal(res.headers.get('content-range'), 'bytes 0-3/10');
+  assert.equal(res.headers.get('access-control-allow-origin'), 'https://school.example.com');
+
+  const { readFileSync } = await import('node:fs');
+  const middleSrc = readFileSync(new URL('../middle-worker/src/index.js', import.meta.url), 'utf8');
+  assert.match(middleSrc, /accountCourseMediaMatch && \(method === 'GET' \|\| method === 'HEAD'\)/);
+  assert.match(middleSrc, /edtech_stream_enabled: streamEnabled/);
+
+  for (const rel of ['../nocode-client-worker/src/index.js', '../middle-worker/src/clientTemplate.js']) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    assert.match(src, /function resolvePrivateVideoSrc\(/);
+    assert.match(src, /item\.video_r2_key && courseId/);
+    assert.match(src, /rawUrl\.startsWith\('\/api\/nc\/v1\/account\/course\/'\)/);
+    assert.match(src, /edtech_stream_enabled === false/);
+    assert.match(src, /upstreamHeaders\.origin = originHeader/);
+  }
+});

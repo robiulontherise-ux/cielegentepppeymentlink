@@ -117,7 +117,10 @@ import {
 } from './store.js';
 import {
   buildTeacherJoinClaims,
+  creditQuota,
   EDTECH_STREAM_FLAG_KV_KEY,
+  normalizeEdtechQuota,
+  quotaView,
   readEdtechStreamEnabled,
   saveEdtechStreamEnabled,
   signTeacherJoinToken,
@@ -845,6 +848,16 @@ async function requireAnyPermission(request, env, keys) {
 
 function requirePermission(request, env, key) {
   return requireAnyPermission(request, env, [key]);
+}
+
+async function requireSuperAdmin(request, env) {
+  const session = await requireSession(request, env);
+  if (session.error) return session;
+  const role = await findRole(env, session.email);
+  if (!role || !isSuperAdmin(role)) {
+    return { error: jsonError(403, 'super_admin_required', 'Only a Super Admin can use this tool.') };
+  }
+  return { ...session, role };
 }
 
 // Brand access: the brand owner (Neon `brands.user_id` -> `profiles.email`) or a
@@ -1953,6 +1966,86 @@ async function handleBillingSettingsUpdate(request, env) {
   });
 }
 
+// ---------- Super Admin: EdTech live/video quota inspection & adjustment ----------
+// Reads/writes `edtech_quota:{brand}` in BRAND_KV (strictly safe numeric/boolean fields).
+
+const EDTECH_BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
+
+function safeEdtechQuotaSummary(brand, rawQuota) {
+  const view = quotaView(rawQuota);
+  return {
+    brand,
+    kv_key: `edtech_quota:${brand}`,
+    video_total: view.video_total,
+    video_used: view.video_used,
+    video_remaining: view.video_left,
+    live_total: view.live_total,
+    live_used: view.live_used,
+    live_remaining: view.live_remaining,
+    live_trial_granted: view.live_trial_granted === true,
+    live_trial_total: view.live_trial_total,
+    live_trial_active: view.live_trial_active === true,
+  };
+}
+
+async function handleAdminEdtechQuotaGet(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const brand = String(url.searchParams.get('brand') || '').trim();
+  if (!EDTECH_BRAND_CODE_RE.test(brand)) {
+    return jsonError(400, 'invalid_brand_code', 'Enter a valid brand_unique_code.');
+  }
+  const kv = brandKvForMirror(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured.');
+  const raw = await kvGetJson(kv, `edtech_quota:${brand}`);
+  return jsonResponse({
+    ok: true,
+    exists: Boolean(raw),
+    quota: safeEdtechQuotaSummary(brand, raw || {}),
+  });
+}
+
+async function handleAdminEdtechQuotaAdjust(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const brand = String(body.brand_unique_code || body.brand || '').trim();
+  if (!EDTECH_BRAND_CODE_RE.test(brand)) {
+    return jsonError(400, 'invalid_brand_code', 'Enter a valid brand_unique_code.');
+  }
+  const action = String(body.action || '').trim().toLowerCase();
+  const allowedActions = ['add_live', 'reset_live_used', 'reset_trial', 'add_video'];
+  if (!allowedActions.includes(action)) {
+    return jsonError(400, 'invalid_action', 'Action must be add_live, reset_live_used, reset_trial, or add_video.');
+  }
+  const kv = brandKvForMirror(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured.');
+  const kvKey = `edtech_quota:${brand}`;
+  const current = normalizeEdtechQuota((await kvGetJson(kv, kvKey)) || {});
+  let next = current;
+
+  if (action === 'add_live' || action === 'add_video') {
+    const minutes = Number(body.minutes);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000) {
+      return jsonError(400, 'invalid_minutes', 'Minutes must be a whole number between 1 and 100000.');
+    }
+    next = creditQuota(current, { kind: action === 'add_live' ? 'live' : 'video', minutes });
+  } else if (action === 'reset_live_used') {
+    next = { ...current, live_used: 0 };
+  } else if (action === 'reset_trial') {
+    next = { ...current, live_trial_granted: false, live_trial_total: 0 };
+  }
+
+  const saved = await kvPutJson(kv, kvKey, next);
+  if (!saved) return jsonError(503, 'kv_write_failed', 'Could not update edtech_quota in KV.');
+  return jsonResponse({
+    ok: true,
+    action,
+    quota: safeEdtechQuotaSummary(brand, next),
+  });
+}
+
 // ---------- sub-admins (exact button permissions) ----------
 
 async function handleSubAdminsGet(request, env) {
@@ -2877,6 +2970,10 @@ export async function handleRequest(request, env = {}) {
       response = await handleBillingSettingsGet(request, env);
     } else if (method === 'PUT' && path === '/api/access/billing-settings') {
       response = await handleBillingSettingsUpdate(request, env);
+    } else if (method === 'GET' && path === '/api/access/admin/edtech/quota') {
+      response = await handleAdminEdtechQuotaGet(request, env, url);
+    } else if (method === 'POST' && path === '/api/access/admin/edtech/quota') {
+      response = await handleAdminEdtechQuotaAdjust(request, env);
     } else if (method === 'GET' && path === '/api/access/subadmins') {
       response = await handleSubAdminsGet(request, env);
     } else if (method === 'POST' && path === '/api/access/subadmins') {

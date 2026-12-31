@@ -4,8 +4,10 @@ import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import SandboxDeploymentTab from './SandboxDeploymentTab';
 import {
+  adjustAdminEdtechQuota,
   destroyBaileysShard,
   fetchAccessMe,
+  fetchAdminEdtechQuota,
   fetchBaileysAdmin,
   fetchBillingSettings,
   fetchEmailInboxAttachment,
@@ -23,6 +25,10 @@ import {
   fetchSmsRules,
   fetchSubAdmins,
   fetchSupportCallQueue,
+  fetchAdminTelegramStatus,
+  fetchTelegramDebug,
+  fetchTelegramWebhookInfo,
+  registerAdminTelegramWebhook,
   answerSupportCall,
   markInfluencerPaymentDone,
   pauseBrandPayments,
@@ -62,6 +68,7 @@ const TABS = [
   ['rizonmail', 'Rizon Payment Mail'],
   ['inbox', 'Email Routing Inbox'],
   ['baileys', 'WhatsApp / Baileys'],
+  ['edtech_debug', 'Live Quota & Telegram Debug'],
   ['deployment', 'Deployment'],
   ['subadmins', 'Sub-Admins'],
 ];
@@ -175,6 +182,15 @@ export default function SuperAdminPanel() {
   const [baileysState, setBaileysState] = useState(null);
   const [baileysForm, setBaileysForm] = useState({ enabled: false, clients_per_shard: 10, max_shards: 100 });
   const [baileysLoading, setBaileysLoading] = useState(false);
+  // Super Admin: EdTech live/video quota & Telegram login diagnostics.
+  const [quotaBrand, setQuotaBrand] = useState('');
+  const [quotaData, setQuotaData] = useState(null);
+  const [quotaExists, setQuotaExists] = useState(null);
+  const [quotaMinutes, setQuotaMinutes] = useState('60');
+  const [quotaBusy, setQuotaBusy] = useState('');
+  const [tgDebug, setTgDebug] = useState(null);
+  const [tgWebhookInfo, setTgWebhookInfo] = useState(null);
+  const [tgBusy, setTgBusy] = useState('');
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -189,7 +205,7 @@ export default function SuperAdminPanel() {
   // Hide restricted tabs from roles that cannot access them; the server still 403s.
   const visibleTabs = TABS.filter(([key]) => {
     if (key === 'rizonmail' || key === 'inbox') return emailView;
-    if (key === 'baileys' || key === 'deployment') return isSuper;
+    if (key === 'baileys' || key === 'deployment' || key === 'edtech_debug') return isSuper;
     if (key === 'categories') return isSuper || permissions.includes('pricing.edit');
     return true;
   });
@@ -824,6 +840,112 @@ export default function SuperAdminPanel() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  async function loadEdtechQuota() {
+    const cleanBrand = quotaBrand.trim();
+    if (!cleanBrand) {
+      showToast('Enter a brand_unique_code first.', 'error');
+      return;
+    }
+    setQuotaBusy('load');
+    const result = await fetchAdminEdtechQuota(cleanBrand);
+    setQuotaBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not load EdTech quota.', 'error');
+      return;
+    }
+    setQuotaData(result.data?.quota || null);
+    setQuotaExists(Boolean(result.data?.exists));
+  }
+
+  async function applyEdtechQuotaAction(action) {
+    const cleanBrand = quotaBrand.trim();
+    if (!cleanBrand) {
+      showToast('Enter a brand_unique_code first.', 'error');
+      return;
+    }
+    const payload = { brand_unique_code: cleanBrand, action };
+    if (action === 'add_live' || action === 'add_video') {
+      const minutes = Number(quotaMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000) {
+        showToast('Enter a whole number of minutes (1–100000).', 'error');
+        return;
+      }
+      payload.minutes = minutes;
+    }
+    setQuotaBusy(action);
+    const result = await adjustAdminEdtechQuota(payload);
+    setQuotaBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not update EdTech quota.', 'error');
+      return;
+    }
+    setQuotaData(result.data?.quota || null);
+    setQuotaExists(true);
+    showToast(`Updated ${cleanBrand} (${action}).`, 'success');
+  }
+
+  async function loadTelegramDebug() {
+    setTgBusy('debug');
+    const result = await fetchTelegramDebug();
+    setTgBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not load Telegram debug status.', 'error');
+      return;
+    }
+    setTgDebug(result.data || null);
+  }
+
+  async function loadTelegramWebhookInfo() {
+    setTgBusy('webhook');
+    const result = await fetchAdminTelegramStatus();
+    setTgBusy('');
+    const d = result.data || {};
+    if (typeof d.token_set === 'boolean' || typeof d.webhook_secret_set === 'boolean') {
+      setTgDebug({
+        ok: Boolean(result.ok),
+        bot_username: d.bot_username || '',
+        bot_username_set: Boolean(d.bot_username),
+        token_set: Boolean(d.token_set),
+        webhook_secret_set: Boolean(d.webhook_secret_set),
+        last_webhook: d.last_webhook || null,
+      });
+    }
+    if (!result.ok) {
+      setTgWebhookInfo({ ok: false, error: d.last_error_message || d.description || d.message || d.error || 'Request failed.' });
+      showToast(d.last_error_message || d.description || d.message || 'Could not check Telegram webhook.', 'error');
+      return;
+    }
+    setTgWebhookInfo({
+      ...d,
+      url: d.webhook_url || d.url || '',
+    });
+  }
+
+  async function fixTelegramWebhook() {
+    setTgBusy('register');
+    const result = await registerAdminTelegramWebhook();
+    setTgBusy('');
+    const d = result.data || {};
+    if (!result.ok) {
+      setTgWebhookInfo({ ok: false, error: d.description || d.message || d.error || 'Could not register Telegram webhook.' });
+      showToast(d.description || d.message || 'Could not register Telegram webhook.', 'error');
+      return;
+    }
+    setTgDebug({
+      ok: true,
+      bot_username: d.bot_username || '',
+      bot_username_set: Boolean(d.bot_username),
+      token_set: Boolean(d.token_set),
+      webhook_secret_set: Boolean(d.webhook_secret_set),
+      last_webhook: d.last_webhook || null,
+    });
+    setTgWebhookInfo({
+      ...d,
+      url: d.webhook_url || '',
+    });
+    showToast(d.description || 'Telegram webhook registered.', 'success');
   }
 
   if (loading) {
@@ -2037,6 +2159,204 @@ export default function SuperAdminPanel() {
 
       {tab === 'deployment' && isSuper && (
         <SandboxDeploymentTab isSuper={isSuper} />
+      )}
+
+      {tab === 'edtech_debug' && isSuper && (
+        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-white">EdTech Live &amp; Video Quota Inspector</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Reads and updates <span className="font-mono">edtech_quota:{'{brand}'}</span> safely (numeric fields only).
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={quotaBrand}
+                onChange={(event) => setQuotaBrand(event.target.value)}
+                placeholder="brand_unique_code"
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+              <button
+                type="button"
+                onClick={() => void loadEdtechQuota()}
+                disabled={quotaBusy === 'load'}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${quotaBusy === 'load' ? 'animate-spin' : ''}`} />
+                Load Quota
+              </button>
+            </div>
+
+            {quotaData && (
+              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <p className="text-slate-400">Live Used / Total</p>
+                  <p className="mt-1 text-sm font-bold text-white">{quotaData.live_used} / {quotaData.live_total}m</p>
+                  <p className="text-[11px] text-cyan-300">{quotaData.live_remaining}m remaining</p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <p className="text-slate-400">Video Used / Total</p>
+                  <p className="mt-1 text-sm font-bold text-white">{quotaData.video_used} / {quotaData.video_total}m</p>
+                  <p className="text-[11px] text-cyan-300">{quotaData.video_remaining}m remaining</p>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 col-span-2 sm:col-span-1">
+                  <p className="text-slate-400">Free Trial</p>
+                  <p className="mt-1 text-sm font-bold text-white">{quotaData.live_trial_granted ? 'Used / Granted' : 'Not Granted'}</p>
+                  <p className="text-[11px] text-slate-400">
+                    {quotaExists === false ? 'No KV record yet' : `Trial cap: ${quotaData.live_trial_total}m`}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="text-xs text-slate-400">
+                  Minutes to Add
+                  <input
+                    type="number"
+                    min="1"
+                    max="100000"
+                    value={quotaMinutes}
+                    onChange={(event) => setQuotaMinutes(event.target.value)}
+                    className="mt-1 block w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-white"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void applyEdtechQuotaAction('add_live')}
+                  disabled={Boolean(quotaBusy)}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  {quotaBusy === 'add_live' ? 'Adding…' : 'Add Live Minutes'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void applyEdtechQuotaAction('add_video')}
+                  disabled={Boolean(quotaBusy)}
+                  className="rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-200 disabled:opacity-40"
+                >
+                  {quotaBusy === 'add_video' ? 'Adding…' : 'Add Video Minutes'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void applyEdtechQuotaAction('reset_live_used')}
+                  disabled={Boolean(quotaBusy)}
+                  className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-200 disabled:opacity-40"
+                >
+                  {quotaBusy === 'reset_live_used' ? 'Resetting…' : 'Reset live_used to 0'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void applyEdtechQuotaAction('reset_trial')}
+                  disabled={Boolean(quotaBusy)}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                >
+                  {quotaBusy === 'reset_trial' ? 'Resetting…' : 'Reset Trial Flag'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-white">Telegram Login Health</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Check webhook delivery status and fix URL or secret mismatches in one click (never exposes tokens or secrets).
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void loadTelegramWebhookInfo()}
+                disabled={Boolean(tgBusy)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${tgBusy === 'webhook' ? 'animate-spin' : ''}`} />
+                {tgBusy === 'webhook' ? 'Checking…' : 'Check Telegram Webhook'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void fixTelegramWebhook()}
+                disabled={Boolean(tgBusy)}
+                className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                {tgBusy === 'register' ? 'Registering…' : 'Fix / Register Telegram Webhook'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadTelegramDebug()}
+                disabled={Boolean(tgBusy)}
+                className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
+              >
+                {tgBusy === 'debug' ? 'Checking…' : 'Check Env Booleans'}
+              </button>
+            </div>
+
+            {tgDebug && (
+              <div className="space-y-2 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                    <p className="text-slate-400">Bot Token</p>
+                    <p className={`mt-0.5 font-bold ${tgDebug.token_set ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {tgDebug.token_set ? 'Set' : 'Missing'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                    <p className="text-slate-400">Bot Username</p>
+                    <p className={`mt-0.5 font-bold ${tgDebug.bot_username_set ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {tgDebug.bot_username ? `@${tgDebug.bot_username}` : (tgDebug.bot_username_set ? 'Set' : 'Missing')}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5">
+                    <p className="text-slate-400">Webhook Secret</p>
+                    <p className={`mt-0.5 font-bold ${tgDebug.webhook_secret_set ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {tgDebug.webhook_secret_set ? 'Set' : 'Missing'}
+                    </p>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <p className="text-slate-400">Last Webhook Hit (KV, 1h TTL)</p>
+                  {tgDebug.last_webhook ? (
+                    <p className="mt-1 font-mono text-[11px] text-cyan-200 break-words">
+                      status: {tgDebug.last_webhook.status} · reason: {tgDebug.last_webhook.reason} · at: {tgDebug.last_webhook.at}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-slate-500">No webhook request recorded in the last hour.</p>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {tgWebhookInfo && (
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs space-y-1">
+                <p className="font-semibold text-white">Webhook Status</p>
+                {tgWebhookInfo.ok ? (
+                  <>
+                    <p className="font-mono text-[11px] text-slate-200 break-all">URL: {tgWebhookInfo.webhook_url || tgWebhookInfo.url || '(empty)'}</p>
+                    <p className="text-slate-300">Pending updates: {tgWebhookInfo.pending_update_count ?? 0}</p>
+                    <p className="text-slate-300">
+                      Last error: {tgWebhookInfo.last_error_message || 'None'}
+                    </p>
+                    {tgWebhookInfo.last_error_date && (
+                      <p className="text-[11px] text-slate-400">
+                        Error time: {new Date(tgWebhookInfo.last_error_date * 1000).toISOString()}
+                      </p>
+                    )}
+                    {tgWebhookInfo.description && (
+                      <p className="text-emerald-300">{tgWebhookInfo.description}</p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-rose-300">{tgWebhookInfo.error || 'Could not query Telegram.'}</p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {tab === 'subadmins' && (
