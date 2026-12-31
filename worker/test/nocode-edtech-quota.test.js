@@ -13,7 +13,9 @@ import {
   normalizeCourseRecord,
 } from '../middle-worker/src/index.js';
 import {
+  LIVE_TRIAL_MINUTES,
   addQuotaUsage,
+  applyLiveTrialGrant,
   buildRealtimeKitRoomRequest,
   buildStreamDirectUploadRequest,
   creditQuota,
@@ -474,4 +476,74 @@ test('EDTECH_MEDIA upload enforces strict tenant prefix and playback blocks cros
   }), env, 'course-a', travUrl);
   assert.equal(travRes.status, 403);
 });
+
+test('5 free trial live class minutes are granted once per brand, cap duration, and never reset after exhaustion', async () => {
+  // Pure helper: grants 5 mins once when live_total is 0
+  const firstGrant = applyLiveTrialGrant({ video_total: 60, video_used: 0, live_total: 0, live_used: 0 });
+  assert.equal(firstGrant.granted, true);
+  assert.equal(firstGrant.quota.live_total, LIVE_TRIAL_MINUTES);
+  assert.equal(firstGrant.quota.live_trial_granted, true);
+  assert.equal(firstGrant.quota.live_trial_total, LIVE_TRIAL_MINUTES);
+  assert.equal(quotaView(firstGrant.quota, null).live_trial_left, LIVE_TRIAL_MINUTES);
+  assert.equal(quotaView(firstGrant.quota, null).live_trial_active, true);
+
+  // Pure helper: after exhaustion, calling applyLiveTrialGrant again never resets or re-grants
+  const exhausted = { ...firstGrant.quota, live_used: LIVE_TRIAL_MINUTES };
+  const secondGrant = applyLiveTrialGrant(exhausted);
+  assert.equal(secondGrant.granted, false);
+  assert.equal(secondGrant.quota.live_total, LIVE_TRIAL_MINUTES);
+  assert.equal(secondGrant.quota.live_used, LIVE_TRIAL_MINUTES);
+  const exhaustedView = quotaView(secondGrant.quota, null);
+  assert.equal(exhaustedView.live_left, 0);
+  assert.equal(exhaustedView.live_trial_left, 0);
+  assert.equal(exhaustedView.live_trial_active, false);
+  assert.equal(exhaustedView.live_exhausted, true);
+
+  // Integration via handleAdminLiveRoom: caps 60-min request to 5 mins, then returns 402 on next attempt
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const target = String(url);
+    if (target.includes('/realtime/kit/')) {
+      return new Response(JSON.stringify({ success: true, result: { id: 'trial-room-1', join_link: 'https://live.example/trial' } }), { status: 200 });
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const env = makeRichEnv();
+    const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+    await env.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
+      video_total: 60,
+      video_used: 0,
+      live_total: 0,
+      live_used: 0,
+    }));
+
+    const firstRoom = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 60, title: 'Trial Live Class' }),
+    }), env);
+    assert.equal(firstRoom.status, 201);
+    const firstJson = await firstRoom.json();
+    assert.equal(firstJson.duration_mins, LIVE_TRIAL_MINUTES);
+    assert.equal(firstJson.trial_capped, true);
+
+    const saved = JSON.parse(await env.BRAND_KV.get(`edtech_quota:${BRAND}`));
+    assert.equal(saved.live_trial_granted, true);
+    assert.equal(saved.live_total, LIVE_TRIAL_MINUTES);
+    assert.equal(saved.live_used, LIVE_TRIAL_MINUTES);
+
+    const secondRoom = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 5, title: 'Second Trial Attempt' }),
+    }), env);
+    assert.equal(secondRoom.status, 402);
+    const secondJson = await secondRoom.json();
+    assert.equal(secondJson.code, 'quota_exhausted');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 

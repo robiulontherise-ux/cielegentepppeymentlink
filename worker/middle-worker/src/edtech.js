@@ -23,6 +23,8 @@ export const R2_STORAGE_PLAN_BYTES = Object.freeze({
   edtech_r2_storage_100gb: 100 * 1024 * 1024 * 1024,
 });
 
+export const LIVE_TRIAL_MINUTES = 5;
+
 export const DEFAULT_EDTECH_QUOTA = Object.freeze({
   video_total: 60,
   video_used: 0,
@@ -30,6 +32,8 @@ export const DEFAULT_EDTECH_QUOTA = Object.freeze({
   live_used: 0,
   r2_bytes_total: DEFAULT_R2_FREE_BYTES,
   r2_bytes_used: 0,
+  live_trial_granted: false,
+  live_trial_total: 0,
 });
 
 export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
@@ -97,6 +101,7 @@ export function resolveR2PlanBytesFromServices(servicesState, now = Date.now()) 
 export function normalizeEdtechQuota(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const hasExplicitR2Total = source.r2_bytes_total !== undefined && source.r2_bytes_total !== null;
+  const trialGranted = source.live_trial_granted === true;
   return {
     video_total: int(source.video_total, DEFAULT_EDTECH_QUOTA.video_total, 1000000),
     video_used: int(source.video_used, 0, 1000000),
@@ -106,6 +111,27 @@ export function normalizeEdtechQuota(raw) {
       ? int(source.r2_bytes_total, DEFAULT_R2_FREE_BYTES, R2_MAX_TRACKED_BYTES)
       : DEFAULT_R2_FREE_BYTES,
     r2_bytes_used: int(source.r2_bytes_used, 0, R2_MAX_TRACKED_BYTES),
+    live_trial_granted: trialGranted,
+    live_trial_total: trialGranted
+      ? int(source.live_trial_total, LIVE_TRIAL_MINUTES, LIVE_TRIAL_MINUTES)
+      : 0,
+  };
+}
+
+// Grants 5 free trial live class minutes ONCE per brand (never repeats/resets after exhaustion).
+export function applyLiveTrialGrant(raw) {
+  const base = normalizeEdtechQuota(raw);
+  if (raw && typeof raw === 'object' && raw.live_trial_granted === true) {
+    return { quota: base, granted: false };
+  }
+  return {
+    quota: {
+      ...base,
+      live_total: Math.max(base.live_total, LIVE_TRIAL_MINUTES),
+      live_trial_granted: true,
+      live_trial_total: LIVE_TRIAL_MINUTES,
+    },
+    granted: true,
   };
 }
 
@@ -114,10 +140,14 @@ export function quotaView(quota, packages) {
   const videoLeft = Math.max(safe.video_total - safe.video_used, 0);
   const liveLeft = Math.max(safe.live_total - safe.live_used, 0);
   const r2BytesLeft = Math.max(safe.r2_bytes_total - safe.r2_bytes_used, 0);
+  const isTrialOnlyBucket = safe.live_trial_granted && safe.live_trial_total > 0 && safe.live_total <= safe.live_trial_total;
+  const liveTrialLeft = isTrialOnlyBucket ? Math.min(liveLeft, safe.live_trial_total) : 0;
   return {
     ...safe,
     video_left: videoLeft,
     live_left: liveLeft,
+    live_trial_left: liveTrialLeft,
+    live_trial_active: liveTrialLeft > 0,
     video_percent: safe.video_total > 0 ? Math.min(Math.round((safe.video_used / safe.video_total) * 100), 100) : 100,
     live_percent: safe.live_total > 0 ? Math.min(Math.round((safe.live_used / safe.live_total) * 100), 100) : 100,
     video_exhausted: videoLeft <= 0,

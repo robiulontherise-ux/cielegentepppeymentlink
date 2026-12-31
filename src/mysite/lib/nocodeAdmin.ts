@@ -581,6 +581,10 @@ export interface NcEdtechQuota {
   live_left: number;
   live_percent: number;
   live_exhausted: boolean;
+  live_trial_granted?: boolean;
+  live_trial_total?: number;
+  live_trial_left?: number;
+  live_trial_active?: boolean;
   r2_bytes_total: number;
   r2_bytes_used: number;
   r2_bytes_left: number;

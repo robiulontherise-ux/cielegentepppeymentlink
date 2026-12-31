@@ -368,6 +368,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [startingLiveId, setStartingLiveId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
+  const [liveNowTick, setLiveNowTick] = useState(() => Date.now());
 
   // Course Info tab state
   const [infoTitle, setInfoTitle] = useState('');
@@ -509,6 +510,27 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       return trimmed.replace('T', ' ');
     }
   };
+
+  const formatLiveCountdown = (raw: string, nowMs: number) => {
+    const ms = raw ? Date.parse(raw) : NaN;
+    if (!Number.isFinite(ms)) return '';
+    const diffSec = Math.floor((ms - nowMs) / 1000);
+    if (diffSec <= 0) return 'Live now';
+    const d = Math.floor(diffSec / 86400);
+    const h = Math.floor((diffSec % 86400) / 3600);
+    const m = Math.floor((diffSec % 3600) / 60);
+    const s = diffSec % 60;
+    if (d > 0) return `Starts in ${d}d ${h}h ${m}m`;
+    if (h > 0) return `Starts in ${h}h ${m}m ${s}s`;
+    if (m > 0) return `Starts in ${m}m ${s}s`;
+    return `Starts in ${s}s`;
+  };
+
+  useEffect(() => {
+    if (courseTab !== 'live') return undefined;
+    const timer = window.setInterval(() => setLiveNowTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [courseTab]);
 
   const loadCourses = useCallback(async (keepSelectedId?: string) => {
     if (!siteConfigured) return;
@@ -1430,7 +1452,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       return;
     }
     if (liveScheduleMode === 'later' && !liveScheduleAt) {
-      setLiveError('Please pick a date and time for the scheduled session, or switch to Start Live Now.');
+      setLiveError('Please pick a date and time for the scheduled session, or switch to Start Now.');
       return;
     }
 
@@ -1443,13 +1465,16 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     let joinUrl = safeHttpsUrl(liveJoinUrl.trim());
     let meetingId = liveMeetingId.trim();
     const shouldCreateRoom = liveScheduleMode === 'now' && !joinUrl && !meetingId;
+    const requestedRoomMins = quota?.live_trial_active && quota.live_trial_left
+      ? Math.min(60, Math.max(quota.live_trial_left, 1))
+      : 60;
 
     if (shouldCreateRoom) {
       setSavingLive(true);
       try {
         const res = await ncCreateLiveRoom(siteRef, {
           title,
-          duration_mins: 60,
+          duration_mins: requestedRoomMins,
           course_id: selectedCourse.course_id,
           live_class_id: entryId,
         });
@@ -1530,9 +1555,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setLiveError(null);
     setLiveSuccess(null);
     try {
+      const requestedRoomMins = quota?.live_trial_active && quota.live_trial_left
+        ? Math.min(60, Math.max(quota.live_trial_left, 1))
+        : 60;
       const res = await ncCreateLiveRoom(siteRef, {
         title: entry.title || `${selectedCourse.title || selectedCourse.course_id} Live Class`,
-        duration_mins: 60,
+        duration_mins: requestedRoomMins,
         course_id: selectedCourse.course_id,
         live_class_id: entry.id,
       });
@@ -1556,7 +1584,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       await persistLiveClasses(
         nextList,
         cleanUrl
-          ? `Private live room ready for "${entry.title}". Click Start / Open Live Class to enter.`
+          ? `Private live room ready for "${entry.title}". Click Start / Join Live Class to enter.`
           : `Private live room created (${meetingId}) for "${entry.title}".`,
       );
       if (res.data.quota) setQuota(res.data.quota);
@@ -2936,16 +2964,28 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           Schedule multiple live sessions per subject. Enrolled students see a live countdown inside {studentPath} and can join only when it starts.
                         </p>
                       </div>
-                      {editingLiveId && (
-                        <button
-                          type="button"
-                          onClick={resetLiveForm}
-                          className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Cancel edit</span>
-                        </button>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {quota?.live_trial_active && Number(quota.live_trial_left) > 0 && (
+                          <span className="px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-400/30 text-amber-200 text-[11px] font-medium">
+                            Trial: {quota.live_trial_left} free mins
+                          </span>
+                        )}
+                        {quota?.live_exhausted && (
+                          <span className="px-2.5 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-200 text-[11px] font-medium">
+                            Live minutes exhausted — top up to start a new live class
+                          </span>
+                        )}
+                        {editingLiveId && (
+                          <button
+                            type="button"
+                            onClick={resetLiveForm}
+                            className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Cancel edit</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="grid sm:grid-cols-12 gap-3">
@@ -2989,39 +3029,48 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     </div>
 
                     <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLiveScheduleMode('now');
-                            setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()));
-                          }}
-                          className={`whitespace-nowrap px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                            liveScheduleMode === 'now'
-                              ? 'bg-emerald-600/25 border-emerald-500/60 text-emerald-200'
-                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
-                          }`}
+                      <div className="flex items-center gap-3">
+                        <span className="text-[11px] font-medium text-slate-400">Mode</span>
+                        <div
+                          role="tablist"
+                          aria-label="Live class mode"
+                          className="inline-flex items-center p-1 rounded-lg bg-slate-950 border border-slate-800"
                         >
-                          <Radio className="w-3.5 h-3.5 shrink-0" />
-                          <span>Start Live Now</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLiveScheduleMode('later');
-                            if (!liveScheduleAt || Date.parse(liveScheduleAt) < Date.now()) {
-                              setLiveScheduleAt(toLocalDatetimeInput(new Date(Date.now() + 30 * 60 * 1000).toISOString()));
-                            }
-                          }}
-                          className={`whitespace-nowrap px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                            liveScheduleMode === 'later'
-                              ? 'bg-sky-600/25 border-sky-500/60 text-sky-200'
-                              : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-500'
-                          }`}
-                        >
-                          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
-                          <span>Schedule Later</span>
-                        </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={liveScheduleMode === 'now'}
+                            onClick={() => {
+                              setLiveScheduleMode('now');
+                              setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()));
+                            }}
+                            className={`whitespace-nowrap px-3 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                              liveScheduleMode === 'now'
+                                ? 'bg-slate-800 text-white shadow-sm'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Start Now
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={liveScheduleMode === 'later'}
+                            onClick={() => {
+                              setLiveScheduleMode('later');
+                              if (!liveScheduleAt || Date.parse(liveScheduleAt) < Date.now()) {
+                                setLiveScheduleAt(toLocalDatetimeInput(new Date(Date.now() + 30 * 60 * 1000).toISOString()));
+                              }
+                            }}
+                            className={`whitespace-nowrap px-3 py-1 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                              liveScheduleMode === 'later'
+                                ? 'bg-slate-800 text-white shadow-sm'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Schedule Later
+                          </button>
+                        </div>
                       </div>
                       {liveScheduleMode === 'later' && (
                         <div className="max-w-sm pt-1">
@@ -3099,6 +3148,16 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                                   <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">{subjName}</span>
                                   <span>{formatLocalSchedule(entry.schedule_at)}</span>
+                                  {entry.schedule_at && (() => {
+                                    const cd = formatLiveCountdown(entry.schedule_at, liveNowTick);
+                                    if (!cd) return null;
+                                    const isLive = cd === 'Live now';
+                                    return (
+                                      <span className={`px-1.5 py-0.5 rounded font-mono font-semibold border ${isLive ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-400/30 text-amber-200'}`}>
+                                        {cd}
+                                      </span>
+                                    );
+                                  })()}
                                   {entry.replay_url && <span className="text-emerald-300">· Replay ready</span>}
                                   {entry.join_url && <span className="text-sky-300">· Join link set</span>}
                                 </div>
@@ -3123,7 +3182,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                                   >
                                     <ExternalLink className="w-3 h-3" />
-                                    <span>Start / Open Live Class</span>
+                                    <span>Start / Join Live Class</span>
                                   </a>
                                 ) : (
                                   <button
@@ -3133,7 +3192,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                                   >
                                     {startingLiveId === entry.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
-                                    <span>{startingLiveId === entry.id ? 'Starting…' : 'Start / Open Live Class'}</span>
+                                    <span>{startingLiveId === entry.id ? 'Starting…' : 'Start / Join Live Class'}</span>
                                   </button>
                                 )}
                                 <button

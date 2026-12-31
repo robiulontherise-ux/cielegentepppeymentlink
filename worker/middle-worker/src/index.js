@@ -32,6 +32,7 @@ import {
   addR2Bytes,
   applyLessonProgressUpdate,
   applyLiveAttendanceEvent,
+  applyLiveTrialGrant,
   applyRecordingToCourse,
   applyRoomEvent,
   buildCourseAnalyticsSummary,
@@ -1480,7 +1481,10 @@ async function readCourseLiveAttendanceMap(env, brandCode, course) {
 
 async function readEdtechQuota(env, brandCode, site = null) {
   const raw = await readBrandKv(env, edtechKeys.quota(brandCode), null);
-  const stored = normalizeEdtechQuota(raw);
+  const trialResult = applyLiveTrialGrant(raw);
+  const stored = trialResult.granted
+    ? await writeEdtechQuota(env, brandCode, trialResult.quota)
+    : trialResult.quota;
   const clientId = String(site?.client_id || '').trim();
   if (!clientId || !env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV?.get) return stored;
   try {
@@ -1799,7 +1803,9 @@ export async function handleAdminLiveRoom(request, env) {
       quota: view,
     }, 402, request, env);
   }
-  const durationMins = Math.min(Math.max(Number(body.duration_mins) || 60, 1), 600);
+  const requestedDurationMins = Math.min(Math.max(Number(body.duration_mins) || 60, 1), 600);
+  const durationMins = Math.min(requestedDurationMins, Math.max(view.live_left, 1));
+  const trialCapped = view.live_trial_active && durationMins < requestedDurationMins;
   const requestSpec = buildRealtimeKitRoomRequest({
     accountId: env?.REALTIMEKIT_ACCOUNT_ID || env?.STREAM_ACCOUNT_ID,
     appId: env?.REALTIMEKIT_APP_ID,
@@ -1929,6 +1935,8 @@ export async function handleAdminLiveRoom(request, env) {
     meeting_id: meetingId,
     join_url: joinUrl,
     live_class_id: roomLiveId,
+    duration_mins: durationMins,
+    ...(trialCapped ? { trial_capped: true } : {}),
     billing_mode: deferBilling ? 'actual' : 'upfront_capped',
     upfront_billed_minutes: upfrontMins,
     quota: quotaView(used, packages),
