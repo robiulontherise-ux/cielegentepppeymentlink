@@ -618,12 +618,16 @@ export function buildTeacherJoinClaims({
   now = Date.now(),
   ttlMinutes = TEACHER_JOIN_TTL_MINUTES,
   participantId = '',
+  meetingId = '',
+  liveClassId = '',
 } = {}) {
   const safeRole = normalizeTeacherJoinRole(role);
   const safeBrand = text(brand, 80);
   const safeCourse = normalizeId(courseId, '');
   if (!safeRole || !safeBrand || !safeCourse) return { ok: false, error: 'invalid_join_claims' };
   const ttl = Math.min(Math.max(Math.trunc(Number(ttlMinutes) || TEACHER_JOIN_TTL_MINUTES), 5), 720);
+  const cleanMeetingId = text(meetingId, 128);
+  const cleanLiveClassId = liveClassId ? normalizeLiveClassId(liveClassId) : '';
   return {
     ok: true,
     claims: {
@@ -634,6 +638,8 @@ export function buildTeacherJoinClaims({
       name: text(name, 120),
       email: text(email, 200),
       participant_id: text(participantId, 80) || `p-${Math.floor(now / 1000)}-${Math.random().toString(16).slice(2, 10)}`,
+      ...(cleanMeetingId ? { meeting_id: cleanMeetingId } : {}),
+      ...(cleanLiveClassId ? { live_class_id: cleanLiveClassId } : {}),
       iat: Math.floor(now / 1000),
       exp: Math.floor(now / 1000) + ttl * 60,
     },
@@ -972,6 +978,83 @@ export function buildRealtimeKitRoomRequest({ accountId, appId, token, title = '
     url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cleanAccountId)}/realtime/kit/${encodeURIComponent(cleanAppId)}/meetings`,
     headers: { authorization: `Bearer ${cleanToken}`, 'content-type': 'application/json' },
     body: { title: text(title, 120) || 'Live class' },
+  };
+}
+
+export function resolveRealtimeKitPreset(role, env = {}) {
+  const safeRole = normalizeTeacherJoinRole(role) || 'listener';
+  if (safeRole === 'host') {
+    return sanitizeCredential(env?.REALTIMEKIT_HOST_PRESET, 64) || 'group_call_host';
+  }
+  if (safeRole === 'speaker') {
+    return sanitizeCredential(env?.REALTIMEKIT_SPEAKER_PRESET, 64) || 'group_call_participant';
+  }
+  return sanitizeCredential(env?.REALTIMEKIT_LISTENER_PRESET, 64) || 'webinar_viewer';
+}
+
+export function buildRealtimeKitParticipantRequest({
+  accountId,
+  appId,
+  token,
+  meetingId,
+  name = '',
+  presetName = 'group_call_participant',
+  customParticipantId = '',
+}) {
+  const cleanAccountId = sanitizeCredential(accountId, 128);
+  const cleanAppId = sanitizeCredential(appId, 128);
+  const cleanToken = sanitizeCredential(token, 512, { stripBearer: true });
+  const cleanMeetingId = sanitizeCredential(meetingId, 128);
+  const missingEnv = [];
+  if (!cleanAccountId) missingEnv.push('REALTIMEKIT_ACCOUNT_ID');
+  if (!cleanAppId) missingEnv.push('REALTIMEKIT_APP_ID');
+  if (!cleanToken) missingEnv.push('REALTIMEKIT_API_TOKEN');
+  if (missingEnv.length > 0) {
+    return {
+      ok: false,
+      error: 'realtimekit_not_configured',
+      missing_env: missingEnv,
+    };
+  }
+  if (!cleanMeetingId) {
+    return {
+      ok: false,
+      error: 'missing_meeting_id',
+    };
+  }
+  const cleanPreset = sanitizeCredential(presetName, 64) || 'group_call_participant';
+  const cleanCustomId = sanitizeCredential(customParticipantId, 80);
+  const body = {
+    name: text(name, 120) || 'Participant',
+    preset_name: cleanPreset,
+    ...(cleanCustomId ? { custom_participant_id: cleanCustomId } : {}),
+  };
+  return {
+    ok: true,
+    url: `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cleanAccountId)}/realtime/kit/${encodeURIComponent(cleanAppId)}/meetings/${encodeURIComponent(cleanMeetingId)}/participants`,
+    headers: { authorization: `Bearer ${cleanToken}`, 'content-type': 'application/json' },
+    body,
+  };
+}
+
+// White-labeled participant join error mapping: never exposes tokens, IDs, or vendor names.
+export function sanitizeClassroomJoinError({ status = 0 } = {}) {
+  const httpStatus = Number(status) || 0;
+  if (httpStatus === 404) {
+    return {
+      code: 'classroom_not_found',
+      message: 'This live class session is no longer available or has ended.',
+    };
+  }
+  if (httpStatus === 429) {
+    return {
+      code: 'classroom_busy',
+      message: 'The live classroom is busy right now. Please wait a moment and try again.',
+    };
+  }
+  return {
+    code: 'classroom_unavailable',
+    message: 'Could not connect to the live classroom right now. Please try again shortly.',
   };
 }
 

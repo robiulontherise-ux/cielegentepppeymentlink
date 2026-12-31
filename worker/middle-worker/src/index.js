@@ -36,6 +36,7 @@ import {
   applyRecordingToCourse,
   applyRoomEvent,
   buildCourseAnalyticsSummary,
+  buildRealtimeKitParticipantRequest,
   buildRealtimeKitRoomRequest,
   buildStreamDirectUploadRequest,
   buildTeacherJoinClaims,
@@ -70,15 +71,22 @@ import {
   recordingIsReady,
   recordingSignatureText,
   reorderCurriculum,
+  resolveRealtimeKitPreset,
   resolveR2PlanBytesFromServices,
   roomEventSignatureText,
   roomPresenceView,
+  sanitizeClassroomJoinError,
   signTeacherJoinToken,
   subtractR2Bytes,
   teacherJoinUrl,
   verifyTeacherJoinToken,
   withCallRetry,
 } from './edtech.js';
+import {
+  classroomHtmlResponse,
+  renderLiveClassroomErrorPage,
+  renderLiveClassroomPage,
+} from './liveClassroomPage.js';
 import {
   DEFAULT_VARIANT_DELIVERY_ZONES,
   formatOrderItemsNote,
@@ -1251,6 +1259,7 @@ export function normalizeCourseRecord(body = {}, existing = null) {
     schedule_at: safeText(liveInput.schedule_at !== undefined ? liveInput.schedule_at : liveBase.schedule_at, 40),
     join_url: safeHttpsUrl(liveInput.join_url !== undefined ? liveInput.join_url : liveBase.join_url),
     replay_url: safeHttpsUrl(liveInput.replay_url !== undefined ? liveInput.replay_url : liveBase.replay_url),
+    meeting_id: safeText(liveInput.meeting_id !== undefined ? liveInput.meeting_id : liveBase.meeting_id, 128),
     placeholder: safeText(liveInput.placeholder !== undefined ? liveInput.placeholder : liveBase.placeholder, 200),
   };
   let liveClasses = [];
@@ -1258,16 +1267,16 @@ export function normalizeCourseRecord(body = {}, existing = null) {
     liveClasses = body.live_classes
       .slice(0, 40)
       .map((item, idx) => normalizeLiveEntry(item, idx))
-      .filter((item) => item.title || item.schedule_at || item.join_url || item.replay_url);
+      .filter((item) => item.title || item.schedule_at || item.join_url || item.replay_url || item.meeting_id);
   } else if (Array.isArray(base.live_classes) && base.live_classes.length > 0) {
     liveClasses = base.live_classes.slice(0, 40).map((item, idx) => normalizeLiveEntry(item, idx));
-  } else if (legacyLive.title || legacyLive.schedule_at || legacyLive.join_url || legacyLive.replay_url) {
+  } else if (legacyLive.title || legacyLive.schedule_at || legacyLive.join_url || legacyLive.replay_url || legacyLive.meeting_id) {
     liveClasses = [{ id: 'live-1', subject_id: '', ...legacyLive }];
   }
   const hasExplicitLiveClass = body.live_class && typeof body.live_class === 'object';
   const effectiveLiveClass = (Array.isArray(body.live_classes) && !hasExplicitLiveClass)
     ? (() => {
-        if (!liveClasses.length) return { title: '', schedule_at: '', join_url: '', replay_url: '', placeholder: '' };
+        if (!liveClasses.length) return { title: '', schedule_at: '', join_url: '', replay_url: '', meeting_id: '', placeholder: '' };
         const now = Date.now();
         const upcoming = liveClasses
           .map((item) => ({ item, ts: Date.parse(item.schedule_at || '') }))
@@ -1279,6 +1288,7 @@ export function normalizeCourseRecord(body = {}, existing = null) {
           schedule_at: primary.schedule_at,
           join_url: primary.join_url,
           replay_url: primary.replay_url,
+          meeting_id: primary.meeting_id || '',
           placeholder: primary.placeholder,
         };
       })()
@@ -1925,10 +1935,12 @@ export async function handleAdminLiveRoom(request, env) {
     const built = buildTeacherJoinClaims({
       brand: check.brandCode,
       courseId: roomCourseId,
-      role: 'speaker',
+      role: 'host',
       name: check.auth?.email || 'Host',
       email: check.auth?.email || '',
       ttlMinutes: Math.max(durationMins + 60, 120),
+      meetingId,
+      liveClassId: roomLiveId,
     });
     if (built.ok) {
       const token = await signTeacherJoinToken(built.claims, String(env.HMAC_SECRET));
@@ -5259,11 +5271,129 @@ export async function handleAdminTeacherJoinLink(request, env) {
   }, 201, request, env);
 }
 
-// GET /api/nc/v1/live/join?token=... -> role + listener queue position (no JWT needed).
+function wantsLiveHtmlResponse(request, url) {
+  if (String(url?.searchParams?.get('format') || '').trim().toLowerCase() === 'json') return false;
+  const accept = String(request?.headers?.get('accept') || '').toLowerCase();
+  if (accept.includes('application/json') && !accept.includes('text/html')) return false;
+  return true;
+}
+
+function resolveLiveRoomContext(course, liveClassId = '') {
+  const safeCourse = course && typeof course === 'object' ? course : null;
+  if (!safeCourse) return { meetingId: '', liveTitle: '', courseTitle: '', liveClassId: '' };
+  const list = Array.isArray(safeCourse.live_classes) ? safeCourse.live_classes : [];
+  const targetId = String(liveClassId || '').trim();
+  const matched = targetId
+    ? list.find((item) => String(item?.id || '') === targetId)
+    : null;
+  const fallbackWithMeeting = list.find((item) => String(item?.meeting_id || '').trim());
+  const legacy = safeCourse.live_class && typeof safeCourse.live_class === 'object' ? safeCourse.live_class : {};
+  const meetingId = String(
+    matched?.meeting_id
+    || legacy.meeting_id
+    || fallbackWithMeeting?.meeting_id
+    || ''
+  ).trim();
+  const liveTitle = String(
+    matched?.title
+    || legacy.title
+    || fallbackWithMeeting?.title
+    || safeCourse.title
+    || 'Live Classroom'
+  ).trim();
+  const resolvedId = String(matched?.id || targetId || fallbackWithMeeting?.id || 'live-1').trim();
+  return {
+    meetingId,
+    liveTitle,
+    courseTitle: String(safeCourse.title || '').trim(),
+    liveClassId: resolvedId,
+  };
+}
+
+async function mintLiveParticipantToken(env, { meetingId, name, role, participantId }) {
+  const initialPreset = resolveRealtimeKitPreset(role, env);
+  const attemptMint = async (presetName) => {
+    const spec = buildRealtimeKitParticipantRequest({
+      accountId: env?.REALTIMEKIT_ACCOUNT_ID || env?.STREAM_ACCOUNT_ID || '',
+      appId: env?.REALTIMEKIT_APP_ID || '',
+      token: env?.REALTIMEKIT_API_TOKEN || '',
+      meetingId,
+      name,
+      presetName,
+      customParticipantId: participantId,
+    });
+    if (!spec.ok) {
+      return {
+        ok: false,
+        configured: false,
+        code: 'classroom_unavailable',
+        message: 'Live classroom video is not configured yet.',
+      };
+    }
+    const retried = await withCallRetry(async () => {
+      const response = await fetch(spec.url, {
+        method: 'POST',
+        headers: spec.headers,
+        body: JSON.stringify(spec.body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        const err = new Error(String(data?.errors?.[0]?.message || data?.message || 'participant_failed'));
+        err.status = response.status;
+        err.data = data;
+        throw err;
+      }
+      const result = data?.result || data?.data || data || {};
+      const authToken = String(result.token || result.authToken || result.auth_token || '').trim();
+      if (!authToken) {
+        const err = new Error('missing_auth_token');
+        err.status = 502;
+        err.data = data;
+        throw err;
+      }
+      return { authToken, presetName };
+    }, { attempts: 2, delayMs: 600 });
+
+    if (!retried.ok) {
+      const upstreamStatus = Number(retried.error?.status) || 0;
+      const upstreamMsg = String(retried.error?.message || '').toLowerCase();
+      return {
+        ok: false,
+        configured: true,
+        status: upstreamStatus,
+        presetMissing: (upstreamStatus === 400 || upstreamStatus === 404) && upstreamMsg.includes('preset'),
+        ...sanitizeClassroomJoinError({ status: upstreamStatus }),
+      };
+    }
+    return {
+      ok: true,
+      configured: true,
+      authToken: retried.value.authToken,
+      presetName: retried.value.presetName,
+    };
+  };
+
+  let minted = await attemptMint(initialPreset);
+  if (!minted.ok && minted.presetMissing && role === 'listener' && initialPreset !== 'group_call_participant') {
+    minted = await attemptMint('group_call_participant');
+  }
+  return minted;
+}
+
+// GET /api/nc/v1/live/join?token=...
+// - Browser navigation (Accept: text/html or default) -> white-labeled Live Classroom HTML page.
+// - API request (?format=json or Accept: application/json) -> JSON payload.
 export async function handleLiveJoin(request, env, url) {
+  const isHtml = wantsLiveHtmlResponse(request, url);
   const token = url.searchParams.get('token') || '';
   const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || ''));
   if (!verified.ok) {
+    if (isHtml) {
+      return classroomHtmlResponse(renderLiveClassroomErrorPage({
+        title: 'Live Classroom Link Expired',
+        message: 'This live classroom link is not valid or has expired. Please request a fresh link from your course dashboard.',
+      }), 403);
+    }
     return json({ ok: false, error: verified.error, message: 'This join link is not valid or has expired.' }, 403, request, env);
   }
   const claims = verified.claims;
@@ -5273,6 +5403,47 @@ export async function handleLiveJoin(request, env, url) {
   const queuePosition = role === 'listener'
     ? (listenerQueuePosition(state, claims.participant_id) || presence.listeners + 1)
     : 0;
+  const course = await readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null);
+  const roomCtx = resolveLiveRoomContext(course, claims.live_class_id || '');
+  const meetingId = String(claims.meeting_id || roomCtx.meetingId || '').trim();
+  const roomTitle = roomCtx.liveTitle || 'Live Classroom';
+  const participantName = claims.name || (role === 'host' ? 'Host' : 'Participant');
+
+  let participantResult = null;
+  if (meetingId) {
+    participantResult = await mintLiveParticipantToken(env, {
+      meetingId,
+      name: participantName,
+      role,
+      participantId: claims.participant_id,
+    });
+  }
+
+  const roomReady = Boolean(participantResult?.ok && participantResult?.authToken);
+  const mediaError = roomReady
+    ? ''
+    : (meetingId
+      ? (participantResult?.message || 'Could not connect to the live classroom right now. Please try again shortly.')
+      : 'The live classroom room is not ready yet. Please reopen it from your course dashboard.');
+
+  if (isHtml) {
+    const pingUrl = `/api/nc/v1/live/ping?token=${encodeURIComponent(token)}`;
+    return classroomHtmlResponse(renderLiveClassroomPage({
+      title: roomTitle,
+      courseTitle: roomCtx.courseTitle,
+      participantName,
+      role,
+      downgraded: role !== claims.role,
+      queuePosition,
+      presence,
+      authToken: roomReady ? participantResult.authToken : '',
+      participantId: claims.participant_id,
+      pingUrl,
+      mediaError,
+      roomReady,
+    }), 200);
+  }
+
   return json({
     ok: true,
     brand_unique_code: claims.brand,
@@ -5287,6 +5458,93 @@ export async function handleLiveJoin(request, env, url) {
     media: EDTECH_MEDIA_PRESET,
     retry: CALL_RETRY_POLICY,
     expires_at: new Date(claims.exp * 1000).toISOString(),
+    meeting_available: Boolean(meetingId),
+    participant_ready: roomReady,
+    ...(roomReady ? { auth_token: participantResult.authToken } : {}),
+    ...(!roomReady && mediaError ? { media_error: mediaError } : {}),
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/live/ping?token=... -> signed heartbeat & room presence ping (no JWT needed).
+export async function handleLivePing(request, env, url) {
+  let body = {};
+  try {
+    const raw = await request.text();
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed;
+    }
+  } catch {
+    body = {};
+  }
+  const token = String(url?.searchParams?.get('token') || body.token || '').trim();
+  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || ''));
+  if (!verified.ok) {
+    return json({ ok: false, error: verified.error, message: 'This join link is not valid or has expired.' }, 403, request, env);
+  }
+  const claims = verified.claims;
+  const rawEvent = String(body.event || 'ping').trim().toLowerCase();
+  const roomEvent = rawEvent === 'join' ? 'joined'
+    : (rawEvent === 'heartbeat' ? 'ping'
+      : (rawEvent === 'leave' ? 'left' : rawEvent));
+  if (!['joined', 'ping', 'left'].includes(roomEvent)) {
+    return json({ ok: false, error: 'invalid_event', message: 'Invalid live event.' }, 400, request, env);
+  }
+
+  const roomKey = edtechRoomKeys.room(claims.brand, claims.course_id);
+  const state = await readBrandKv(env, roomKey, emptyRoomState());
+  let result = applyRoomEvent(state, {
+    type: roomEvent,
+    participantId: claims.participant_id,
+    role: claims.role,
+    name: claims.name || '',
+  });
+  if (!result.ok && result.error === 'unknown_participant' && roomEvent === 'ping') {
+    result = applyRoomEvent(state, {
+      type: 'joined',
+      participantId: claims.participant_id,
+      role: claims.role,
+      name: claims.name || '',
+    });
+  }
+  if (result.ok) {
+    await writeBrandKv(env, roomKey, result.state);
+  }
+
+  // Record student live attendance & actual minute billing from the same signed heartbeat.
+  let attendanceSummary = null;
+  if (claims.role !== 'host') {
+    const liveClassId = normalizeLiveClassId(claims.live_class_id || 'live-1');
+    const studentId = normalizeStudentId(claims.email || claims.participant_id || '');
+    if (studentId) {
+      const attEvent = roomEvent === 'joined' ? 'join' : (roomEvent === 'left' ? 'leave' : 'heartbeat');
+      const attKey = edtechKeys.liveAttendance(claims.brand, claims.course_id, liveClassId);
+      const existingAtt = await readBrandKv(env, attKey, null);
+      const attResult = applyLiveAttendanceEvent(existingAtt, {
+        courseId: claims.course_id,
+        liveClassId,
+        studentId,
+        event: attEvent,
+        nowMs: Date.now(),
+      });
+      if (attResult.ok && !attResult.rate_limited) {
+        await writeBrandKv(env, attKey, attResult.state);
+        if (attResult.billable_minutes_delta > 0) {
+          const quota = await readEdtechQuota(env, claims.brand);
+          await writeEdtechQuota(env, claims.brand, addQuotaUsage(quota, { live_minutes: attResult.billable_minutes_delta }));
+        }
+        attendanceSummary = attResult.summary;
+      }
+    }
+  }
+
+  const presence = result.ok ? result.presence : roomPresenceView(state);
+  return json({
+    ok: true,
+    event: roomEvent,
+    presence,
+    ping_window_seconds: presence.ping_window_seconds,
+    ...(attendanceSummary ? { attendance: attendanceSummary } : {}),
   }, 200, request, env);
 }
 
@@ -5596,16 +5854,62 @@ export async function handleAccountCourseLiveJoin(request, env, courseIdParam) {
     return json({ message: 'Live classes are closed for this course.', code: 'ARCHIVED' }, 403, request, env);
   }
   const liveId = String(new URL(request.url).searchParams.get('live_id') || '').trim();
-  let joinUrl = '';
-  if (liveId && Array.isArray(course.live_classes)) {
-    const matched = course.live_classes.find((item) => String(item?.id || '') === liveId);
-    joinUrl = matched?.join_url || '';
-  }
+  const matchedEntry = liveId && Array.isArray(course.live_classes)
+    ? course.live_classes.find((item) => String(item?.id || '') === liveId)
+    : null;
+  let joinUrl = matchedEntry?.join_url || '';
+  let meetingId = String(matchedEntry?.meeting_id || '').trim();
   if (!joinUrl) {
     joinUrl = course.live_class?.join_url || (Array.isArray(course.live_classes) ? (course.live_classes.find((i) => i?.join_url)?.join_url || '') : '');
   }
-  if (!joinUrl) return json({ message: 'Live class link is not published yet.' }, 404, request, env);
-  const resolvedLiveId = normalizeLiveClassId(liveId || 'live-1');
+  if (!meetingId) {
+    meetingId = String(course.live_class?.meeting_id || (Array.isArray(course.live_classes) ? (course.live_classes.find((i) => i?.meeting_id)?.meeting_id || '') : '')).trim();
+  }
+  if (!joinUrl && !meetingId) return json({ message: 'Live class link is not published yet.' }, 404, request, env);
+  const resolvedLiveId = normalizeLiveClassId(liveId || matchedEntry?.id || 'live-1');
+
+  // If the stored URL is a signed internal classroom URL (or we have a meeting_id),
+  // mint a student-scoped signed join URL so students never inherit host privileges
+  // and always land on the real Live Classroom HTML page.
+  const isInternalLiveJoin = Boolean(joinUrl && /\/api\/nc\/v1\/live\/join(?:\?|$)/.test(joinUrl));
+  let targetUrl = joinUrl;
+  if (isInternalLiveJoin && !meetingId && env?.HMAC_SECRET) {
+    try {
+      const parsedJoin = new URL(joinUrl);
+      const existingToken = parsedJoin.searchParams.get('token') || '';
+      const verifiedExisting = await verifyTeacherJoinToken(existingToken, String(env.HMAC_SECRET));
+      if (verifiedExisting.ok && verifiedExisting.claims?.meeting_id) {
+        meetingId = String(verifiedExisting.claims.meeting_id).trim();
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  }
+  if ((isInternalLiveJoin || meetingId) && env?.HMAC_SECRET) {
+    const roomState = await readBrandKv(env, edtechRoomKeys.room(access.brandCode, courseId), emptyRoomState());
+    const presence = roomPresenceView(roomState);
+    const studentRole = access.admin ? 'host' : (presence.speaker_full ? 'listener' : 'speaker');
+    const studentEmail = String(access.auth?.email || '').trim();
+    const studentName = String(access.auth?.name || studentEmail.split('@')[0] || (access.admin ? 'Host' : 'Student')).trim();
+    const built = buildTeacherJoinClaims({
+      brand: access.brandCode,
+      courseId,
+      role: studentRole,
+      name: studentName,
+      email: studentEmail,
+      meetingId,
+      liveClassId: resolvedLiveId,
+    });
+    if (built.ok) {
+      const studentToken = await signTeacherJoinToken(built.claims, String(env.HMAC_SECRET));
+      if (studentToken) {
+        const base = String(env.MIDDLE_WORKER_URL || new URL(request.url).origin);
+        targetUrl = teacherJoinUrl(base, studentToken);
+      }
+    }
+  }
+  if (!targetUrl) return json({ message: 'Live class link is not published yet.' }, 404, request, env);
+
   if (!access.admin) {
     const studentId = normalizeStudentId(access.auth?.email || access.auth?.telegramChatId || '');
     if (studentId) {
@@ -5623,7 +5927,7 @@ export async function handleAccountCourseLiveJoin(request, env, courseIdParam) {
   }
   return new Response(null, {
     status: 302,
-    headers: { location: joinUrl, 'cache-control': 'no-store', referrerPolicy: 'no-referrer' },
+    headers: { location: targetUrl, 'cache-control': 'no-store', referrerPolicy: 'no-referrer' },
   });
 }
 
@@ -6631,6 +6935,7 @@ export default {
       // EdTech media: signed Teacher Join Link, room presence and Auto-Record.
       if (method === 'POST' && pathname === '/api/nc/v1/admin/live/teacher-link') return await handleAdminTeacherJoinLink(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/live/join') return await handleLiveJoin(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/live/ping') return await handleLivePing(request, env, url);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/room-event') return await handleInternalRoomEvent(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/recording') return await handleInternalRecording(request, env);
       // Inventory automation (manual stock click + order-paid hook).

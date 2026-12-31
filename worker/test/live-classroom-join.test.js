@@ -1,0 +1,495 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildRealtimeKitParticipantRequest,
+  buildTeacherJoinClaims,
+  resolveRealtimeKitPreset,
+  sanitizeClassroomJoinError,
+  signTeacherJoinToken,
+  verifyTeacherJoinToken,
+} from '../middle-worker/src/edtech.js';
+import {
+  handleAccountCourseLiveJoin,
+  handleAdminLiveRoom,
+  handleLiveJoin,
+  handleLivePing,
+} from '../middle-worker/src/index.js';
+
+async function signJwt(payload, secret) {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const data = `${header}.${body}`;
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data));
+  return `${data}.${Buffer.from(sig).toString('base64url')}`;
+}
+
+const HMAC_SECRET = 'unit-test-hmac-secret-with-at-least-32-chars';
+const JWT_SECRET = 'unit-test-jwt-secret-with-at-least-32-chars';
+const BRAND = '2-000002';
+const COURSE = 'course1';
+const API_SECRET = 'super_secret_rtk_api_token_never_leak';
+
+function makeKv(records = {}) {
+  const store = new Map(Object.entries(records));
+  return {
+    store,
+    async get(key) { return store.has(key) ? store.get(key) : null; },
+    async put(key, value) { store.set(key, value); },
+    async delete(key) { store.delete(key); },
+    async list({ prefix = '' } = {}) {
+      return {
+        keys: [...store.keys()].filter((key) => key.startsWith(prefix)).map((name) => ({ name })),
+        list_complete: true,
+      };
+    },
+  };
+}
+
+function makeEnv(extra = {}, kvSeed = {}) {
+  const brandKv = makeKv({
+    [`brand:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, subdomain: 'demo', owner_email: 'teacher@example.com', client_id: 'client-1', status: 'on' }),
+    [`owner:teacher@example.com:sites`]: JSON.stringify([BRAND]),
+    [`site:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: 'teacher@example.com', client_id: 'client-1', status: 'active' }),
+    [`course:${BRAND}:${COURSE}`]: JSON.stringify({
+      course_id: COURSE,
+      title: 'Live Physics <script>alert(1)</script>',
+      state: 'active',
+      live_classes: [{
+        id: 'live-1',
+        title: 'Chapter 1 Live',
+        meeting_id: 'mtg-live-001',
+        join_url: '',
+      }],
+    }),
+    [`edtech_quota:${BRAND}`]: JSON.stringify({
+      video_total: 60,
+      video_used: 0,
+      live_total: 60,
+      live_used: 0,
+      live_trial_granted: true,
+      live_trial_total: 5,
+    }),
+    ...kvSeed,
+  });
+  return {
+    BRAND_KV: brandKv,
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        client_id: 'client-1',
+        hostname: 'demo.socialagent.site',
+        owner_email: 'teacher@example.com',
+        status: 'active',
+      }),
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      [`brand:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        hostname: 'demo.socialagent.site',
+        owner_email: 'teacher@example.com',
+        status: 'on',
+      }),
+      'owner:teacher@example.com:sites': JSON.stringify([BRAND]),
+    }),
+    HMAC_SECRET,
+    JWT_Secret: JWT_SECRET,
+    MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+    REALTIMEKIT_ACCOUNT_ID: 'acc_test_123',
+    REALTIMEKIT_APP_ID: 'app_test_456',
+    REALTIMEKIT_API_TOKEN: API_SECRET,
+    ...extra,
+  };
+}
+
+function stripScriptAndStyle(html) {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+test('resolveRealtimeKitPreset, buildRealtimeKitParticipantRequest, and sanitizeClassroomJoinError', () => {
+  assert.equal(resolveRealtimeKitPreset('host'), 'group_call_host');
+  assert.equal(resolveRealtimeKitPreset('speaker'), 'group_call_participant');
+  assert.equal(resolveRealtimeKitPreset('listener'), 'webinar_viewer');
+  assert.equal(resolveRealtimeKitPreset('speaker', { REALTIMEKIT_SPEAKER_PRESET: 'custom_speaker' }), 'custom_speaker');
+
+  const missing = buildRealtimeKitParticipantRequest({ accountId: '', appId: '', token: '', meetingId: 'mtg-1' });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'realtimekit_not_configured');
+
+  const missingMeeting = buildRealtimeKitParticipantRequest({ accountId: 'a', appId: 'b', token: 'c', meetingId: '' });
+  assert.equal(missingMeeting.ok, false);
+  assert.equal(missingMeeting.error, 'missing_meeting_id');
+
+  const built = buildRealtimeKitParticipantRequest({
+    accountId: 'acc_1',
+    appId: 'app_2',
+    token: 'Bearer tok_3',
+    meetingId: 'mtg_4',
+    name: 'Host Teacher',
+    presetName: 'group_call_host',
+    customParticipantId: 'p-1',
+  });
+  assert.equal(built.ok, true);
+  assert.equal(
+    built.url,
+    'https://api.cloudflare.com/client/v4/accounts/acc_1/realtime/kit/app_2/meetings/mtg_4/participants',
+  );
+  assert.equal(built.headers.authorization, 'Bearer tok_3');
+  assert.deepEqual(built.body, {
+    name: 'Host Teacher',
+    preset_name: 'group_call_host',
+    custom_participant_id: 'p-1',
+  });
+
+  for (const status of [401, 403, 404, 429, 500, 502]) {
+    const safe = sanitizeClassroomJoinError({ status });
+    assert.ok(safe.message);
+    assert.doesNotMatch(safe.message, /cloudflare|realtimekit|dyte|worker|token|account|secret|env/i);
+  }
+});
+
+test('handleLiveJoin returns white-labeled HTML Live Classroom page for browsers and escapes XSS', async () => {
+  const env = makeEnv();
+  const built = buildTeacherJoinClaims({
+    brand: BRAND,
+    courseId: COURSE,
+    role: 'host',
+    name: 'Teacher <b>One</b>',
+    email: 'teacher@example.com',
+    meetingId: 'mtg-live-001',
+    liveClassId: 'live-1',
+  });
+  const token = await signTeacherJoinToken(built.claims, HMAC_SECRET);
+  const url = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(token)}`);
+
+  const origFetch = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (reqUrl, init) => {
+    captured = { url: String(reqUrl), init, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({
+      success: true,
+      result: { token: 'short_lived_participant_jwt_123' },
+    }), { status: 201, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const res = await handleLiveJoin(new Request(url.toString(), {
+      headers: { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
+    }), env, url);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type') || '', /^text\/html/i);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+
+    // Verify server-side participant minting used group_call_host
+    assert.equal(
+      captured.url,
+      'https://api.cloudflare.com/client/v4/accounts/acc_test_123/realtime/kit/app_test_456/meetings/mtg-live-001/participants',
+    );
+    assert.equal(captured.body.preset_name, 'group_call_host');
+    assert.equal(captured.init.headers.authorization, `Bearer ${API_SECRET}`);
+
+    const html = await res.text();
+    assert.match(html, /<!doctype html>/i);
+    assert.match(html, /btn-mic/);
+    assert.match(html, /btn-cam/);
+    assert.match(html, /btn-share/);
+    assert.match(html, /btn-leave/);
+    assert.match(html, /btn-join/);
+    assert.match(html, /participant-count/);
+    assert.match(html, /\/api\/nc\/v1\/live\/ping\?token=/);
+    assert.match(html, /short_lived_participant_jwt_123/);
+
+    // XSS safety: raw tags from course title / name must be escaped
+    assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+    // Zero secret leaks anywhere in HTML
+    assert.doesNotMatch(html, new RegExp(API_SECRET));
+    assert.doesNotMatch(html, new RegExp(HMAC_SECRET));
+    assert.doesNotMatch(html, /REALTIMEKIT_API_TOKEN|HMAC_SECRET|JWT_Secret/);
+
+    // White-label check on all visible UI text
+    const visibleText = stripScriptAndStyle(html);
+    assert.doesNotMatch(visibleText, /\b(cloudflare|realtimekit|dyte|workers?)\b/i);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleLiveJoin returns JSON for ?format=json and Accept: application/json', async () => {
+  const env = makeEnv();
+  const built = buildTeacherJoinClaims({
+    brand: BRAND,
+    courseId: COURSE,
+    role: 'host',
+    name: 'Host',
+    meetingId: 'mtg-live-001',
+    liveClassId: 'live-1',
+  });
+  const token = await signTeacherJoinToken(built.claims, HMAC_SECRET);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    result: { authToken: 'api_participant_tok_789' },
+  }), { status: 201, headers: { 'content-type': 'application/json' } });
+
+  try {
+    const urlQuery = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(token)}&format=json`);
+    const res1 = await handleLiveJoin(new Request(urlQuery.toString(), { headers: { accept: 'text/html' } }), env, urlQuery);
+    assert.equal(res1.status, 200);
+    assert.match(res1.headers.get('content-type') || '', /application\/json/i);
+    const body1 = await res1.json();
+    assert.equal(body1.ok, true);
+    assert.equal(body1.brand_unique_code, BRAND);
+    assert.equal(body1.course_id, COURSE);
+    assert.equal(body1.role, 'host');
+    assert.equal(body1.participant_ready, true);
+    assert.equal(body1.auth_token, 'api_participant_tok_789');
+    assert.ok(body1.media);
+    assert.doesNotMatch(JSON.stringify(body1), new RegExp(API_SECRET));
+
+    const urlAccept = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(token)}`);
+    const res2 = await handleLiveJoin(new Request(urlAccept.toString(), { headers: { accept: 'application/json' } }), env, urlAccept);
+    assert.equal(res2.status, 200);
+    assert.match(res2.headers.get('content-type') || '', /application\/json/i);
+    const body2 = await res2.json();
+    assert.equal(body2.ok, true);
+    assert.equal(body2.participant_ready, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleLiveJoin handles upstream failures safely and falls back listener preset when missing', async () => {
+  const env = makeEnv();
+  const hostBuilt = buildTeacherJoinClaims({
+    brand: BRAND,
+    courseId: COURSE,
+    role: 'host',
+    meetingId: 'mtg-live-001',
+  });
+  const hostToken = await signTeacherJoinToken(hostBuilt.claims, HMAC_SECRET);
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: false,
+    errors: [{ code: 10000, message: `Authentication error with Cloudflare RealtimeKit token ${API_SECRET}` }],
+  }), { status: 401, headers: { 'content-type': 'application/json' } });
+
+  try {
+    const jsonUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(hostToken)}&format=json`);
+    const jsonRes = await handleLiveJoin(new Request(jsonUrl.toString()), env, jsonUrl);
+    assert.equal(jsonRes.status, 200);
+    const jsonBody = await jsonRes.json();
+    assert.equal(jsonBody.participant_ready, false);
+    assert.doesNotMatch(jsonBody.media_error, new RegExp(API_SECRET));
+    assert.doesNotMatch(jsonBody.media_error, /cloudflare|realtimekit|dyte|worker|token/i);
+
+    const htmlUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(hostToken)}`);
+    const htmlRes = await handleLiveJoin(new Request(htmlUrl.toString(), { headers: { accept: 'text/html' } }), env, htmlUrl);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.doesNotMatch(html, new RegExp(API_SECRET));
+    assert.doesNotMatch(stripScriptAndStyle(html), /\b(cloudflare|realtimekit|dyte|workers?)\b/i);
+
+    // Listener preset fallback: webinar_viewer missing -> retry with group_call_participant
+    const presetsTried = [];
+    globalThis.fetch = async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      presetsTried.push(payload.preset_name);
+      if (payload.preset_name === 'webinar_viewer') {
+        return new Response(JSON.stringify({
+          success: false,
+          errors: [{ code: 400, message: 'Preset webinar_viewer not found' }],
+        }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        result: { token: 'listener_fallback_token' },
+      }), { status: 201, headers: { 'content-type': 'application/json' } });
+    };
+    const listenerBuilt = buildTeacherJoinClaims({
+      brand: BRAND,
+      courseId: COURSE,
+      role: 'listener',
+      meetingId: 'mtg-live-001',
+    });
+    const listenerToken = await signTeacherJoinToken(listenerBuilt.claims, HMAC_SECRET);
+    const lUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(listenerToken)}&format=json`);
+    const lRes = await handleLiveJoin(new Request(lUrl.toString()), env, lUrl);
+    const lBody = await lRes.json();
+    assert.equal(lBody.participant_ready, true);
+    assert.equal(lBody.auth_token, 'listener_fallback_token');
+    assert.deepEqual(presetsTried, ['webinar_viewer', 'group_call_participant']);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('handleLiveJoin rejects invalid tokens with HTML error for browsers and JSON for API', async () => {
+  const env = makeEnv();
+  const badUrl = new URL('https://nc-middle.socialagent.site/api/nc/v1/live/join?token=bad.token');
+  const htmlRes = await handleLiveJoin(new Request(badUrl.toString(), { headers: { accept: 'text/html' } }), env, badUrl);
+  assert.equal(htmlRes.status, 403);
+  assert.match(htmlRes.headers.get('content-type') || '', /^text\/html/i);
+  const html = await htmlRes.text();
+  assert.match(html, /not valid or has expired/i);
+  assert.doesNotMatch(stripScriptAndStyle(html), /\b(cloudflare|realtimekit|dyte|workers?)\b/i);
+
+  const jsonUrl = new URL('https://nc-middle.socialagent.site/api/nc/v1/live/join?token=bad.token&format=json');
+  const jsonRes = await handleLiveJoin(new Request(jsonUrl.toString()), env, jsonUrl);
+  assert.equal(jsonRes.status, 403);
+  const jsonBody = await jsonRes.json();
+  assert.equal(jsonBody.ok, false);
+});
+
+test('handleLivePing tracks joined -> ping -> left presence and rejects bad tokens', async () => {
+  const env = makeEnv();
+  const built = buildTeacherJoinClaims({
+    brand: BRAND,
+    courseId: COURSE,
+    role: 'host',
+    name: 'Host Teacher',
+    meetingId: 'mtg-live-001',
+    liveClassId: 'live-1',
+  });
+  const token = await signTeacherJoinToken(built.claims, HMAC_SECRET);
+  const pingUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/ping?token=${encodeURIComponent(token)}`);
+
+  const badRes = await handleLivePing(new Request('https://nc-middle.socialagent.site/api/nc/v1/live/ping?token=bad.sig', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'ping' }),
+  }), env, new URL('https://nc-middle.socialagent.site/api/nc/v1/live/ping?token=bad.sig'));
+  assert.equal(badRes.status, 403);
+
+  const joinRes = await handleLivePing(new Request(pingUrl.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'joined' }),
+  }), env, pingUrl);
+  assert.equal(joinRes.status, 200);
+  const joinBody = await joinRes.json();
+  assert.equal(joinBody.presence.host, true);
+  assert.equal(joinBody.presence.active, 1);
+
+  const beatRes = await handleLivePing(new Request(pingUrl.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'ping' }),
+  }), env, pingUrl);
+  assert.equal(beatRes.status, 200);
+  assert.equal((await beatRes.json()).presence.active, 1);
+
+  const leftRes = await handleLivePing(new Request(pingUrl.toString(), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'left' }),
+  }), env, pingUrl);
+  assert.equal(leftRes.status, 200);
+  const leftBody = await leftRes.json();
+  assert.equal(leftBody.presence.host, false);
+  assert.equal(leftBody.presence.active, 0);
+});
+
+test('handleAdminLiveRoom mints host token with meeting_id and student live-join redirects with student role', async () => {
+  const teacherJwt = await signJwt({
+    iss: 'social-agent',
+    sub: 'teacher@example.com',
+    email: 'teacher@example.com',
+    brand_unique_code: BRAND,
+    client_id: 'client-1',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  }, JWT_SECRET);
+  const studentJwt = await signJwt({
+    iss: 'social-agent',
+    sub: 'student@example.com',
+    email: 'student@example.com',
+    brand_unique_code: BRAND,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  }, JWT_SECRET);
+
+  const env = makeEnv({
+    AUTH_WORKER: {
+      async fetch() {
+        return new Response(JSON.stringify({
+          allowed: true,
+          access_list: [COURSE],
+          client_id: 'client-1',
+          brand_unique_code: BRAND,
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    },
+  });
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    result: { id: 'mtg-created-999', title: 'Chapter 2 Live' },
+  }), { status: 201, headers: { 'content-type': 'application/json' } });
+
+  try {
+    const roomRes = await handleAdminLiveRoom(new Request('https://nc-middle.socialagent.site/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${teacherJwt}`,
+        'x-brand-code': BRAND,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ title: 'Chapter 2 Live', course_id: COURSE, duration_mins: 45 }),
+    }), env);
+    assert.equal(roomRes.status, 201);
+    const roomBody = await roomRes.json();
+    const teacherToken = new URL(roomBody.join_url).searchParams.get('token');
+    const teacherClaims = await verifyTeacherJoinToken(teacherToken, HMAC_SECRET);
+    assert.equal(teacherClaims.ok, true);
+    assert.equal(teacherClaims.claims.role, 'host');
+    assert.equal(teacherClaims.claims.meeting_id, 'mtg-created-999');
+
+    // Save the teacher's signed join URL onto the course, then verify student gets their own scoped token (NOT host!).
+    const course = JSON.parse(await env.BRAND_KV.get(`course:${BRAND}:${COURSE}`));
+    course.live_classes[0].join_url = roomBody.join_url;
+    course.live_classes[0].meeting_id = '';
+    await env.BRAND_KV.put(`course:${BRAND}:${COURSE}`, JSON.stringify(course));
+    await env.BRAND_KV.put(`access:${BRAND}:student@example.com:${COURSE}`, JSON.stringify({ status: 'active' }));
+
+    const studentRes = await handleAccountCourseLiveJoin(new Request(
+      `https://nc-middle.socialagent.site/api/nc/v1/account/course/${COURSE}/live-join?live_id=live-1`,
+      { headers: { authorization: `Bearer ${studentJwt}`, 'x-brand-code': BRAND } },
+    ), env, COURSE);
+    assert.equal(studentRes.status, 302);
+    const loc = studentRes.headers.get('location') || '';
+    assert.match(loc, /^https:\/\/nc-middle\.socialagent\.site\/api\/nc\/v1\/live\/join\?token=/);
+    const studentToken = new URL(loc).searchParams.get('token');
+    assert.notEqual(studentToken, teacherToken);
+    const studentClaims = await verifyTeacherJoinToken(studentToken, HMAC_SECRET);
+    assert.equal(studentClaims.ok, true);
+    assert.equal(studentClaims.claims.role, 'speaker');
+    assert.equal(studentClaims.claims.email, 'student@example.com');
+    assert.equal(studentClaims.claims.meeting_id, 'mtg-created-999');
+
+    // External https:// join URL stays untouched
+    course.live_classes[0].join_url = 'https://meet.example.com/room-42';
+    course.live_classes[0].meeting_id = '';
+    await env.BRAND_KV.put(`course:${BRAND}:${COURSE}`, JSON.stringify(course));
+    const extRes = await handleAccountCourseLiveJoin(new Request(
+      `https://nc-middle.socialagent.site/api/nc/v1/account/course/${COURSE}/live-join?live_id=live-1`,
+      { headers: { authorization: `Bearer ${studentJwt}`, 'x-brand-code': BRAND } },
+    ), env, COURSE);
+    assert.equal(extRes.status, 302);
+    assert.equal(extRes.headers.get('location'), 'https://meet.example.com/room-42');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
