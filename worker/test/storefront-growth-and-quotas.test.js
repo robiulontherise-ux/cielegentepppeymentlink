@@ -126,7 +126,7 @@ test('views counter: KV increments once per IP debounce window and ignores bots'
 
 // (b) Wishlist strictly ecommerce-only & (c) Multi-item stepper + server-side checkout contract
 test('generated storefront worker: wishlist is ecommerce-only and multi-item stepper never submits client prices', () => {
-  const generated = fs.readFileSync('worker/nocode-client-worker/src/index.js', 'utf8');
+  const generated = fs.readFileSync(new URL('../nocode-client-worker/src/index.js', import.meta.url), 'utf8');
 
   // Check ACCOUNT_BUTTONS split: ecommerce includes wishlist, edtech does NOT
   const acctMatch = generated.match(/const ACCOUNT_BUTTONS = (\{[\s\S]*?\n\});/);
@@ -265,18 +265,18 @@ test('social agent blocks 2nd channel without active extra_channel entitlement i
 
 // (f) Clean Profile Service Location and Social Channel copy
 test('profile location says Worldwide (Global Edge) and social copy removes confusing free/ban-risk text', () => {
-  const dashboard = fs.readFileSync('src/pages/Dashboard.jsx', 'utf8');
+  const dashboard = fs.readFileSync(new URL('../../src/pages/Dashboard.jsx', import.meta.url), 'utf8');
   assert.match(dashboard, /Worldwide \(Global Edge\)/);
   assert.match(dashboard, /Global edge caching delivers millisecond response times worldwide\./);
   assert.doesNotMatch(dashboard, /This platform is only for Bangladeshi entrepreneurs/);
 
-  const pricing = fs.readFileSync('src/lib/pricingCatalog.js', 'utf8');
+  const pricing = fs.readFileSync(new URL('../../src/lib/pricingCatalog.js', import.meta.url), 'utf8');
   assert.doesNotMatch(pricing, /free channel/i);
 
-  const billing = fs.readFileSync('src/components/my-section/ServiceBillingTab.jsx', 'utf8');
+  const billing = fs.readFileSync(new URL('../../src/components/my-section/ServiceBillingTab.jsx', import.meta.url), 'utf8');
   assert.doesNotMatch(billing, /free channel/i);
 
-  const socialUi = fs.readFileSync('src/components/my-site/SocialCustomAgent.tsx', 'utf8');
+  const socialUi = fs.readFileSync(new URL('../../src/components/my-site/SocialCustomAgent.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(socialUi, /FREE \(Unofficial\)/i);
   assert.doesNotMatch(socialUi, /Ban Risk/i);
   assert.doesNotMatch(socialUi, /ban বা logout/i);

@@ -10,6 +10,7 @@ import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/
 import { resolveFaviconUrl } from '../lib/faviconHelper';
 import { clampVideoRadius, isDirectVideoUrl, resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import MediaHelper from './MediaHelper';
+import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
 import EdTechCoursesPanel from './EdTechCoursesPanel';
 import { useLanguage } from '../../context/LanguageContext.jsx';
 import { 
@@ -497,6 +498,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
   ]);
   const [uploadingVariantIdx, setUploadingVariantIdx] = useState<number | null>(null);
+  const [croppingVariantIdx, setCroppingVariantIdx] = useState<number | null>(null);
   const [provisionedSiteType, setProvisionedSiteType] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
   const [editorCursorPos, setEditorCursorPos] = useState<number | null>(null);
@@ -4853,6 +4855,18 @@ ${effectiveContent}`
                                     />
                                   </label>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => setCroppingVariantIdx((prev) => (prev === vi ? null : vi))}
+                                  className={`px-2.5 py-2 rounded-lg border text-[11px] font-semibold cursor-pointer shrink-0 ${
+                                    croppingVariantIdx === vi
+                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                  }`}
+                                  title="Crop / Round Corners / Circle Crop variant image"
+                                >
+                                  {croppingVariantIdx === vi ? 'Close Crop' : 'Crop'}
+                                </button>
                               </div>
                             </div>
                             <div className="md:col-span-2">
@@ -4883,6 +4897,24 @@ ${effectiveContent}`
                               </button>
                             </div>
                           </div>
+
+                          {croppingVariantIdx === vi && (
+                            <div className="pt-2 border-t border-slate-800/80">
+                              <ShapeShifterUploader
+                                site={siteSettings as any}
+                                folder="variants"
+                                onUploaded={({ url }: any) => {
+                                  if (!url || String(url).startsWith('data:')) {
+                                    showNotice('Shape preview updated. Configure R2 to upload cropped variant PNGs.');
+                                    return;
+                                  }
+                                  setVariantsList((prev) => prev.map((item, idx) => (idx === vi ? { ...item, image_url: url } : item)));
+                                  setCroppingVariantIdx(null);
+                                  showNotice('Cropped variant image uploaded to storage.');
+                                }}
+                              />
+                            </div>
+                          )}
 
                           {/* Sizes editor */}
                           <div className="space-y-2 pt-2 border-t border-slate-800/80">
