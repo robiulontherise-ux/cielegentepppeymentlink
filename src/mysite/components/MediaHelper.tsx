@@ -48,6 +48,9 @@ export interface MediaHelperProps {
   shape: any;
   onShapeChange: (meta: any) => void;
   onInsertHtml: (snippet: string, notice: string) => void;
+  onCroppedInsideImage?: (oldUrl: string, newUrl: string) => void;
+  cardAspect?: '1:1' | '4:3' | '4:5' | 'auto';
+  onUseAutoFit?: () => void;
   onNotice: (message: string) => void;
 }
 
@@ -57,10 +60,12 @@ function CleanThumb({
   src,
   alt,
   className = '',
+  onImageLoad,
 }: {
   src: string;
   alt: string;
   className?: string;
+  onImageLoad?: (dims: { width: number; height: number }) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const safe = safeHttpsUrl(src) || (src.startsWith('data:image/') ? src : '');
@@ -80,6 +85,12 @@ function CleanThumb({
       src={safe}
       alt={alt}
       onError={() => setFailed(true)}
+      onLoad={(e) => {
+        const img = e.currentTarget;
+        if (onImageLoad && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          onImageLoad({ width: img.naturalWidth, height: img.naturalHeight });
+        }
+      }}
       className={`object-cover bg-slate-900 border border-slate-700/80 ${className}`}
     />
   );
@@ -104,6 +115,9 @@ export default function MediaHelper({
   shape,
   onShapeChange,
   onInsertHtml,
+  onCroppedInsideImage,
+  cardAspect = '4:3',
+  onUseAutoFit,
   onNotice,
 }: MediaHelperProps) {
   const [localInsideImages, setLocalInsideImages] = useState<string[]>([]);
@@ -115,6 +129,7 @@ export default function MediaHelper({
 
   // Cropper toggles — collapsed by default so MediaHelper stays clean and compact
   const [cropTarget, setCropTarget] = useState<null | { kind: 'thumbnail' } | { kind: 'inside'; url: string }>(null);
+  const [thumbDims, setThumbDims] = useState<{ src: string; width: number; height: number } | null>(null);
 
   // Upload states
   const [thumbUploading, setThumbUploading] = useState(false);
@@ -408,7 +423,24 @@ export default function MediaHelper({
                 src={safeThumb}
                 alt="Cover thumbnail"
                 className="w-full h-24 rounded-md"
+                onImageLoad={(dims) => setThumbDims({ src: safeThumb, width: dims.width, height: dims.height })}
               />
+              {thumbDims && thumbDims.src === safeThumb && (thumbDims.width / thumbDims.height) >= 1.55 && cardAspect !== 'auto' && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200 flex flex-wrap items-center justify-between gap-1.5">
+                  <span>
+                    Wide image ({thumbDims.width}×{thumbDims.height}, ≈16:9) may side-clip in {cardAspect}.
+                  </span>
+                  {onUseAutoFit && (
+                    <button
+                      type="button"
+                      onClick={onUseAutoFit}
+                      className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-bold cursor-pointer shrink-0"
+                    >
+                      Use Auto / Fit
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -479,6 +511,9 @@ export default function MediaHelper({
             </div>
           )}
 
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Home card image only (recommended: <code className="text-slate-300">1:1</code>, <code className="text-slate-300">4:3</code>, or <code className="text-slate-300">4:5</code> — avoid wide <code className="text-slate-300">16:9</code>). Clicking the card opens the full post.
+          </p>
           {thumbError && (
             <p role="alert" className="text-[11px] text-amber-300 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -533,7 +568,7 @@ export default function MediaHelper({
                         onClick={() => handleInsertImage(imgUrl, `Post image ${idx + 1}`)}
                         className="px-1.5 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold cursor-pointer"
                       >
-                        Insert
+                        Insert into Post
                       </button>
                     )}
                     <button
@@ -560,6 +595,9 @@ export default function MediaHelper({
             </div>
           )}
 
+          <p className="text-[10px] text-slate-400 leading-snug">
+            Shown inside the post body only — never forced into the home card.
+          </p>
           {insideError && (
             <p role="alert" className="text-[11px] text-amber-300 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -778,10 +816,16 @@ export default function MediaHelper({
               }
               if (cropTarget.kind === 'thumbnail') {
                 onThumbnailChange(url);
+                setThumbDims(null);
                 onNotice('Cropped cover thumbnail saved.');
               } else {
-                setBodyImages(bodyImages.map((u) => (u === cropTarget.url ? url : u)));
-                onNotice('Cropped inside image saved.');
+                const oldUrl = cropTarget.url;
+                setBodyImages(bodyImages.map((u) => (u === oldUrl ? url : u)));
+                if (onCroppedInsideImage) {
+                  onCroppedInsideImage(oldUrl, url);
+                } else {
+                  onNotice('Cropped inside image saved.');
+                }
               }
               setCropTarget(null);
             }}

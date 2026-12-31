@@ -9,17 +9,29 @@ import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
 import {
+  BUTTON_ANIMATION_OPTIONS,
+  ButtonAnimationId,
   CARD_ANIMATION_OPTIONS,
+  CARD_ASPECT_OPTIONS,
+  CardActionMode,
   CardAnimationId,
+  CardAspectId,
+  CardFitId,
   TEXT_ANIMATION_OPTIONS,
   TextAnimationId,
+  buildBuyButtonBlockHtml,
   buildVideoButtonBlockHtml,
   buildVideoDetailsBlockHtml,
   cardAnimationClass,
   clampVideoRadius,
   getVideoEmbedUrl,
   isDirectVideoUrl,
+  normalizeButtonAnimation,
+  normalizeCardActionMode,
   normalizeCardAnimation,
+  normalizeCardAspect,
+  normalizeCardFit,
+  resolveCardActionLabel,
   resolveSiteKind,
   safeHttpsUrl,
   sanitizePreviewHtml,
@@ -58,7 +70,11 @@ import {
   Copy,
   Video,
   ChevronDown,
-  EyeOff
+  EyeOff,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  ShoppingCart
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -467,7 +483,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   const [showSeoPanel, setShowSeoPanel] = useState(false);
   const [showProductPanel, setShowProductPanel] = useState(false);
-  const [showDetailsBtn, setShowDetailsBtn] = useState(true);
+  const [showDetailsBtn, setShowDetailsBtn] = useState(false);
+  const [cardAspect, setCardAspect] = useState<CardAspectId>('4:3');
+  const [cardFit, setCardFit] = useState<CardFitId>('cover');
+  const [showCardTitle, setShowCardTitle] = useState(true);
+  const [cardActionMode, setCardActionMode] = useState<CardActionMode>('none');
+  const [cardActionLabel, setCardActionLabel] = useState('');
   const [showShareBtn, setShowShareBtn] = useState(true);
   const [showThumbnail, setShowThumbnail] = useState(true);
   const [showFullPost, setShowFullPost] = useState(false);
@@ -526,8 +547,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [vdLabel, setVdLabel] = useState('Watch Video & Details');
   const [vdBtnColor, setVdBtnColor] = useState('#10b981');
   const [vdBtnSize, setVdBtnSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [vdBtnAnim, setVdBtnAnim] = useState<ButtonAnimationId>('none');
   const [vdDetails, setVdDetails] = useState('');
   const [vdVideoUrl, setVdVideoUrl] = useState('');
+  // + Buy Now / Enroll Now inline CTA button block builder
+  const [showBuyBtnBuilder, setShowBuyBtnBuilder] = useState(false);
+  const [buyBtnLabel, setBuyBtnLabel] = useState('');
+  const [buyBtnColor, setBuyBtnColor] = useState('#10b981');
+  const [buyBtnSize, setBuyBtnSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [buyBtnAnim, setBuyBtnAnim] = useState<ButtonAnimationId>('none');
+  const [buyBtnAlign, setBuyBtnAlign] = useState<'left' | 'center' | 'right'>('left');
+  const [lastCroppedVariant, setLastCroppedVariant] = useState<{ idx: number; url: string; label: string } | null>(null);
   // Phase 3 Multi-Variant Product Gallery, BD + International Delivery Zones & Customer Fields (1 main link_id).
   const [showVariantsPanel, setShowVariantsPanel] = useState(false);
   const [sliderIntervalMs, setSliderIntervalMs] = useState<number>(3000);
@@ -1394,7 +1424,12 @@ ${defaultHomeContent}`
     setVdLabel('Watch Video & Details');
     setVdDetails('');
     setVdVideoUrl('');
-    setShowDetailsBtn(true);
+    setShowDetailsBtn(false);
+    setCardAspect('4:3');
+    setCardFit('cover');
+    setShowCardTitle(true);
+    setCardActionMode('none');
+    setCardActionLabel('');
     setShowShareBtn(true);
     setShowThumbnail(true);
     setShowFullPost(false);
@@ -1429,6 +1464,14 @@ ${defaultHomeContent}`
     setVdAsButton(false);
     setVdBtnColor('#10b981');
     setVdBtnSize('md');
+    setVdBtnAnim('none');
+    setShowBuyBtnBuilder(false);
+    setBuyBtnLabel(designerSiteKind === 'edtech' ? 'Enroll Now' : 'Buy Now');
+    setBuyBtnColor('#10b981');
+    setBuyBtnSize('md');
+    setBuyBtnAnim('none');
+    setBuyBtnAlign('left');
+    setLastCroppedVariant(null);
     setShowSettingsPanel(false);
     setShowSeoPanel(false);
     setShowProductPanel(false);
@@ -1499,7 +1542,16 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setSeoTitle(cleanTitle);
     setSeoDescription(p.summary || '');
     setSeoKeywords(Array.isArray(p.tags) ? p.tags.join(', ') : (p.tags || ''));
-    setShowDetailsBtn(p.show_details_btn ?? true);
+    const editCardAny: any = p as any;
+    const restoredActionMode = editCardAny.card_action_mode
+      ? normalizeCardActionMode(editCardAny.card_action_mode)
+      : (p.show_details_btn === true ? 'custom' : 'none');
+    setCardAspect(normalizeCardAspect(editCardAny.card_aspect));
+    setCardFit(normalizeCardFit(editCardAny.card_fit));
+    setShowCardTitle(editCardAny.show_card_title !== false);
+    setCardActionMode(restoredActionMode);
+    setCardActionLabel(String(editCardAny.card_action_label || (p.show_details_btn === true && !editCardAny.card_action_mode ? 'View Details' : '')));
+    setShowDetailsBtn(restoredActionMode !== 'none');
     setShowShareBtn(p.show_share_btn ?? true);
     setShowThumbnail(p.show_thumbnail ?? true);
     setShowFullPost(p.show_full_post ?? false);
@@ -1547,7 +1599,15 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setVdAsButton(false);
     setVdBtnColor('#10b981');
     setVdBtnSize('md');
+    setVdBtnAnim('none');
     setVdVideoUrl('');
+    setShowBuyBtnBuilder(false);
+    setBuyBtnLabel(p.course_id || designerSiteKind === 'edtech' ? 'Enroll Now' : 'Buy Now');
+    setBuyBtnColor('#10b981');
+    setBuyBtnSize('md');
+    setBuyBtnAnim('none');
+    setBuyBtnAlign('left');
+    setLastCroppedVariant(null);
     setSliderIntervalMs(typeof editAny.slider_interval_ms === 'number' ? editAny.slider_interval_ms : 3000);
     setSoldBadge(String(editAny.sold_badge || ''));
     setStockStatus(editAny.stock_status === 'low_stock' || editAny.stock_status === 'out_of_stock' ? editAny.stock_status : 'in_stock');
@@ -1749,7 +1809,12 @@ ${effectiveContent}`
       low_stock_threshold: Math.max(1, Number(lowStockThreshold) || 5),
       // Gadget authenticity badge (mandatory when product category is "gadget").
       authenticity_type: isGadgetCategory ? authenticityType : undefined,
-      show_details_btn: showDetailsBtn,
+      show_details_btn: cardActionMode !== 'none',
+      card_aspect: cardAspect,
+      card_fit: cardFit,
+      show_card_title: showCardTitle,
+      card_action_mode: cardActionMode,
+      card_action_label: cardActionMode === 'custom' ? cardActionLabel.trim().slice(0, 40) : '',
       show_share_btn: showShareBtn,
       show_thumbnail: showThumbnail,
       show_full_post: showFullPost,
@@ -1869,6 +1934,11 @@ ${effectiveContent}`
             video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
             video_radius: clampedVideoRadius,
             card_animation: cardAnimation,
+            card_aspect: cardAspect,
+            card_fit: cardFit,
+            show_card_title: showCardTitle,
+            card_action_mode: cardActionMode,
+            card_action_label: cardActionMode === 'custom' ? cardActionLabel.trim().slice(0, 40) : '',
             advance_amount: newOrUpdatedPost.advance_amount,
             slider_interval_ms: newOrUpdatedPost.slider_interval_ms,
             sold_badge: newOrUpdatedPost.sold_badge,
@@ -3555,7 +3625,7 @@ ${effectiveContent}`
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                   />
                   <p className="mt-1 text-[10px] text-slate-400 leading-snug">
-                    Used for the post URL, slug, and payment link name — visitors see what you design in the editor below.
+                    Used for URL/slug, payment link, and optional card title.
                   </p>
                 </div>
 
@@ -3606,6 +3676,9 @@ ${effectiveContent}`
                       </option>
                     ))}
                   </select>
+                  <p className="mt-1 text-[10px] text-slate-400 leading-snug">
+                    Assign a category (managed in the Categories tab) so students/buyers can browse posts by category.
+                  </p>
                 </div>
 
                 <div className="md:col-span-2">
@@ -3711,7 +3784,7 @@ ${effectiveContent}`
                     className="w-4 h-4 accent-cyan-500 rounded"
                   />
                   <span className="text-xs font-semibold text-cyan-200 whitespace-nowrap">
-                    Show on Home Page
+                    Show Card on Home ({showOnHome ? 'Card Mode' : 'Direct Post / Category List Only'})
                   </span>
                 </label>
                 <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 cursor-pointer">
@@ -3727,13 +3800,102 @@ ${effectiveContent}`
                 </label>
                 {!showOnHome && (
                   <span className="text-[11px] text-cyan-300/85">
-                    Landing Page Only — hidden from Home/category grids, still accessible via direct URL and footer links.
+                    Direct Post / Category List Only — skipped on the Home card grid, still accessible via category or direct URL.
                   </span>
                 )}
                 {postStatus === 'draft' && (
                   <span className="text-[11px] text-amber-300/90">
                     Unpublished — hidden from homepage, categories, sitemap, and direct visitor URLs (404).
                   </span>
+                )}
+              </div>
+
+              {/* Clean Card Display Controls */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 pt-2 border-t border-slate-800/80">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Card Aspect Ratio
+                  </label>
+                  <select
+                    value={cardAspect}
+                    onChange={(e) => {
+                      const next = normalizeCardAspect(e.target.value);
+                      setCardAspect(next);
+                      if (next === 'auto') setCardFit('contain');
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    {CARD_ASPECT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Thumbnail Fit
+                  </label>
+                  <select
+                    value={cardFit}
+                    onChange={(e) => setCardFit(normalizeCardFit(e.target.value))}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="cover">Cover (fill frame)</option>
+                    <option value="contain">Contain (no crop)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Card Action Button
+                  </label>
+                  <select
+                    value={cardActionMode}
+                    onChange={(e) => {
+                      const next = normalizeCardActionMode(e.target.value);
+                      setCardActionMode(next);
+                      setShowDetailsBtn(next !== 'none');
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  >
+                    <option value="none">None (click card to open)</option>
+                    <option value="buy_now">Buy Now</option>
+                    <option value="enroll_now">Enroll Now</option>
+                    <option value="custom">Custom Button Text</option>
+                  </select>
+                </div>
+                <div className="flex flex-col justify-end">
+                  {cardActionMode === 'custom' ? (
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder="Custom button label..."
+                      value={cardActionLabel}
+                      onChange={(e) => setCardActionLabel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/50 text-xs text-slate-100"
+                    />
+                  ) : (
+                    <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700/80 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={showCardTitle}
+                        onChange={(e) => setShowCardTitle(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-indigo-500 rounded"
+                      />
+                      <span className="text-[11px] text-slate-200 leading-tight">
+                        Show Title on Card <span className="text-slate-400">(optional card title)</span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+                {cardActionMode === 'custom' && (
+                  <label className="flex items-center gap-2 sm:col-span-2 lg:col-span-4 text-[11px] text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showCardTitle}
+                      onChange={(e) => setShowCardTitle(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-indigo-500 rounded"
+                    />
+                    <span>Show Title on Card <span className="text-slate-400">(Optional card title — reuses top Title)</span></span>
+                  </label>
                 )}
               </div>
 
@@ -4173,6 +4335,29 @@ ${effectiveContent}`
                     shape={designerShape}
                     onShapeChange={setDesignerShape}
                     onInsertHtml={insertMediaSnippet}
+                    cardAspect={cardAspect}
+                    onUseAutoFit={() => {
+                      setCardAspect('auto');
+                      setCardFit('contain');
+                      showNotice('Card Aspect Ratio switched to Auto / Fit to avoid side-clipping.');
+                    }}
+                    onCroppedInsideImage={(oldUrl, newUrl) => {
+                      const safeNew = safeHttpsUrl(newUrl);
+                      if (!safeNew) return;
+                      if (editorMode === 'ai') {
+                        showNotice('Cropped PNG saved. Copy its URL from Inside Image.');
+                        return;
+                      }
+                      setPostContent((prev) => {
+                        if (oldUrl && prev.includes(oldUrl)) {
+                          return prev.split(oldUrl).join(safeNew);
+                        }
+                        const snippet = `<img src="${safeNew}" alt="Cropped image" style="width:100%;max-width:100%;height:auto;border-radius:12px;display:block;margin:12px auto;" />`;
+                        const base = prev.trimEnd();
+                        return base ? `${base}\n\n${snippet}\n\n` : `${snippet}\n\n`;
+                      });
+                      showNotice('Cropped transparent PNG inserted into Visual Editor & Preview.');
+                    }}
                     onNotice={showNotice}
                   />
                 );
@@ -4184,10 +4369,36 @@ ${effectiveContent}`
                       <div className="space-y-4">
                         {unifiedMediaHelper('indigo')}
                         <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
-                          {/* Compact Top Formatting Bar: Text Color, Text Animation, Post Card Animation, Video/Details */}
+                          {/* Compact Top Formatting Bar: Alignment, Text Color, Text Animation, Card Animation, Buy/Enroll Button, Video/Details */}
                           <div className="bg-slate-200 border-b border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 flex flex-wrap items-center justify-between gap-2">
                             <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Visual Editor</span>
                             <div className="flex flex-wrap items-center gap-2">
+                              <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden" role="group" aria-label="Text alignment">
+                                <button
+                                  type="button"
+                                  onClick={() => document.execCommand('justifyLeft', false)}
+                                  title="Align Left"
+                                  className="px-1.5 py-1 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                >
+                                  <AlignLeft className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => document.execCommand('justifyCenter', false)}
+                                  title="Align Center"
+                                  className="px-1.5 py-1 hover:bg-slate-100 text-slate-700 border-x border-slate-300 cursor-pointer"
+                                >
+                                  <AlignCenter className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => document.execCommand('justifyRight', false)}
+                                  title="Align Right"
+                                  className="px-1.5 py-1 hover:bg-slate-100 text-slate-700 cursor-pointer"
+                                >
+                                  <AlignRight className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                               <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700" title="Apply text color to selected text">
                                 <span>Text Color</span>
                                 <input
@@ -4239,8 +4450,21 @@ ${effectiveContent}`
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setBuyBtnLabel((prev) => prev || (courseId.trim() || designerSiteKind === 'edtech' ? 'Enroll Now' : 'Buy Now'));
+                                  setShowBuyBtnBuilder((v) => !v);
+                                  setShowVideoDetailsBuilder(false);
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-emerald-700 hover:bg-emerald-600 text-white text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                              >
+                                <ShoppingCart className="w-3 h-3" />
+                                <span>+ Buy / Enroll</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
                                   setVdVideoUrl((prev) => prev || postVideoUrl || '');
                                   setShowVideoDetailsBuilder((v) => !v);
+                                  setShowBuyBtnBuilder(false);
                                 }}
                                 className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold cursor-pointer flex items-center gap-1"
                               >
@@ -4249,6 +4473,106 @@ ${effectiveContent}`
                               </button>
                             </div>
                           </div>
+                          {showBuyBtnBuilder && (
+                            <div className="bg-slate-900 border-b border-slate-700 p-3.5 text-slate-100 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-emerald-300">Insert Buy Now / Enroll Now Button</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowBuyBtnBuilder(false)}
+                                  className="text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                              <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-center text-[11px]">
+                                <input
+                                  type="text"
+                                  maxLength={60}
+                                  value={buyBtnLabel}
+                                  onChange={(e) => setBuyBtnLabel(e.target.value)}
+                                  placeholder="Button text (e.g. Enroll Now)"
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 lg:col-span-2"
+                                />
+                                <label className="inline-flex items-center gap-1.5 text-slate-300">
+                                  <span>Color</span>
+                                  <input
+                                    type="color"
+                                    value={buyBtnColor}
+                                    onChange={(e) => setBuyBtnColor(e.target.value)}
+                                    className="w-6 h-6 p-0 rounded border border-slate-700 bg-slate-950 cursor-pointer"
+                                  />
+                                </label>
+                                <select
+                                  value={buyBtnSize}
+                                  onChange={(e) => setBuyBtnSize(e.target.value as 'sm' | 'md' | 'lg')}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                                >
+                                  <option value="sm">Size: Small</option>
+                                  <option value="md">Size: Medium</option>
+                                  <option value="lg">Size: Large</option>
+                                </select>
+                                <select
+                                  value={buyBtnAnim}
+                                  onChange={(e) => setBuyBtnAnim(normalizeButtonAnimation(e.target.value))}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-100"
+                                >
+                                  {BUTTON_ANIMATION_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>Anim: {opt.label}</option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div className="flex items-center gap-2 text-slate-300">
+                                  <span>Align:</span>
+                                  {(['left', 'center', 'right'] as const).map((al) => (
+                                    <button
+                                      key={al}
+                                      type="button"
+                                      onClick={() => setBuyBtnAlign(al)}
+                                      className={`px-2 py-0.5 rounded border text-[10px] font-bold capitalize cursor-pointer ${
+                                        buyBtnAlign === al
+                                          ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                                          : 'bg-slate-800 border-slate-700 text-slate-300'
+                                      }`}
+                                    >
+                                      {al}
+                                    </button>
+                                  ))}
+                                </div>
+                                <span className="text-[10px] text-slate-400">
+                                  {courseId.trim()
+                                    ? `Links to /account/course/${courseId.trim()} (login-gated)`
+                                    : safeHttpsUrl(editingPost?.pay_url)
+                                      ? 'Wired to this post’s real Payment Link'
+                                      : 'Auto-links to this post’s checkout / Payment Link when published'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const catSlug = categories.find((c) => c.id === postCategory)?.slug || 'general';
+                                    const realHref = courseId.trim()
+                                      ? `/account/course/${encodeURIComponent(courseId.trim())}`
+                                      : safeHttpsUrl(editingPost?.pay_url)
+                                        || (postSlug.trim() ? `/category/${encodeURIComponent(catSlug)}/${encodeURIComponent(postSlug.trim())}#sa-vx-form` : '#sa-vx-form');
+                                    const btnHtml = buildBuyButtonBlockHtml({
+                                      label: buyBtnLabel.trim() || (courseId.trim() || designerSiteKind === 'edtech' ? 'Enroll Now' : 'Buy Now'),
+                                      href: realHref,
+                                      color: buyBtnColor,
+                                      size: buyBtnSize,
+                                      animation: buyBtnAnim,
+                                      align: buyBtnAlign,
+                                    });
+                                    insertMediaSnippet(btnHtml, 'Buy / Enroll button inserted.');
+                                    setShowBuyBtnBuilder(false);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  Insert Button
+                                </button>
+                              </div>
+                            </div>
+                          )}
                           {showVideoDetailsBuilder && (
                             <div className="bg-slate-900 border-b border-slate-700 p-3.5 text-slate-100 space-y-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4311,6 +4635,18 @@ ${effectiveContent}`
                                       <option value="lg">Large (lg)</option>
                                     </select>
                                   </label>
+                                  <label className="inline-flex items-center gap-1.5">
+                                    <span>Button Animation</span>
+                                    <select
+                                      value={vdBtnAnim}
+                                      onChange={(e) => setVdBtnAnim(normalizeButtonAnimation(e.target.value))}
+                                      className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                                    >
+                                      {BUTTON_ANIMATION_OPTIONS.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>{opt.label}</option>
+                                      ))}
+                                    </select>
+                                  </label>
                                 </div>
                               ) : (
                                 <textarea
@@ -4338,6 +4674,7 @@ ${effectiveContent}`
                                         label: vdLabel || 'Watch Video',
                                         color: vdBtnColor,
                                         size: vdBtnSize,
+                                        animation: vdBtnAnim,
                                         videoUrl: targetVid,
                                         posterUrl: safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail),
                                         radius: postVideoRadius,
@@ -4401,13 +4738,14 @@ ${effectiveContent}`
                           </Editor>
                         </div>
 
-                        {/* Reorderable Content Blocks (Move Up / Move Down + Drag-and-Drop + Image Animation) */}
+                        {/* Reorderable Content Blocks (Size Slider 25–100%, Align Left/Center/Right, Move Up/Down, Drag-and-Drop, Animate) */}
                         {(() => {
                           const rawBlocks = postContent
-                            .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-video-embed")[^>]*>)/i)
+                            .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-(?:video-embed|buy-btn-wrap)")[^>]*>)/i)
                             .map((s) => s.trim())
                             .filter(Boolean);
-                          if (rawBlocks.length < 2) return null;
+                          const hasMediaOrMulti = rawBlocks.length >= 2 || rawBlocks.some((b) => /<(?:img|video|iframe)\b|sa-(?:video-btn-details|buy-btn-wrap)/i.test(b));
+                          if (!hasMediaOrMulti) return null;
                           const commitReorder = (nextBlocks: string[]) => {
                             setPostContent(nextBlocks.join('\n\n'));
                           };
@@ -4429,18 +4767,48 @@ ${effectiveContent}`
                             commitReorder(next);
                             showNotice(opt && opt.className ? `Applied ${opt.label} to block ${idx + 1}.` : `Cleared animation on block ${idx + 1}.`);
                           };
+                          const updateImageBlockStyle = (idx: number, opts: { widthPct?: number; align?: 'left' | 'center' | 'right' }) => {
+                            const next = [...rawBlocks];
+                            const blk = next[idx];
+                            const styleMatch = /style=["']([^"']*)["']/i.exec(blk);
+                            const existingStyle = styleMatch ? styleMatch[1] : '';
+                            const curWidthMatch = /(?:^|;)\s*width\s*:\s*(\d+)%/i.exec(existingStyle);
+                            const widthPct = Math.max(25, Math.min(100, Math.round(opts.widthPct ?? (curWidthMatch ? Number(curWidthMatch[1]) : 100))));
+                            const curMargin = /(?:^|;)\s*margin\s*:\s*([^;]+)/i.exec(existingStyle)?.[1]?.trim() || '12px auto';
+                            const detectedAlign: 'left' | 'center' | 'right' = curMargin.includes('auto 12px 0') || curMargin === '12px auto 12px 0'
+                              ? 'left'
+                              : curMargin.includes('0 12px auto') || curMargin === '12px 0 12px auto'
+                                ? 'right'
+                                : 'center';
+                            const align = opts.align ?? detectedAlign;
+                            const marginRule = align === 'left' ? '12px auto 12px 0' : align === 'right' ? '12px 0 12px auto' : '12px auto';
+                            const newStyle = `width:${widthPct}%;max-width:100%;height:auto;border-radius:12px;display:block;margin:${marginRule};`;
+                            next[idx] = styleMatch
+                              ? blk.replace(/style=["'][^"']*["']/i, `style="${newStyle}"`)
+                              : blk.replace(/<img\b/i, `<img style="${newStyle}"`);
+                            commitReorder(next);
+                          };
+                          const updateTextBlockAlign = (idx: number, align: 'left' | 'center' | 'right') => {
+                            const next = [...rawBlocks];
+                            const stripped = next[idx].replace(/^<div\s+style="text-align:(?:left|center|right);">([\s\S]*)<\/div>$/i, '$1');
+                            next[idx] = align === 'left' ? stripped : `<div style="text-align:${align};">${stripped}</div>`;
+                            commitReorder(next);
+                          };
                           return (
                             <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-[11px] font-bold text-slate-200">Reorder Blocks ({rawBlocks.length})</span>
-                                <span className="text-[10px] text-slate-400">Drag rows or use Up / Down buttons · Click Animate to apply selected animation</span>
+                                <span className="text-[11px] font-bold text-slate-200">Blocks: Size, Align &amp; Order ({rawBlocks.length})</span>
+                                <span className="text-[10px] text-slate-400">Drag or use ↑/↓ · Resize images 25%–100% · Align Left/Center/Right</span>
                               </div>
-                              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                                 {rawBlocks.map((blk, bi) => {
                                   const isImg = /<img\b/i.test(blk);
+                                  const isBuyBtn = /sa-buy-btn-wrap/i.test(blk);
                                   const isVid = /<(?:video|iframe)\b/i.test(blk) || /sa-video-btn-details/i.test(blk);
                                   const plain = blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-                                  const label = isVid ? 'Video block' : isImg ? 'Image block' : (plain.slice(0, 60) || 'Text block');
+                                  const label = isBuyBtn ? (plain || 'Buy / Enroll button') : isVid ? 'Video block' : isImg ? 'Image block' : (plain.slice(0, 60) || 'Text block');
+                                  const imgWidthMatch = isImg ? /width\s*:\s*(\d+)%/i.exec(blk) : null;
+                                  const imgWidthPct = imgWidthMatch ? Math.max(25, Math.min(100, Number(imgWidthMatch[1]))) : 100;
                                   return (
                                     <div
                                       key={bi}
@@ -4452,24 +4820,49 @@ ${effectiveContent}`
                                         setDragBlockIdx(null);
                                       }}
                                       onDragEnd={() => setDragBlockIdx(null)}
-                                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-grab active:cursor-grabbing ${
+                                      className={`flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-grab active:cursor-grabbing ${
                                         dragBlockIdx === bi ? 'border-indigo-500 bg-indigo-500/15' : 'border-slate-800 bg-slate-950/80'
                                       }`}
                                     >
                                       <span className="font-mono text-[10px] text-slate-500 w-5">{bi + 1}.</span>
                                       <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                        isVid ? 'bg-cyan-500/15 text-cyan-300' : isImg ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-300'
+                                        isBuyBtn ? 'bg-amber-500/15 text-amber-300' : isVid ? 'bg-cyan-500/15 text-cyan-300' : isImg ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-300'
                                       }`}>
-                                        {isVid ? 'Video' : isImg ? 'Image' : 'Text'}
+                                        {isBuyBtn ? 'CTA' : isVid ? 'Video' : isImg ? 'Image' : 'Text'}
                                       </span>
                                       {isImg && (() => {
                                         const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
                                         const safeThumbSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
                                         return safeThumbSrc ? (
-                                          <img src={safeThumbSrc} alt="" className="w-8 h-6 rounded object-cover border border-slate-700 shrink-0" />
+                                          <img src={safeThumbSrc} alt="" className="w-8 h-6 rounded object-contain bg-slate-900 border border-slate-700 shrink-0" />
                                         ) : null;
                                       })()}
-                                      <span className="truncate flex-1 text-slate-200">{label}</span>
+                                      <span className="truncate flex-1 min-w-[100px] text-slate-200">{label}</span>
+                                      {isImg && (
+                                        <div className="flex items-center gap-1.5 shrink-0" title="Image width (25%–100%)">
+                                          <input
+                                            type="range"
+                                            min={25}
+                                            max={100}
+                                            step={5}
+                                            value={imgWidthPct}
+                                            onChange={(ev) => updateImageBlockStyle(bi, { widthPct: Number(ev.target.value) })}
+                                            className="w-16 accent-emerald-500 cursor-pointer"
+                                            aria-label="Image width percent"
+                                          />
+                                          <span className="text-[10px] font-mono text-emerald-300 w-8">{imgWidthPct}%</span>
+                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'left' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Left">L</button>
+                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'center' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Center">C</button>
+                                          <button type="button" onClick={() => updateImageBlockStyle(bi, { align: 'right' })} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Right">R</button>
+                                        </div>
+                                      )}
+                                      {!isImg && !isVid && !isBuyBtn && (
+                                        <div className="flex items-center gap-0.5 shrink-0">
+                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'left')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Left">L</button>
+                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'center')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Center">C</button>
+                                          <button type="button" onClick={() => updateTextBlockAlign(bi, 'right')} className="px-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[9px] font-bold cursor-pointer" title="Align Right">R</button>
+                                        </div>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => applyAnimToBlock(bi)}
@@ -4531,47 +4924,74 @@ ${effectiveContent}`
                             </span>
                           </div>
                           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                            {/* Home Grid Card Preview */}
+                            {/* Home Grid Card Preview — STRICTLY uses Thumbnail slot only (never Inside Images!) */}
                             <div className="lg:col-span-4 space-y-1.5">
                               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                                Card Preview {cardAnimation !== 'none' ? `(${CARD_ANIMATION_OPTIONS.find((o) => o.id === cardAnimation)?.label})` : ''}
+                                Card Preview {showOnHome ? `(${cardAspect})` : '(Hidden on Home)'} {cardAnimation !== 'none' ? `· ${CARD_ANIMATION_OPTIONS.find((o) => o.id === cardAnimation)?.label}` : ''}
                               </div>
-                              <div
-                                key={`card-prev-${cardAnimation}`}
-                                className={`rounded-xl border border-slate-800 bg-slate-900 overflow-hidden ${cardAnimationClass(cardAnimation)}`}
-                              >
-                                <div className="aspect-[16/10] bg-slate-950 overflow-hidden flex items-center justify-center">
+                              {!showOnHome ? (
+                                <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/50 p-4 text-center text-[11px] text-slate-400">
+                                  Direct Post / Category List Only — no home card shown.
+                                </div>
+                              ) : (
+                                <div
+                                  key={`card-prev-${cardAnimation}-${cardAspect}-${cardFit}`}
+                                  className={`rounded-xl border border-slate-800 bg-slate-900 overflow-hidden ${cardAnimationClass(cardAnimation)}`}
+                                >
+                                  <div
+                                    className={`${
+                                      cardAspect === '1:1'
+                                        ? 'aspect-square'
+                                        : cardAspect === '4:5'
+                                          ? 'aspect-[4/5]'
+                                          : cardAspect === 'auto'
+                                            ? 'aspect-auto min-h-[120px]'
+                                            : 'aspect-[4/3]'
+                                    } bg-slate-950 overflow-hidden flex items-center justify-center`}
+                                  >
+                                    {(() => {
+                                      const cardImg = safeHttpsUrl(postThumbnail);
+                                      const isContain = cardAspect === 'auto' || cardFit === 'contain';
+                                      return cardImg ? (
+                                        <img
+                                          src={cardImg}
+                                          alt={postTitle || 'Card cover thumbnail'}
+                                          className={`sa-card-media w-full ${cardAspect === 'auto' ? 'h-auto' : 'h-full'} ${isContain ? 'object-contain' : 'object-cover'}`}
+                                        />
+                                      ) : (
+                                        <div className="flex flex-col items-center justify-center gap-1 py-6 px-3 text-center">
+                                          <ImageIcon className="w-6 h-6 text-slate-600" />
+                                          <span className="text-[10px] font-medium text-slate-500">
+                                            No cover thumbnail
+                                          </span>
+                                        </div>
+                                      );
+                                    })()}
+                                  </div>
                                   {(() => {
-                                    const cardImg =
-                                      safeHttpsUrl(postThumbnail)
-                                      || safeHttpsUrl(insideImages[0])
-                                      || safeHttpsUrl(variantsList[0]?.image_url)
-                                      || safeHttpsUrl(postVideoThumbnail);
-                                    return cardImg ? (
-                                      <img
-                                        src={cardImg}
-                                        alt={postTitle || 'Card preview'}
-                                        className="sa-card-media w-full h-full object-cover"
-                                      />
-                                    ) : (
-                                      <span className="text-2xl font-bold text-slate-600">
-                                        {(postTitle || 'P').slice(0, 1).toUpperCase()}
-                                      </span>
+                                    const actionLabel = resolveCardActionLabel(cardActionMode, cardActionLabel);
+                                    const hasTitle = showCardTitle && Boolean(postTitle.trim());
+                                    if (!hasTitle && !actionLabel && !(Number(postPrice) > 0)) return null;
+                                    return (
+                                      <div className="p-3 space-y-1.5">
+                                        {hasTitle && (
+                                          <div className="text-xs font-bold text-slate-100 line-clamp-2">
+                                            {postTitle}
+                                          </div>
+                                        )}
+                                        <div className="text-xs font-semibold text-emerald-400">
+                                          {Number(postPrice) > 0 ? `৳${postPrice}` : 'Free'}
+                                        </div>
+                                        {actionLabel && (
+                                          <div className="inline-flex px-2.5 py-1 rounded-md bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                            {actionLabel}
+                                          </div>
+                                        )}
+                                      </div>
                                     );
                                   })()}
                                 </div>
-                                <div className="p-3 space-y-1.5">
-                                  <div className="text-xs font-bold text-slate-100 line-clamp-2">
-                                    {postTitle || 'Your Post Title'}
-                                  </div>
-                                  <div className="text-xs font-semibold text-emerald-400">
-                                    {Number(postPrice) > 0 ? `৳${postPrice}` : 'Free'}
-                                  </div>
-                                  <div className="inline-flex px-2.5 py-1 rounded-md bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-                                    View Details
-                                  </div>
-                                </div>
-                              </div>
+                              )}
                             </div>
 
                             {/* Full Post Preview */}
@@ -4629,12 +5049,12 @@ ${effectiveContent}`
                                 )}
                                 {postContent.trim() ? (
                                   <div
-                                    className="text-sm leading-relaxed space-y-2 [&_img]:max-w-full [&_img]:rounded-lg [&_video]:max-w-full [&_details]:border [&_details]:border-slate-700 [&_details]:rounded-lg [&_details]:p-2.5 [&_summary]:cursor-pointer [&_summary]:font-bold [&_a]:text-cyan-400 [&_a]:underline"
+                                    className="text-sm leading-relaxed space-y-2 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_video]:max-w-full [&_details]:border [&_details]:border-slate-700 [&_details]:rounded-lg [&_details]:p-2.5 [&_summary]:cursor-pointer [&_summary]:font-bold [&_a]:underline"
                                     dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(postContent) }}
                                   />
                                 ) : (
                                   <p className="text-xs text-slate-500 italic">
-                                    Start writing or insert an image, video, or animated highlight to preview it here.
+                                    Start writing or insert an image, video, or animated button to preview it here.
                                   </p>
                                 )}
                               </div>
@@ -5794,11 +6214,37 @@ ${effectiveContent}`
                                                 showNotice('Shape preview updated. Configure storage to save cropped variant PNGs.');
                                                 return;
                                               }
+                                              const prevUrl = variantsList[vi]?.image_url || '';
                                               setVariantsList((prev) => prev.map((item, idx) => (idx === vi ? { ...item, image_url: url } : item)));
+                                              setLastCroppedVariant({ idx: vi, url, label: variant.label || `Variant ${vi + 1}` });
+                                              if (prevUrl && postContent.includes(prevUrl)) {
+                                                setPostContent((prev) => prev.split(prevUrl).join(url));
+                                              }
                                               setCroppingVariantIdx(null);
-                                              showNotice('Cropped variant image saved.');
+                                              showNotice('Cropped variant PNG saved — click "Insert into Post" to place it inside the post body.');
                                             }}
                                           />
+                                        </div>
+                                      )}
+                                      {lastCroppedVariant && lastCroppedVariant.idx === vi && safeHttpsUrl(lastCroppedVariant.url) && (
+                                        <div className="pt-1 flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const safeUrl = safeHttpsUrl(lastCroppedVariant.url);
+                                              if (!safeUrl) return;
+                                              const snippet = `<img src="${safeUrl}" alt="${lastCroppedVariant.label.replace(/"/g, '&quot;')}" style="width:100%;max-width:100%;height:auto;border-radius:12px;display:block;margin:12px auto;" />`;
+                                              setPostContent((prev) => {
+                                                const base = prev.trimEnd();
+                                                return base ? `${base}\n\n${snippet}\n\n` : `${snippet}\n\n`;
+                                              });
+                                              setLastCroppedVariant(null);
+                                              showNotice('Cropped variant PNG inserted into Visual Editor & Full Post Preview.');
+                                            }}
+                                            className="px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold cursor-pointer"
+                                          >
+                                            Insert into Post
+                                          </button>
                                         </div>
                                       )}
                                     </div>

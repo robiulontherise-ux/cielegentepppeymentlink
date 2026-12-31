@@ -1067,6 +1067,11 @@ export function postSummary(record, serial) {
     ...(Array.isArray(record.variants) && record.variants.length > 0 ? { has_variants: true, variant_count: record.variants.length } : {}),
     ...(record.sold_badge ? { sold_badge: record.sold_badge } : {}),
     ...(record.card_animation && record.card_animation !== 'none' ? { card_animation: record.card_animation } : {}),
+    ...(record.card_aspect && record.card_aspect !== '4:3' ? { card_aspect: record.card_aspect } : {}),
+    ...(record.card_fit === 'contain' ? { card_fit: 'contain' } : {}),
+    ...(record.show_card_title === false ? { show_card_title: false } : {}),
+    ...(record.card_action_mode && record.card_action_mode !== 'none' ? { card_action_mode: record.card_action_mode } : {}),
+    ...(record.card_action_label ? { card_action_label: record.card_action_label } : {}),
   };
 }
 
@@ -3092,6 +3097,19 @@ function parsePostFields(body, existing, siteType = '') {
     card_animation: ['none', 'fade-up', 'slide-left', 'slide-right', 'hover-lift', 'zoom-soft', 'glow-border'].includes(String(body.card_animation !== undefined ? body.card_animation : base.card_animation || '').trim().toLowerCase())
       ? String(body.card_animation !== undefined ? body.card_animation : base.card_animation || '').trim().toLowerCase()
       : 'none',
+    card_aspect: ['1:1', '4:3', '4:5', 'auto'].includes(String(body.card_aspect !== undefined ? body.card_aspect : base.card_aspect || '').trim())
+      ? String(body.card_aspect !== undefined ? body.card_aspect : base.card_aspect || '').trim()
+      : '4:3',
+    card_fit: String(body.card_fit !== undefined ? body.card_fit : base.card_fit || '').trim().toLowerCase() === 'contain'
+      ? 'contain'
+      : 'cover',
+    show_card_title: body.show_card_title !== undefined
+      ? !(body.show_card_title === false || body.show_card_title === 'false' || body.show_card_title === 0 || body.show_card_title === '0')
+      : (base.show_card_title !== false),
+    card_action_mode: ['none', 'buy_now', 'enroll_now', 'custom'].includes(String(body.card_action_mode !== undefined ? body.card_action_mode : base.card_action_mode || '').trim().toLowerCase())
+      ? String(body.card_action_mode !== undefined ? body.card_action_mode : base.card_action_mode || '').trim().toLowerCase()
+      : 'none',
+    card_action_label: safeText(body.card_action_label !== undefined ? body.card_action_label : base.card_action_label, 40),
     product_category_tag: safeText(body.product_category_tag !== undefined ? body.product_category_tag : base.product_category_tag, 40).toLowerCase(),
     payment_mode: ['full_advance', 'partial_advance', 'full_cod'].includes(String(body.payment_mode !== undefined ? body.payment_mode : base.payment_mode || '').trim().toLowerCase())
       ? String(body.payment_mode !== undefined ? body.payment_mode : base.payment_mode || '').trim().toLowerCase()

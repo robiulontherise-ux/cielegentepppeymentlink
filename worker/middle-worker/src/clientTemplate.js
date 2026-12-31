@@ -1183,7 +1183,23 @@ function renderCards(posts, emptyMessage, design) {
   const styleClass = (design && design.postStyle === 'boxed') ? 'grid-boxed' : 'grid-seamless';
   const carouselClass = (design && design.edtechCarousel === true) ? ' grid-carousel' : '';
   return '<div class="grid ' + styleClass + carouselClass + '">' + list.map((post, index) => {
-    const thumb = postThumb(post);
+    // Card cover strictly uses the Thumbnail slot only (never falls back to OG/inside images).
+    const cardThumb = (post && (post.thumb_url || post.thumb)) || '';
+    const aspect = ['1:1', '4:3', '4:5', 'auto'].includes(String(post.card_aspect || '')) ? String(post.card_aspect) : '4:3';
+    const aspectCls = ' thumb-aspect-' + aspect.replace(':', '-');
+    const isContain = aspect === 'auto' || String(post.card_fit || '').toLowerCase() === 'contain';
+    const fitCls = isContain ? ' thumb-fit-contain' : '';
+    const showCardTitle = post.show_card_title !== false && Boolean(post.title);
+    const actionMode = ['buy_now', 'enroll_now', 'custom'].includes(String(post.card_action_mode || '').toLowerCase())
+      ? String(post.card_action_mode).toLowerCase()
+      : 'none';
+    const actionLabel = actionMode === 'buy_now'
+      ? 'Buy Now'
+      : actionMode === 'enroll_now'
+        ? 'Enroll Now'
+        : actionMode === 'custom'
+          ? (String(post.card_action_label || '').trim().slice(0, 40) || 'Open')
+          : '';
     const cardAnimMap = {
       'fade-up': ' sa-card-fade-up',
       'slide-left': ' sa-card-slide-left',
@@ -1193,17 +1209,22 @@ function renderCards(posts, emptyMessage, design) {
       'glow-border': ' sa-card-glow-border',
     };
     const cardAnimCls = cardAnimMap[String(post.card_animation || '').toLowerCase()] || '';
+    const badgesHtml = authenticityBadge(post) + stockBadge(post) + ratingBadge(post) + viewsBadge(post, false);
+    const priceHtml = Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '';
+    const hasBody = showCardTitle || badgesHtml || priceHtml || actionLabel;
     return '<a class="card' + cardAnimCls + '" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
-      + '<div class="thumb">' + (thumb
-        ? '<img src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" loading="lazy" />'
-        : '<span class="thumb-fallback">' + escHtml(String(post.title || '?').slice(0, 1)) + '</span>') + '</div>'
-      + '<div class="card-body"><h3>' + escHtml(post.title) + '</h3>'
-      + authenticityBadge(post)
-      + stockBadge(post)
-      + ratingBadge(post)
-      + viewsBadge(post, false)
-      + (Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '<div class="muted">Free</div>')
-      + '<span class="btn-primary" style="margin-top:auto">View Details</span></div></a>';
+      + '<div class="thumb' + aspectCls + fitCls + '">' + (cardThumb
+        ? '<img src="' + escHtml(safeUrl(cardThumb)) + '" alt="' + escHtml(post.title || '') + '" loading="lazy" />'
+        : '<span class="thumb-fallback" style="font-size:.82rem">No cover</span>') + '</div>'
+      + (hasBody
+        ? '<div class="card-body">'
+          + (showCardTitle ? '<h3>' + escHtml(post.title) + '</h3>' : '')
+          + badgesHtml
+          + priceHtml
+          + (actionLabel ? '<span class="btn-primary" style="margin-top:auto">' + escHtml(actionLabel) + '</span>' : '')
+          + '</div>'
+        : '')
+      + '</a>';
   }).join('') + '</div>';
 }
 
@@ -1446,8 +1467,14 @@ function renderLayout(options) {
     + '.grid-seamless .card:hover{transform:translateY(-3px)}'
     + '.grid-seamless .card:hover .thumb img{transform:scale(1.03)}'
     + '.thumb{width:100%;aspect-ratio:16/10;overflow:hidden;background:rgba(255,255,255,.04);display:flex;align-items:center;justify-content:center}'
+    + '.thumb.thumb-aspect-1-1{aspect-ratio:1/1}'
+    + '.thumb.thumb-aspect-4-3{aspect-ratio:4/3}'
+    + '.thumb.thumb-aspect-4-5{aspect-ratio:4/5}'
+    + '.thumb.thumb-aspect-auto{aspect-ratio:auto;min-height:120px}'
     + '.grid-seamless .thumb{border-radius:var(--radius-card)}'
     + '.thumb img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s ease}'
+    + '.thumb.thumb-aspect-auto img,.thumb.thumb-fit-contain img{object-fit:contain}'
+    + '.thumb.thumb-aspect-auto img{height:auto}'
     + '.thumb-fallback{font-size:2rem;font-weight:700;color:var(--primary);opacity:.6}'
     + '.card img{width:100%;height:100%;object-fit:cover;display:block}'
     + '.card-body{padding:16px;display:flex;flex-direction:column;gap:8px;flex:1}'
@@ -1524,10 +1551,17 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.sa-video-btn-details summary{display:inline-flex;align-items:center;gap:8px;cursor:pointer;list-style:none;font-weight:700;border-radius:10px;border:0}'
     + '.sa-video-btn-details summary::-webkit-details-marker{display:none}'
     + '.sa-video-btn-body{margin-top:10px;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.12);padding:8px;background:rgba(0,0,0,.22)}'
+    + '@keyframes sa-btn-glow-kf{0%,100%{box-shadow:0 0 0 0 rgba(16,185,129,.45)}50%{box-shadow:0 0 18px 4px rgba(16,185,129,.65)}}'
+    + '@keyframes sa-btn-bounce-kf{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}'
+    + '.sa-btn-pulse{animation:sa-soft-pulse 1.9s ease-in-out infinite}'
+    + '.sa-btn-glow{animation:sa-btn-glow-kf 2s ease-in-out infinite}'
+    + '.sa-btn-bounce{animation:sa-btn-bounce-kf 1.4s ease-in-out infinite}'
+    + '.sa-btn-shimmer{position:relative;overflow:hidden;background-image:linear-gradient(110deg,rgba(255,255,255,0) 35%,rgba(255,255,255,.38) 50%,rgba(255,255,255,0) 65%);background-size:220% 100%;animation:sa-shimmer 2.4s linear infinite}'
+    + '.sa-buy-btn-wrap{margin:14px 0}.sa-buy-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;font-weight:700;border-radius:10px;border:0;cursor:pointer}'
     + '.live-item{padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:12px;margin-top:10px;background:rgba(255,255,255,.02)}'
     + '.live-countdown{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86rem;padding:4px 10px;border-radius:8px;background:rgba(56,189,248,.14);color:#7dd3fc;font-weight:700}'
     + '.live-wait-note{margin:6px 0 0;font-size:.86rem;opacity:.85}'
-    + '@media (prefers-reduced-motion:reduce){.sa-anim-fade,.sa-anim-slide-up,.sa-anim-slide-left,.sa-anim-slide-right,.sa-anim-pulse,.sa-anim-shimmer,.sa-card-fade-up,.sa-card-slide-left,.sa-card-slide-right,.sa-card-hover-lift,.sa-card-zoom-soft .thumb img,.sa-card-glow-border{animation:none!important;transition:none!important;transform:none!important}}'
+    + '@media (prefers-reduced-motion:reduce){.sa-anim-fade,.sa-anim-slide-up,.sa-anim-slide-left,.sa-anim-slide-right,.sa-anim-pulse,.sa-anim-shimmer,.sa-card-fade-up,.sa-card-slide-left,.sa-card-slide-right,.sa-card-hover-lift,.sa-card-zoom-soft .thumb img,.sa-card-glow-border,.sa-btn-pulse,.sa-btn-glow,.sa-btn-bounce,.sa-btn-shimmer{animation:none!important;transition:none!important;transform:none!important}}'
     + '.vx-wrap{margin:16px 0 22px;display:flex;flex-direction:column;gap:16px}'
     + '.vx-gallery{position:relative;overflow:hidden;border-radius:var(--radius-card);border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.02)}'
     + '.vx-track{display:flex;transition:transform .42s cubic-bezier(.22,.61,.36,1);will-change:transform}'
@@ -4145,7 +4179,37 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + '.then(function(d){if(d&&d.ok){saved=!saved;paint();}b.disabled=false;}).catch(function(){b.disabled=false;});});})();</script>'
         : '';
       const hasRenderedBlocks = Array.isArray(post.design_blocks) && post.design_blocks.length > 0;
-      const hasBodyContent = hasRenderedBlocks || String(post.body || '').trim().length > 0;
+      const rawBodyStr = String(post.body || '');
+      const hasBodyContent = hasRenderedBlocks || rawBodyStr.trim().length > 0;
+      const safePostBodyHtml = (() => {
+        if (!rawBodyStr.trim()) return '';
+        let html = rawBodyStr
+          .replace(/<\s*(script|style|object|embed|applet|form|meta|link|svg|math)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+          .replace(/<\s*(script|style|object|embed|applet|form|meta|link|svg|math)\b[^>]*\/?>/gi, '');
+        html = html.replace(/<\s*iframe\b([^>]*)>[\s\S]*?<\s*\/\s*iframe\s*>/gi, (match, attrs) => {
+          const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
+          const src = srcMatch ? srcMatch[1] : '';
+          try {
+            const parsed = new URL(src);
+            const h = parsed.hostname.toLowerCase();
+            if (parsed.protocol === 'https:' && (h === 'www.youtube-nocookie.com' || h === 'www.youtube.com' || h === 'player.vimeo.com')) {
+              return match;
+            }
+          } catch (e) {}
+          return '';
+        });
+        html = html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+        html = html.replace(/(\b(?:href|src|poster)\s*=\s*["'])\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"']*/gi, '$1#');
+        // Bind real course login-gated link or live payment link to inline + Buy / Enroll button blocks.
+        const liveBuyHref = post.course_id
+          ? (sessionToken ? courseTargetPath : safeUrl(courseLoginHref))
+          : (safeHttpsOnly(post.pay_url) || '');
+        if (liveBuyHref) {
+          html = html.replace(/(<a\b[^>]*\bdata-sa-buy-btn="1"[^>]*\bhref=")[^"]*(")/gi, '$1' + escHtml(liveBuyHref) + '$2');
+        }
+        return /<[a-z][\s\S]*>/i.test(html) ? html : escHtml(rawBodyStr);
+      })();
+      const hasInlineImg = /<img\b/i.test(rawBodyStr);
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         hostname: url.hostname,
@@ -4160,7 +4224,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         canonical: url.origin + postHref(post),
         body: '<article class="post-box">'
           + promoVideoHtml
-          + (!hasVariants && !promoIsDirect && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
+          + (!hasVariants && !promoIsDirect && !hasInlineImg && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
           + (!hasBodyContent && post.title ? '<h1>' + escHtml(post.title) + '</h1>' : '')
           + '<div class="post-meta-bar">'
           + authenticityBadge(post)
@@ -4173,7 +4237,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + variantShowcaseHtml
           + (hasRenderedBlocks
             ? renderDesignBlocks(post, catalogBySlug)
-            : '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>')
+            : '<div class="post-rich-body" style="white-space:pre-wrap">' + safePostBodyHtml + '</div>')
           + accessHtml
           + buttonsHtml
           + viewsBeaconScript

@@ -1309,6 +1309,13 @@ export function normalizePostRow(row = {}) {
     card_animation: ['none', 'fade-up', 'slide-left', 'slide-right', 'hover-lift', 'zoom-soft', 'glow-border'].includes(lower(row.card_animation ?? digital.card_animation, 24))
       ? lower(row.card_animation ?? digital.card_animation, 24)
       : 'none',
+    card_aspect: ['1:1', '4:3', '4:5', 'auto'].includes(text(row.card_aspect, 12)) ? text(row.card_aspect, 12) : '4:3',
+    card_fit: lower(row.card_fit, 12) === 'contain' ? 'contain' : 'cover',
+    show_card_title: flag(row.show_card_title, true),
+    card_action_mode: ['none', 'buy_now', 'enroll_now', 'custom'].includes(lower(row.card_action_mode, 16))
+      ? lower(row.card_action_mode, 16)
+      : 'none',
+    card_action_label: text(row.card_action_label, 40),
     digital_settings: sanitizeConfig(digital) || {},
     // Prompt 6 Designer structured blocks ride along on the post row (and in
     // digital_settings for older readers). Sanitized by designerCore before

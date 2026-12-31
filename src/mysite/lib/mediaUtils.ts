@@ -157,11 +157,35 @@ function safeHexColor(value: unknown, fallback = '#10b981'): string {
   return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(raw) ? raw : fallback;
 }
 
-/** Builds a clean inline video-as-button reveal block (<details>) with custom label, color, and size. */
+/** Allowlisted CSS button animations (shared between Video-as-Button and Buy/Enroll CTA button blocks). */
+export const BUTTON_ANIMATION_OPTIONS = [
+  { id: 'none', label: 'None', className: '' },
+  { id: 'pulse', label: 'Pulse', className: 'sa-btn-pulse' },
+  { id: 'glow', label: 'Glow', className: 'sa-btn-glow' },
+  { id: 'bounce', label: 'Bounce', className: 'sa-btn-bounce' },
+  { id: 'shimmer', label: 'Shimmer', className: 'sa-btn-shimmer' },
+] as const;
+
+export type ButtonAnimationId = (typeof BUTTON_ANIMATION_OPTIONS)[number]['id'];
+
+const ALLOWED_BTN_ANIM_SET = new Set<string>(BUTTON_ANIMATION_OPTIONS.map((o) => o.id));
+
+export function normalizeButtonAnimation(value: unknown): ButtonAnimationId {
+  const raw = String(value ?? '').trim().toLowerCase();
+  return ALLOWED_BTN_ANIM_SET.has(raw) ? (raw as ButtonAnimationId) : 'none';
+}
+
+export function buttonAnimationClass(value: unknown): string {
+  const id = normalizeButtonAnimation(value);
+  return BUTTON_ANIMATION_OPTIONS.find((o) => o.id === id)?.className || '';
+}
+
+/** Builds a clean inline video-as-button reveal block (<details>) with custom label, color, size, and animation. */
 export function buildVideoButtonBlockHtml(params: {
   label: string;
   color?: string;
   size?: 'sm' | 'md' | 'lg';
+  animation?: ButtonAnimationId | string;
   videoUrl: string;
   posterUrl?: string;
   radius?: number;
@@ -171,9 +195,72 @@ export function buildVideoButtonBlockHtml(params: {
   const sizeKey: 'sm' | 'md' | 'lg' = params.size === 'sm' || params.size === 'lg' ? params.size : 'md';
   const sz = VIDEO_BUTTON_SIZES[sizeKey];
   const r = clampVideoRadius(params.radius);
+  const animCls = buttonAnimationClass(params.animation);
   const videoSnippet = buildVideoInsertHtml(params.videoUrl, params.posterUrl || '', r);
   if (!videoSnippet) return '';
-  return `<details class="sa-video-btn-details" style="margin:12px 0;"><summary class="sa-video-btn-trigger" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;list-style:none;background:${color};color:#050505;font-weight:700;font-size:${sz.font};padding:${sz.pad};border-radius:${Math.min(Math.max(r, 8), 999)}px;border:none;">▶ ${escapeAttr(label)}</summary><div class="sa-video-btn-body" style="margin-top:10px;border:1px solid rgba(148,163,184,.28);border-radius:${Math.max(r, 12)}px;padding:10px;background:rgba(15,23,42,.35);">${videoSnippet}</div></details>`;
+  return `<details class="sa-video-btn-details" style="margin:12px 0;"><summary class="sa-video-btn-trigger${animCls ? ` ${animCls}` : ''}" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;list-style:none;background:${color};color:#050505;font-weight:700;font-size:${sz.font};padding:${sz.pad};border-radius:${Math.min(Math.max(r, 8), 999)}px;border:none;">▶ ${escapeAttr(label)}</summary><div class="sa-video-btn-body" style="margin-top:10px;border:1px solid rgba(148,163,184,.28);border-radius:${Math.max(r, 12)}px;padding:10px;background:rgba(15,23,42,.35);">${videoSnippet}</div></details>`;
+}
+
+/** Builds a clean Buy Now / Enroll Now CTA button block wired to this post's real checkout/paylink URL (never fake URLs). */
+export function buildBuyButtonBlockHtml(params: {
+  label: string;
+  href: string;
+  color?: string;
+  size?: 'sm' | 'md' | 'lg';
+  animation?: ButtonAnimationId | string;
+  align?: 'left' | 'center' | 'right';
+}): string {
+  const label = String(params.label || 'Buy Now').trim().slice(0, 60) || 'Buy Now';
+  const color = safeHexColor(params.color, '#10b981');
+  const sizeKey: 'sm' | 'md' | 'lg' = params.size === 'sm' || params.size === 'lg' ? params.size : 'md';
+  const sz = VIDEO_BUTTON_SIZES[sizeKey];
+  const animCls = buttonAnimationClass(params.animation);
+  const align = params.align === 'center' || params.align === 'right' ? params.align : 'left';
+  const rawHref = String(params.href || '').trim();
+  const safeHref = rawHref.startsWith('/') || rawHref.startsWith('#') ? rawHref : (safeHttpsUrl(rawHref) || '#checkout');
+  const textColor = (() => {
+    const hex = color.replace('#', '');
+    const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex;
+    const r = parseInt(full.slice(0, 2), 16) || 0;
+    const g = parseInt(full.slice(2, 4), 16) || 0;
+    const b = parseInt(full.slice(4, 6), 16) || 0;
+    return (r * 0.299 + g * 0.587 + b * 0.114) > 150 ? '#050505' : '#ffffff';
+  })();
+  return `<div class="sa-buy-btn-wrap" style="text-align:${align};margin:14px 0;"><a class="sa-buy-btn${animCls ? ` ${animCls}` : ''}" data-sa-buy-btn="1" href="${escapeAttr(safeHref)}" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;background:${color};color:${textColor};font-weight:700;font-size:${sz.font};padding:${sz.pad};border-radius:10px;border:none;cursor:pointer;">${escapeAttr(label)}</a></div>`;
+}
+
+/** Card aspect ratio & display controls (strictly for the Thumbnail home card). */
+export const CARD_ASPECT_OPTIONS = [
+  { id: '1:1', label: '1:1 Square', cssClass: 'aspect-square', ratioCss: '1 / 1' },
+  { id: '4:3', label: '4:3 Standard', cssClass: 'aspect-[4/3]', ratioCss: '4 / 3' },
+  { id: '4:5', label: '4:5 Portrait', cssClass: 'aspect-[4/5]', ratioCss: '4 / 5' },
+  { id: 'auto', label: 'Auto / Fit', cssClass: 'aspect-auto', ratioCss: 'auto' },
+] as const;
+
+export type CardAspectId = (typeof CARD_ASPECT_OPTIONS)[number]['id'];
+export type CardFitId = 'cover' | 'contain';
+export type CardActionMode = 'none' | 'buy_now' | 'enroll_now' | 'custom';
+
+export function normalizeCardAspect(value: unknown): CardAspectId {
+  const raw = String(value ?? '').trim();
+  return raw === '1:1' || raw === '4:3' || raw === '4:5' || raw === 'auto' ? raw : '4:3';
+}
+
+export function normalizeCardFit(value: unknown): CardFitId {
+  return String(value ?? '').trim().toLowerCase() === 'contain' ? 'contain' : 'cover';
+}
+
+export function normalizeCardActionMode(value: unknown): CardActionMode {
+  const raw = String(value ?? '').trim().toLowerCase();
+  return raw === 'buy_now' || raw === 'enroll_now' || raw === 'custom' ? raw : 'none';
+}
+
+export function resolveCardActionLabel(mode: unknown, customLabel?: unknown): string {
+  const m = normalizeCardActionMode(mode);
+  if (m === 'buy_now') return 'Buy Now';
+  if (m === 'enroll_now') return 'Enroll Now';
+  if (m === 'custom') return String(customLabel ?? '').trim().slice(0, 40) || 'Open';
+  return '';
 }
 
 /** Builds a clean semantic <details> video/details reveal block (works safely with zero JS). */

@@ -193,7 +193,27 @@ const Home: React.FC<HomeProps> = ({
 
               return (
                 <div className={gridClasses}>
-                  {standardPosts.map((post) => (
+                  {standardPosts.map((post) => {
+                    const aspectClass = post.card_aspect === '1:1'
+                      ? 'aspect-square'
+                      : post.card_aspect === '4:5'
+                        ? 'aspect-[4/5]'
+                        : post.card_aspect === 'auto'
+                          ? 'aspect-auto'
+                          : 'aspect-[4/3]';
+                    const isContain = post.card_aspect === 'auto' || post.card_fit === 'contain';
+                    const showTitleOnCard = post.show_card_title !== false
+                      && post.title
+                      && !['untitled', 'untitled post'].includes(post.title.trim().toLowerCase());
+                    const actionMode = post.card_action_mode || (post.show_details_btn === true ? 'custom' : 'none');
+                    const actionLabel = actionMode === 'buy_now'
+                      ? 'Buy Now'
+                      : actionMode === 'enroll_now'
+                        ? 'Enroll Now'
+                        : actionMode === 'custom'
+                          ? (post.card_action_label?.trim() || (post.show_details_btn ? 'View Details' : ''))
+                          : '';
+                    return (
                     <div 
                       key={post.id}
                       onClick={() => onSelectPost(post)}
@@ -202,46 +222,49 @@ const Home: React.FC<HomeProps> = ({
                         : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}`}
                     >
                       {(post.show_thumbnail !== false) && (
-                        <div className={`relative aspect-video overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>
+                        <div className={`relative ${aspectClass} overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>
                           {post.thumbnail ? (
                             <img 
                               src={post.thumbnail} 
                               alt={post.title || ''} 
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                              className={`w-full ${post.card_aspect === 'auto' ? 'h-auto' : 'h-full'} ${isContain ? 'object-contain bg-slate-900/60' : 'object-cover'} group-hover:scale-105 transition-transform duration-500`}
                             />
                           ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-600 bg-gradient-to-br from-slate-800 to-slate-900">
-                              <BookOpen className="w-10 h-10 mb-2 opacity-50" />
-                              <span className="text-xs font-medium uppercase tracking-wider">{post.category_id}</span>
+                            <div className="w-full min-h-[140px] h-full flex flex-col items-center justify-center text-slate-500 bg-gradient-to-br from-slate-800 to-slate-900">
+                              <BookOpen className="w-8 h-8 mb-1.5 opacity-40" />
+                              <span className="text-[11px] font-medium">No cover image</span>
                             </div>
                           )}
                         </div>
                       )}
 
-                      <div className="p-5 flex-1 flex flex-col">
-                        {post.title && !['untitled', 'untitled post'].includes(post.title.trim().toLowerCase()) ? (
-                          <h3 className="text-lg font-bold text-slate-100 mb-2 line-clamp-2 group-hover:text-indigo-400 transition-colors">
+                      {(showTitleOnCard || post.show_full_post || actionLabel || (Number(post.price) > 0)) && (
+                      <div className="p-4 flex-1 flex flex-col">
+                        {showTitleOnCard && (
+                          <h3 className="text-base font-bold text-slate-100 mb-1.5 line-clamp-2 group-hover:text-indigo-400 transition-colors">
                             {post.title}
                           </h3>
-                        ) : null}
+                        )}
                         
                         {post.show_full_post && (
-                          <div className="prose prose-invert prose-sm max-w-none text-slate-300 mb-4 line-clamp-4">
+                          <div className="prose prose-invert prose-sm max-w-none text-slate-300 mb-3 line-clamp-4">
                             {post.content.replace(/<[^>]*>?/gm, '').substring(0, 150)}...
                           </div>
                         )}
                         
-                        <div className="mt-auto flex items-center justify-between border-t border-slate-800/60 pt-4">
-                          {(post.show_details_btn !== false) && (
-                            <button className="text-indigo-400 flex items-center gap-1.5 text-xs font-semibold group-hover:text-indigo-300 transition-colors ml-auto">
-                              View Details
-                              <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                            </button>
-                          )}
+                        {actionLabel && (
+                        <div className="mt-auto flex items-center justify-end pt-3">
+                          <span className="text-emerald-300 bg-emerald-600/20 border border-emerald-500/30 rounded-lg px-3 py-1 flex items-center gap-1.5 text-xs font-semibold group-hover:bg-emerald-600/30 transition-colors">
+                            {actionLabel}
+                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                          </span>
                         </div>
+                        )}
                       </div>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               );
             })()}

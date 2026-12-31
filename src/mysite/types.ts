@@ -69,6 +69,11 @@ export interface Post {
   video_thumbnail?: string;
   video_radius?: number;
   card_animation?: string;
+  card_aspect?: '1:1' | '4:3' | '4:5' | 'auto';
+  card_fit?: 'cover' | 'contain';
+  show_card_title?: boolean;
+  card_action_mode?: 'none' | 'buy_now' | 'enroll_now' | 'custom';
+  card_action_label?: string;
   summary?: string;
   tags?: string[];
   // No-Code Middle Worker KV fields
