@@ -550,7 +550,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     if (!selectedCourse) {
       setLiveClasses([]);
       setEditingLiveId(null);
-      setLiveSubjectId('');
+      setLiveSubjectName('');
       setLiveClassNumber('');
       setLiveTitle('');
       setLiveScheduleMode('now');
@@ -584,7 +584,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           : []);
     setLiveClasses(hydrated);
     setEditingLiveId(null);
-    setLiveSubjectId('');
+    setLiveSubjectName('');
     setLiveClassNumber('');
     setLiveTitle('');
     setLiveScheduleMode('now');

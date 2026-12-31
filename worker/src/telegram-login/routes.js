@@ -83,16 +83,22 @@ async function signFlowSession(jwtSecret, sessionId) {
   return base64UrlFromBytes(new Uint8Array(signature));
 }
 
-async function readFlowSession(request, env, helpers) {
+async function readFlowSessionDiagnostic(request, env, helpers) {
   const raw = readCookie(request, FLOW_COOKIE);
-  if (!raw) return null;
+  if (!raw) return { sessionId: null, reason: 'cookie_missing' };
   const separator = raw.lastIndexOf('.');
-  if (separator < 1) return null;
+  if (separator < 1) return { sessionId: null, reason: 'cookie_invalid' };
   const sessionId = raw.slice(0, separator);
-  if (!SESSION_ID_RE.test(sessionId)) return null;
-  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) return null;
+  if (!SESSION_ID_RE.test(sessionId)) return { sessionId: null, reason: 'cookie_invalid' };
+  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) return { sessionId: null, reason: 'secret_missing' };
   const expected = await signFlowSession(env.JWT_Secret, sessionId);
-  return helpers.timingSafeEqualText(raw.slice(separator + 1), expected) ? sessionId : null;
+  return helpers.timingSafeEqualText(raw.slice(separator + 1), expected)
+    ? { sessionId, reason: 'ok' }
+    : { sessionId: null, reason: 'cookie_invalid' };
+}
+
+async function readFlowSession(request, env, helpers) {
+  return (await readFlowSessionDiagnostic(request, env, helpers)).sessionId;
 }
 
 async function createFlowSession(request, env, helpers) {
@@ -352,40 +358,69 @@ async function handleWebhook(request, env, helpers) {
 
 async function handleVerify(request, env, helpers) {
   if (!isAllowedBrowserOrigin(request, env, helpers)) {
-    return helpers.json({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }, 403);
+    return helpers.json({ ok: false, state: 'origin_not_allowed', error: 'ORIGIN_NOT_ALLOWED' }, 403);
   }
-  const sessionId = await readFlowSession(request, env, helpers);
+  const flowAuth = await readFlowSessionDiagnostic(request, env, helpers);
+  const sessionId = flowAuth.sessionId;
   if (!sessionId) {
+    const state = flowAuth.reason === 'cookie_missing' ? 'cookie_missing' : flowAuth.reason;
     return helpers.json({
       ok: false,
       status: 'expired',
+      state,
       error: 'LOGIN_FLOW_EXPIRED',
-      message: 'Request a new Telegram login link.',
+      message: `Request a new Telegram login link. [state: ${state}]`,
     }, 401);
   }
 
   const body = await helpers.readJson(request);
   const challengeId = typeof body.challenge_id === 'string' ? body.challenge_id.trim() : '';
   if (!SESSION_ID_RE.test(challengeId)) {
-    return helpers.json({ ok: false, error: 'INVALID_CHALLENGE' }, 400);
+    return helpers.json({ ok: false, state: 'invalid_challenge', error: 'INVALID_CHALLENGE' }, 400);
   }
 
   const store = getFlowStore(env);
   const challenge = parseChallenge(await store.kvGet(challengeKey(challengeId)));
-  if (!challenge || challenge.expiresAt <= Date.now()) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_EXPIRED', message: 'The Telegram login link expired. Please request a new one.' }, 410);
+  if (!challenge) {
+    return helpers.json({
+      ok: false,
+      status: 'expired',
+      state: 'not_found',
+      error: 'CHALLENGE_EXPIRED',
+      message: 'The Telegram login request was not found. Please request a new one. [state: not_found]',
+    }, 410);
+  }
+  if (challenge.expiresAt <= Date.now()) {
+    return helpers.json({
+      ok: false,
+      status: 'expired',
+      state: 'expired',
+      error: 'CHALLENGE_EXPIRED',
+      message: 'The Telegram login link expired. Please request a new one. [state: expired]',
+    }, 410);
   }
   if (challenge.sessionId !== sessionId) {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH', message: 'This Telegram login request does not match your browser session.' }, 403);
+    return helpers.json({
+      ok: false,
+      state: 'session_mismatch',
+      error: 'CHALLENGE_SESSION_MISMATCH',
+      message: 'This Telegram login request does not match your browser session. [state: session_mismatch]',
+    }, 403);
   }
   if (challenge.scope === 'nocode') {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH', message: 'This Telegram login request belongs to a different login page.' }, 403);
+    return helpers.json({
+      ok: false,
+      state: 'wrong_scope',
+      error: 'CHALLENGE_SCOPE_MISMATCH',
+      message: 'This Telegram login request belongs to a different login page. [state: wrong_scope]',
+    }, 403);
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     return helpers.json({
       ok: true,
       status: 'pending',
-      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.',
+      state: 'pending',
+      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: pending]',
     }, 200);
   }
 
@@ -398,7 +433,13 @@ async function handleVerify(request, env, helpers) {
     || !consumed.confirmed
     || !consumed.telegramChatId
   ) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED', message: 'This Telegram login link was already used. Please request a new one.' }, 410);
+    return helpers.json({
+      ok: false,
+      status: 'expired',
+      state: 'already_used',
+      error: 'CHALLENGE_ALREADY_USED',
+      message: 'This Telegram login link was already used. Please request a new one. [state: already_used]',
+    }, 410);
   }
   const activeKeyName = activeKey(sessionId);
   const active = parseChallenge(await store.kvGet(activeKeyName));
@@ -417,6 +458,7 @@ async function handleVerify(request, env, helpers) {
   return buildJsonResponse({
     ok: true,
     status: 'verified',
+    state: 'verified',
     token: session.token,
     token_type: 'Bearer',
     user: { email, telegram_chat_id: chatId },

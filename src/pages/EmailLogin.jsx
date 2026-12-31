@@ -191,21 +191,32 @@ export default function EmailLogin() {
         navigate(dashboardTarget(), { replace: true });
         return;
       }
-      if (response.ok && data.status === 'pending') {
+      if (response.ok && data.status === 'verified' && !data.user?.email) {
         if (manual) {
-          setTgStatus('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.');
+          setError('Telegram verification returned an incomplete user payload. [state: missing_user]');
+          setTgStatus('');
         }
         return;
       }
+      if (response.ok && data.status === 'pending') {
+        if (manual) {
+          const pendState = data.state || data.status || 'pending';
+          setTgStatus(`Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${pendState}]`);
+        }
+        return;
+      }
+      const diag = data.state || data.error || `HTTP_${response.status}`;
+      const diagTag = ` [state: ${diag}]`;
       if (data.status === 'expired' || response.status === 401 || response.status === 410) {
         setTgChallenge('');
         setTgStatus('');
-        setError(data.message || data.error || 'The Telegram login link expired. Please request a new one.');
+        const baseMsg = data.message || 'The Telegram login link expired. Please request a new one.';
+        setError(baseMsg.includes('[state:') ? baseMsg : `${baseMsg}${diagTag}`);
         return;
       }
       if (manual) {
-        const detail = data.message || data.error || `Telegram verification failed (HTTP ${response.status}).`;
-        setError(detail);
+        const baseMsg = data.message || `Telegram verification failed (HTTP ${response.status}).`;
+        setError(baseMsg.includes('[state:') ? baseMsg : `${baseMsg}${diagTag}`);
         setTgStatus('');
       }
     } catch (err) {

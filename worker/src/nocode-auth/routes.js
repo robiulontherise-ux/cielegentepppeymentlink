@@ -593,7 +593,8 @@ button{-webkit-tap-highlight-color:transparent}
         if (manual) {
           if (tgStartBtn) tgStartBtn.disabled = false;
           setTgLabel('I clicked Start — Verify & Sign In');
-          show('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.', true);
+          var pendState = (result.data && (result.data.state || result.data.status)) || 'pending';
+          show('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + ']', true);
         }
         return;
       }
@@ -603,15 +604,16 @@ button{-webkit-tap-highlight-color:transparent}
         finish(result);
         return;
       }
+      var diag = (result.data && (result.data.state || result.data.error)) || ('HTTP_' + result.status);
       if (result.status === 401 || result.status === 410) {
         resetTelegram();
-        fail(result, (result.data && result.data.error) || 'Your Telegram login link expired. Please request a new one.');
+        show(((result.data && result.data.message) || 'Your Telegram login link expired. Please request a new one.') + ' [state: ' + diag + ']', false);
         return;
       }
       if (manual) {
         if (tgStartBtn) tgStartBtn.disabled = false;
         setTgLabel('I clicked Start — Verify & Sign In');
-        fail(result, (result.data && result.data.error) || ('Telegram verification failed (HTTP ' + result.status + ').'));
+        show(((result.data && result.data.message) || 'Telegram verification failed.') + ' [state: ' + diag + ']', false);
       }
     }).catch(function () {
       state.tgVerifying = false;
@@ -1218,16 +1220,22 @@ async function tgSignFlowSession(jwtSecret, sessionId) {
   return tgBase64UrlFromBytes(new Uint8Array(signature));
 }
 
-async function tgReadFlowSession(request, env) {
+async function tgReadFlowSessionDiagnostic(request, env) {
   const raw = tgReadCookie(request, TG_FLOW_COOKIE);
-  if (!raw) return null;
+  if (!raw) return { sessionId: null, reason: 'cookie_missing' };
   const separator = raw.lastIndexOf('.');
-  if (separator < 1) return null;
+  if (separator < 1) return { sessionId: null, reason: 'cookie_invalid' };
   const sessionId = raw.slice(0, separator);
-  if (!TG_SESSION_ID_RE.test(sessionId)) return null;
-  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) return null;
+  if (!TG_SESSION_ID_RE.test(sessionId)) return { sessionId: null, reason: 'cookie_invalid' };
+  if (typeof env.JWT_Secret !== 'string' || env.JWT_Secret.length < 32) return { sessionId: null, reason: 'secret_missing' };
   const expected = await tgSignFlowSession(env.JWT_Secret, sessionId);
-  return timingSafeEqualText(raw.slice(separator + 1), expected) ? sessionId : null;
+  return timingSafeEqualText(raw.slice(separator + 1), expected)
+    ? { sessionId, reason: 'ok' }
+    : { sessionId: null, reason: 'cookie_invalid' };
+}
+
+async function tgReadFlowSession(request, env) {
+  return (await tgReadFlowSessionDiagnostic(request, env)).sessionId;
 }
 
 async function tgCreateFlowSession(request, env) {
@@ -1362,21 +1370,24 @@ async function handleNoCodeTelegramRequestLink(request, env, helpers) {
 
 async function handleNoCodeTelegramVerify(request, env, helpers) {
   if (!tgIsAllowedBrowserOrigin(request, env, helpers)) {
-    return helpers.json({ ok: false, error: 'ORIGIN_NOT_ALLOWED' }, 403);
+    return helpers.json({ ok: false, state: 'origin_not_allowed', error: 'ORIGIN_NOT_ALLOWED' }, 403);
   }
-  const sessionId = await tgReadFlowSession(request, env);
+  const flowAuth = await tgReadFlowSessionDiagnostic(request, env);
+  const sessionId = flowAuth.sessionId;
   if (!sessionId) {
     return helpers.json({
       ok: false,
       status: 'expired',
+      state: flowAuth.reason,
       error: 'LOGIN_FLOW_EXPIRED',
-      message: 'Request a new Telegram login link.',
+      message: `Request a new Telegram login link. [state: ${flowAuth.reason}]`,
     }, 401);
   }
   const store = tgGetFlowStore(env);
   if (!store) {
     return helpers.json({
       ok: false,
+      state: 'not_configured',
       error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
       missing: ['AUTH_VERIFY_OBJECT'],
       message: 'Telegram login is not configured (missing: AUTH_VERIFY_OBJECT).',
@@ -1388,27 +1399,31 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
 
   const challengeId = typeof ctx.body.challenge_id === 'string' ? ctx.body.challenge_id.trim() : '';
   if (!TG_SESSION_ID_RE.test(challengeId)) {
-    return helpers.json({ ok: false, error: 'INVALID_CHALLENGE' }, 400);
+    return helpers.json({ ok: false, state: 'invalid_challenge', error: 'INVALID_CHALLENGE' }, 400);
   }
 
   const challenge = await store.kvGet(tgChallengeKey(challengeId));
-  if (!challenge || typeof challenge !== 'object' || challenge.expiresAt <= Date.now()) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_EXPIRED', message: 'Telegram login link expired.' }, 410);
+  if (!challenge || typeof challenge !== 'object') {
+    return helpers.json({ ok: false, status: 'expired', state: 'not_found', error: 'CHALLENGE_EXPIRED', message: 'Telegram login request not found. [state: not_found]' }, 410);
+  }
+  if (challenge.expiresAt <= Date.now()) {
+    return helpers.json({ ok: false, status: 'expired', state: 'expired', error: 'CHALLENGE_EXPIRED', message: 'Telegram login link expired. [state: expired]' }, 410);
   }
   if (challenge.sessionId !== sessionId) {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SESSION_MISMATCH' }, 403);
+    return helpers.json({ ok: false, state: 'session_mismatch', error: 'CHALLENGE_SESSION_MISMATCH' }, 403);
   }
   if (challenge.scope !== 'nocode') {
-    return helpers.json({ ok: false, error: 'CHALLENGE_SCOPE_MISMATCH' }, 403);
+    return helpers.json({ ok: false, state: 'wrong_scope', error: 'CHALLENGE_SCOPE_MISMATCH' }, 403);
   }
   if (challenge.brandCode !== ctx.brandCode || challenge.returnTo !== ctx.returnUrl.toString()) {
-    return helpers.json({ ok: false, error: 'CHALLENGE_BRAND_MISMATCH' }, 403);
+    return helpers.json({ ok: false, state: 'brand_mismatch', error: 'CHALLENGE_BRAND_MISMATCH' }, 403);
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
     return helpers.json({
       ok: true,
       status: 'pending',
-      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again.',
+      state: 'pending',
+      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: pending]',
     }, 200);
   }
 
@@ -1424,7 +1439,7 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
     || !consumed.confirmed
     || !consumed.telegramChatId
   ) {
-    return helpers.json({ ok: false, status: 'expired', error: 'CHALLENGE_ALREADY_USED' }, 410);
+    return helpers.json({ ok: false, status: 'expired', state: 'already_used', error: 'CHALLENGE_ALREADY_USED' }, 410);
   }
 
   const activeKeyName = tgActiveKey(sessionId);
@@ -1453,6 +1468,7 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
   return tgBuildJsonResponse({
     ok: true,
     status: 'verified',
+    state: 'verified',
     needsExchange: true,
     redirect_url: redirectUrl,
     user: { email, telegram_chat_id: chatId },

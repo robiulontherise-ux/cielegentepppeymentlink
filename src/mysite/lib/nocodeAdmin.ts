@@ -462,7 +462,7 @@ export async function ncUploadExamPdf(
   };
   if (token) headers.authorization = `Bearer ${token}`;
   const path = '/api/nc/v1/admin/exams/pdf-upload';
-  const res = await fetch(resolveNcAdminUrl(path), {
+  const res = await fetch(resolveAdminProxyUrl(path, 'POST'), {
     method: 'POST',
     credentials: 'same-origin',
     headers,
