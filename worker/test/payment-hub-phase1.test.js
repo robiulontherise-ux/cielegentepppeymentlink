@@ -61,14 +61,17 @@ async function signTestJwt(payload, secret) {
   return `${header}.${body}.${base64Url(sig)}`;
 }
 
-test('GatewaySettings locks Stripe, PayPal, Payoneer, and Cryptomus as disabled Coming Soon', () => {
+test('GatewaySettings unlocks Stripe and PayPal while keeping Payoneer and Cryptomus as disabled Coming Soon', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/components/payment-hub/GatewaySettings.jsx'), 'utf8');
-  for (const provider of ['stripe', 'paypal', 'payoneer', 'cryptomus']) {
+  for (const provider of ['stripe', 'paypal']) {
+    assert.match(src, new RegExp(`id:\\s*"${provider}"[^\\n]*comingSoon:\\s*false[^\\n]*disabled:\\s*false`));
+  }
+  for (const provider of ['payoneer', 'cryptomus']) {
     assert.match(src, new RegExp(`id:\\s*"${provider}"[^\\n]*comingSoon:\\s*true[^\\n]*disabled:\\s*true`));
   }
-  assert.match(src, /aria-disabled="true"/);
-  assert.match(src, /Coming Soon — Launch focused on Bangladesh local payments/);
-  assert.match(src, /false && selectedInternationalProvider/);
+  assert.match(src, /aria-disabled=\{!isUnlocked\}/);
+  assert.match(src, /Coming Soon/);
+  assert.match(src, /selectedInternationalProvider && \["stripe", "paypal"\]\.includes\(selectedInternationalProvider\)/);
   // Local Personal MFS yearly cap and Business Bangla QR disclaimer stay intact
   assert.match(src, /merchant_api_active:\s*/);
   assert.match(src, /বাধ্যতামূলক সতর্কবার্তা/);

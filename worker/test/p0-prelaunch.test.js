@@ -40,6 +40,16 @@ test('toMiddleCourierConfig normalizes Steadfast, Pathao, and RedX payloads and 
   assert.equal(steadfast.provider, 'steadfast');
   assert.equal(steadfast.api_key, 'sf-key');
   assert.equal(steadfast.secret_key, 'sf-secret');
+  assert.equal(steadfast.sandbox, false);
+  assert.equal(steadfast.account_number, '');
+  assert.equal(steadfast.account_pin, '');
+  assert.equal(steadfast.account_entity, '');
+  assert.equal(steadfast.account_country_code, '');
+  assert.equal(steadfast.api_endpoint, '');
+  assert.equal(steadfast.http_method, 'POST');
+  assert.equal(steadfast.auth_type, 'bearer');
+  assert.equal(steadfast.auth_token, '');
+  assert.deepEqual(steadfast.field_mapping, {});
 
   // Blank api_key / secret_key preserves existing stored credentials.
   const steadfastPreserved = toMiddleCourierConfig(
@@ -68,10 +78,17 @@ test('toMiddleCourierConfig normalizes Steadfast, Pathao, and RedX payloads and 
   assert.equal(redx.access_token, 'rx-tok');
   assert.equal(redx.delivery_area_id, '12');
 
+  // International and Custom Courier providers are now live and normalize cleanly.
+  assert.equal(toMiddleCourierConfig({ provider: 'dhl' }, steadfast, {})?.provider, 'dhl');
+  assert.equal(toMiddleCourierConfig({ provider: 'fedex' }, steadfast, {})?.provider, 'fedex');
+  assert.equal(toMiddleCourierConfig({ provider: 'ups' }, steadfast, {})?.provider, 'ups');
+  assert.equal(toMiddleCourierConfig({ provider: 'aramex' }, steadfast, {})?.provider, 'aramex');
+  assert.equal(toMiddleCourierConfig({ provider: 'custom' }, steadfast, {})?.provider, 'custom');
+
   // Unimplemented / coming-soon providers never overwrite middle-worker live config.
-  assert.equal(toMiddleCourierConfig({ provider: 'dhl' }, steadfast, {}), null);
-  assert.equal(toMiddleCourierConfig({ provider: 'fedex' }, steadfast, {}), null);
-  assert.equal(toMiddleCourierConfig({ provider: 'custom' }, steadfast, {}), null);
+  assert.equal(toMiddleCourierConfig({ provider: 'paperfly' }, steadfast, {}), null);
+  assert.equal(toMiddleCourierConfig({ provider: 'ecourier' }, steadfast, {}), null);
+  assert.equal(toMiddleCourierConfig({ provider: 'unknown_courier' }, steadfast, {}), null);
 });
 
 // ---------------------------------------------------------------------------
