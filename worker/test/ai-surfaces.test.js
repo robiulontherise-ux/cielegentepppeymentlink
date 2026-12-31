@@ -51,9 +51,9 @@ function jsonResponse(data) {
 test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web + Baileys (WhatsApp Cloud API removed)', async () => {
   const source = await readFile(path.join(here, '..', '..', 'src', 'components', 'my-site', 'SocialCustomAgent.tsx'), 'utf8');
   assert.doesNotMatch(source, /tiktok/i, 'TikTok is removed from Social Agent');
-  assert.match(source, /badge: 'FREE'/);
-  assert.match(source, /FREE \(3,000 replies\)/);
-  assert.match(source, /FREE \(Unofficial\) · Ban Risk/);
+  assert.match(source, /badge: 'BYOK'/);
+  assert.match(source, /Included · 3K credits/);
+  assert.match(source, /badge: 'QR Bridge'/);
   // WhatsApp Business Cloud API is fully removed from the dashboard.
   assert.doesNotMatch(source, /WhatsApp Business API/);
   assert.doesNotMatch(source, /badge: 'PAID'/);
@@ -64,8 +64,8 @@ test('Social Agent UI is BYOK-only: Messenger/Instagram/Telegram/Web + Baileys (
   assert.doesNotMatch(source, /mecopay_verify_token_2026/i);
   assert.doesNotMatch(source, /MecoPay/);
   assert.doesNotMatch(source, /mecopay\.space/);
-  // Only the three BYOK channels + Web + the Baileys coming-soon card are listed.
-  for (const name of ['Messenger', 'Instagram DM', 'Telegram Bot', 'Web AI Agent', 'WhatsApp Baileys']) {
+  // Only the three BYOK channels + Web + the WhatsApp QR Bridge card are listed.
+  for (const name of ['Messenger', 'Instagram DM', 'Telegram Bot', 'Web AI Agent', 'WhatsApp Link']) {
     assert.match(source, new RegExp(name.replace(/[()]/g, '\\$&')));
   }
 });

@@ -456,6 +456,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [isCustomPage, setIsCustomPage] = useState(false);
   const [postStatus, setPostStatus] = useState<'published' | 'draft'>('published');
   const [showOnHome, setShowOnHome] = useState(true);
+  const [showViews, setShowViews] = useState(true);
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [availableCourses, setAvailableCourses] = useState<Array<{ course_id: string; title?: string; state?: string; status?: string }>>([]);
   const [customCourseIdMode, setCustomCourseIdMode] = useState(false);
@@ -1322,6 +1323,7 @@ ${defaultHomeContent}`
     setIsCustomPage(isPage);
     setPostStatus('published');
     setShowOnHome(!isPage);
+    setShowViews(true);
     setCustomCourseIdMode(false);
     setSeoTitle('');
     setSeoDescription('');
@@ -1390,6 +1392,7 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setIsCustomPage(p.is_custom_page ?? false);
     setPostStatus(p.status === 'draft' ? 'draft' : 'published');
     setShowOnHome(p.show_on_home !== false);
+    setShowViews(p.show_views !== false);
     setCustomCourseIdMode(false);
     setSeoTitle(cleanTitle);
     setSeoDescription(p.summary || '');
@@ -1612,6 +1615,8 @@ ${effectiveContent}`
       is_hidden: isCustomPage,
       status: postStatus,
       show_on_home: showOnHome,
+      show_views: showViews,
+      views_count: editingPost?.views_count,
       slider_interval_ms: sliderIntervalMs,
       sold_badge: soldBadge.trim() || undefined,
       stock_status: stockStatus,
@@ -1681,6 +1686,7 @@ ${effectiveContent}`
             isHidden: isCustomPage,
             status: postStatus,
             show_on_home: showOnHome,
+            show_views: showViews,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim() || undefined,
             sync_to_social_agent: syncToSocialAgent,
@@ -1721,6 +1727,8 @@ ${effectiveContent}`
           course_id: result.data?.post?.course_id || newOrUpdatedPost.course_id,
           status: result.data?.post?.status === 'draft' ? 'draft' : postStatus,
           show_on_home: result.data?.post?.show_on_home !== undefined ? result.data.post.show_on_home !== false : showOnHome,
+          show_views: result.data?.post?.show_views !== undefined ? result.data.post.show_views !== false : showViews,
+          views_count: typeof result.data?.post?.views_count === 'number' ? result.data.post.views_count : newOrUpdatedPost.views_count,
         };
         onPostPublished?.(savedPost);
         showNotice(
@@ -2059,6 +2067,9 @@ ${effectiveContent}`
                               Landing Only
                             </span>
                           )}
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700" title={post.show_views === false ? 'View counter hidden on storefront' : 'Storefront views'}>
+                            &#128065; {Number(post.views_count) || 0} views{post.show_views === false ? ' (hidden)' : ''}
+                          </span>
                           <span className="text-[10px] text-slate-500">
                             {new Date(post.created_at).toLocaleDateString()}
                           </span>
@@ -2188,6 +2199,9 @@ ${effectiveContent}`
                           Landing Only
                         </span>
                       )}
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                        &#128065; {Number(post.views_count) || 0} views
+                      </span>
                       <span className="text-[10px] text-slate-500 font-medium">
                         {new Date(post.created_at).toLocaleDateString()}
                       </span>
@@ -3549,6 +3563,17 @@ ${effectiveContent}`
                   />
                   <span className="text-xs font-semibold text-cyan-200 whitespace-nowrap">
                     Show on Home Page
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showViews}
+                    onChange={(e) => setShowViews(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-500 rounded"
+                  />
+                  <span className="text-xs font-semibold text-slate-200 whitespace-nowrap">
+                    Show Views Counter
                   </span>
                 </label>
                 {!showOnHome && (

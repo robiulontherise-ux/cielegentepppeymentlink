@@ -64,7 +64,7 @@ export const SOCIAL_AGENT_PLANS = {
     subtitle: 'Physical product businesses',
     base: {
       title: 'Social AI Bot (Base)',
-      description: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
+      description: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ AI reply credits ও smart product catalog',
       priceUsd: 4.0, // ৳500
     },
     audience:
@@ -74,11 +74,12 @@ export const SOCIAL_AGENT_PLANS = {
       ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD এবং Buyer Protection', 3.2], // ৳400
     ],
     options: [
-      ['socialCapi', 'Social Server-Side CAPI', 'Paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
-      ['siteCapi', 'Site Server-Side CAPI', 'Website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
       ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
     ],
     sections: [
@@ -91,18 +92,19 @@ export const SOCIAL_AGENT_PLANS = {
     subtitle: 'Digital product, recorded course & live class businesses',
     base: {
       title: 'Digital Social AI Agent (Base)',
-      description: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
+      description: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog ও Telegram one-time link',
       priceUsd: 6.4, // ৳800
     },
     audience:
       'Course, membership, recorded video, live class বা digital product বিক্রি করেন—তাদের জন্য payment-এর পর controlled access, adaptive streaming ও live classroom।',
     orderModes: null,
     options: [
-      ['socialCapi', 'Social Server-Side CAPI', 'Course বা digital product purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — course বা digital purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
-      ['siteCapi', 'Site Server-Side CAPI', 'Website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
       ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
     ],
     sections: [
@@ -333,14 +335,15 @@ export const PLATFORM_SERVICES = [
   { id: 'social_bot_base', name: 'Social Bot Base', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, priceUsd: 0, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
-  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true, days: 30, eventQuota: 100000 },
   { id: 'extra_channel', name: 'Extra Channel', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'site_payment', name: 'Site Payment', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'nocode_website', name: 'No-Code Website', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true, features: [...NOCODE_WEBSITE_FEATURES] },
   { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
-  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true },
+  { id: 'site_capi', name: 'Site CAPI (100K events / 30 days, requires CNAME Edge Cache)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true, days: 30, eventQuota: 100000 },
+  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true, days: 30, eventQuota: 100000 },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, priceUsd: 6.4, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', visible: true },

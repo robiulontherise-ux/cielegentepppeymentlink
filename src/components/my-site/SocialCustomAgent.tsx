@@ -41,7 +41,7 @@ const CHANNELS: ChannelDef[] = [
     id: 'messenger',
     name: 'Messenger',
     icon: '💬',
-    badge: 'FREE',
+    badge: 'BYOK',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
     meta: true,
     summary: 'Facebook Page-এর DM থেকে অর্ডার নিন — আপনার নিজের Meta App (BYOK)।',
@@ -50,7 +50,7 @@ const CHANNELS: ChannelDef[] = [
     id: 'instagram',
     name: 'Instagram DM',
     icon: '📸',
-    badge: 'FREE',
+    badge: 'BYOK',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
     meta: true,
     summary: 'Instagram Professional Account-এর DM অটো-রিপ্লাই — নিজের App Secret দিয়ে।',
@@ -59,7 +59,7 @@ const CHANNELS: ChannelDef[] = [
     id: 'telegram',
     name: 'Telegram Bot',
     icon: '✈️',
-    badge: 'FREE',
+    badge: 'Bot Token',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
     summary: 'শুধু Bot Token দিন — Webhook নিজে থেকেই সেট হবে।',
   },
@@ -67,17 +67,17 @@ const CHANNELS: ChannelDef[] = [
     id: 'web',
     name: 'Web AI Agent',
     icon: '🌐',
-    badge: 'FREE (3,000 replies)',
-    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-    summary: 'No-Code সাইট ও Custom Website-এ একই AI এজেন্ট (৩,০০০ ফ্রি রিপ্লাই)।',
+    badge: 'Included · 3K credits',
+    badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/30',
+    summary: 'No-Code সাইট ও Custom Website-এ একই AI এজেন্ট (বেস প্ল্যানে ৩,০০০ রিপ্লাই ক্রেডিট)।',
   },
   {
     id: 'baileys',
-    name: 'WhatsApp Baileys',
+    name: 'WhatsApp Link',
     icon: '📱',
-    badge: 'FREE (Unofficial) · Ban Risk',
-    badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-500/30',
-    summary: 'সাধারণ WhatsApp নম্বর QR দিয়ে যুক্ত করুন — unofficial এবং ban-risk।',
+    badge: 'QR Bridge',
+    badgeClass: 'bg-slate-700/60 text-slate-200 border-slate-600/60',
+    summary: 'QR কোড স্ক্যান করে আপনার WhatsApp নম্বর যুক্ত করুন।',
   },
 ];
 
@@ -119,16 +119,16 @@ const GUIDES: Record<ChannelId, { title: string; steps: string[]; note?: string 
       'No-Code সাইটে এজেন্ট স্বয়ংক্রিয়ভাবে দেখাবে (Website Builder থেকে চালু করুন)।',
       'Custom Website-এর জন্য My Site → Web Custom Agent থেকে Key নিন।',
       'একই Key দিয়ে ওয়েবসাইটে Chat Widget যোগ করুন।',
-      'ফ্রি প্ল্যানে ৩,০০০ রিপ্লাই; শেষ হলে টপ-আপ করুন।',
+      'বেস প্ল্যানে ৩,০০০ AI রিপ্লাই ক্রেডিট; শেষ হলে Extra Credits প্যাক নিন।',
     ],
   },
   baileys: {
-    title: 'WhatsApp Baileys (Unofficial)',
+    title: 'WhatsApp Link Guide',
     steps: [
       'Connect চাপুন, QR দেখা গেলে WhatsApp → Linked devices দিয়ে স্ক্যান করুন।',
       'চালু হলে এখানেই QR স্ক্যান করে আপনার নিজের নম্বর যুক্ত করতে পারবেন।',
     ],
-    note: 'এটি unofficial Baileys bridge; WhatsApp ban বা logout-এর ঝুঁকি আছে।',
+    note: 'সংযুক্ত হলে ইনবাউন্ড মেসেজের AI অটো-রিপ্লাই এখান থেকেই চালু বা বন্ধ করতে পারবেন।',
   },
 };
 
@@ -180,6 +180,7 @@ export default function SocialCustomAgent({
   const [baileysBusy, setBaileysBusy] = useState(false);
   const [waSocialAgentEnabled, setWaSocialAgentEnabled] = useState(true);
   const [waSocialAgentSaving, setWaSocialAgentSaving] = useState(false);
+  const [channelUpgrade, setChannelUpgrade] = useState<{ message: string; upgradeUrl: string; activeCount: number; allowedCount: number } | null>(null);
 
   const brandId = sharedContext?.brandId || selectedBrandId;
   const selectedBrand = useMemo(
@@ -350,7 +351,20 @@ export default function SocialCustomAgent({
         body: JSON.stringify(payload),
       });
       const data = await response.json().catch(() => ({}));
+      if (response.status === 402 || data?.error === 'extra_channel_required') {
+        const upgradeUrl = data?.upgrade_url || '/dashboard?section=my&tab=billing&addon=extra_channel';
+        const message = data?.message || 'Base plan includes 1 active social channel. Purchase Extra Channel in Service & Billing to enable another.';
+        setChannelUpgrade({
+          message,
+          upgradeUrl,
+          activeCount: Number(data?.active_count) || 2,
+          allowedCount: Number(data?.allowed_count) || 1,
+        });
+        showToast(message, 'error');
+        return;
+      }
       if (!response.ok || data?.ok === false) throw new Error(data?.message || 'সেভ করা যায়নি।');
+      setChannelUpgrade(null);
       setConfig(data);
       setForm((current: any) => ({
         ...current,
@@ -547,14 +561,35 @@ export default function SocialCustomAgent({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 space-y-6">
           <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Zap className="w-4 h-4 text-emerald-400" />
-              {activeChannel.name} Setup
-              {isMeta && (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">BYOK</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Zap className="w-4 h-4 text-emerald-400" />
+                {activeChannel.name} Setup
+                {isMeta && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">BYOK</span>
+                )}
+              </h3>
+              {config?.channel_limits && (
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
+                  Active Channels: {Number(config.channel_limits.active_count) || 0} / {Number(config.channel_limits.allowed_count) || 1}
+                </span>
               )}
-            </h3>
+            </div>
             <p className="text-xs text-slate-400">{activeChannel.summary}</p>
+            {channelUpgrade && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-amber-100">
+                  <p className="font-bold">Extra Channel Required ({channelUpgrade.activeCount} / {channelUpgrade.allowedCount} limit)</p>
+                  <p className="text-amber-200/90 mt-0.5">{channelUpgrade.message}</p>
+                </div>
+                <a
+                  href={channelUpgrade.upgradeUrl}
+                  className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
+                >
+                  Upgrade in Service &amp; Billing
+                </a>
+              </div>
+            )}
             {loading && <p className="text-xs text-slate-500">লোড হচ্ছে…</p>}
 
             {isMeta && (
@@ -677,15 +712,15 @@ export default function SocialCustomAgent({
               <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl space-y-2 text-xs text-slate-300">
                 <p className="flex items-center gap-2 font-semibold text-white"><Bot className="w-4 h-4 text-emerald-400" /> Web AI Agent (No-Code + Custom Website)</p>
                 <p>এই এজেন্ট ইতিমধ্যেই চালু আছে — No-Code সাইটে স্বয়ংক্রিয়ভাবে দেখায়, Custom Website-এর জন্য My Site → Web Custom Agent থেকে Key নিন।</p>
-                <p className="text-slate-500">ফ্রি প্ল্যান: ৩,০০০ রিপ্লাই।</p>
+                <p className="text-slate-500">বেস প্ল্যানে ৩,০০০ AI রিপ্লাই ক্রেডিট।</p>
               </div>
             )}
 
             {channel === 'baileys' && (
-              <div className="p-4 bg-slate-950 border border-amber-500/20 rounded-xl text-xs text-slate-300 space-y-3">
+              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-300 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-amber-200">
-                    <AlertTriangle className="w-3.5 h-3.5" /> Unofficial bridge · Ban Risk
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
+                    WhatsApp QR Link
                   </span>
                   <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${
                     baileysStatus?.status === 'connected'
@@ -802,7 +837,7 @@ export default function SocialCustomAgent({
               <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Social DM Simulator
             </span>
             <span className="text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-              {channel === 'baileys' ? 'Unofficial · Ban Risk' : activeChannel.name}
+              {activeChannel.name}
             </span>
           </div>
 

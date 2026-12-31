@@ -208,7 +208,7 @@ test('category slugs / serial helpers normalise safely', () => {
     postSummary({ slug: 'a', title: 'A', category: 'c', thumb_url: 'https://x/y.png', product_type: 'physical', price: 5, isHidden: true, course_id: 'k' }, 3),
     {
       slug: 'a', title: 'A', category: 'c', serial: 3, thumb_url: 'https://x/y.png', type: 'physical',
-      product_category: 'ecommerce', price: 5, isHidden: true, status: 'published', show_on_home: true, course_id: 'k',
+      product_category: 'ecommerce', price: 5, isHidden: true, status: 'published', show_on_home: true, show_views: true, course_id: 'k',
       // Inventory (3 ON/OFF controls) + gadget authenticity summary + Social Agent sync flag.
       stock: -1, out_of_stock: false, stock_blocked: false, low_stock: false,
       authenticity_type: '', authenticity_label: '',

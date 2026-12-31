@@ -75,6 +75,8 @@ export interface Post {
   is_hidden?: boolean;
   status?: 'published' | 'draft';
   show_on_home?: boolean;
+  show_views?: boolean;
+  views_count?: number;
   seo_title?: string;
   seo_description?: string;
   seo_keywords?: string[];

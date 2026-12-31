@@ -415,6 +415,99 @@ export async function readBrandTrackingConfig(env, { hostname = '', clientId = '
   return {};
 }
 
+// ---------------------------------------------------------------------------
+// Monthly (30-day) CAPI Event Quota Tracking in KV
+// Key format: `capi_usage:{brand}:{YYYY-MM}`
+// ---------------------------------------------------------------------------
+
+export const CAPI_BASE_MONTHLY_QUOTA = 100000;
+export const CAPI_EXTRA_PACK_EVENTS = 100000;
+export const CAPI_PERIOD_DAYS = 30;
+const CAPI_USAGE_TTL_SECONDS = 62 * 24 * 60 * 60;
+
+export function capiMonthBucket(now = Date.now()) {
+  const d = new Date(now);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function capiUsageKey(brandCode, now = Date.now()) {
+  const brand = String(brandCode || 'default').trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_');
+  return `capi_usage:${brand || 'default'}:${capiMonthBucket(now)}`;
+}
+
+function activeExtraCapiPacks(servicesDoc, now = Date.now()) {
+  if (!servicesDoc || typeof servicesDoc !== 'object') return 0;
+  const map = servicesDoc.services && typeof servicesDoc.services === 'object' ? servicesDoc.services : servicesDoc;
+  const entry = map.extra_capi_events_100k;
+  if (!entry || typeof entry !== 'object') return 0;
+  if (entry.status !== 'on' && entry.active !== true) return 0;
+  const expires = Date.parse(entry.expires_at || '');
+  if (Number.isFinite(expires) && expires <= now) return 0;
+  const qty = Math.floor(Number(entry.qty || entry.quantity || entry.packs || 1));
+  return Number.isFinite(qty) && qty > 0 ? qty : 1;
+}
+
+export async function readCapiQuotaStatus(env, brandCode, { clientId = '', now = Date.now() } = {}) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV;
+  const month = capiMonthBucket(now);
+  const key = capiUsageKey(brandCode, now);
+  let used = 0;
+  let extraPacks = 0;
+  if (kv && typeof kv.get === 'function') {
+    try {
+      const rawUsed = await kv.get(key);
+      const parsedUsed = Number(rawUsed);
+      if (Number.isFinite(parsedUsed) && parsedUsed > 0) used = Math.floor(parsedUsed);
+    } catch {
+      used = 0;
+    }
+    if (clientId) {
+      try {
+        const rawServices = await kv.get(`client:${String(clientId).trim().toLowerCase()}:services`);
+        const servicesDoc = rawServices ? (typeof rawServices === 'string' ? JSON.parse(rawServices) : rawServices) : null;
+        extraPacks = activeExtraCapiPacks(servicesDoc, now);
+      } catch {
+        extraPacks = 0;
+      }
+    }
+  }
+  const limit = CAPI_BASE_MONTHLY_QUOTA + (extraPacks * CAPI_EXTRA_PACK_EVENTS);
+  return {
+    brand: String(brandCode || '').trim(),
+    month,
+    key,
+    used,
+    limit,
+    remaining: Math.max(0, limit - used),
+    extra_packs: extraPacks,
+    period_days: CAPI_PERIOD_DAYS,
+    exceeded: used >= limit,
+  };
+}
+
+export async function consumeCapiQuota(env, brandCode, count = 1, { clientId = '', now = Date.now() } = {}) {
+  const status = await readCapiQuotaStatus(env, brandCode, { clientId, now });
+  const delta = Math.max(0, Math.floor(Number(count) || 0));
+  if (delta <= 0) return status;
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV;
+  const nextUsed = status.used + delta;
+  if (kv && typeof kv.put === 'function') {
+    try {
+      await kv.put(status.key, String(nextUsed), { expirationTtl: CAPI_USAGE_TTL_SECONDS });
+    } catch {
+      // ignore KV write errors so purchase flow never breaks
+    }
+  }
+  return {
+    ...status,
+    used: nextUsed,
+    remaining: Math.max(0, status.limit - nextUsed),
+    exceeded: nextUsed >= status.limit,
+  };
+}
+
 // Server-side `Purchase` straight from checkoutworker (no extra hop to gatewayworker).
 // NEVER throws and never blocks payment verification: a CAPI failure is reported as a
 // status list only.
@@ -460,8 +553,14 @@ export async function dispatchPurchaseCapi(env, {
     phone: String(customerPhone || '').trim(),
   };
   try {
+    const quotaKeyBrand = brandId || hostname || 'default';
+    const quotaBefore = await readCapiQuotaStatus(env, quotaKeyBrand, { clientId, now });
+    if (quotaBefore.exceeded) {
+      return { ok: false, skipped: true, error: 'capi_quota_exceeded', quota: quotaBefore };
+    }
     const results = await dispatchCapi(env, tracking, payload, { ip, userAgent, email: payload.email, phone: payload.phone });
-    return { ok: true, event_id: eventId, transaction_id: eventId, results };
+    const quota = await consumeCapiQuota(env, quotaKeyBrand, Math.max(1, results.length), { clientId, now });
+    return { ok: true, event_id: eventId, transaction_id: eventId, results, quota };
   } catch (error) {
     return { ok: false, error: String(error?.message || error).slice(0, 160) };
   }
@@ -470,6 +569,13 @@ export async function dispatchPurchaseCapi(env, {
 export default {
   CAPI_CHANNELS,
   CAPI_MAX_PAYLOAD_BYTES,
+  CAPI_BASE_MONTHLY_QUOTA,
+  CAPI_EXTRA_PACK_EVENTS,
+  CAPI_PERIOD_DAYS,
+  capiMonthBucket,
+  capiUsageKey,
+  readCapiQuotaStatus,
+  consumeCapiQuota,
   normalizePingPayload,
   readCapiConfig,
   readBrandTrackingConfig,

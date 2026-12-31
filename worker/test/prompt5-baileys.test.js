@@ -459,5 +459,5 @@ test('config, container, and UI invariants match production Prompt 5 spec', asyn
 
   const socialUi = await readFile(path.join(here, '..', '..', 'src/components/my-site/SocialCustomAgent.tsx'), 'utf8');
   assert.doesNotMatch(socialUi, /Coming Soon/);
-  assert.match(socialUi, /Unofficial · Ban Risk/);
+  assert.match(socialUi, /QR Bridge/);
 });

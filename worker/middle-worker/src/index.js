@@ -1043,6 +1043,8 @@ export function postSummary(record, serial) {
     isHidden: record.isHidden === true,
     status: normalizePostStatus(record.status),
     show_on_home: record.show_on_home !== false,
+    show_views: record.show_views !== false,
+    ...(Number.isFinite(Number(record.views_count)) && Number(record.views_count) >= 0 ? { views_count: Math.floor(Number(record.views_count)) } : {}),
     course_id: record.course_id || '',
     // Inventory summary (3 ON/OFF controls) + gadget authenticity badge.
     stock: stock.stock,
@@ -1752,6 +1754,226 @@ export async function handleAccountOrders(request, env) {
   }
 }
 
+// ---------- Storefront Views Counter + E-Commerce Wishlist ----------
+
+const VIEW_BOT_UA_RE = /(bot|crawl|spider|slurp|facebookexternalhit|facebot|twitterbot|whatsapp|telegrambot|discordbot|linkedinbot|embedly|pinterest|googlebot|bingbot|duckduckbot|yandex|baiduspider|semrush|ahrefs|mj12bot|dotbot|petalbot|bytespider|gptbot|claudebot|lighthouse|pagespeed|gtmetrix|headlesschrome|phantomjs|puppeteer|playwright|curl|wget|python-requests|go-http-client|java\/|okhttp|axios|node-fetch|undici|uptimerobot|pingdom|statuscake|healthcheck|monitor)/i;
+const VIEW_DEBOUNCE_SECONDS = 600;
+const WISHLIST_MAX_ITEMS = 100;
+
+export function postViewsKey(brandCode, slug) {
+  return `views:${String(brandCode || '').trim()}:${String(slug || '').trim().toLowerCase()}`;
+}
+
+export function wishlistKey(brandCode, customerEmail) {
+  return `wishlist:${String(brandCode || '').trim()}:${normalizeEmail(customerEmail)}`;
+}
+
+export function isBotOrPrefetch(request) {
+  if (!request) return false;
+  const method = String(request.method || 'GET').toUpperCase();
+  if (method === 'HEAD' || method === 'OPTIONS') return true;
+  const ua = String(
+    request.headers.get('x-sa-viewer-ua') || request.headers.get('user-agent') || '',
+  ).trim();
+  if (!ua || VIEW_BOT_UA_RE.test(ua)) return true;
+  const purpose = String(
+    request.headers.get('x-sa-purpose')
+    || request.headers.get('sec-purpose')
+    || request.headers.get('purpose')
+    || request.headers.get('x-purpose')
+    || request.headers.get('x-moz')
+    || '',
+  ).trim().toLowerCase();
+  if (purpose && /(prefetch|prerender|preview)/.test(purpose)) return true;
+  const nextPrefetch = String(request.headers.get('next-router-prefetch') || '').trim();
+  if (nextPrefetch === '1') return true;
+  return false;
+}
+
+async function hashViewerId(raw) {
+  const bytes = new TextEncoder().encode(String(raw || 'anon'));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function readPostViewsCount(env, brandCode, slug) {
+  if (!env?.BRAND_KV || !brandCode || !slug) return 0;
+  try {
+    const raw = await env.BRAND_KV.get(postViewsKey(brandCode, slug));
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function attachViewsCounts(env, brandCode, posts) {
+  if (!Array.isArray(posts) || posts.length === 0) return [];
+  const counts = await Promise.all(posts.map((p) => readPostViewsCount(env, brandCode, p && p.slug)));
+  return posts.map((p, i) => ({
+    ...p,
+    show_views: p.show_views !== false,
+    views_count: counts[i] || 0,
+  }));
+}
+
+export async function handleWorkerRecordView(request, env) {
+  const site = await authenticateWorker(request, env);
+  if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
+  const brand = site.brand_unique_code;
+  const body = await readJson(request);
+  const slug = String(body.slug || '').trim().toLowerCase();
+  if (!SLUG_RE.test(slug)) return json({ message: 'Invalid slug.' }, 400, request, env);
+
+  const currentCount = await readPostViewsCount(env, brand, slug);
+  const viewerUa = String(body.ua || request.headers.get('x-sa-viewer-ua') || request.headers.get('user-agent') || '').trim();
+  const viewerPurpose = String(body.purpose || request.headers.get('x-sa-purpose') || request.headers.get('sec-purpose') || request.headers.get('purpose') || '').trim();
+  const syntheticReq = {
+    method: 'GET',
+    headers: {
+      get: (name) => {
+        const k = String(name || '').toLowerCase();
+        if (k === 'user-agent' || k === 'x-sa-viewer-ua') return viewerUa;
+        if (k === 'purpose' || k === 'sec-purpose' || k === 'x-sa-purpose') return viewerPurpose;
+        return request.headers.get(name) || '';
+      },
+    },
+  };
+  if (isBotOrPrefetch(syntheticReq)) {
+    return json({ ok: true, slug, views_count: currentCount, counted: false, reason: 'bot_or_prefetch' }, 200, request, env);
+  }
+
+  const viewerIp = String(
+    body.viewer_id
+    || request.headers.get('x-sa-viewer-ip')
+    || request.headers.get('cf-connecting-ip')
+    || request.headers.get('x-forwarded-for')
+    || '',
+  ).split(',')[0].trim();
+  const ipHash = await hashViewerId(`${brand}:${slug}:${viewerIp || viewerUa}`);
+  const seenKey = `views_seen:${brand}:${slug}:${ipHash}`;
+  const kv = env.BRAND_KV;
+  if (kv) {
+    try {
+      const seen = await kv.get(seenKey);
+      if (seen) {
+        return json({ ok: true, slug, views_count: currentCount, counted: false, reason: 'debounced' }, 200, request, env);
+      }
+      const nextCount = currentCount + 1;
+      await Promise.all([
+        kv.put(postViewsKey(brand, slug), String(nextCount)),
+        kv.put(seenKey, '1', { expirationTtl: VIEW_DEBOUNCE_SECONDS }),
+      ]);
+      return json({ ok: true, slug, views_count: nextCount, counted: true }, 200, request, env);
+    } catch {
+      return json({ ok: true, slug, views_count: currentCount, counted: false, reason: 'kv_error' }, 200, request, env);
+    }
+  }
+  return json({ ok: true, slug, views_count: currentCount, counted: false, reason: 'no_kv' }, 200, request, env);
+}
+
+async function resolveBrandSiteType(env, brandCode) {
+  if (!brandCode) return DEFAULT_SITE_TYPE;
+  const site = await readPool(env, poolKeys.site(brandCode), null).catch(() => null);
+  return normalizeSiteType(site && site.site_type) || DEFAULT_SITE_TYPE;
+}
+
+export async function handleAccountWishlist(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  }
+  if (auth.brandCode && auth.brandCode !== brandCode) {
+    return json({ message: 'Cross-brand wishlist access denied.' }, 403, request, env);
+  }
+  const siteType = await resolveBrandSiteType(env, brandCode);
+  if (siteType !== 'ecommerce') {
+    return json({ ok: false, error: 'wishlist_ecommerce_only', message: 'Wishlist is available only for e-commerce stores.' }, 403, request, env);
+  }
+  const key = wishlistKey(brandCode, auth.email);
+  const rawList = await readBrandKv(env, key, []);
+  const list = Array.isArray(rawList) ? rawList : [];
+
+  if (request.method === 'GET') {
+    const hydrated = await Promise.all(list.map(async (item) => {
+      if (!item || !item.slug) return null;
+      const slug = String(item.slug).trim().toLowerCase();
+      let post = null;
+      if (item.category) {
+        post = await readBrandKv(env, postKeys.post(brandCode, normalizeCategorySlug(item.category), slug), null);
+      }
+      if (!post) {
+        const loc = await findPostLocation(env, brandCode, slug);
+        if (loc) post = await readBrandKv(env, postKeys.post(brandCode, loc.category, slug), null);
+      }
+      if (post && normalizePostStatus(post.status) !== 'draft') {
+        const stock = stockView(post);
+        return {
+          slug: post.slug,
+          category: post.category || item.category || 'general',
+          title: post.title || item.title || slug,
+          thumb_url: post.thumb_url || item.thumb_url || '',
+          price: Number(post.price) || 0,
+          out_of_stock: stock.out_of_stock,
+          added_at: Number(item.added_at) || Date.now(),
+        };
+      }
+      return {
+        slug,
+        category: item.category || 'general',
+        title: item.title || slug,
+        thumb_url: item.thumb_url || '',
+        price: Number(item.price) || 0,
+        out_of_stock: false,
+        added_at: Number(item.added_at) || Date.now(),
+      };
+    }));
+    return json({ ok: true, items: hydrated.filter(Boolean) }, 200, request, env);
+  }
+
+  if (request.method === 'POST') {
+    const body = await readJson(request);
+    const slug = String(body.slug || '').trim().toLowerCase();
+    if (!SLUG_RE.test(slug)) return json({ message: 'Valid slug is required.' }, 400, request, env);
+    const categoryInput = body.category ? normalizeCategorySlug(body.category) : '';
+    let post = categoryInput
+      ? await readBrandKv(env, postKeys.post(brandCode, categoryInput, slug), null)
+      : null;
+    if (!post) {
+      const loc = await findPostLocation(env, brandCode, slug);
+      if (loc) post = await readBrandKv(env, postKeys.post(brandCode, loc.category, slug), null);
+    }
+    if (!post || normalizePostStatus(post.status) === 'draft') {
+      return json({ ok: false, error: 'post_not_found', message: 'Product not found.' }, 404, request, env);
+    }
+    const entry = {
+      slug: post.slug,
+      category: post.category || 'general',
+      title: String(post.title || slug).slice(0, 140),
+      thumb_url: String(post.thumb_url || ''),
+      price: Math.max(0, Number(post.price) || 0),
+      added_at: Date.now(),
+    };
+    const nextList = [entry, ...list.filter((it) => it && String(it.slug).toLowerCase() !== slug)].slice(0, WISHLIST_MAX_ITEMS);
+    await writeBrandKv(env, key, nextList);
+    return json({ ok: true, saved: true, item: entry, items: nextList }, 200, request, env);
+  }
+
+  if (request.method === 'DELETE') {
+    const urlObj = new URL(request.url);
+    const body = await readJson(request).catch(() => ({}));
+    const slug = String(urlObj.searchParams.get('slug') || body.slug || '').trim().toLowerCase();
+    if (!SLUG_RE.test(slug)) return json({ message: 'Valid slug is required.' }, 400, request, env);
+    const nextList = list.filter((it) => it && String(it.slug).toLowerCase() !== slug);
+    await writeBrandKv(env, key, nextList);
+    return json({ ok: true, removed: true, slug, items: nextList }, 200, request, env);
+  }
+
+  return json({ message: 'Method not allowed.' }, 405, request, env);
+}
+
 
 
 
@@ -2345,7 +2567,7 @@ export async function handleWorkerGetPosts(request, env, url) {
   const index = requestedCategory
     ? await readCategoryIndex(env, brand, requestedCategory)
     : await readAllPostIndex(env, brand);
-  const posts = includeHidden ? index : filterPublicPosts(index);
+  const posts = await attachViewsCounts(env, brand, includeHidden ? index : filterPublicPosts(index));
   return json({
     ok: true,
     category: requestedCategory || '',
@@ -2375,7 +2597,8 @@ export async function handleWorkerGetPost(request, env, slug, categoryParam) {
   if (normalizePostStatus(post.status) === 'draft') {
     return json({ message: 'Post not found.' }, 404, request, env);
   }
-  return json({ ok: true, post }, 200, request, env);
+  const viewsCount = await readPostViewsCount(env, brand, cleanSlug);
+  return json({ ok: true, post: { ...post, show_views: post.show_views !== false, views_count: viewsCount } }, 200, request, env);
 }
 
 // sitemap.xml source: public (isHidden !== true) posts only, serial order per category.
@@ -2737,6 +2960,9 @@ function parsePostFields(body, existing, siteType = '') {
     show_on_home: body.show_on_home !== undefined
       ? !(body.show_on_home === false || body.show_on_home === 'false' || body.show_on_home === 0 || body.show_on_home === '0')
       : (base.show_on_home !== false),
+    show_views: body.show_views !== undefined
+      ? !(body.show_views === false || body.show_views === 'false' || body.show_views === 0 || body.show_views === '0')
+      : (base.show_views !== false),
     course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
     sync_to_social_agent: body.sync_to_social_agent !== undefined
       ? truthyFlag(body.sync_to_social_agent)
@@ -2979,9 +3205,10 @@ export async function handleAdminListPosts(request, env, url) {
     postKeys.post(check.brandCode, item.category || 'general', item.slug),
     null,
   )));
-  const posts = records
+  const rawPosts = records
     .map((record, position) => (record ? { ...record, serial: index[position].serial } : null))
     .filter(Boolean);
+  const posts = await attachViewsCounts(env, check.brandCode, rawPosts);
   return json({
     ok: true,
     category: requestedCategory,
@@ -5088,7 +5315,11 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/config') return await handleAdminCourierConfig(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/send') return await handleAdminCourierSend(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/courier/auto-book') return await handleInternalCourierAutoBook(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/views') return await handleWorkerRecordView(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/account/orders') return await handleAccountOrders(request, env);
+      if ((method === 'GET' || method === 'POST' || method === 'DELETE') && pathname === '/api/nc/v1/account/wishlist') {
+        return await handleAccountWishlist(request, env);
+      }
       // EdTech exam engine: teacher exam groups, student start/submit, ranking + analytics.
       if (method === 'GET' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/exams') return await handleAdminExams(request, env);

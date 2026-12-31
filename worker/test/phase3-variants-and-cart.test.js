@@ -290,11 +290,11 @@ test('Phase 3 (b): storefront slider, selectors, mini-cart, and accordions rende
   const html = await res.text();
   assert.ok(html.includes('id="sa-vx-root"'));
   assert.ok(html.includes('id="sa-variant-data"'));
-  assert.ok(html.includes('+ Add Another Product / Color'));
+  assert.ok(html.includes('+ Add to Cart'));
   assert.ok(html.includes('Inside Dhaka'));
   assert.ok(html.includes('Sub-Dhaka'));
   assert.ok(html.includes('Outside Dhaka'));
-  assert.ok(html.includes('Remaining COD Due'));
+  assert.ok(html.includes('COD Due'));
   assert.ok(html.includes('Product Details'));
   assert.ok(html.includes('Why Trust Us'));
   assert.ok(html.includes('Order Instructions'));

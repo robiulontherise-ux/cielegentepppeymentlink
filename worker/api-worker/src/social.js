@@ -258,6 +258,50 @@ async function resolveContext(request, env, { write = false } = {}) {
   return { ok: true, clientId: owner.clientId, email: owner.email };
 }
 
+export const BASE_SOCIAL_CHANNELS = 1;
+
+export function countConfiguredSocialChannels(config) {
+  if (!config || typeof config !== 'object' || !config.channels) return 0;
+  return ['messenger', 'instagram', 'telegram'].filter((name) => channelConfigured(config, name)).length;
+}
+
+export async function readAllowedSocialChannels(env, clientId, now = Date.now()) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV;
+  if (!kv || typeof kv.get !== 'function' || !clientId) return BASE_SOCIAL_CHANNELS;
+  try {
+    const raw = await kv.get(`client:${String(clientId).trim().toLowerCase()}:services`);
+    const doc = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    if (!doc || typeof doc !== 'object') return BASE_SOCIAL_CHANNELS;
+    const map = doc.services && typeof doc.services === 'object' ? doc.services : doc;
+    const extra = map.extra_channel;
+    if (!extra || typeof extra !== 'object') return BASE_SOCIAL_CHANNELS;
+    if (extra.status !== 'on' && extra.active !== true) return BASE_SOCIAL_CHANNELS;
+    const expires = Date.parse(extra.expires_at || '');
+    if (Number.isFinite(expires) && expires <= now) return BASE_SOCIAL_CHANNELS;
+    const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
+    return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
+  } catch {
+    return BASE_SOCIAL_CHANNELS;
+  }
+}
+
+export async function enforceSocialChannelLimit(env, clientId, previousConfig, nextConfig, now = Date.now()) {
+  const prevCount = countConfiguredSocialChannels(previousConfig);
+  const nextCount = countConfiguredSocialChannels(nextConfig);
+  const allowedCount = await readAllowedSocialChannels(env, clientId, now);
+  if (nextCount > prevCount && nextCount > allowedCount) {
+    return {
+      ok: false,
+      error: 'extra_channel_required',
+      message: 'Base plan includes 1 active social channel. Purchase Extra Channel in Service & Billing to enable another.',
+      upgrade_url: '/dashboard?section=my&tab=billing&addon=extra_channel',
+      active_count: nextCount,
+      allowed_count: allowedCount,
+    };
+  }
+  return { ok: true, active_count: nextCount, allowed_count: allowedCount };
+}
+
 async function handleGetConfig(request, env, url) {
   const ctx = await resolveContext(request, env);
   if (!ctx.ok) return ctx.response;
@@ -267,7 +311,14 @@ async function handleGetConfig(request, env, url) {
   config = await ensureWebhookIdentity(env, config, { clientId: ctx.clientId, brandId: String(url.searchParams.get('brand_id') || '') });
   const saved = await saveSocialConfig(env, config);
   if (!saved) return apiError(503, 'kv_write_failed', 'The Social Agent configuration could not be read.');
-  return jsonResponse(viewOf(env, saved, { clientId: ctx.clientId, brandId: saved.brand_id }));
+  const allowedCount = await readAllowedSocialChannels(env, ctx.clientId);
+  return jsonResponse({
+    ...viewOf(env, saved, { clientId: ctx.clientId, brandId: saved.brand_id }),
+    channel_limits: {
+      active_count: countConfiguredSocialChannels(saved),
+      allowed_count: allowedCount,
+    },
+  });
 }
 
 async function handleSaveConfig(request, env) {
@@ -286,6 +337,7 @@ async function handleSaveConfig(request, env) {
     clientId: ctx.clientId,
     brandId,
   });
+  const previousConfig = JSON.parse(JSON.stringify(config));
   const incoming = body.value.channels && typeof body.value.channels === 'object' ? body.value.channels : {};
   const warnings = [];
 
@@ -329,6 +381,18 @@ async function handleSaveConfig(request, env) {
     config.channels.telegram.bot_username = String(telegramInput.bot_username || '').replace(/^@+/, '').trim().slice(0, 64);
   }
 
+  const limitCheck = await enforceSocialChannelLimit(env, ctx.clientId, previousConfig, config);
+  if (!limitCheck.ok) {
+    return jsonResponse({
+      ok: false,
+      error: limitCheck.error,
+      message: limitCheck.message,
+      upgrade_url: limitCheck.upgrade_url,
+      active_count: limitCheck.active_count,
+      allowed_count: limitCheck.allowed_count,
+    }, 402);
+  }
+
   const saved = await saveSocialConfig(env, config);
   if (!saved) return apiError(503, 'kv_write_failed', 'The Social Agent configuration could not be saved.');
   return jsonResponse({
@@ -336,6 +400,10 @@ async function handleSaveConfig(request, env) {
     saved: true,
     warnings,
     telegram_configured: channelConfigured(saved, 'telegram'),
+    channel_limits: {
+      active_count: limitCheck.active_count,
+      allowed_count: limitCheck.allowed_count,
+    },
   });
 }
 

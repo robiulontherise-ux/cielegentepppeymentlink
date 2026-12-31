@@ -755,13 +755,14 @@ export default function Dashboard() {
                 </div>
 
                 <div className="profile-bd-only-notice" role="note">
-                  <strong>This platform is only for Bangladeshi entrepreneurs and Bangladeshi freelancers.</strong>
+                  <strong>{tGuide('বাংলাদেশি উদ্যোক্তা এবং বাংলাদেশি ফ্রিল্যান্সারদের জন্য তৈরি।', 'Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.')}</strong>
                 </div>
 
                 <div className="profile-region-grid">
                   <div className="profile-server-note">
                     <strong>Service location</strong>
-                    <span>{tGuide('বাংলাদেশি উদ্যোক্তা এবং বাংলাদেশি ফ্রিল্যান্সারদের জন্য তৈরি।', 'Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.')}</span>
+                    <span>Worldwide (Global Edge)</span>
+                    <span>{tGuide('গ্লোবাল এজ ক্যাশিং বিশ্বজুড়ে মিলিসেকেন্ডে রেসপন্স দেয়।', 'Global edge caching delivers millisecond response times worldwide.')}</span>
                   </div>
                   <div className="profile-server-note">
                     <strong>Server locations</strong>

@@ -58,6 +58,7 @@ const SERVICE_ICONS = {
   web_ai_agent_widget: Bot,
   cname_edge_cache: Globe,
   site_capi: TrendingUp,
+  extra_capi_events_100k: TrendingUp,
 };
 
 const CATEGORY_ADDONS = {
@@ -65,24 +66,24 @@ const CATEGORY_ADDONS = {
     baseId: 'social_bot_base',
     orderModeIds: ['order_mode_full_cod', 'order_mode_payment_link'],
     socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
-    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
   digital: {
     baseId: 'digital_social_base',
     orderModeIds: [],
     socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
-    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi'],
+    siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
 };
 
 const SERVICE_COPY = {
   social_bot_base: {
-    bn: '১টি free channel, ৩,০০০ AI reply credits ও smart product catalog',
-    en: '1 free channel, 3,000 AI reply credits, and a smart product catalog',
+    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ AI reply credits ও smart product catalog',
+    en: '1 base channel included (add extra channels as add-ons), 3,000 AI reply credits, and a smart product catalog',
   },
   digital_social_base: {
-    bn: '১টি free channel, ৩,০০০ credits, catalog ও Telegram one-time link',
-    en: '1 free channel, 3,000 credits, catalog, and Telegram one-time link',
+    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog ও Telegram one-time link',
+    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, and Telegram one-time link',
   },
   order_mode_full_cod: {
     bn: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
@@ -93,8 +94,8 @@ const SERVICE_COPY = {
     en: 'Advance / delivery charge + Full COD and Buyer Protection',
   },
   social_capi: {
-    bn: 'Paid purchase event server-side পাঠায় (CNAME লাগে না)',
-    en: 'Sends paid purchase events server-side (no CNAME required)',
+    bn: '100,000 events / 30 days — paid purchase event server-side পাঠায় (CNAME লাগে না)',
+    en: '100,000 events / 30 days — sends paid purchase events server-side (no CNAME required)',
   },
   extra_channel: {
     bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
@@ -125,8 +126,12 @@ const SERVICE_COPY = {
     en: 'Custom domain caching and faster page loads',
   },
   site_capi: {
-    bn: 'Website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
-    en: 'Website purchase server-side tracking (requires CNAME Edge Cache)',
+    bn: '100,000 events / 30 days — website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+    en: '100,000 events / 30 days — website purchase server-side tracking (requires CNAME Edge Cache)',
+  },
+  extra_capi_events_100k: {
+    bn: 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events / 30 days',
+    en: '+100,000 extra CAPI events per 30 days',
   },
 };
 
@@ -198,7 +203,14 @@ export default function ServiceBillingTab({
   const { tGuide } = useLanguage();
   const [category, setCategory] = useState('ecommerce');
   const [orderModeId, setOrderModeId] = useState('order_mode_full_cod');
-  const [selectedAddonIds, setSelectedAddonIds] = useState([]);
+  const [selectedAddonIds, setSelectedAddonIds] = useState(() => {
+    try {
+      const addon = new URLSearchParams(window.location.search).get('addon') || '';
+      return addon && PLATFORM_SERVICES.some((s) => s.id === addon) ? [addon] : [];
+    } catch {
+      return [];
+    }
+  });
   const [edTechEstimate, setEdTechEstimate] = useState(null);
 
   const [billingView, setBillingView] = useState('plans');

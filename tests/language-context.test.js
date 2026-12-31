@@ -67,13 +67,14 @@ test('core English headings remain untouched and Profile UI enforces BD-only +88
   const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
   const dashboard = read('src/pages/Dashboard.jsx');
-  assert.ok(dashboard.includes('This platform is only for Bangladeshi entrepreneurs and Bangladeshi freelancers.'));
+  assert.ok(dashboard.includes('Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.'));
+  assert.ok(dashboard.includes('Worldwide (Global Edge)'));
   assert.ok(dashboard.includes("BANGLADESH_COUNTRY = { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' }"));
   assert.ok(!dashboard.includes("iso: 'PK'"));
   assert.ok(!dashboard.includes("iso: 'IN'"));
 
   const langIdx = dashboard.indexOf('aria-label="Guide language"');
-  const noticeIdx = dashboard.indexOf('This platform is only for Bangladeshi entrepreneurs and Bangladeshi freelancers.');
+  const noticeIdx = dashboard.indexOf('Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.');
   const serviceIdx = dashboard.indexOf('<strong>Service location</strong>');
   const serverIdx = dashboard.indexOf('<strong>Server locations</strong>');
   assert.ok(langIdx > 0 && noticeIdx > langIdx && serviceIdx > noticeIdx && serverIdx > serviceIdx);

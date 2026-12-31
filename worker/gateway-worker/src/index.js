@@ -22,7 +22,14 @@
 import { isBotRequest } from './bot.js';
 import { errorPage, json, serviceSuspendedPage } from './http.js';
 import { normalizeHostname, pickOriginUrl, readServiceHost } from './registry.js';
-import { CAPI_CHANNELS, dispatchCapi, normalizePingPayload, readCapiConfig } from '../../shared/capi.js';
+import {
+  CAPI_CHANNELS,
+  consumeCapiQuota,
+  dispatchCapi,
+  normalizePingPayload,
+  readCapiConfig,
+  readCapiQuotaStatus,
+} from '../../shared/capi.js';
 import { handleSyncCache, SYNC_CACHE_PATH } from './sync-cache.js';
 import {
   injectTimeTracker,
@@ -421,7 +428,30 @@ async function handleCapiPing(request, env, record, ctx, url) {
     hostname: url.hostname,
   };
 
-  const work = dispatchCapi(env, readCapiConfig(record), payload, meta).catch(() => []);
+  const brandKey = String(record?.brand_unique_code || record?.brand_id || url.hostname || '').trim();
+  const clientId = String(record?.client_id || '').trim();
+  const quotaBefore = await readCapiQuotaStatus(env, brandKey, { clientId }).catch(() => null);
+  if (quotaBefore && quotaBefore.exceeded) {
+    return json({
+      ok: false,
+      error: 'capi_quota_exceeded',
+      message: 'Monthly CAPI event quota exceeded. Purchase Extra CAPI Events (+100K) in Service & Billing to continue.',
+      used: quotaBefore.used,
+      limit: quotaBefore.limit,
+      month: quotaBefore.month,
+    }, 429, {
+      'cache-control': 'no-store',
+      'x-gateway-capi-quota': 'exceeded',
+    });
+  }
+
+  const work = (async () => {
+    const results = await dispatchCapi(env, readCapiConfig(record), payload, meta).catch(() => []);
+    if (results.length > 0) {
+      await consumeCapiQuota(env, brandKey, results.length, { clientId }).catch(() => null);
+    }
+    return results;
+  })();
   if (typeof ctx?.waitUntil === 'function') {
     ctx.waitUntil(work);
   } else {
@@ -433,6 +463,7 @@ async function handleCapiPing(request, env, record, ctx, url) {
     headers: {
       'cache-control': 'no-store',
       'x-gateway-capi': String(CAPI_CHANNELS.length),
+      ...(quotaBefore ? { 'x-gateway-capi-quota': `${quotaBefore.used}/${quotaBefore.limit}` } : {}),
     },
   });
 }

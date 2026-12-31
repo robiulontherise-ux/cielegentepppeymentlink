@@ -41,6 +41,7 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   // Split CAPI + the CNAME edge cache (dashboard feature names). Kept here so the KV
   // ON/OFF map routes them correctly as soon as `platform:pricing` lists them.
   site_capi: 'service',
+  extra_capi_events_100k: 'service',
   cname_edge_cache: 'service',
   social_capi: 'brand',
   // Unified pricingCatalog.js plan & add-on IDs.
@@ -154,14 +155,15 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'social_bot_base', name: 'Social Bot Base', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
-  { id: 'social_capi', name: 'Social CAPI (unlimited, no CNAME)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'extra_channel', name: 'Extra Channel', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'site_payment', name: 'Site Payment', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'nocode_website', name: 'No-Code Website', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
-  { id: 'site_capi', name: 'Site CAPI (requires CNAME Edge Cache)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'site_capi', name: 'Site CAPI (100K events / 30 days, requires CNAME Edge Cache)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
   { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', available: true, visible: true },
