@@ -15,7 +15,6 @@ import {
   ExternalLink,
   Check,
   AlertTriangle,
-  Mail,
   HelpCircle,
   Info,
   Unlink
@@ -289,7 +288,7 @@ export default function IntegrateCustomDomain({
 
       if (!sharedContext) {
         // Automated Cloudflare for SaaS Custom Hostname provisioning (Worker, no Supabase edge)
-        const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
+        const { data: edgeRes, error: edgeErr, status: edgeStatus, errorCode: edgeCode } = await invokeCustomHostname({
           action: 'create',
           brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
           domain: cleanInputDomain,
@@ -298,14 +297,23 @@ export default function IntegrateCustomDomain({
 
         if (edgeErr || !edgeRes?.ok) {
           const isCleanSetup = edgeRes?.state === 'clean_setup';
-          const msg = edgeRes?.message || edgeErr?.message || 'Custom Hostname provisioning could not be completed.';
+          const isAppAuth = edgeStatus === 401 || edgeCode === 'auth_required' || edgeCode === 'unauthorized';
+          const isUpstream = edgeStatus === 502 || edgeCode === 'upstream_permission_denied' || edgeCode === 'upstream_hostname_error';
+          const rawMsg = edgeRes?.message || edgeErr?.message || 'Custom Hostname provisioning could not be completed.';
+          const displayMsg = isAppAuth
+            ? 'Your login session expired (HTTP 401). Please sign in again.'
+            : isUpstream
+              ? `Domain provider error (HTTP ${edgeRes?.upstream_status || 502}): ${rawMsg}`
+              : rawMsg;
           setCfNotice({
             tone: isCleanSetup ? 'warning' : 'error',
             message: isCleanSetup
-              ? `Custom Hostname provisioning is not configured yet: ${msg}`
-              : `Domain provisioning error: ${msg}`,
+              ? `Custom Hostname provisioning is not configured yet: ${rawMsg}`
+              : isAppAuth
+                ? displayMsg
+                : `Domain provisioning error: ${displayMsg}`,
           });
-          showToast(msg, 'error');
+          showToast(displayMsg, 'error');
         } else {
           if (edgeRes.hostname_id) {
             nextHostnameId = edgeRes.hostname_id;
@@ -388,7 +396,7 @@ export default function IntegrateCustomDomain({
     try {
       setVerifying(true);
       setCfNotice(null);
-      const { data: edgeRes, error: edgeErr } = await invokeCustomHostname({
+      const { data: edgeRes, error: edgeErr, status: edgeStatus, errorCode: edgeCode } = await invokeCustomHostname({
         action: 'verify',
         brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
         domain: customDomain,
@@ -397,12 +405,19 @@ export default function IntegrateCustomDomain({
 
       if (edgeErr || !edgeRes?.ok) {
         const isCleanSetup = edgeRes?.state === 'clean_setup';
-        const msg = edgeRes?.message || edgeErr?.message || 'Verification check failed';
+        const isAppAuth = edgeStatus === 401 || edgeCode === 'auth_required' || edgeCode === 'unauthorized';
+        const isUpstream = edgeStatus === 502 || edgeCode === 'upstream_permission_denied' || edgeCode === 'upstream_hostname_error';
+        const rawMsg = edgeRes?.message || edgeErr?.message || 'Verification check failed';
+        const displayMsg = isAppAuth
+          ? 'Your login session expired (HTTP 401). Please sign in again.'
+          : isUpstream
+            ? `Domain provider error (HTTP ${edgeRes?.upstream_status || 502}): ${rawMsg}`
+            : rawMsg;
         setCfNotice({
           tone: isCleanSetup ? 'warning' : 'error',
-          message: msg,
+          message: displayMsg,
         });
-        throw new Error(msg);
+        throw new Error(displayMsg);
       }
 
       setOwnershipVerification(edgeRes.ownership_verification || null);
@@ -481,16 +496,34 @@ export default function IntegrateCustomDomain({
     try {
       setDisconnecting(true);
       setCfNotice(null);
-      const { data: delRes, error: delErr } = await invokeCustomHostname({
+      const { data: delRes, error: delErr, status: delStatus, errorCode: delCode } = await invokeCustomHostname({
         action: 'delete',
         brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
         domain: customDomain,
         hostname_id: hostnameId,
       });
 
-      if (delErr && delRes?.state !== 'clean_setup') {
-        throw new Error(delErr.message || delRes?.message || 'Failed to remove custom hostname from the Social Agent cloud network.');
+      const isAppAuthErr = delStatus === 401
+        || delCode === 'auth_required'
+        || delCode === 'unauthorized'
+        || delStatus === 403;
+      if (isAppAuthErr) {
+        const authMsg = delStatus === 401
+          ? 'Your login session expired (HTTP 401). Please sign in again.'
+          : (delRes?.message || delErr?.message || 'Permission denied for this brand.');
+        setCfNotice({ tone: 'error', message: authMsg });
+        throw new Error(authMsg);
       }
+
+      const rawDelMsg = delRes?.message || delErr?.message || '';
+      const isMissingOrUnprovisioned = delRes?.state === 'clean_setup'
+        || delStatus === 404
+        || delCode === 'site_not_found'
+        || !hostnameId
+        || /not found|never created|404/i.test(rawDelMsg);
+      const remoteWarning = (delErr || !delRes?.ok) && !isMissingOrUnprovisioned
+        ? `Local domain record cleared, but remote cleanup reported: ${rawDelMsg || `HTTP ${delRes?.upstream_status || delStatus || 502}`}`
+        : '';
 
       const existing = await getSiteSettings({
         clientId: user.id,
@@ -522,6 +555,9 @@ export default function IntegrateCustomDomain({
       setOwnershipVerification(null);
       setSslValidationRecords([]);
       setConfirmDisconnect(false);
+      if (remoteWarning) {
+        setCfNotice({ tone: 'warning', message: remoteWarning });
+      }
       showToast('Custom domain disconnected. You can now edit the Brand Primary URL or delete the brand.', 'success');
       fetchDomainSettings();
     } catch (err: any) {
@@ -1185,182 +1221,12 @@ export default function IntegrateCustomDomain({
           </div>
         )}
 
-        {/* Social Agent Business Email DNS Records */}
         <div className="border-t border-slate-800/80 pt-5 mt-6">
-          <div className="flex items-center justify-between mb-3">
-            <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <Mail className="w-4 h-4 text-emerald-400" />
-              Email Records (Required for Business Email)
-            </h4>
-            <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
-              Required for Email
-            </span>
-          </div>
-          <p className="text-xs text-slate-400 mb-3 leading-relaxed">
-            ইমেইল গ্রহণ (Receive) ও পাঠাতে (Send) আপনার ডোমেইনে এই রেকর্ডগুলো যুক্ত করুন:
-          </p>
-          <div className="overflow-x-auto mb-4">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400">
-                  <th className="pb-2 font-semibold">Type</th>
-                  <th className="pb-2 font-semibold">Host / Name</th>
-                  <th className="pb-2 font-semibold">Mail Server / Value</th>
-                  <th className="pb-2 font-semibold">Priority</th>
-                  <th className="pb-2 font-semibold">TTL</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/50 text-slate-300">
-                <tr>
-                  <td className="py-2.5 font-mono text-emerald-400 font-bold">MX</td>
-                  <td className="py-2.5 font-mono">
-                    <span className="inline-flex items-center gap-1.5">
-                      @
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard('@', 'mx_host')}
-                        className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
-                        title="Copy Host"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-white font-semibold">
-                    <span className="inline-flex items-center gap-1.5">
-                      mx1.socialagent.site
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard('mx1.socialagent.site', 'mx_val')}
-                        className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
-                        title="Copy Target"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-emerald-400 font-bold">
-                    <span className="inline-flex items-center gap-1.5">
-                      10
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard('10', 'mx_prio')}
-                        className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
-                        title="Copy Priority"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-slate-400">Automatic</td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 font-mono text-emerald-400 font-bold">TXT</td>
-                  <td className="py-2.5 font-mono">
-                    <span className="inline-flex items-center gap-1.5">
-                      @
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard('@', 'txt_host')}
-                        className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
-                        title="Copy Host"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-slate-300">
-                    <span className="inline-flex items-center gap-1.5">
-                      v=spf1 include:relay.socialagent.site ~all
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard('v=spf1 include:relay.socialagent.site ~all', 'txt_val')}
-                        className="text-slate-500 hover:text-white p-0.5 rounded hover:bg-slate-800 transition-colors"
-                        title="Copy Value"
-                      >
-                        <Copy className="w-3 h-3" />
-                      </button>
-                    </span>
-                  </td>
-                  <td className="py-2.5 font-mono text-slate-500">-</td>
-                  <td className="py-2.5 font-mono text-slate-400">Automatic</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          {/* Quick Location Note */}
-          <div className="bg-slate-950/70 border border-slate-800/80 rounded-xl p-3 text-[11px] text-slate-300 space-y-1.5">
-            <div>
-              📌 <strong className="text-white">MX Record:</strong> Namecheap-এর ক্ষেত্রে পেজের নিচে <strong className="text-emerald-400">"Mail Settings"</strong> সেকশনে গিয়ে <strong className="text-white">Custom MX</strong> নির্বাচন করে বসান।
-            </div>
-            <div>
-              📌 <strong className="text-white">CNAME &amp; TXT Record:</strong> সাধারণ <strong className="text-emerald-400">"Host Records"</strong> সেকশনে "Add New Record" ক্লিক করে বসান।
-            </div>
-          </div>
-        </div>
-
-        {/* Platform Specific Integration Tabs */}
-        <div className="border-t border-slate-800/80 pt-5">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-3">
-            Supported Website Frameworks:
-          </span>
-          <div className="flex flex-wrap gap-2 mb-4">
-            <button
-              onClick={() => setActiveTab('wordpress')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                activeTab === 'wordpress'
-                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-              }`}
-            >
-              WordPress / WooCommerce
-            </button>
-            <button
-              onClick={() => setActiveTab('laravel')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                activeTab === 'laravel'
-                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-              }`}
-            >
-              Laravel / PHP / Custom Stack
-            </button>
-            <button
-              onClick={() => setActiveTab('nocode')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                activeTab === 'nocode'
-                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:text-white'
-              }`}
-            >
-              Social Agent No-Code Website
-            </button>
-          </div>
-
-          <div className="p-4 bg-slate-950 border border-slate-800/80 rounded-xl text-xs text-slate-300 leading-relaxed">
-            {activeTab === 'wordpress' && (
-              <p>
-                <strong>WordPress / WooCommerce:</strong> You do not need to purchase separate SSL or WAF plugins. Once
-                your domain CNAME points to Social Agent, your site benefits from Social Agent Shield DDoS bot protection and fast
-                static caching automatically. Install the Social Agent WooCommerce plugin from Payments Hub to enable Dual
-                Gateway checkout.
-              </p>
-            )}
-            {activeTab === 'laravel' && (
-              <p>
-                <strong>Laravel / Custom Backend:</strong> Send checkout requests via REST API with your brand domain. Our
-                edge servers protect your checkout URLs and routes from bot attacks, so your server never experiences
-                traffic overload during flash sales.
-              </p>
-            )}
-            {activeTab === 'nocode' && (
-              <p>
-                <strong>Social Agent No-Code Website:</strong> Hosted directly on our global edge network. Subdomain এবং
-                Custom Domain উভয়ই আপনার একই ব্র্যান্ড রো-তে সিঙ্ক হয়ে থাকে। কাস্টম ডোমেইন পয়েন্ট করার সাথে সাথে এটি
-                অটোমেটিক এসএসএল সার্টিফিকেটসহ লাইভ হয়ে যাবে।
-              </p>
-            )}
+          <div className="p-4 bg-slate-950 border border-emerald-500/20 rounded-xl text-xs text-slate-200 leading-relaxed flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <p>
+              আপনার ওয়েবসাইট (WordPress বা কাস্টম যেকোনো সাইট) কানেক্ট করতে আলাদা করে SSL সার্টিফিকেট বা WAF সেটআপ করার দরকার নেই — SSL আমরাই অটোমেটিক দিয়ে দিই। আগে থেকে SSL থাকলেও কোনো কনফ্লিক্ট হবে না। শুধু উপরের CNAME রেকর্ডটি আপনার ডোমেইনে যোগ করুন (Cloudflare DNS ব্যবহার করলে Proxy বন্ধ করে DNS Only রাখুন)।
+            </p>
           </div>
         </div>
       </div>

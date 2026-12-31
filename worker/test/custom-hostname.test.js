@@ -471,3 +471,231 @@ test('brand.js blocks website_url change and delete with 409 while custom domain
   }), env, auth);
   assert.equal(delAllowed.status, 200);
 });
+
+test('SITE_BUILDER_WRITE_ROUTES /nc-admin/custom-hostname forwards auth, cookie, and x-requested-with via NC_MIDDLE_WORKER', async () => {
+  const clientId = '11111111-1111-4111-8111-111111111111';
+  const brandId = '22222222-2222-4222-8222-222222222222';
+  const route = SITE_BUILDER_WRITE_ROUTES.find((r) => r.path === '/nc-admin/custom-hostname');
+  assert.ok(route, 'Expected /nc-admin/custom-hostname proxy route');
+
+  const captured = [];
+  const env = {
+    BRAND_KV: makeKv({
+      [`brand:${BRAND}`]: JSON.stringify({
+        id: brandId,
+        client_id: clientId,
+        brand_unique_code: BRAND,
+        name: 'Neon',
+      }),
+      'brand:99-999999': JSON.stringify({
+        id: 'other-brand-id',
+        client_id: '99999999-9999-4999-8999-999999999999',
+        brand_unique_code: '99-999999',
+        name: 'Foreign',
+      }),
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv(),
+    NC_MIDDLE_WORKER: {
+      async fetch(req) {
+        captured.push({
+          url: req.url,
+          method: req.method,
+          auth: req.headers.get('authorization'),
+          cookie: req.headers.get('cookie'),
+          xRequestedWith: req.headers.get('x-requested-with'),
+          xBrandCode: req.headers.get('x-brand-code'),
+          body: await req.json(),
+        });
+        return new Response(JSON.stringify({ ok: true, hostname_id: 'ch_proxied' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    },
+  };
+
+  for (const action of ['create', 'verify', 'delete']) {
+    const req = new Request('https://socialagent.site/api/site/write/nc-admin/custom-hostname', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: 'session=abc.def.ghi',
+        'x-brand-code': BRAND,
+        'x-requested-with': 'sa-section',
+      },
+    });
+    const res = await route.handler({
+      env,
+      auth: { clientId, token: 'tok-from-session', payload: { client_id: clientId } },
+      request: req,
+      url: new URL(req.url),
+      body: { action, brand_unique_code: BRAND, domain: 'rsgedu.shop' },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.ok, true);
+  }
+
+  assert.equal(captured.length, 3);
+  for (const [idx, action] of ['create', 'verify', 'delete'].entries()) {
+    assert.equal(captured[idx].url, 'https://nocode-middle-worker/api/nc/custom-hostname');
+    assert.equal(captured[idx].method, 'POST');
+    assert.equal(captured[idx].auth, 'Bearer tok-from-session');
+    assert.equal(captured[idx].cookie, 'session=abc.def.ghi');
+    assert.equal(captured[idx].xRequestedWith, 'nc-admin');
+    assert.equal(captured[idx].xBrandCode, BRAND);
+    assert.equal(captured[idx].body.action, action);
+  }
+
+  // Ownership check denies a brand not owned by the caller
+  const denied = await route.handler({
+    env,
+    auth: { clientId, token: 'tok-from-session', payload: { client_id: clientId } },
+    request: new Request('https://socialagent.site/api/site/write/nc-admin/custom-hostname', {
+      method: 'POST',
+      headers: { 'x-brand-code': '99-999999' },
+    }),
+    url: new URL('https://socialagent.site/api/site/write/nc-admin/custom-hostname'),
+    body: { action: 'create', domain: 'evil.example.com' },
+  });
+  assert.equal(denied.status, 403);
+});
+
+test('handleCustomHostname distinguishes app 401 from upstream Cloudflare 401/403 errors', async () => {
+  const env = makeEnv();
+  const unauthRes = await handleCustomHostname(
+    new Request('https://nc-middle.example/api/nc/custom-hostname', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-brand-code': BRAND },
+      body: JSON.stringify({ action: 'create', hostname: 'rsgedu.shop' }),
+    }),
+    env,
+  );
+  assert.equal(unauthRes.status, 401);
+  const unauthBody = await unauthRes.json();
+  assert.equal(unauthBody.ok, false);
+  assert.equal(unauthBody.error, 'auth_required');
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: false,
+    errors: [{ code: 10000, message: 'Authentication required.' }],
+  }), { status: 403, headers: { 'content-type': 'application/json' } });
+  try {
+    const upstreamRes = await handleCustomHostname(request({ action: 'create', hostname: 'rsgedu.shop' }), env);
+    assert.equal(upstreamRes.status, 502);
+    const upstreamBody = await upstreamRes.json();
+    assert.equal(upstreamBody.ok, false);
+    assert.equal(upstreamBody.error, 'upstream_permission_denied');
+    assert.equal(upstreamBody.upstream_status, 403);
+    assert.doesNotMatch(upstreamBody.message, /authentication required/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('deadlock-proof delete clears KV and domain_routes even when CF hostname is 404 or never provisioned', async () => {
+  const env = makeEnv({
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        owner_email: OWNER,
+        status: 'on',
+        subdomain: 'neon.socialagent.site',
+        custom_domains: [],
+        domain_routes: { 'rsgedu.shop': { mode: 'nocode' } },
+      }),
+    }),
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'rsgedu.shop': JSON.stringify({
+        hostname: 'rsgedu.shop',
+        brand_unique_code: BRAND,
+        custom_hostname_id: 'ch_missing',
+        status: 'on',
+      }),
+    }),
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: false,
+    errors: [{ code: 1436, message: 'Not found' }],
+  }), { status: 404, headers: { 'content-type': 'application/json' } });
+  try {
+    const res404 = await handleCustomHostname(request({ action: 'delete', hostname: 'rsgedu.shop' }), env);
+    assert.equal(res404.status, 200);
+    const body404 = await res404.json();
+    assert.equal(body404.ok, true);
+    assert.equal(body404.deleted, true);
+    assert.equal(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('rsgedu.shop'), null);
+    const updatedSite = JSON.parse(await env.NC_POOL_STATE_KV.get(`nc:pool:site:${BRAND}`));
+    assert.equal(Object.prototype.hasOwnProperty.call(updatedSite.domain_routes || {}, 'rsgedu.shop'), false);
+
+    // Unprovisioned hostname (no KV record, no hostname_id) still resolves cleanly
+    const resUnprov = await handleCustomHostname(request({ action: 'delete', hostname: 'never-created.shop' }), env);
+    assert.equal(resUnprov.status, 200);
+    const bodyUnprov = await resUnprov.json();
+    assert.equal(bodyUnprov.ok, true);
+    assert.equal(bodyUnprov.deleted, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sectionSite saveSettings clears custom_domain on subdomain registry keys when disconnecting', async () => {
+  const clientId = '11111111-1111-4111-8111-111111111111';
+  const brandId = '22222222-2222-4222-8222-222222222222';
+  const brandKv = makeKv({
+    [`brand:${clientId}:${brandId}`]: JSON.stringify({
+      id: brandId,
+      client_id: clientId,
+      name: 'Neon',
+      brand_unique_code: BRAND,
+      custom_domain: 'rsgedu.shop',
+    }),
+  });
+  const siteKv = makeKv({
+    [`section:site:${clientId}:${brandId}:settings`]: JSON.stringify({
+      brand_id: brandId,
+      client_id: clientId,
+      brand_unique_code: BRAND,
+      site_name: 'Neon',
+      domain: 'rsgedu.shop',
+      domain_status: 'pending_validation',
+      subdomain: 'neon.socialagent.site',
+    }),
+    'section:site:subdomain:neon.socialagent.site': JSON.stringify({
+      client_id: clientId,
+      brand_id: brandId,
+      brand_unique_code: BRAND,
+      subdomain: 'neon.socialagent.site',
+      custom_domain: 'rsgedu.shop',
+    }),
+    'neon.socialagent.site': JSON.stringify({
+      client_id: clientId,
+      brand_id: brandId,
+      brand_unique_code: BRAND,
+      subdomain: 'neon.socialagent.site',
+      custom_domain: 'rsgedu.shop',
+    }),
+  });
+  const env = { BRAND_KV: brandKv, SOCIAL_AGENT_WEBSITE_SERVICE_KV: siteKv };
+  const saveSettings = SITE_BUILDER_WRITE_ROUTES.find((r) => r.path === '/settings').handler;
+
+  const res = await saveSettings({
+    env,
+    clientId,
+    body: {
+      brand_id: brandId,
+      domain: '',
+      domain_status: 'none',
+      ssl_status: '',
+      custom_hostname_id: '',
+      subdomain: 'neon.socialagent.site',
+    },
+  });
+  assert.equal(res.ok, true);
+  const subKey = JSON.parse(await siteKv.get('section:site:subdomain:neon.socialagent.site'));
+  const bareSubKey = JSON.parse(await siteKv.get('neon.socialagent.site'));
+  assert.equal(subKey.custom_domain, '');
+  assert.equal(bareSubKey.custom_domain, '');
+});
+

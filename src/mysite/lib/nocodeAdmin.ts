@@ -747,6 +747,34 @@ export function ncCreateLiveRoom(
   });
 }
 
+export function ncMintLiveJoinLink(
+  site: NcSiteRef | null,
+  payload: {
+    course_id: string;
+    live_class_id?: string;
+    meeting_id?: string;
+    role?: 'host' | 'speaker' | 'listener';
+    name?: string;
+    email?: string;
+    ttl_minutes?: number;
+  },
+) {
+  return ncRequest<{
+    ok?: boolean;
+    join_url?: string;
+    token?: string;
+    expires_at?: number;
+    ttl_minutes?: number;
+    meeting_id?: string;
+    message?: string;
+    error?: string;
+  }>('/api/nc/v1/admin/live/teacher-link', {
+    method: 'POST',
+    site,
+    body: payload,
+  });
+}
+
 export function ncGetEdtechQuota(site: NcSiteRef | null) {
   return ncRequest<{ ok?: boolean; brand_unique_code?: string; kv_key?: string; quota?: NcEdtechQuota; integrations?: Record<string, any>; message?: string }>(
     '/api/nc/v1/admin/edtech/quota',
@@ -910,6 +938,7 @@ export default {
   ncDeleteExam,
   ncUploadEdtechMedia,
   ncDeleteEdtechMedia,
+  ncMintLiveJoinLink,
   ncGetEdtechQuota,
   ncStreamDirectUpload,
   ncUploadToDirectUrl,

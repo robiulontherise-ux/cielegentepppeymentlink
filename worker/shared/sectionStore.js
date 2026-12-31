@@ -101,7 +101,7 @@ function flag(value, fallback = false) {
 }
 
 function safeUrl(value) {
-  const raw = text(value, 500);
+  const raw = text(value, 2048);
   if (!raw) return '';
   if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
   try {

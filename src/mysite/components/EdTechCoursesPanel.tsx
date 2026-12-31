@@ -40,6 +40,7 @@ import {
   ncIsSiteConfigured,
   ncListCourses,
   ncListExams,
+  ncMintLiveJoinLink,
   ncPresignEdtechR2Upload,
   ncSaveCourse,
   ncSaveExam,
@@ -366,6 +367,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [liveMeetingId, setLiveMeetingId] = useState('');
   const [savingLive, setSavingLive] = useState(false);
   const [startingLiveId, setStartingLiveId] = useState<string | null>(null);
+  const [joiningLiveId, setJoiningLiveId] = useState<string | null>(null);
+  const [readyLiveLink, setReadyLiveLink] = useState<{ id: string; url: string } | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
   const [liveNowTick, setLiveNowTick] = useState(() => Date.now());
@@ -593,6 +596,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           schedule_at: entry.schedule_at || '',
           join_url: entry.join_url || '',
           replay_url: entry.replay_url || '',
+          meeting_id: entry.meeting_id || '',
         }))
       : ((selectedCourse.live_class?.title || selectedCourse.live_class?.schedule_at || selectedCourse.live_class?.join_url || selectedCourse.live_class?.replay_url)
           ? [{
@@ -1611,6 +1615,45 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setLiveError(err?.message || 'Could not start live class right now.');
     } finally {
       setStartingLiveId(null);
+    }
+  };
+
+  const handleOpenLiveEntry = async (entry: EdTechLiveClass) => {
+    if (!selectedCourse) return;
+    setJoiningLiveId(entry.id);
+    setLiveError(null);
+    setLiveSuccess(null);
+    try {
+      const res = await ncMintLiveJoinLink(siteRef, {
+        course_id: selectedCourse.course_id,
+        live_class_id: entry.id,
+        ...(entry.meeting_id ? { meeting_id: entry.meeting_id } : {}),
+        role: 'host',
+      });
+      const freshUrl = res.ok ? safeHttpsUrl(res.data?.join_url || '') : '';
+      if (!freshUrl) {
+        const errMsg = res.data?.message || res.data?.error || 'Could not generate a fresh live classroom link.';
+        setLiveError(errMsg);
+        return;
+      }
+      setLiveClasses((prev) => prev.map((item) => (
+        item.id === entry.id
+          ? {
+              ...item,
+              join_url: freshUrl,
+              ...(res.data?.meeting_id ? { meeting_id: String(res.data.meeting_id) } : {}),
+            }
+          : item
+      )));
+      setReadyLiveLink({ id: entry.id, url: freshUrl });
+      const popup = window.open(freshUrl, '_blank', 'noopener,noreferrer');
+      if (!popup) {
+        setLiveSuccess('Fresh live classroom link is ready. Click "Open Classroom" below if your browser blocked the popup.');
+      }
+    } catch (err: any) {
+      setLiveError(err?.message || 'Could not open live classroom right now.');
+    } finally {
+      setJoiningLiveId(null);
     }
   };
 
@@ -3193,27 +3236,61 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                 </div>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {safeHttpsUrl(entry.join_url) ? (
-                                  <a
-                                    href={safeHttpsUrl(entry.join_url)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <ExternalLink className="w-3 h-3" />
-                                    <span>Start / Join Live Class</span>
-                                  </a>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    disabled={startingLiveId === entry.id || savingLive}
-                                    onClick={() => void handleStartLiveEntry(entry)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                  >
-                                    {startingLiveId === entry.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
-                                    <span>{startingLiveId === entry.id ? 'Starting…' : 'Start / Join Live Class'}</span>
-                                  </button>
-                                )}
+                                {(() => {
+                                  const existingUrl = safeHttpsUrl(entry.join_url);
+                                  const isInternalLive = existingUrl.includes('/api/nc/v1/live/join') || existingUrl.includes('/live/join');
+                                  const canMintFresh = Boolean(entry.meeting_id || isInternalLive);
+                                  if (canMintFresh) {
+                                    return (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={joiningLiveId === entry.id || savingLive}
+                                          onClick={() => void handleOpenLiveEntry(entry)}
+                                          className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                        >
+                                          {joiningLiveId === entry.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <ExternalLink className="w-3 h-3" />}
+                                          <span>{joiningLiveId === entry.id ? 'Opening…' : 'Start / Join Live Class'}</span>
+                                        </button>
+                                        {readyLiveLink?.id === entry.id && (
+                                          <a
+                                            href={readyLiveLink.url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                          >
+                                            <ExternalLink className="w-3 h-3" />
+                                            <span>Open Classroom</span>
+                                          </a>
+                                        )}
+                                      </>
+                                    );
+                                  }
+                                  if (existingUrl) {
+                                    return (
+                                      <a
+                                        href={existingUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <ExternalLink className="w-3 h-3" />
+                                        <span>Start / Join Live Class</span>
+                                      </a>
+                                    );
+                                  }
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={startingLiveId === entry.id || savingLive}
+                                      onClick={() => void handleStartLiveEntry(entry)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                    >
+                                      {startingLiveId === entry.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Radio className="w-3 h-3" />}
+                                      <span>{startingLiveId === entry.id ? 'Starting…' : 'Start / Join Live Class'}</span>
+                                    </button>
+                                  );
+                                })()}
                                 <button
                                   type="button"
                                   onClick={() => handleEditLiveClass(entry)}

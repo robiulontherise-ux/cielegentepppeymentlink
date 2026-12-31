@@ -345,14 +345,16 @@ function randomSecret(byteLength = 32) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
+const MAX_SAFE_URL_LENGTH = 2048;
+
 function safeHttpsUrl(value) {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, 500);
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed.slice(0, MAX_SAFE_URL_LENGTH);
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, 500);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.toString().slice(0, MAX_SAFE_URL_LENGTH);
   } catch {
     return '';
   }
@@ -1931,7 +1933,8 @@ export async function handleAdminLiveRoom(request, env) {
   let joinUrl = safeHttpsUrl(result.join_link || result.link || result.url || '');
   // Cloudflare RealtimeKit POST .../meetings returns { result: { id, title } } without a join_link.
   // When no external link is present, mint a signed private teacher join URL when HMAC_SECRET + course_id exist.
-  if (!joinUrl && meetingId && roomCourseId && env?.HMAC_SECRET) {
+  const hmacSecret = String(env?.HMAC_SECRET || env?.hmac_secret || '');
+  if (!joinUrl && meetingId && roomCourseId && hmacSecret) {
     const built = buildTeacherJoinClaims({
       brand: check.brandCode,
       courseId: roomCourseId,
@@ -1943,7 +1946,7 @@ export async function handleAdminLiveRoom(request, env) {
       liveClassId: roomLiveId,
     });
     if (built.ok) {
-      const token = await signTeacherJoinToken(built.claims, String(env.HMAC_SECRET));
+      const token = await signTeacherJoinToken(built.claims, hmacSecret);
       if (token) {
         const base = String(env.MIDDLE_WORKER_URL || new URL(request.url).origin);
         joinUrl = teacherJoinUrl(base, token);
@@ -3089,7 +3092,7 @@ export async function handleGetPublicMedia(env, objectKey, request = null) {
 
 async function requireOwnedSite(request, env) {
   const auth = await authenticateUser(request, env);
-  if (!auth) return { error: json({ message: 'Authentication required.' }, 401, request, env) };
+  if (!auth) return { error: json({ ok: false, error: 'auth_required', message: 'Authentication required.' }, 401, request, env) };
 
   // x-brand-code is preferred; x-site-host (subdomain / custom domain) is resolved through the
   // hostname registry so the dashboard can call this API without knowing the brand code.
@@ -4703,7 +4706,8 @@ export async function handleCustomHostname(request, env) {
       await removeServiceHost(env, hostname).catch(() => {});
     }
     const currentDomains = Array.isArray(check.site.custom_domains) ? check.site.custom_domains : [];
-    if (currentDomains.includes(hostname)) {
+    const hasRouteEntry = Boolean(check.site.domain_routes && Object.prototype.hasOwnProperty.call(check.site.domain_routes, hostname));
+    if (currentDomains.some((item) => normalizeCustomHostname(item) === hostname) || hasRouteEntry) {
       const nextDomains = currentDomains.filter((item) => normalizeCustomHostname(item) !== hostname);
       const nextRoutes = { ...(check.site.domain_routes || {}) };
       delete nextRoutes[hostname];
@@ -4759,9 +4763,17 @@ export async function handleCustomHostname(request, env) {
     const response = await fetch(spec.url, spec.init);
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.success !== true) {
+      const rawMsg = String(data.errors?.[0]?.message || '').trim();
+      const isUpstreamAuth = response.status === 401 || response.status === 403;
+      const errCode = isUpstreamAuth ? 'upstream_permission_denied' : 'upstream_hostname_error';
+      const safeMsg = isUpstreamAuth
+        ? `Domain provider rejected the request (HTTP ${response.status})${rawMsg ? `: ${rawMsg}` : '. Check provider permissions.'}`
+        : (rawMsg || `Domain provider request failed (HTTP ${response.status}).`);
       return json({
         ok: false,
-        message: data.errors?.[0]?.message || 'Cloudflare Custom Hostname request failed.',
+        error: errCode,
+        upstream_status: response.status,
+        message: safeMsg.replace(/\bauthentication required\.?\b/gi, 'provider authorization denied'),
       }, 502, request, env);
     }
     const summary = summarizeCustomHostname(data);
@@ -5234,6 +5246,14 @@ export async function handleAdminTeacherJoinLink(request, env) {
   const state = await readBrandKv(env, edtechRoomKeys.room(check.brandCode, courseId), emptyRoomState());
   const presence = roomPresenceView(state);
   const role = requestedRole === 'speaker' && presence.speaker_full ? 'listener' : requestedRole;
+  const requestedMeetingId = String(body.meeting_id || '').trim();
+  const requestedLiveClassId = String(body.live_class_id || '').trim();
+  let resolvedMeetingId = requestedMeetingId;
+  if (!resolvedMeetingId && requestedLiveClassId) {
+    const course = await readBrandKv(env, courseKeys.course(check.brandCode, courseId), null);
+    const roomCtx = resolveLiveRoomContext(course, requestedLiveClassId);
+    resolvedMeetingId = roomCtx.meetingId || '';
+  }
   const built = buildTeacherJoinClaims({
     brand: check.brandCode,
     courseId,
@@ -5241,15 +5261,17 @@ export async function handleAdminTeacherJoinLink(request, env) {
     name: body.name || check.auth?.email || '',
     email: body.email || '',
     ttlMinutes: body.ttl_minutes,
+    meetingId: resolvedMeetingId,
+    liveClassId: requestedLiveClassId,
   });
   if (!built.ok) return json({ message: 'The join link could not be created.' }, 400, request, env);
-  const secret = String(env?.HMAC_SECRET || '');
+  const secret = String(env?.HMAC_SECRET || env?.hmac_secret || '');
   if (!secret) {
     return json({
       ok: false,
       configured: false,
       state: 'clean_setup',
-      message: 'HMAC_SECRET is not configured on the Middle Worker.',
+      message: 'Signing secret is not configured.',
     }, 503, request, env);
   }
   const token = await signTeacherJoinToken(built.claims, secret);
@@ -5386,7 +5408,7 @@ async function mintLiveParticipantToken(env, { meetingId, name, role, participan
 export async function handleLiveJoin(request, env, url) {
   const isHtml = wantsLiveHtmlResponse(request, url);
   const token = url.searchParams.get('token') || '';
-  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || ''));
+  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || env?.hmac_secret || ''));
   if (!verified.ok) {
     if (isHtml) {
       return classroomHtmlResponse(renderLiveClassroomErrorPage({
@@ -5478,7 +5500,7 @@ export async function handleLivePing(request, env, url) {
     body = {};
   }
   const token = String(url?.searchParams?.get('token') || body.token || '').trim();
-  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || ''));
+  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || env?.hmac_secret || ''));
   if (!verified.ok) {
     return json({ ok: false, error: verified.error, message: 'This join link is not valid or has expired.' }, 403, request, env);
   }

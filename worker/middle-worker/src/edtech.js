@@ -58,7 +58,7 @@ function int(value, fallback = 0, max = 1000000) {
 }
 
 function safeUrl(value) {
-  const raw = text(value, 500);
+  const raw = text(value, 2048);
   if (!raw) return '';
   if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
   try {

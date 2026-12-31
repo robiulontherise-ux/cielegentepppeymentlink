@@ -673,7 +673,10 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const existingSubIsNoCode = String(existingSubBare.mode || existingSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
     || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode';
 
-  const resolvedCustomDomain = host || normalizeHostnameValue(existingSubInternal.custom_domain || existingSubBare.custom_domain || '') || '';
+  const disconnectingCustomDomain = !host && Boolean(previousSettings?.domain || previousDomain?.hostname);
+  const resolvedCustomDomain = host
+    || (disconnectingCustomDomain ? '' : normalizeHostnameValue(existingSubInternal.custom_domain || existingSubBare.custom_domain || ''))
+    || '';
 
   const internal = {
     client_id: clientId,
@@ -751,7 +754,9 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
         record.mode = 'nocode';
         record.site_mode = 'nocode';
         record.subdomain = subdomain;
-        record.custom_domain = host || normalizeHostnameValue(existing.custom_domain || '') || '';
+        record.custom_domain = host
+          || (disconnectingCustomDomain ? '' : normalizeHostnameValue(existing.custom_domain || ''))
+          || '';
         if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
         else delete record.client_worker_url;
       } else {
@@ -2079,6 +2084,16 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     method: 'POST',
     path: '/nc-admin/live/room',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/live/room'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/live/teacher-link',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/live/teacher-link'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/custom-hostname',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/custom-hostname'),
   },
   { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
   {

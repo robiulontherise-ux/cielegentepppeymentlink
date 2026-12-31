@@ -11,6 +11,8 @@ import {
 import {
   handleAccountCourseLiveJoin,
   handleAdminLiveRoom,
+  handleAdminSaveCourse,
+  handleAdminTeacherJoinLink,
   handleLiveJoin,
   handleLivePing,
 } from '../middle-worker/src/index.js';
@@ -493,3 +495,131 @@ test('handleAdminLiveRoom mints host token with meeting_id and student live-join
     globalThis.fetch = origFetch;
   }
 });
+
+test('realistic >500-char signed join_url from handleAdminLiveRoom survives handleAdminSaveCourse and opens Live Classroom HTML (200)', async () => {
+  const longEmail = 'robiulontherise@gmail.com';
+  const uuidMeetingId = '123e4567-e89b-42d3-a456-426614174000';
+  const teacherJwt = await signJwt({
+    iss: 'social-agent',
+    sub: longEmail,
+    email: longEmail,
+    brand_unique_code: BRAND,
+    client_id: 'client-1',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  }, JWT_SECRET);
+
+  const env = makeEnv({}, {
+    [`brand:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, subdomain: 'demo', owner_email: longEmail, client_id: 'client-1', status: 'on' }),
+    [`owner:${longEmail}:sites`]: JSON.stringify([BRAND]),
+    [`site:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: longEmail, client_id: 'client-1', status: 'active' }),
+  });
+  await env.NC_POOL_STATE_KV.put(`nc:pool:site:${BRAND}`, JSON.stringify({
+    brand_unique_code: BRAND,
+    client_id: 'client-1',
+    hostname: 'demo.socialagent.site',
+    owner_email: longEmail,
+    status: 'active',
+  }));
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (reqUrl) => {
+    const urlStr = String(reqUrl);
+    if (urlStr.endsWith('/participants')) {
+      return new Response(JSON.stringify({
+        success: true,
+        result: { token: 'live_classroom_participant_jwt' },
+      }), { status: 201, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      result: { id: uuidMeetingId, title: 'Class #01 — ok' },
+    }), { status: 201, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    const roomRes = await handleAdminLiveRoom(new Request('https://nc-middle.socialagent.site/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${teacherJwt}`,
+        'x-brand-code': BRAND,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Class #01 — ok',
+        course_id: COURSE,
+        live_class_id: 'live-abcde',
+        duration_mins: 60,
+      }),
+    }), env);
+    assert.equal(roomRes.status, 201);
+    const roomBody = await roomRes.json();
+    assert.ok(roomBody.join_url.length > 500, `Expected realistic signed URL > 500 chars, got ${roomBody.join_url.length}`);
+
+    // Persist through handleAdminSaveCourse (which runs normalizeCourseRecord -> safeHttpsUrl)
+    const saveRes = await handleAdminSaveCourse(new Request(`https://nc-middle.socialagent.site/api/nc/v1/admin/courses/${COURSE}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${teacherJwt}`,
+        'x-brand-code': BRAND,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        course_id: COURSE,
+        title: 'Course 1',
+        live_classes: [{
+          id: 'live-abcde',
+          title: 'Class #01 — ok',
+          schedule_at: new Date().toISOString(),
+          join_url: roomBody.join_url,
+          meeting_id: uuidMeetingId,
+        }],
+      }),
+    }), env, COURSE);
+    assert.equal(saveRes.status, 200);
+    const saveBody = await saveRes.json();
+    const persistedJoinUrl = saveBody.course.live_classes[0].join_url;
+    assert.equal(persistedJoinUrl, roomBody.join_url, 'Signed join_url must NOT be truncated when saving course');
+
+    // Fetch exact persisted join_url as a browser
+    const joinParsed = new URL(persistedJoinUrl);
+    const joinRes = await handleLiveJoin(new Request(persistedJoinUrl, {
+      headers: { accept: 'text/html,application/xhtml+xml' },
+    }), env, joinParsed);
+    assert.equal(joinRes.status, 200);
+    assert.match(joinRes.headers.get('content-type') || '', /^text\/html/i);
+    const html = await joinRes.text();
+    assert.doesNotMatch(html, /Live Classroom Link Expired/i);
+    assert.match(html, /btn-join/);
+    assert.match(html, /live_classroom_participant_jwt/);
+
+    // Minting a fresh host link via handleAdminTeacherJoinLink also opens with HTTP 200
+    const refreshRes = await handleAdminTeacherJoinLink(new Request('https://nc-middle.socialagent.site/api/nc/v1/admin/live/teacher-link', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${teacherJwt}`,
+        'x-brand-code': BRAND,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        course_id: COURSE,
+        live_class_id: 'live-abcde',
+        meeting_id: uuidMeetingId,
+        role: 'host',
+      }),
+    }), env);
+    assert.equal(refreshRes.status, 201);
+    const refreshBody = await refreshRes.json();
+    assert.equal(refreshBody.ok, true);
+    const freshJoinUrl = new URL(refreshBody.join_url);
+    const freshJoinRes = await handleLiveJoin(new Request(refreshBody.join_url, {
+      headers: { accept: 'text/html' },
+    }), env, freshJoinUrl);
+    assert.equal(freshJoinRes.status, 200);
+    const freshHtml = await freshJoinRes.text();
+    assert.doesNotMatch(freshHtml, /Live Classroom Link Expired/i);
+    assert.match(freshHtml, /btn-join/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
