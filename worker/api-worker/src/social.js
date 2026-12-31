@@ -266,20 +266,31 @@ export function countConfiguredSocialChannels(config) {
 }
 
 export async function readAllowedSocialChannels(env, clientId, now = Date.now()) {
-  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV;
-  if (!kv || typeof kv.get !== 'function' || !clientId) return BASE_SOCIAL_CHANNELS;
+  const rawClientId = String(clientId || '').trim();
+  if (!rawClientId) return BASE_SOCIAL_CHANNELS;
+  const keys = [`client:${rawClientId}:services`];
+  const lower = rawClientId.toLowerCase();
+  if (lower !== rawClientId) keys.push(`client:${lower}:services`);
+  const kvs = [env?.BRAND_KV, env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV].filter((kv) => kv && typeof kv.get === 'function');
+  if (!kvs.length) return BASE_SOCIAL_CHANNELS;
   try {
-    const raw = await kv.get(`client:${String(clientId).trim().toLowerCase()}:services`);
-    const doc = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
-    if (!doc || typeof doc !== 'object') return BASE_SOCIAL_CHANNELS;
-    const map = doc.services && typeof doc.services === 'object' ? doc.services : doc;
-    const extra = map.extra_channel;
-    if (!extra || typeof extra !== 'object') return BASE_SOCIAL_CHANNELS;
-    if (extra.status !== 'on' && extra.active !== true) return BASE_SOCIAL_CHANNELS;
-    const expires = Date.parse(extra.expires_at || '');
-    if (Number.isFinite(expires) && expires <= now) return BASE_SOCIAL_CHANNELS;
-    const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
-    return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
+    for (const kv of kvs) {
+      for (const key of keys) {
+        const raw = await kv.get(key);
+        if (!raw) continue;
+        const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!doc || typeof doc !== 'object') continue;
+        const map = doc.services && typeof doc.services === 'object' ? doc.services : doc;
+        const extra = map.extra_channel;
+        if (!extra || typeof extra !== 'object') continue;
+        if (extra.status !== 'on' && extra.active !== true) continue;
+        const expires = Date.parse(extra.expires_at || '');
+        if (Number.isFinite(expires) && expires <= now) continue;
+        const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
+        return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
+      }
+    }
+    return BASE_SOCIAL_CHANNELS;
   } catch {
     return BASE_SOCIAL_CHANNELS;
   }

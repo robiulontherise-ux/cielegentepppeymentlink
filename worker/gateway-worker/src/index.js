@@ -428,8 +428,8 @@ async function handleCapiPing(request, env, record, ctx, url) {
     hostname: url.hostname,
   };
 
-  const brandKey = String(record?.brand_unique_code || record?.brand_id || url.hostname || '').trim();
-  const clientId = String(record?.client_id || '').trim();
+  const brandKey = String(record?.brandUniqueCode || record?.record?.brand_unique_code || record?.record?.brand_id || record?.brand_unique_code || record?.brand_id || url.hostname || '').trim();
+  const clientId = String(record?.record?.client_id || record?.client_id || '').trim();
   const quotaBefore = await readCapiQuotaStatus(env, brandKey, { clientId }).catch(() => null);
   if (quotaBefore && quotaBefore.exceeded) {
     return json({

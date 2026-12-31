@@ -173,9 +173,25 @@ export async function closeInvoice(env, brandCode, invoiceNo, status = 'cancelle
 
 export function publicInvoice(invoice) {
   if (!invoice) return null;
+  const isPaid = invoice.status === 'paid';
   const links = invoice.links && typeof invoice.links === 'object' ? invoice.links : {};
   const delivery = invoice.delivery && typeof invoice.delivery === 'object' ? invoice.delivery : {};
   const deliveryHidden = invoice.delivery_hidden === true || invoice.product_type === 'digital';
+  const rawOrderItems = Array.isArray(invoice.order_items) && invoice.order_items.length > 0
+    ? invoice.order_items
+    : (Array.isArray(invoice.cart_items)
+      ? invoice.cart_items.map((item) => {
+          const qty = Math.max(1, Math.trunc(Number(item?.qty ?? 1) || 1));
+          const unitPrice = Number(item?.unit_price ?? item?.price) || 0;
+          return {
+            ...item,
+            variant_label: String(item?.variant_label || item?.label || item?.name || item?.variant_id || 'Item'),
+            unit_price: unitPrice,
+            qty,
+            line_total: Number(item?.line_total ?? unitPrice * qty) || 0,
+          };
+        })
+      : []);
   return {
     invoice_no: invoice.invoice_no,
     order_id: invoice.order_id,
@@ -193,12 +209,12 @@ export function publicInvoice(invoice) {
     delivery_hidden: deliveryHidden,
     delivery_fee: deliveryHidden ? 0 : Number(invoice.delivery_fee ?? invoice.delivery_charge ?? invoice.courier_charge ?? 0),
     delivery_charge: deliveryHidden ? 0 : Number(invoice.delivery_charge ?? invoice.delivery_fee ?? invoice.courier_charge ?? 0),
-    order_items: Array.isArray(invoice.order_items) ? invoice.order_items : [],
+    order_items: rawOrderItems,
     coupon_code: invoice.coupon_code || '',
     coupon_discount: Number(invoice.coupon_discount || 0),
     breakdown_lines: Array.isArray(invoice.breakdown_lines) ? invoice.breakdown_lines : [],
     advance_amount: Number(invoice.advance_amount || 0),
-    paid_amount: invoice.status === 'paid' ? Number(invoice.paid_amount ?? invoice.payable_amount ?? 0) : 0,
+    paid_amount: isPaid ? Number(invoice.paid_amount ?? invoice.payable_amount ?? 0) : 0,
     total_amount: invoice.total_amount,
     payable_amount: invoice.payable_amount,
     cod_due: Number(invoice.cod_due ?? 0),
@@ -221,11 +237,17 @@ export function publicInvoice(invoice) {
     gateway_trx_id: invoice.gateway_trx_id || '',
     created_at: invoice.created_at || '',
     paid_at: invoice.paid_at || '',
-    links: {
-      telegram_link: links.telegram_link || '',
-      facebook_group_link: links.facebook_group_link || '',
-      google_drive_link: links.google_drive_link || delivery.drive_url || '',
-    },
+    links: isPaid
+      ? {
+          telegram_link: links.telegram_link || '',
+          facebook_group_link: links.facebook_group_link || '',
+          google_drive_link: links.google_drive_link || delivery.drive_url || '',
+        }
+      : {
+          telegram_link: '',
+          facebook_group_link: '',
+          google_drive_link: '',
+        },
   };
 }
 

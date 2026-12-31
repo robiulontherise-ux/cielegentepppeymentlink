@@ -256,10 +256,10 @@ function renderOrderItems(items, currency) {
   if (!list.length) return '';
   const rows = list.map((item) => {
     const img = safeHttpsImg(item?.image_url);
-    const label = String(item?.variant_label || item?.label || item?.variant_id || 'Item');
+    const label = String(item?.variant_label || item?.label || item?.name || item?.variant_id || 'Item');
     const size = String(item?.size || '').trim();
     const qty = Math.max(1, Math.trunc(Number(item?.qty ?? 1) || 1));
-    const unitPrice = Number(item?.unit_price) || 0;
+    const unitPrice = Number(item?.unit_price ?? item?.price) || 0;
     const lineTotal = Number(item?.line_total ?? unitPrice * qty) || 0;
     return `<div class="order-item-row">
       ${img ? `<img class="order-item-thumb" src="${escapeHtml(img)}" alt="${escapeHtml(label)}" loading="lazy" />` : ''}
@@ -641,6 +641,10 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
         <dt>Invoice</dt><dd>${escapeHtml(publicData.invoice_no)}</dd>
         <dt>Brand</dt><dd>${escapeHtml(publicData.brand_unique_code)}</dd>
         <dt>Status</dt><dd>${escapeHtml(publicData.status || 'pending')}</dd>
+        ${publicData.customer_name ? `<dt>Customer</dt><dd>${escapeHtml(publicData.customer_name)}</dd>` : ''}
+        ${publicData.customer_email ? `<dt>Email</dt><dd>${escapeHtml(publicData.customer_email)}</dd>` : ''}
+        ${publicData.customer_phone ? `<dt>Phone</dt><dd>${escapeHtml(publicData.customer_phone)}</dd>` : ''}
+        ${publicData.customer_address ? `<dt>Address</dt><dd>${escapeHtml(publicData.customer_address)}</dd>` : ''}
       </dl>
       ${zoneSelectHtml}
       ${couponHtml}
@@ -1120,9 +1124,9 @@ export function renderPaidPage({ invoice, brand, reportOrigin = 'https://sociala
   // EdTech / course delivery goes straight to the gated page. An external merchant
   // link is auto-opened only when there is nothing else to show on this page.
   const autoRedirect = redirectUrl
-    ? `<script>setTimeout(function () { window.location.replace(${JSON.stringify(redirectUrl)}); }, 1600);</script>`
+    ? `<script>setTimeout(function () { window.location.replace(${serializeJsonForScript(redirectUrl)}); }, 1600);</script>`
     : (successUrl && !invite && !drive
-      ? `<script>setTimeout(function () { window.location.replace(${JSON.stringify(successUrl)}); }, 1800);</script>`
+      ? `<script>setTimeout(function () { window.location.replace(${serializeJsonForScript(successUrl)}); }, 1800);</script>`
       : '');
 
   const codDueNum = Number(publicData.cod_due ?? 0);

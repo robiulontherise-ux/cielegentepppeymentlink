@@ -51,10 +51,27 @@ function brandView(record) {
 }
 
 async function readMergedServices(env, clientId) {
-  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
-  const billing = normalizeServiceStates((await readKvJson(kv, SERVICE_STATES_KEY(clientId), {})) || {});
-  const overlay = normalizeServiceStates((await readKvJson(kv, sectionKey('my', clientId, 'services'), {})) || {});
-  return { services: { ...billing.services, ...overlay.services } };
+  const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const brandKv = env?.BRAND_KV;
+  const rawKey = SERVICE_STATES_KEY(clientId);
+  const lowerKey = SERVICE_STATES_KEY(String(clientId || '').trim().toLowerCase());
+  const readBilling = async (kv) => {
+    if (!kv) return {};
+    const exact = await readKvJson(kv, rawKey, null);
+    if (exact) return normalizeServiceStates(exact).services;
+    if (lowerKey !== rawKey) {
+      const lowered = await readKvJson(kv, lowerKey, null);
+      if (lowered) return normalizeServiceStates(lowered).services;
+    }
+    return {};
+  };
+  const [brandBilling, serviceBilling, overlayDoc] = await Promise.all([
+    readBilling(brandKv),
+    readBilling(serviceKv),
+    readKvJson(serviceKv, sectionKey('my', clientId, 'services'), {}),
+  ]);
+  const overlay = normalizeServiceStates(overlayDoc || {});
+  return { services: { ...brandBilling, ...serviceBilling, ...overlay.services } };
 }
 
 async function readProfile(env, clientId, email) {

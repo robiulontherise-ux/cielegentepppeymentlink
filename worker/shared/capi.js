@@ -465,7 +465,11 @@ export async function readCapiQuotaStatus(env, brandCode, { clientId = '', now =
     }
     if (clientId) {
       try {
-        const rawServices = await kv.get(`client:${String(clientId).trim().toLowerCase()}:services`);
+        const rawClientId = String(clientId).trim();
+        let rawServices = await kv.get(`client:${rawClientId}:services`);
+        if (!rawServices && rawClientId.toLowerCase() !== rawClientId) {
+          rawServices = await kv.get(`client:${rawClientId.toLowerCase()}:services`);
+        }
         const servicesDoc = rawServices ? (typeof rawServices === 'string' ? JSON.parse(rawServices) : rawServices) : null;
         extraPacks = activeExtraCapiPacks(servicesDoc, now);
       } catch {

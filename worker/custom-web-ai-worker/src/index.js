@@ -176,11 +176,11 @@ export async function checkOrigin(env, record, request) {
       brandId: record.brand_id,
     }));
   }
-  if (isHostRegistered(host, hosts)) return { ok: true, host, error: '' };
-  return { ok: false, host, error: DOMAIN_ERROR };
+  if (isHostRegistered(host, hosts)) return { ok: true, host, hosts, error: '' };
+  return { ok: false, host, hosts, error: DOMAIN_ERROR };
 }
 
-function corsFor(record, request) {
+function corsFor(record, request, allowedHosts = null) {
   const origin = request.headers.get('origin') || '';
   if (!origin) return {};
   let host = '';
@@ -189,7 +189,8 @@ function corsFor(record, request) {
   } catch {
     return {};
   }
-  if (!isHostRegistered(host, record?.registered_hostnames || [])) return {};
+  const hosts = Array.isArray(allowedHosts) ? allowedHosts : (record?.registered_hostnames || []);
+  if (!isHostRegistered(host, hosts)) return {};
   return {
     'access-control-allow-origin': origin,
     'access-control-allow-headers': 'content-type',
@@ -198,8 +199,30 @@ function corsFor(record, request) {
   };
 }
 
-function withCors(response, record, request) {
-  const headers = corsFor(record, request);
+function preflightCorsHeaders(request) {
+  const origin = request.headers.get('origin') || '';
+  if (!origin) return { 'cache-control': 'no-store' };
+  try {
+    const parsed = new URL(origin);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
+      return { 'cache-control': 'no-store' };
+    }
+  } catch {
+    return { 'cache-control': 'no-store' };
+  }
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'access-control-max-age': '86400',
+    vary: 'Origin',
+    'cache-control': 'no-store',
+  };
+}
+
+function withCors(response, record, request, allowedHosts = null) {
+  const headers = corsFor(record, request, allowedHosts);
   if (!Object.keys(headers).length) return response;
   const merged = new Headers(response.headers);
   for (const [key, value] of Object.entries(headers)) merged.set(key, value);
@@ -280,7 +303,7 @@ async function handleWidget(request, env) {
   const config = agent && typeof agent.config === 'object' ? agent.config : {};
   const script = widgetScript({
     publicId: record.public_id,
-    apiBase: '/api/web-agent',
+    apiBase: `${url.origin}/api/web-agent`,
     name: config.agentName || config.name || 'AI Assistant',
     color: config.themeColor || config.color || '#10b981',
     position: config.widgetPosition || config.position || 'right',
@@ -301,12 +324,13 @@ async function gate(env, request, { key = '' } = {}) {
       ok: false,
       response: jsonError(403, origin.error, 'This domain is not registered for this brand.'),
       record,
+      allowed_hosts: origin.hosts,
     };
   }
   const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '').split(',')[0].trim();
   const limited = rateLimit(`${record.public_id}:${ip || 'unknown'}`, { limit: rateLimitValue(env) });
   if (!limited.ok) {
-    return { ok: false, response: jsonError(429, 'rate_limited', 'Too many requests. Please slow down.'), record };
+    return { ok: false, response: jsonError(429, 'rate_limited', 'Too many requests. Please slow down.'), record, allowed_hosts: origin.hosts };
   }
   const status = await callAiWorker(env, '/internal/ai/credits/status', AI_ACTIONS.CREDITS_STATUS, {
     brand: record.brand_unique_code,
@@ -314,16 +338,16 @@ async function gate(env, request, { key = '' } = {}) {
     brand_id: record.brand_id,
   });
   if (!status.ok) {
-    return { ok: false, response: jsonError(503, 'ai_worker_unavailable', 'The AI service is unavailable.'), record };
+    return { ok: false, response: jsonError(503, 'ai_worker_unavailable', 'The AI service is unavailable.'), record, allowed_hosts: origin.hosts };
   }
   if (status.data?.service_on === false) {
-    return { ok: false, response: jsonError(403, 'service_disabled', 'The AI agent is switched off for this brand.'), record };
+    return { ok: false, response: jsonError(403, 'service_disabled', 'The AI agent is switched off for this brand.'), record, allowed_hosts: origin.hosts };
   }
   const credits = Number(status.data?.credits?.credits);
   if (Number.isFinite(credits) && credits <= 0) {
-    return { ok: false, response: jsonError(402, 'insufficient_credits', 'This brand has no AI reply credits left.'), record };
+    return { ok: false, response: jsonError(402, 'insufficient_credits', 'This brand has no AI reply credits left.'), record, allowed_hosts: origin.hosts };
   }
-  return { ok: true, record, origin_host: origin.host, credits: status.data?.credits || null };
+  return { ok: true, record, origin_host: origin.host, allowed_hosts: origin.hosts, credits: status.data?.credits || null };
 }
 
 // POST /api/web-agent/message
@@ -335,7 +359,7 @@ async function handleMessage(request, env) {
   if (!text) return jsonError(400, 'missing_text', 'text is required.');
 
   const checked = await gate(env, request, { key: body.key });
-  if (!checked.ok) return withCors(checked.response, checked.record || null, request);
+  if (!checked.ok) return withCors(checked.response, checked.record || null, request, checked.allowed_hosts);
 
   const result = await callAiWorker(env, '/internal/ai/web/message', AI_ACTIONS.WEB_MESSAGE, {
     brand: checked.record.brand_unique_code,
@@ -347,7 +371,7 @@ async function handleMessage(request, env) {
   });
   if (!result.ok) {
     const status = result.status === 503 ? 503 : (result.status >= 400 ? result.status : 502);
-    return withCors(jsonError(status, result.error || 'ai_error', 'The AI reply could not be generated.'), checked.record, request);
+    return withCors(jsonError(status, result.error || 'ai_error', 'The AI reply could not be generated.'), checked.record, request, checked.allowed_hosts);
   }
   rememberGuestTurn(env, checked.record.brand_unique_code, guestSessionIdFrom(body), {
     userText: text,
@@ -361,7 +385,7 @@ async function handleMessage(request, env) {
     products: Array.isArray(result.data.products) ? result.data.products : [],
     language: result.data.language || '',
     credits: result.data.credits || null,
-  }), checked.record, request);
+  }), checked.record, request, checked.allowed_hosts);
 }
 
 // POST /api/web-agent/voice
@@ -381,7 +405,7 @@ async function handleVoice(request, env) {
   }
 
   const checked = await gate(env, request, { key: body.key });
-  if (!checked.ok) return withCors(checked.response, checked.record || null, request);
+  if (!checked.ok) return withCors(checked.response, checked.record || null, request, checked.allowed_hosts);
 
   const result = await callAiWorker(env, '/internal/ai/web/voice', AI_ACTIONS.WEB_VOICE, {
     brand: checked.record.brand_unique_code,
@@ -393,7 +417,7 @@ async function handleVoice(request, env) {
   });
   if (!result.ok) {
     const status = result.status === 503 ? 503 : (result.status >= 400 ? result.status : 502);
-    return withCors(jsonError(status, result.error || 'ai_error', 'The voice reply could not be generated.'), checked.record, request);
+    return withCors(jsonError(status, result.error || 'ai_error', 'The voice reply could not be generated.'), checked.record, request, checked.allowed_hosts);
   }
   rememberGuestTurn(env, checked.record.brand_unique_code, guestSessionIdFrom(body), {
     transcript: result.data.transcript || '',
@@ -407,7 +431,7 @@ async function handleVoice(request, env) {
     reply: result.data.reply || '',
     products: Array.isArray(result.data.products) ? result.data.products : [],
     credits: result.data.credits || null,
-  }), checked.record, request);
+  }), checked.record, request, checked.allowed_hosts);
 }
 
 async function handleHealth(env) {
@@ -450,7 +474,7 @@ export async function handleRequest(request, env = {}) {
   const method = String(request.method || 'GET').toUpperCase();
 
   if (method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+    return new Response(null, { status: 204, headers: preflightCorsHeaders(request) });
   }
   if (method === 'GET' && (path === '/health' || path === '/api/web-agent/health')) {
     return handleHealth(env);

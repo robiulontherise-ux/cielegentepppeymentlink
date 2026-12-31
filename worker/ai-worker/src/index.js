@@ -15,7 +15,7 @@
 // router runs under `node --test`.
 
 import { normalizeBrandCode, readBrandRecord } from '../../shared/brandStore.js';
-import { alertDecision } from '../../shared/aiCredits.js';
+import { alertDecision, CREDIT_REASONS } from '../../shared/aiCredits.js';
 import { readAiSignatureHeaders, signedAiHeaders, verifyAiRequest } from '../../shared/aiSignature.js';
 import {
   jsonError,
@@ -32,6 +32,7 @@ import {
   AI_TEXT_QUEUES,
   AI_VOICE_QUEUES,
   buildTranscriptJob,
+  buildVoiceJob,
   invalidateBrandCache,
   isVoiceJob,
   isVoiceQueue,
@@ -620,6 +621,17 @@ async function handleSocialIngest(request, env) {
   } catch {
     return jsonError(503, 'queue_unavailable', 'The AI queue rejected the job.');
   }
+}
+
+function replyError(error, context) {
+  const reason = String(error?.reason || error?.message || 'ai_error').slice(0, 120);
+  const status = error instanceof AiQueueRetryError ? 503 : 502;
+  return jsonResponse({
+    ok: false,
+    service: SERVICE_NAME,
+    brand_unique_code: context?.code || '',
+    error: reason,
+  }, status);
 }
 
 // POST /internal/ai/web/message — fast path (1-2s) used by the No-Code / custom site.
