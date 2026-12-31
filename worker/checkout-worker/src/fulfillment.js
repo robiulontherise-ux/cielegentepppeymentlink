@@ -13,6 +13,7 @@
 
 import { currentTimestamp, hmacSha256Hex } from '../../shared/checkoutSignature.js';
 import { readBrandRecord } from '../../shared/brandStore.js';
+import { readBrandWebhook, validateWebhookUrl } from '../../shared/webhookUrl.js';
 import { saveInvoice } from './invoice.js';
 import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
@@ -62,6 +63,7 @@ async function postJsonOnce(url, body, headers = {}) {
   try {
     const response = await fetch(url, {
       method: 'POST',
+      redirect: 'manual',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal: controller.signal,
@@ -90,9 +92,28 @@ async function postJson(url, body, headers = {}) {
 }
 
 export async function sendSignedWebhook(env, invoice) {
-  if (!invoice?.webhook_url) return { skipped: true, reason: 'no_webhook_url' };
-  const brand = await readBrandRecord(env, invoice.brand_unique_code);
-  const secret = brand.webhookSecret || env?.HMAC_SECRET || '';
+  const brand = await readBrandRecord(env, invoice?.brand_unique_code);
+  let targetUrl = String(invoice?.webhook_url || '').trim();
+  let savedWebhook = null;
+  if (!targetUrl) {
+    savedWebhook = await readBrandWebhook(env, {
+      clientId: brand.clientId || '',
+      brandId: String(brand.raw?.brand_id || brand.raw?.id || '').trim(),
+      brandCode: invoice?.brand_unique_code || '',
+    });
+    if (savedWebhook && savedWebhook.enabled !== false && savedWebhook.payload_url) {
+      targetUrl = String(savedWebhook.payload_url).trim();
+    }
+  }
+  if (!targetUrl) return { skipped: true, reason: 'no_webhook_url' };
+
+  const checkedUrl = validateWebhookUrl(targetUrl);
+  if (!checkedUrl.ok) return { skipped: true, reason: checkedUrl.error };
+
+  const secret = (savedWebhook?.webhook_secret && String(savedWebhook.webhook_secret).trim())
+    || brand.webhookSecret
+    || env?.HMAC_SECRET
+    || '';
   if (!secret) return { skipped: true, reason: 'no_webhook_secret' };
 
   const payload = buildWebhookPayload(invoice);
@@ -108,11 +129,11 @@ export async function sendSignedWebhook(env, invoice) {
     }),
   );
   const result = await postJson(
-    invoice.webhook_url,
+    checkedUrl.url,
     { ...payload, signature, timestamp: ts },
     { 'x-sa-signature': signature, 'x-sa-timestamp': ts, 'x-sa-event': 'checkout.paid' },
   );
-  return { ...result, signature, timestamp: ts };
+  return { ...result, signature, timestamp: ts, source: savedWebhook ? 'brand_settings' : 'invoice' };
 }
 
 export async function runNoCodeHook(env, invoice) {

@@ -41,6 +41,8 @@ import {
 
 const INVOICE_PREFIX = 'invoice:';
 const ORDER_PREFIX = 'order:';
+const INVOICE_LOOKUP_PREFIX = 'invoice_lookup:';
+const INVOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 
 export function invoiceKey(brandCode, invoiceNo) {
   return `${INVOICE_PREFIX}${brandCode}:${invoiceNo}`;
@@ -48,6 +50,10 @@ export function invoiceKey(brandCode, invoiceNo) {
 
 export function orderKey(brandCode, orderId) {
   return `${ORDER_PREFIX}${brandCode}:${orderId}`;
+}
+
+export function invoiceLookupKey(invoiceNo) {
+  return `${INVOICE_LOOKUP_PREFIX}${invoiceNo}`;
 }
 
 export function invoiceTtlSeconds(env) {
@@ -85,6 +91,8 @@ async function handleHealth(request, env) {
       'GET /health',
       'POST /v1/create-checkout',
       'POST /api/checkout',
+      'GET /v1/invoices/{invoice_no}',
+      'GET /v1/orders/{invoice_no}',
       'GET /webhooks/meta/{webhook_code}',
       'POST /webhooks/meta/{webhook_code}',
       'POST /webhooks/telegram/{webhook_code}',
@@ -101,6 +109,7 @@ async function saveInvoice(env, invoice, ttlSeconds) {
   if (!kv) return { ok: false, error: 'brand_kv_not_configured' };
   const payload = JSON.stringify(invoice);
   await kv.put(invoiceKey(invoice.brand_unique_code, invoice.invoice_no), payload, { expirationTtl: ttlSeconds });
+  await kv.put(invoiceLookupKey(invoice.invoice_no), invoice.brand_unique_code, { expirationTtl: ttlSeconds });
   await kv.put(orderKey(invoice.brand_unique_code, invoice.order_id), invoice.invoice_no, { expirationTtl: ttlSeconds });
   return { ok: true };
 }
@@ -269,6 +278,146 @@ async function handleCreateCheckout(request, env) {
 
 
 
+function extractInvoiceNoFromPath(pathname) {
+  const match = /^\/v1\/(?:invoices|orders)\/([^/]+)$/.exec(pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]).trim();
+  } catch {
+    return '';
+  }
+}
+
+function normalizeVerificationItems(invoice) {
+  if (Array.isArray(invoice?.order_items) && invoice.order_items.length > 0) {
+    return invoice.order_items;
+  }
+  if (Array.isArray(invoice?.cart_items) && invoice.cart_items.length > 0) {
+    return invoice.cart_items.map((item) => {
+      const qty = Math.max(1, Math.trunc(Number(item?.qty ?? 1) || 1));
+      const unitPrice = Number(item?.unit_price ?? item?.price) || 0;
+      return {
+        name: String(item?.variant_label || item?.label || item?.name || item?.variant_id || 'Item'),
+        qty,
+        unit_price: unitPrice,
+        line_total: Number(item?.line_total ?? unitPrice * qty) || 0,
+      };
+    });
+  }
+  return [];
+}
+
+async function findBrandByApiKey(env, apiKey) {
+  const kv = env?.BRAND_KV;
+  if (!kv || typeof kv.list !== 'function' || !apiKey) return null;
+  try {
+    const listed = await kv.list({ prefix: 'brand:', limit: 1000 });
+    const names = (listed?.keys || []).map((entry) => entry.name).filter(Boolean);
+    for (let i = 0; i < names.length; i += 25) {
+      const batch = names.slice(i, i + 25);
+      const values = await Promise.all(batch.map((name) => kv.get(name).catch(() => null)));
+      for (const raw of values) {
+        if (typeof raw !== 'string' || !raw) continue;
+        let parsed = null;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+        if (!parsed || typeof parsed !== 'object') continue;
+        const candidateKey = String(parsed.api_key || parsed.apiKey || '').trim();
+        const code = normalizeBrandCode(parsed.brand_unique_code || parsed.brand_code || '');
+        if (code && candidateKey && timingSafeEqualText(apiKey, candidateKey)) {
+          return readBrandRecord(env, code);
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function readBrandScopedInvoice(env, brandCode, invoiceNo) {
+  const kv = env?.BRAND_KV;
+  if (!kv || !brandCode || !invoiceNo) return null;
+  const raw = await kv.get(invoiceKey(brandCode, invoiceNo)).catch(() => null);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      return null;
+    }
+  }
+  const mappedInvoiceNo = await kv.get(orderKey(brandCode, invoiceNo)).catch(() => null);
+  if (!mappedInvoiceNo) return null;
+  const mappedRaw = await kv.get(invoiceKey(brandCode, String(mappedInvoiceNo).trim())).catch(() => null);
+  if (!mappedRaw) return null;
+  try {
+    const parsed = JSON.parse(mappedRaw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleGetInvoice(request, env, url, invoiceNo) {
+  if (!invoiceNo || !INVOICE_ID_RE.test(invoiceNo)) {
+    return apiError(400, 'invalid_invoice_no', 'Provide a valid invoice_no or order_id.');
+  }
+  const apiKey = readBearer(request);
+  if (!apiKey) return apiError(401, 'missing_api_key', 'Send Authorization: Bearer <brand api key>.');
+
+  const requestedCode = normalizeBrandCode(
+    url.searchParams.get('brand_unique_code')
+    || url.searchParams.get('brand')
+    || request.headers.get('x-brand-code')
+    || '',
+  );
+
+  let brand = null;
+  if (requestedCode) {
+    const candidate = await readBrandRecord(env, requestedCode);
+    if (!candidate.registered || !candidate.apiKey || !timingSafeEqualText(apiKey, candidate.apiKey)) {
+      return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
+    }
+    brand = candidate;
+  } else {
+    brand = await findBrandByApiKey(env, apiKey);
+    if (!brand || !brand.registered) {
+      return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
+    }
+  }
+
+  const invoice = await readBrandScopedInvoice(env, brand.brandUniqueCode, invoiceNo);
+  if (!invoice || String(invoice.brand_unique_code || '').trim() !== brand.brandUniqueCode) {
+    return apiError(404, 'invoice_not_found', 'Invoice not found.');
+  }
+
+  const isPaid = invoice.status === 'paid';
+  const amount = Number(
+    isPaid
+      ? (invoice.paid_amount ?? invoice.payable_amount ?? invoice.total_amount ?? 0)
+      : (invoice.payable_amount ?? invoice.total_amount ?? 0),
+  );
+
+  return jsonResponse({
+    ok: true,
+    invoice_no: String(invoice.invoice_no || ''),
+    order_id: String(invoice.order_id || invoice.invoice_no || ''),
+    brand_unique_code: brand.brandUniqueCode,
+    status: String(invoice.status || 'pending'),
+    paid: isPaid,
+    amount: Number.isFinite(amount) ? amount : 0,
+    currency: String(invoice.currency || ''),
+    order_items: normalizeVerificationItems(invoice),
+    customer_name: String(invoice.customer_name || ''),
+    customer_email: String(invoice.customer_email || ''),
+    paid_at: isPaid ? String(invoice.paid_at || '') : '',
+  });
+}
+
 export async function handleRequest(request, env = {}, ctx = null) {
   // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`, but a
   // deployment may have stored it as `hmac_secret` (lowercase). Worker secret names are
@@ -281,6 +430,7 @@ export async function handleRequest(request, env = {}, ctx = null) {
     return new Response(null, { status: 204, headers: corsHeaders(request, env) });
   }
 
+  const invoiceNoFromPath = extractInvoiceNoFromPath(url.pathname);
   let response;
   if (method === 'GET' && url.pathname === '/health') {
     response = await handleHealth(request, env);
@@ -301,6 +451,10 @@ export async function handleRequest(request, env = {}, ctx = null) {
     response = await handleSocialApi(request, env);
   } else if (method === 'POST' && (url.pathname === '/v1/create-checkout' || url.pathname === '/api/checkout')) {
     response = await handleCreateCheckout(request, env);
+  } else if (method === 'GET' && invoiceNoFromPath !== null) {
+    response = await handleGetInvoice(request, env, url, invoiceNoFromPath);
+  } else if (invoiceNoFromPath !== null) {
+    response = apiError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.', { allow: 'GET' });
   } else if (['/v1/create-checkout', '/api/checkout', '/health'].includes(url.pathname)) {
     response = apiError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.', {
       allow: url.pathname === '/health' ? 'GET' : 'POST',

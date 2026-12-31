@@ -23,6 +23,18 @@ import {
   toggleServiceState,
   writeCategoryFeatures,
 } from './sectionStore.js';
+import { currentTimestamp, hmacSha256Hex } from './checkoutSignature.js';
+import {
+  MAX_WEBHOOK_SECRET_LENGTH,
+  MIN_WEBHOOK_SECRET_LENGTH,
+  brandWebhookByCodeKey,
+  brandWebhookKey,
+  generateWebhookSecret,
+  publicBrandWebhook,
+  readBrandWebhook,
+  secretHint,
+  validateWebhookUrl,
+} from './webhookUrl.js';
 
 export const SERVICE_STATES_KEY = (clientId) => `client:${clientId}:services`;
 
@@ -48,6 +60,78 @@ function brandView(record) {
     logo_url: String(record?.logo_url || '').trim(),
     created_at: String(record?.created_at || '').trim(),
   };
+}
+
+async function findOwnedBrand(env, clientId, brandId) {
+  const id = String(brandId || '').trim();
+  if (!id) return null;
+  const direct = await readKvJson(env?.BRAND_KV, `brand:${clientId}:${id}`, null);
+  if (direct) return direct;
+  const records = await listClientBrands(env?.BRAND_KV, clientId);
+  return records.find((record) => String(record?.id || record?.brand_id || '').trim() === id) || null;
+}
+
+async function deleteKvKey(kv, key) {
+  if (!kv || !key || typeof kv.delete !== 'function') return;
+  try {
+    await kv.delete(key);
+  } catch {
+    // Ignore KV delete failures on secondary mirrors
+  }
+}
+
+const TEST_WEBHOOK_TIMEOUT_MS = 5000;
+
+async function dispatchTestWebhook(targetUrl, secret, brand) {
+  const ts = currentTimestamp();
+  const brandCode = String(brand?.brand_unique_code || '').trim();
+  const payload = {
+    event: 'checkout.test',
+    test: true,
+    invoice_no: `TEST-${ts}`,
+    order_id: `TEST-${ts}`,
+    status: 'test',
+    amount: 0,
+    ref: 'webhook-test',
+    currency: String(brand?.currency || 'BDT').trim().toUpperCase(),
+    brand_unique_code: brandCode,
+    paid_at: new Date().toISOString(),
+  };
+  const signingText = `${payload.invoice_no}|${payload.status}|${payload.amount}|${payload.ref}|${ts}`;
+  const signature = await hmacSha256Hex(secret, signingText);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEST_WEBHOOK_TIMEOUT_MS);
+  try {
+    const response = await fetch(targetUrl, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        'content-type': 'application/json',
+        'x-sa-signature': signature,
+        'x-sa-timestamp': ts,
+        'x-sa-event': 'checkout.test',
+      },
+      body: JSON.stringify({ ...payload, signature, timestamp: ts }),
+      signal: controller.signal,
+    });
+    return {
+      ok: response.ok,
+      status: response.status,
+      event: 'checkout.test',
+      timestamp: ts,
+      error: response.ok ? '' : `http_${response.status}`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      event: 'checkout.test',
+      timestamp: ts,
+      error: String(error?.message || 'network_error').slice(0, 120),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function readMergedServices(env, clientId) {
@@ -163,6 +247,26 @@ export const MY_READ_ROUTES = [
       };
     },
   },
+  {
+    method: 'GET',
+    path: '/webhooks',
+    handler: async ({ env, clientId }) => {
+      const records = await listClientBrands(env?.BRAND_KV, clientId);
+      const webhooks = [];
+      for (const record of records) {
+        const brand = brandView(record);
+        if (!brand.id) continue;
+        const stored = await readBrandWebhook(env, {
+          clientId,
+          brandId: brand.id,
+          brandCode: brand.brand_unique_code,
+        });
+        if (!stored) continue;
+        webhooks.push(publicBrandWebhook({ ...stored, brand_name: stored.brand_name || brand.name }));
+      }
+      return { ok: true, webhooks };
+    },
+  },
 ];
 
 
@@ -247,6 +351,119 @@ export const MY_WRITE_ROUTES = [
       const ok = await writeKvJson(kv, sectionKey('my', clientId, 'settings'), settings);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The webhook/alert settings could not be saved.');
       return { ok: true, settings };
+    },
+  },
+  {
+    method: 'POST',
+    path: '/webhooks',
+    handler: async ({ env, clientId, body }) => {
+      const op = String(body?.op || 'save').trim().toLowerCase();
+      const brandId = String(body?.brand_id || '').trim();
+      if (!brandId) return jsonError(400, 'missing_brand_id', 'Please select a brand.');
+
+      const brand = await findOwnedBrand(env, clientId, brandId);
+      if (!brand) return jsonError(404, 'brand_not_found', 'This brand does not exist for your account.');
+
+      const brandCode = String(brand.brand_unique_code || '').trim();
+      const brandName = String(brand.name || brand.brand_name || 'Brand').trim();
+      const canonicalKey = brandWebhookKey(clientId, brandId);
+      const codeKey = brandWebhookByCodeKey(brandCode);
+      const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+      const brandKv = env?.BRAND_KV;
+
+      if (op === 'delete') {
+        await Promise.all([
+          deleteKvKey(serviceKv, canonicalKey),
+          deleteKvKey(brandKv, canonicalKey),
+          deleteKvKey(serviceKv, codeKey),
+          deleteKvKey(brandKv, codeKey),
+        ]);
+        return { ok: true, deleted: true, brand_id: brandId };
+      }
+
+      if (op === 'test') {
+        const stored = await readBrandWebhook(env, { clientId, brandId, brandCode });
+        if (!stored || !stored.payload_url) {
+          return jsonError(404, 'webhook_not_found', 'Save a webhook endpoint for this brand before testing.');
+        }
+        const checkedUrl = validateWebhookUrl(stored.payload_url);
+        if (!checkedUrl.ok) {
+          return jsonError(400, checkedUrl.error, checkedUrl.message);
+        }
+        const secret = String(stored.webhook_secret || brand.webhook_secret || env?.HMAC_SECRET || '').trim();
+        if (secret.length < MIN_WEBHOOK_SECRET_LENGTH) {
+          return jsonError(400, 'webhook_secret_missing', `Webhook signing secret must be at least ${MIN_WEBHOOK_SECRET_LENGTH} characters.`);
+        }
+        const result = await dispatchTestWebhook(checkedUrl.url, secret, brand);
+        const now = new Date().toISOString();
+        const updated = {
+          ...stored,
+          last_test_at: now,
+          last_test_status: result.status,
+          last_test_ok: result.ok,
+          updated_at: stored.updated_at || now,
+        };
+        await writeKvJson(serviceKv, canonicalKey, updated);
+        if (codeKey) await writeKvJson(serviceKv, codeKey, updated);
+        if (codeKey && brandKv) await writeKvJson(brandKv, codeKey, updated);
+        return {
+          ok: result.ok,
+          status: result.status,
+          event: result.event,
+          timestamp: result.timestamp,
+          error: result.error || undefined,
+          webhook: publicBrandWebhook(updated),
+        };
+      }
+
+      // op === 'save'
+      const checkedUrl = validateWebhookUrl(body?.payload_url ?? body?.webhook_url);
+      if (!checkedUrl.ok) {
+        return jsonError(400, checkedUrl.error, checkedUrl.message);
+      }
+      const existing = await readBrandWebhook(env, { clientId, brandId, brandCode });
+      const suppliedSecret = typeof body?.webhook_secret === 'string' ? body.webhook_secret.trim() : '';
+      let secret = '';
+      if (suppliedSecret) {
+        if (suppliedSecret.length < MIN_WEBHOOK_SECRET_LENGTH || suppliedSecret.length > MAX_WEBHOOK_SECRET_LENGTH) {
+          return jsonError(
+            400,
+            'invalid_webhook_secret',
+            `Webhook secret must be between ${MIN_WEBHOOK_SECRET_LENGTH} and ${MAX_WEBHOOK_SECRET_LENGTH} characters.`,
+          );
+        }
+        secret = suppliedSecret;
+      } else if (existing?.webhook_secret && String(existing.webhook_secret).length >= MIN_WEBHOOK_SECRET_LENGTH) {
+        secret = String(existing.webhook_secret);
+      } else if (brand.webhook_secret && String(brand.webhook_secret).length >= MIN_WEBHOOK_SECRET_LENGTH) {
+        secret = String(brand.webhook_secret);
+      } else {
+        secret = generateWebhookSecret(32);
+      }
+
+      const now = new Date().toISOString();
+      const record = {
+        id: String(existing?.id || `wh_${brandId}`).slice(0, 128),
+        brand_id: brandId,
+        brand_unique_code: brandCode,
+        brand_name: brandName,
+        client_id: clientId,
+        payload_url: checkedUrl.url,
+        webhook_secret: secret,
+        has_secret: true,
+        secret_hint: secretHint(secret),
+        enabled: body?.enabled !== false,
+        created_at: existing?.created_at || now,
+        updated_at: now,
+        last_test_at: existing?.last_test_at || '',
+        last_test_status: existing?.last_test_status ?? null,
+        last_test_ok: typeof existing?.last_test_ok === 'boolean' ? existing.last_test_ok : null,
+      };
+      const savedOk = await writeKvJson(serviceKv, canonicalKey, record);
+      if (!savedOk) return jsonError(503, 'kv_write_failed', 'The webhook endpoint could not be saved.');
+      if (codeKey) await writeKvJson(serviceKv, codeKey, record);
+      if (codeKey && brandKv) await writeKvJson(brandKv, codeKey, record);
+      return { ok: true, webhook: publicBrandWebhook(record) };
     },
   },
   {
