@@ -485,7 +485,7 @@ test('R2 upload tracks bytes, rejects over-quota with HTTP 402, deletes free byt
 });
 
 test('Custom Code (HTML) mode includes the Buy Now auto-attach guidance note', () => {
-  const adminPanel = readFileSync('src/mysite/components/AdminPanel.tsx', 'utf8');
+  const adminPanel = readFileSync(new URL('../../src/mysite/components/AdminPanel.tsx', import.meta.url), 'utf8');
   assert.ok(adminPanel.includes('Do not hardcode fake prices or payment links in your HTML'));
   assert.ok(adminPanel.includes('Buy Now'));
   assert.ok(adminPanel.includes('Customer Order Fields'));
