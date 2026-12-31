@@ -163,7 +163,7 @@ test('the proof endpoint is auth-gated: 401 without a session, 403 without the r
   assert.equal(allowed.status, 404);
 });
 
-test('the public report submit rejects an unknown invoice with 404 invoice_not_found', async () => {
+test('the public report submit rejects an unknown invoice with a generic 403 invoice_not_eligible response', async () => {
   const { env } = makeEnv();
   const response = await handleRequest(new Request('https://socialagent.site/api/support/report', {
     method: 'POST',
@@ -173,7 +173,11 @@ test('the public report submit rejects an unknown invoice with 404 invoice_not_f
       description: 'Payment taken but no order was created.',
     }),
   }), env);
-  assert.equal(response.status, 404);
+  assert.equal(response.status, 403);
   const data = await response.json();
-  assert.equal(data.error, 'invoice_not_found');
+  assert.deepEqual(data, {
+    ok: false,
+    error: 'invoice_not_eligible',
+    message: 'Report submission and priority live support are available only for verified paid invoices.',
+  });
 });
