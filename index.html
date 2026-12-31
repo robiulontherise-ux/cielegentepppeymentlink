@@ -8,56 +8,307 @@
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="theme-color" content="#020617" />
-    <link id="app-favicon" rel="icon" type="image/png" href="/assets/aistudio/image-Photoroom__67__e509f24d.png" />
-    <link rel="shortcut icon" type="image/png" href="/assets/aistudio/image-Photoroom__67__e509f24d.png" />
-    <link id="app-apple-favicon" rel="apple-touch-icon" href="/assets/aistudio/image-Photoroom__67__e509f24d.png" />
-    <title>Social Agent — E-Commerce, Digital &amp; Course Business Growth Platform</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <title>Social Agent — E-Commerce &amp; Course Growth Platform</title>
     <meta
       name="description"
-      content="Social Agent is the growth platform for E-Commerce, digital product and online course businesses: payment links, personal MFS automation, invoices, courier auto-booking, server-side tracking and custom domains in one dashboard."
-    />
-    <meta
-      name="keywords"
-      content="social agent, ecommerce growth platform, digital product business, online course business, payment link, checkout, personal mfs automation, server-side tracking, custom domain, bangladesh"
+      content="Social Agent helps Bangladeshi entrepreneurs &amp; freelancers sell worldwide with payment links, MFS automation, invoices, couriers, AI chat &amp; CAPI."
     />
     <link rel="canonical" href="https://socialagent.site/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Social Agent" />
-    <meta property="og:title" content="Social Agent — E-Commerce, Digital &amp; Course Business Growth Platform" />
+    <meta property="og:title" content="Social Agent — E-Commerce &amp; Course Growth Platform" />
     <meta
       property="og:description"
-      content="Payment links, personal MFS automation, invoices, courier auto-booking, server-side tracking and custom domains — one dashboard for E-Commerce, digital product and online course businesses."
+      content="Payment links, personal MFS automation, Stripe &amp; PayPal, invoices, courier auto-booking, no-code storefronts, AI agents, and server-side CAPI in one dashboard."
     />
     <meta property="og:url" content="https://socialagent.site/" />
     <meta property="og:image" content="https://socialagent.site/og-image.png" />
-    <meta property="og:image:alt" content="Social Agent" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Social Agent — E-Commerce, Digital Product &amp; Online Course Growth Platform" />
     <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="bn_BD" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Social Agent — E-Commerce, Digital &amp; Course Business Growth Platform" />
+    <meta name="twitter:title" content="Social Agent — E-Commerce &amp; Course Growth Platform" />
     <meta
       name="twitter:description"
-      content="Payment links, personal MFS automation, invoices, courier auto-booking, server-side tracking and custom domains in one dashboard."
+      content="Built for Bangladeshi entrepreneurs and freelancers serving worldwide customers: payment links, MFS automation, invoices, couriers, AI chat, and server-side CAPI."
     />
     <meta name="twitter:image" content="https://socialagent.site/og-image.png" />
+    <meta name="twitter:image:alt" content="Social Agent — E-Commerce, Digital Product &amp; Online Course Growth Platform" />
     <script type="application/ld+json" data-social-agent="1">
       {
         "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "Social Agent",
-        "url": "https://socialagent.site/",
-        "applicationCategory": "BusinessApplication",
-        "operatingSystem": "Web",
-        "description": "Growth platform for E-Commerce, digital product and online course businesses: payment links, personal MFS automation, invoices, courier auto-booking, server-side tracking and custom domains.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "BDT"
-        },
-        "publisher": {
-          "@type": "Organization",
-          "name": "Social Agent",
-          "url": "https://socialagent.site/"
-        }
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://socialagent.site/#organization",
+            "name": "Social Agent",
+            "url": "https://socialagent.site/",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://socialagent.site/icon-512.png",
+              "width": 512,
+              "height": 512
+            },
+            "email": "support@socialagent.site",
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "contactType": "customer support",
+              "email": "support@socialagent.site",
+              "availableLanguage": ["en", "bn"]
+            }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://socialagent.site/#website",
+            "url": "https://socialagent.site/",
+            "name": "Social Agent",
+            "inLanguage": ["en", "bn"],
+            "publisher": {
+              "@id": "https://socialagent.site/#organization"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://socialagent.site/#app",
+            "name": "Social Agent",
+            "url": "https://socialagent.site/",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "inLanguage": ["en", "bn"],
+            "description": "Unified growth platform for Bangladeshi entrepreneurs, freelancers, and online businesses serving local and worldwide customers across E-Commerce, digital products, and online courses.",
+            "featureList": [
+              "Signed payment links and checkout API (POST /v1/create-checkout)",
+              "Personal MFS automation (bKash, Nagad, Bangla QR)",
+              "Bangladesh gateways: SSLCommerz, ShurjoPay, AamarPay",
+              "International gateways: Stripe Checkout Sessions and PayPal",
+              "Server-verified invoices, coupons, and Full COD or advance payment modes",
+              "Courier integrations: Steadfast, Pathao, RedX, DHL, FedEx, UPS, Aramex, and custom HTTPS couriers",
+              "No-Code Website builder with built-in CMS, unlimited visitors, unlimited email and Telegram authentication, free subdomain, and custom domain readiness",
+              "Storefront view counters, multi-item quantity steppers, and E-Commerce wishlist",
+              "Server-side Meta and TikTok Conversions API (100,000 events per 30 days quota)",
+              "CNAME Edge Cache for custom domains",
+              "Social AI Agent for Messenger, Instagram, and Telegram",
+              "Embeddable Web Custom Agent chat and voice widget with domain allowlist",
+              "Digital product and online course access control with Telegram one-time anti-piracy links",
+              "Private cloud video and thumbnail storage plans for EdTech",
+              "TeleSales, teacher, and influencer role dashboards"
+            ],
+            "provider": {
+              "@id": "https://socialagent.site/#organization"
+            },
+            "offers": {
+              "@type": "AggregateOffer",
+              "lowPrice": "0",
+              "highPrice": "2900",
+              "priceCurrency": "BDT",
+              "offerCount": "17"
+            }
+          },
+          {
+            "@type": "Service",
+            "@id": "https://socialagent.site/#services",
+            "name": "Social Agent Platform Services",
+            "serviceType": "E-Commerce, Digital Product, and Online Course Growth Automation",
+            "provider": {
+              "@id": "https://socialagent.site/#organization"
+            },
+            "areaServed": "Worldwide",
+            "hasOfferCatalog": {
+              "@type": "OfferCatalog",
+              "name": "Social Agent 30-Day Services",
+              "itemListElement": [
+                {
+                  "@type": "Offer",
+                  "name": "Social AI Bot Base (E-Commerce)",
+                  "price": "500",
+                  "priceCurrency": "BDT",
+                  "description": "1 base channel, 3,000 AI reply credits, and smart product catalog (500 BDT / $4.00 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Digital & Course Social Bot Base (EdTech)",
+                  "price": "800",
+                  "priceCurrency": "BDT",
+                  "description": "1 base channel, 3,000 AI reply credits, catalog, and Telegram one-time invite link (800 BDT / $6.40 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Full COD Order Mode",
+                  "price": "0",
+                  "priceCurrency": "BDT",
+                  "description": "Collect customer name and address for Cash on Delivery orders."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Payment Link Order Mode",
+                  "price": "400",
+                  "priceCurrency": "BDT",
+                  "description": "Advance or delivery-charge collection plus Full COD and buyer protection (400 BDT / $3.20 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "No-Code Website",
+                  "price": "500",
+                  "priceCurrency": "BDT",
+                  "description": "Unlimited visitors, unlimited email and Telegram auth, unlimited posts, free subdomain, custom domain ready, and built-in CMS (500 BDT / $4.00 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Site Payment",
+                  "price": "500",
+                  "priceCurrency": "BDT",
+                  "description": "Payment link or checkout API with MFS and gateway-ready flows (500 BDT / $4.00 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Social Server-Side CAPI (30 Days)",
+                  "price": "600",
+                  "priceCurrency": "BDT",
+                  "description": "100,000 events per 30 days to Meta and TikTok Conversions API without CNAME (600 BDT / $4.80 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Site Server-Side CAPI (30 Days)",
+                  "price": "600",
+                  "priceCurrency": "BDT",
+                  "description": "100,000 events per 30 days for website purchase events; requires CNAME Edge Cache (600 BDT / $4.80 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Extra CAPI Events (+100K / 30 Days)",
+                  "price": "300",
+                  "priceCurrency": "BDT",
+                  "description": "Adds 100,000 extra server-side CAPI events to the 30-day quota (300 BDT / $2.40)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Site CNAME Edge Cache",
+                  "price": "300",
+                  "priceCurrency": "BDT",
+                  "description": "Custom domain edge caching for faster storefront loads (300 BDT / $2.40 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Extra Channel",
+                  "price": "200",
+                  "priceCurrency": "BDT",
+                  "description": "Connect an additional social messaging channel (200 BDT / $1.60 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Extra 3K AI Credits",
+                  "price": "200",
+                  "priceCurrency": "BDT",
+                  "description": "Additional pack of 3,000 AI reply credits (200 BDT / $1.60)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Web AI Agent Widget",
+                  "price": "400",
+                  "priceCurrency": "BDT",
+                  "description": "Embeddable web chat and voice assistant widget for custom websites (400 BDT / $3.20 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "AI Ad Guard",
+                  "price": "300",
+                  "priceCurrency": "BDT",
+                  "description": "6-hour ad audit with Telegram alert notifications (300 BDT / $2.40 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Private Video & Thumbnail Storage (10 GB)",
+                  "price": "125",
+                  "priceCurrency": "BDT",
+                  "description": "Private cloud storage for direct video and thumbnail uploads with unlimited students (125 BDT / $1.00 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Private Video & Thumbnail Storage (50 GB)",
+                  "price": "375",
+                  "priceCurrency": "BDT",
+                  "description": "Private cloud storage for direct video and thumbnail uploads with unlimited students (375 BDT / $3.00 per 30 days)."
+                },
+                {
+                  "@type": "Offer",
+                  "name": "Private Video & Thumbnail Storage (100 GB)",
+                  "price": "625",
+                  "priceCurrency": "BDT",
+                  "description": "Private cloud storage for direct video and thumbnail uploads with unlimited students (625 BDT / $5.00 per 30 days)."
+                }
+              ]
+            }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://socialagent.site/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Social Agent?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Social Agent is a unified growth platform built for Bangladeshi entrepreneurs, freelancers, and online businesses serving local and worldwide customers. It brings together payment links, Personal MFS automation, local and international gateways, invoices, courier integrations, a no-code storefront builder, AI chat agents, and server-side conversion tracking in one dashboard."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which payment gateways does Social Agent support?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Social Agent supports Personal MFS (bKash, Nagad, Bangla QR), Bangladesh gateways (SSLCommerz, ShurjoPay, AamarPay), and international payment gateways (Stripe Checkout Sessions and PayPal)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Which courier services are supported?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Merchants can configure Bangladesh couriers (Steadfast, Pathao, RedX) as well as international and custom HTTPS couriers (DHL, FedEx, UPS, Aramex, or a custom courier endpoint)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How much does the No-Code Website cost and what is included?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "The No-Code Website plan costs 500 BDT ($4.00 USD) per 30 days and includes unlimited visitors, unlimited email and Telegram authentication, unlimited posts, a free subdomain, custom domain readiness, and a built-in CMS."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does Server-Side CAPI quota work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Each Social CAPI or Site CAPI plan includes 100,000 events per 30 days for Meta and TikTok server-side tracking at 600 BDT ($4.80 USD). Additional capacity can be added with the Extra CAPI Events pack (+100,000 events for 300 BDT / $2.40 USD)."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I embed the AI sales assistant on my own custom website?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. The Web Custom Agent provides a one-line embed script served from /api/web-agent/widget.js using a per-brand key and strict domain allowlist verification."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does Social Agent support English and Bangla?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Social Agent offers automatic, English, and Bangla language guidance modes, detecting regional preference automatically while keeping core navigation labels clear."
+                }
+              }
+            ]
+          }
+        ]
       }
     </script>
   </head>

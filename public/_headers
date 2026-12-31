@@ -4,6 +4,16 @@
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
 
+# Explicit content types for crawler, GEO, and manifest assets.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8
+/robots.txt
+  Content-Type: text/plain; charset=utf-8
+/sitemap.xml
+  Content-Type: application/xml; charset=utf-8
+/site.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+
 # Private application routes only: never indexed, never archived, no snippet.
 /dashboard*
   X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
@@ -14,6 +24,12 @@
 /teacher*
   X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
 /influencer*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/report*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/account*
+  X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
+/auth*
   X-Robots-Tag: noindex, nofollow, noarchive, nosnippet
 /api/*
   X-Robots-Tag: noindex, nofollow, noarchive, nosnippet

@@ -1,0 +1,58 @@
+# Social Agent
+
+> Social Agent (https://socialagent.site) is a unified growth platform built for Bangladeshi entrepreneurs, freelancers, and online businesses serving local and worldwide customers across E-Commerce, digital products, and online courses (EdTech).
+
+## Core Capabilities
+
+- **Payments & Checkout:** Signed payment links (`/v1/create-checkout`), Personal MFS automation (bKash, Nagad, Bangla QR), Bangladesh payment gateways (SSLCommerz, ShurjoPay, AamarPay), and international payment gateways (Stripe Checkout Sessions, PayPal).
+- **Invoicing & Buyer Protection:** Server-verified invoices, coupon validation, COD + advance delivery-charge modes, and paid-only customer dispute reporting.
+- **Courier Automation:** Bangladesh courier integrations (Steadfast, Pathao, RedX) plus international and custom HTTPS courier support (DHL, FedEx, UPS, Aramex, Custom Courier).
+- **No-Code Storefront & Custom Domains:** Unlimited visitors, unlimited email + Telegram authentication, unlimited posts/products, built-in CMS, free subdomain and custom domain readiness, CNAME Edge Cache, view counters, multi-item cart/order quantity steppers, and E-Commerce wishlist support.
+- **Server-Side Tracking (CAPI):** Meta and TikTok Conversions API tracking with a 100,000 events / 30-day monthly quota and optional +100K extra event packs.
+- **Social AI Agent & Web Custom Agent:** Automated sales replies for Messenger, Instagram, and Telegram (1 base channel included, extra channels as add-ons, 3,000 AI reply credits base), plus an embeddable domain-allowlisted Web Custom Agent widget (`/api/web-agent/widget.js`).
+- **Digital & Course (EdTech) Tools:** Controlled post-payment access, Telegram one-time anti-piracy invite links, private cloud video & thumbnail storage plans, and live classroom support.
+- **Operations & Roles:** Dedicated dashboards for brands, TeleSales, teachers, and influencers, with bilingual English and Bangla (`auto` / `en` / `bn`) interface guidance.
+
+## Transparent Pricing (30-Day Billing, 1 USD = 125 BDT)
+
+| Service | BDT | USD | Notes |
+| --- | --- | --- | --- |
+| Social Bot Base (E-Commerce) | ৳500 | $4.00 | 1 base channel, 3,000 AI reply credits, product catalog |
+| Digital & Course Social Bot Base | ৳800 | $6.40 | 1 base channel, 3,000 AI reply credits, Telegram one-time link |
+| Full COD Order Mode | ৳0 | $0.00 | Collect name & address for COD orders |
+| Payment Link Order Mode | ৳400 | $3.20 | Advance/delivery charge + Full COD + Buyer Protection |
+| No-Code Website | ৳500 | $4.00 | Unlimited visitors, auth, posts, custom domain ready, built-in CMS |
+| Site Payment | ৳500 | $4.00 | Payment link / API, MFS & gateway-ready checkout |
+| Social Server-Side CAPI | ৳600 | $4.80 | 100,000 events / 30 days (no CNAME required) |
+| Site Server-Side CAPI | ৳600 | $4.80 | 100,000 events / 30 days (requires CNAME Edge Cache) |
+| Extra CAPI Events (+100K) | ৳300 | $2.40 | Adds 100,000 events to the 30-day CAPI quota |
+| Site CNAME Edge Cache | ৳300 | $2.40 | Custom domain edge caching |
+| Extra Channel | ৳200 | $1.60 | Additional connected social channel |
+| Extra 3K AI Reply Credits | ৳200 | $1.60 | Additional AI reply credit pack |
+| Web AI Agent Widget | ৳400 | $3.20 | Embeddable chat & voice widget for custom websites |
+| AI Ad Guard | ৳300 | $2.40 | 6-hour audit + Telegram alert |
+| Private Video & Thumbnail Storage (10 GB) | ৳125 | $1.00 | Unlimited students, direct uploads |
+| Private Video & Thumbnail Storage (50 GB) | ৳375 | $3.00 | Unlimited students, direct uploads |
+| Private Video & Thumbnail Storage (100 GB) | ৳625 | $5.00 | Unlimited students, direct uploads |
+
+### Recommended Bundles
+- **E-Com Recommended:** ৳2,600 / $20.80
+- **E-Com Auto-Pilot Pro:** ৳2,900 / $23.20
+- **Digital Recommended:** ৳2,500 / $20.00
+- **Digital Auto-Pilot Pro:** ৳2,800 / $22.40
+
+## Public Pages
+
+- [Home](https://socialagent.site/): Platform overview and login
+- [Privacy Policy](https://socialagent.site/privacy): Privacy and data handling policy
+- [Terms of Service](https://socialagent.site/terms): Platform terms of service
+- [Data Deletion](https://socialagent.site/data-deletion): User data deletion instructions
+
+## Contact
+
+- Support: support@socialagent.site
+- Website: https://socialagent.site
+
+## Indexing Note
+
+Merchant dashboards, internal APIs, authentication endpoints, account pages, and the paid-invoice customer dispute route (`/report`) are private and marked `noindex, nofollow`.
