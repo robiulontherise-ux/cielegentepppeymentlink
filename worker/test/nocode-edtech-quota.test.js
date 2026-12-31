@@ -541,8 +541,78 @@ test('5 free trial live class minutes are granted once per brand, cap duration, 
     assert.equal(secondRoom.status, 402);
     const secondJson = await secondRoom.json();
     assert.equal(secondJson.code, 'quota_exhausted');
+    assert.equal(secondJson.live_total, LIVE_TRIAL_MINUTES);
+    assert.equal(secondJson.live_used, LIVE_TRIAL_MINUTES);
+    assert.equal(secondJson.live_remaining, 0);
+    assert.equal(secondJson.live_trial_granted, true);
+    assert.equal(secondJson.live_trial_total, LIVE_TRIAL_MINUTES);
+    assert.match(secondJson.message, /0\/5 min remaining, trial used: yes/);
+
+    // Topping up paid minutes clears the trial badge and leaves trial flag intact
+    const topped = quotaView(creditQuota(saved, { kind: 'live', minutes: 120 }), null);
+    assert.equal(topped.live_trial_granted, true);
+    assert.equal(topped.live_trial_active, false);
+    assert.equal(topped.live_trial_left, 0);
+    assert.equal(topped.live_remaining, 120);
+
+    // Existing brand with 60/60 used and NO live_trial_granted gets 5 free minutes once
+    const legacyGranted = applyLiveTrialGrant({ video_total: 60, video_used: 0, live_total: 60, live_used: 60 });
+    assert.equal(legacyGranted.granted, true);
+    assert.equal(legacyGranted.quota.live_total, 65);
+    assert.equal(legacyGranted.quota.live_trial_granted, true);
+    assert.equal(quotaView(legacyGranted.quota, null).live_remaining, LIVE_TRIAL_MINUTES);
+    assert.equal(applyLiveTrialGrant({ ...legacyGranted.quota, live_used: 65 }).granted, false);
   } finally {
     globalThis.fetch = origFetch;
+  }
+
+  // Failed room creation (missing_env or upstream error) MUST NOT deduct or consume trial minutes
+  const failEnv = makeRichEnv({ REALTIMEKIT_APP_ID: '' });
+  const failOwnerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+  await failEnv.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
+    video_total: 60,
+    video_used: 0,
+    live_total: 0,
+    live_used: 0,
+  }));
+  const missingEnvRes = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${failOwnerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+    body: JSON.stringify({ duration_mins: 5, title: 'Trial Missing Env' }),
+  }), failEnv);
+  assert.equal(missingEnvRes.status, 200);
+  const missingEnvJson = await missingEnvRes.json();
+  assert.equal(missingEnvJson.configured, false);
+  const afterMissingEnv = JSON.parse(await failEnv.BRAND_KV.get(`edtech_quota:${BRAND}`));
+  assert.equal(afterMissingEnv.live_used, 0);
+  assert.equal(afterMissingEnv.live_total, LIVE_TRIAL_MINUTES);
+
+  const origFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).includes('/realtime/kit/')) {
+      return new Response(JSON.stringify({ success: false, errors: [{ code: 1000, message: 'boom' }] }), { status: 400 });
+    }
+    return origFetch2(url, init);
+  };
+  try {
+    const errEnv = makeRichEnv();
+    await errEnv.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
+      video_total: 60,
+      video_used: 0,
+      live_total: 0,
+      live_used: 0,
+    }));
+    const errRes = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${failOwnerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 5, title: 'Trial Upstream Fail' }),
+    }), errEnv);
+    assert.equal(errRes.status, 502);
+    const afterErr = JSON.parse(await errEnv.BRAND_KV.get(`edtech_quota:${BRAND}`));
+    assert.equal(afterErr.live_used, 0);
+    assert.equal(afterErr.live_total, LIVE_TRIAL_MINUTES);
+  } finally {
+    globalThis.fetch = origFetch2;
   }
 });
 

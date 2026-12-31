@@ -124,10 +124,13 @@ export function applyLiveTrialGrant(raw) {
   if (raw && typeof raw === 'object' && raw.live_trial_granted === true) {
     return { quota: base, granted: false };
   }
+  const nextLiveTotal = base.live_total <= base.live_used
+    ? Math.max(base.live_total, base.live_used + LIVE_TRIAL_MINUTES, LIVE_TRIAL_MINUTES)
+    : Math.max(base.live_total, LIVE_TRIAL_MINUTES);
   return {
     quota: {
       ...base,
-      live_total: Math.max(base.live_total, LIVE_TRIAL_MINUTES),
+      live_total: nextLiveTotal,
       live_trial_granted: true,
       live_trial_total: LIVE_TRIAL_MINUTES,
     },
@@ -146,6 +149,7 @@ export function quotaView(quota, packages) {
     ...safe,
     video_left: videoLeft,
     live_left: liveLeft,
+    live_remaining: liveLeft,
     live_trial_left: liveTrialLeft,
     live_trial_active: liveTrialLeft > 0,
     video_percent: safe.video_total > 0 ? Math.min(Math.round((safe.video_used / safe.video_total) * 100), 100) : 100,

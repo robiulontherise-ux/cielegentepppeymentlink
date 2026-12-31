@@ -1406,6 +1406,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       missing_env?: string[];
       upstream_status?: number;
       upstream_code?: string | number;
+      live_total?: number;
+      live_used?: number;
+      live_remaining?: number;
+      live_trial_granted?: boolean;
+      live_trial_total?: number;
+      quota?: NcEdtechQuota;
     },
   ) => {
     if (Array.isArray(data?.missing_env) && data.missing_env.length > 0) {
@@ -1416,7 +1422,13 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       return rawMissing || 'missing_env: REALTIMEKIT_ACCOUNT_ID, REALTIMEKIT_APP_ID, REALTIMEKIT_API_TOKEN';
     }
     if (data?.code === 'quota_exhausted' || status === 402) {
-      return data?.message || 'quota_exhausted: Live class minutes are exhausted. Top up to start a new live class.';
+      if (data?.quota) setQuota(data.quota);
+      const q = data?.quota || quota;
+      const tot = Number(data?.live_total ?? q?.live_total ?? 0);
+      const rem = Number(data?.live_remaining ?? q?.live_remaining ?? q?.live_left ?? 0);
+      const trialUsed = Boolean(data?.live_trial_granted ?? q?.live_trial_granted);
+      if (data?.message && /remaining/i.test(data.message)) return data.message;
+      return `Live class minutes are exhausted (${rem}/${tot} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`;
     }
     if (data?.code === 'line_busy') {
       return data?.message || 'line_busy (HTTP 503): Live room service is temporarily busy. Please try again.';

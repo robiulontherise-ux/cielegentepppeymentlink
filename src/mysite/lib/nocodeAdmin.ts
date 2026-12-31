@@ -579,6 +579,7 @@ export interface NcEdtechQuota {
   live_total: number;
   live_used: number;
   live_left: number;
+  live_remaining?: number;
   live_percent: number;
   live_exhausted: boolean;
   live_trial_granted?: boolean;
@@ -725,6 +726,11 @@ export function ncCreateLiveRoom(
     join_url?: string;
     live_class_id?: string;
     message?: string;
+    live_total?: number;
+    live_used?: number;
+    live_remaining?: number;
+    live_trial_granted?: boolean;
+    live_trial_total?: number;
     quota?: NcEdtechQuota;
   }>('/api/nc/v1/admin/live/room', {
     method: 'POST',

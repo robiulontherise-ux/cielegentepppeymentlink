@@ -419,3 +419,56 @@ test('verify requires the signed flow cookie and a valid challenge id', async ()
   assert.equal((await badId.json()).error, 'INVALID_CHALLENGE');
 });
 
+test('webhook trims secret/bot username whitespace and exposes safe tg_debug:last_webhook on pending verify', async () => {
+  const kvStore = new Map();
+  const brandKv = {
+    async get(key) { return kvStore.has(key) ? kvStore.get(key).value : null; },
+    async put(key, value, opts) { kvStore.set(key, { value, opts }); },
+  };
+  const { env } = makeEnv({
+    BRAND_KV: brandKv,
+    TELEGRAM_AUTH_BOT_USERNAME: '  @AgentofAuth_bot  ',
+    TELEGRAM_WEBHOOK_SECRET: `  ${WEBHOOK_SECRET}  `,
+  });
+  const helpers = makeHelpers();
+  const telegram = stubTelegramFetch();
+  try {
+    const link = await requestLink(env, helpers);
+    assert.match(link.body.login_url, /^https:\/\/t\.me\/AgentofAuth_bot\?start=/);
+    const startToken = new URL(link.body.login_url).searchParams.get('start');
+
+    const bad = await handleTelegramAuthRoute(webhookRequest(startUpdate(5550002, startToken), 'wrong-secret'), env, helpers);
+    assert.equal(bad.status, 403);
+    const storedFail = JSON.parse(kvStore.get('tg_debug:last_webhook').value);
+    assert.equal(storedFail.status, 403);
+    assert.equal(storedFail.reason, '403_secret_mismatch');
+    assert.equal(kvStore.get('tg_debug:last_webhook').opts?.expirationTtl, 3600);
+    assert.ok(!JSON.stringify(storedFail).includes(WEBHOOK_SECRET));
+    assert.ok(!JSON.stringify(storedFail).includes(startToken));
+
+    const pending = await handleTelegramAuthRoute(
+      postRequest('/api/auth/telegram/verify', { challenge_id: link.body.challenge_id }, { cookie: link.cookie }),
+      env,
+      helpers,
+    );
+    const pendingJson = await pending.json();
+    assert.equal(pendingJson.status, 'pending');
+    assert.equal(pendingJson.last_webhook_status, 403);
+    assert.equal(pendingJson.last_webhook_reason, '403_secret_mismatch');
+    assert.match(pendingJson.message, /last_webhook: 403_secret_mismatch/);
+
+    const ok = await handleTelegramAuthRoute(
+      webhookRequest(startUpdate(5550002, startToken), `  ${WEBHOOK_SECRET}  `),
+      env,
+      helpers,
+    );
+    assert.equal(ok.status, 200);
+    const storedOk = JSON.parse(kvStore.get('tg_debug:last_webhook').value);
+    assert.equal(storedOk.status, 200);
+    assert.equal(storedOk.reason, '200_confirmed');
+  } finally {
+    telegram.restore();
+  }
+});
+
+

@@ -28,6 +28,7 @@ import {
   isTelegramChatId,
   syntheticTelegramEmail,
 } from '../account-keys.js';
+import { readLastTelegramWebhookDebug } from '../telegram-login/routes.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
@@ -594,7 +595,10 @@ button{-webkit-tap-highlight-color:transparent}
           if (tgStartBtn) tgStartBtn.disabled = false;
           setTgLabel('I clicked Start — Verify & Sign In');
           var pendState = (result.data && (result.data.state || result.data.status)) || 'pending';
-          show('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + ']', true);
+          var lastReason = result.data && result.data.last_webhook_reason ? String(result.data.last_webhook_reason) : '';
+          var pendMsg = (result.data && result.data.message)
+            || ('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + (lastReason ? ', last_webhook: ' + lastReason : '') + ']');
+          show(pendMsg, true);
         }
         return;
       }
@@ -1255,7 +1259,7 @@ function tgGetFlowStore(env) {
 function tgConfig(env) {
   const botToken = typeof env.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
   const botUsername = typeof env.TELEGRAM_AUTH_BOT_USERNAME === 'string'
-    ? env.TELEGRAM_AUTH_BOT_USERNAME.replace(/^@/, '').trim()
+    ? env.TELEGRAM_AUTH_BOT_USERNAME.trim().replace(/^@+/, '').trim()
     : '';
   return { botToken, botUsername };
 }
@@ -1419,11 +1423,15 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
     return helpers.json({ ok: false, state: 'brand_mismatch', error: 'CHALLENGE_BRAND_MISMATCH' }, 403);
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
+    const lastWebhook = await readLastTelegramWebhookDebug(env);
+    const diagState = lastWebhook?.reason ? `pending, last_webhook: ${lastWebhook.reason}` : 'pending';
     return helpers.json({
       ok: true,
       status: 'pending',
       state: 'pending',
-      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: pending]',
+      ...(lastWebhook?.status ? { last_webhook_status: lastWebhook.status } : {}),
+      ...(lastWebhook?.reason ? { last_webhook_reason: lastWebhook.reason } : {}),
+      message: `Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${diagState}]`,
     }, 200);
   }
 

@@ -121,10 +121,43 @@ const activeKey = (sessionId) => `telegram-login:active:${sessionId}`;
 const ipRateKey = (ipHash) => `telegram-login:rate:ip:${ipHash}`;
 const cookieRateKey = (sessionId) => `telegram-login:rate:cookie:${sessionId}`;
 
+const LAST_WEBHOOK_DEBUG_KEY = 'tg_debug:last_webhook';
+const LAST_WEBHOOK_TTL_SECONDS = 3600;
+
+async function recordLastWebhook(env, status, reason) {
+  if (!env?.BRAND_KV || typeof env.BRAND_KV.put !== 'function') return;
+  try {
+    await env.BRAND_KV.put(
+      LAST_WEBHOOK_DEBUG_KEY,
+      JSON.stringify({ at: new Date().toISOString(), status: Number(status) || 0, reason: String(reason || '').slice(0, 64) }),
+      { expirationTtl: LAST_WEBHOOK_TTL_SECONDS },
+    );
+  } catch {
+    // Debug logging must never break the webhook or leak errors.
+  }
+}
+
+export async function readLastTelegramWebhookDebug(env) {
+  if (!env?.BRAND_KV || typeof env.BRAND_KV.get !== 'function') return null;
+  try {
+    const raw = await env.BRAND_KV.get(LAST_WEBHOOK_DEBUG_KEY);
+    if (!raw) return null;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const status = Number(parsed.status) || 0;
+    const reason = String(parsed.reason || '').slice(0, 64);
+    const at = typeof parsed.at === 'string' ? parsed.at.slice(0, 40) : '';
+    if (!status && !reason) return null;
+    return { status, reason, at };
+  } catch {
+    return null;
+  }
+}
+
 function telegramConfig(env) {
   const botToken = typeof env.TELEGRAM_AUTH_BOT_TOKEN === 'string' ? env.TELEGRAM_AUTH_BOT_TOKEN.trim() : '';
   const botUsername = typeof env.TELEGRAM_AUTH_BOT_USERNAME === 'string'
-    ? env.TELEGRAM_AUTH_BOT_USERNAME.replace(/^@/, '').trim()
+    ? env.TELEGRAM_AUTH_BOT_USERNAME.trim().replace(/^@+/, '').trim()
     : '';
   const webhookSecret = typeof env.TELEGRAM_WEBHOOK_SECRET === 'string' ? env.TELEGRAM_WEBHOOK_SECRET.trim() : '';
   return { botToken, botUsername, webhookSecret };
@@ -273,6 +306,7 @@ async function handleWebhook(request, env, helpers) {
   if (!botToken) missing.push('TELEGRAM_AUTH_BOT_TOKEN');
   if (!webhookSecret) missing.push('TELEGRAM_WEBHOOK_SECRET');
   if (missing.length > 0) {
+    await recordLastWebhook(env, 503, '503_missing_env');
     return helpers.json({
       ok: false,
       error: 'TELEGRAM_LOGIN_NOT_CONFIGURED',
@@ -280,8 +314,9 @@ async function handleWebhook(request, env, helpers) {
       message: `Telegram webhook is not configured (missing: ${missing.join(', ')}).`,
     }, 503);
   }
-  const suppliedSecret = request.headers.get('x-telegram-bot-api-secret-token') || '';
+  const suppliedSecret = (request.headers.get('x-telegram-bot-api-secret-token') || '').trim();
   if (!helpers.timingSafeEqualText(suppliedSecret, webhookSecret)) {
+    await recordLastWebhook(env, 403, '403_secret_mismatch');
     return helpers.json({ ok: false, error: 'WEBHOOK_UNAUTHORIZED' }, 403);
   }
 
@@ -296,15 +331,20 @@ async function handleWebhook(request, env, helpers) {
     || message.from.id <= 0
     || typeof message.text !== 'string'
   ) {
+    await recordLastWebhook(env, 200, '200_non_private');
     return helpers.json({ ok: true });
   }
 
   const match = message.text.trim().match(START_COMMAND_RE);
-  if (!match) return helpers.json({ ok: true });
+  if (!match) {
+    await recordLastWebhook(env, 200, '200_not_start');
+    return helpers.json({ ok: true });
+  }
 
   const chatId = message.chat.id;
   const startToken = match[1];
   if (!startToken || !START_TOKEN_RE.test(startToken)) {
+    await recordLastWebhook(env, 200, '200_token_missing');
     await replyToTelegram(env, chatId, 'To sign in, open Telegram from the Social Agent login page and tap Start.');
     return helpers.json({ ok: true });
   }
@@ -314,6 +354,7 @@ async function handleWebhook(request, env, helpers) {
   const startKeyName = startKey(startHash);
   const challengeId = await store.kvGet(startKeyName);
   if (typeof challengeId !== 'string' || !challengeId) {
+    await recordLastWebhook(env, 200, '200_token_expired');
     await replyToTelegram(env, chatId, 'This Social Agent login link has expired or was already used. Request a new link in your browser.');
     return helpers.json({ ok: true });
   }
@@ -321,17 +362,22 @@ async function handleWebhook(request, env, helpers) {
   const challenge = parseChallenge(await store.kvGet(challengeKey(challengeId)));
   if (!challenge || challenge.expiresAt <= Date.now()) {
     await store.kvDelete(startKeyName);
+    await recordLastWebhook(env, 200, '200_token_expired');
     await replyToTelegram(env, chatId, 'This Social Agent login link has expired. Request a new link in your browser.');
     return helpers.json({ ok: true });
   }
   if (challenge.confirmed) {
+    await recordLastWebhook(env, 200, '200_already_used');
     await replyToTelegram(env, chatId, 'Telegram is already confirmed. Return to your browser and click Verify and sign in.');
     return helpers.json({ ok: true });
   }
 
   // One-time start token: a second /start for the same link is ignored.
   const claimedChallengeId = await store.kvTake(startKeyName);
-  if (claimedChallengeId !== challengeId) return helpers.json({ ok: true });
+  if (claimedChallengeId !== challengeId) {
+    await recordLastWebhook(env, 200, '200_already_used');
+    return helpers.json({ ok: true });
+  }
 
   const telegramUserId = String(message.from.id);
   const telegramName = [message.from.first_name, message.from.last_name]
@@ -348,6 +394,7 @@ async function handleWebhook(request, env, helpers) {
     telegramName,
     confirmedAt: Date.now(),
   });
+  await recordLastWebhook(env, 200, '200_confirmed');
   await replyToTelegram(env, chatId, 'Telegram confirmed. Return to your browser and click “Verify and sign in”. This request expires in five minutes.');
   return helpers.json({ ok: true });
 }
@@ -416,11 +463,15 @@ async function handleVerify(request, env, helpers) {
     }, 403);
   }
   if (!challenge.confirmed || !challenge.telegramUserId || !challenge.telegramChatId) {
+    const lastWebhook = await readLastTelegramWebhookDebug(env);
+    const diagState = lastWebhook?.reason ? `pending, last_webhook: ${lastWebhook.reason}` : 'pending';
     return helpers.json({
       ok: true,
       status: 'pending',
       state: 'pending',
-      message: 'Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: pending]',
+      ...(lastWebhook?.status ? { last_webhook_status: lastWebhook.status } : {}),
+      ...(lastWebhook?.reason ? { last_webhook_reason: lastWebhook.reason } : {}),
+      message: `Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${diagState}]`,
     }, 200);
   }
 

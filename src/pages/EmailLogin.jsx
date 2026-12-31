@@ -201,7 +201,10 @@ export default function EmailLogin() {
       if (response.ok && data.status === 'pending') {
         if (manual) {
           const pendState = data.state || data.status || 'pending';
-          setTgStatus(`Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${pendState}]`);
+          const lastTag = data.last_webhook_reason ? `, last_webhook: ${data.last_webhook_reason}` : '';
+          setTgStatus(
+            data.message || `Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ${pendState}${lastTag}]`,
+          );
         }
         return;
       }

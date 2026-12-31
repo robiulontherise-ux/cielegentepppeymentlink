@@ -1792,14 +1792,20 @@ export async function handleAdminLiveRoom(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
   const body = await readJson(request);
-  const quota = await readEdtechQuota(env, check.brandCode);
+  const quota = await readEdtechQuota(env, check.brandCode, check.site);
   const packages = await readEdtechTopupPackages(env);
   const view = quotaView(quota, packages);
   if (view.live_exhausted) {
+    const trialUsed = Boolean(view.live_trial_granted);
     return json({
       ok: false,
       code: 'quota_exhausted',
-      message: 'Live class minutes are exhausted. Top up to start a new live class.',
+      message: `Live class minutes are exhausted (${view.live_left}/${view.live_total} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`,
+      live_total: view.live_total,
+      live_used: view.live_used,
+      live_remaining: view.live_left,
+      live_trial_granted: trialUsed,
+      live_trial_total: Number(view.live_trial_total || 0),
       quota: view,
     }, 402, request, env);
   }
