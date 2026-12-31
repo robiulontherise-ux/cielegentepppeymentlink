@@ -12,7 +12,7 @@
 // `webhookSecret` stay inside the Worker.
 
 export const BRAND_KEY_PREFIX = 'brand:';
-import { configuredLocalGatewayIds } from './localGateways.js';
+import { configuredInternationalGatewayIds, configuredLocalGatewayIds } from './localGateways.js';
 import { normalizeSuccessPage } from './successPage.js';
 export const BRAND_INDEX_TTL_MS = 60 * 1000;
 export const BRAND_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
@@ -162,7 +162,10 @@ export function normalizeGateways(record = {}) {
   for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
     addGateway(out, 'local_merchant', pgwId);
   }
-  if (truthy(record.international_api)) {
+  for (const intlId of configuredInternationalGatewayIds(record.merchant_config)) {
+    addGateway(out, 'international', intlId);
+  }
+  if (truthy(record.international_api) && !configuredInternationalGatewayIds(record.merchant_config).length) {
     for (const id of ['stripe', 'paypal']) addGateway(out, 'international', id);
   }
 

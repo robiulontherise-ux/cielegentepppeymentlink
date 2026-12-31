@@ -91,8 +91,19 @@ import {
 } from './live-sync.js';
 import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown } from './product.js';
 import { validateOrderItems } from '../../shared/productVariants.js';
-import { normalizeLocalPgwId, resolveCheckoutOrigin } from '../../shared/localGateways.js';
+import {
+  normalizeHostedPgwId,
+  normalizeInternationalPgwId,
+  normalizeLocalPgwId,
+  resolveCheckoutOrigin,
+} from '../../shared/localGateways.js';
 import { initiateLocalGatewayPayment, verifyLocalGatewayCallback } from './local-gateways.js';
+import {
+  initiateInternationalGatewayPayment,
+  verifyPayPalCapture,
+  verifyPayPalWebhookEvent,
+  verifyStripeWebhookEvent,
+} from './international-gateways.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
 import {
   renderClosedPage,
@@ -1739,10 +1750,10 @@ function redirect303(location) {
   });
 }
 
-// POST /api/gateway/:provider/init — initiates SSLCommerz / ShurjoPay / AamarPay session.
+// POST /api/gateway/:provider/init — initiates local BD or international gateway session.
 async function handleGatewayInit(request, env, providerRaw) {
-  const provider = normalizeLocalPgwId(providerRaw);
-  if (!provider) return jsonError(400, 'invalid_gateway', 'Unsupported local payment gateway.');
+  const provider = normalizeHostedPgwId(providerRaw);
+  if (!provider) return jsonError(400, 'invalid_gateway', 'Unsupported payment gateway.');
   const body = await readJsonBody(request);
   if (!body.ok) return jsonError(400, body.error, 'Send a valid JSON object body.');
   if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
@@ -1778,16 +1789,26 @@ async function handleGatewayInit(request, env, providerRaw) {
 
   const checkoutOrigin = resolveCheckoutOrigin(request, env);
   const clientIp = sanitizeText(request.headers.get('cf-connecting-ip') || '127.0.0.1', 64);
-  const result = await initiateLocalGatewayPayment(env, {
-    provider,
-    invoice,
-    brand,
-    checkoutOrigin,
-    channel,
-    sig,
-    ts,
-    clientIp,
-  });
+  const result = normalizeInternationalPgwId(provider)
+    ? await initiateInternationalGatewayPayment(env, {
+      provider,
+      invoice,
+      brand,
+      checkoutOrigin,
+      channel,
+      sig,
+      ts,
+    })
+    : await initiateLocalGatewayPayment(env, {
+      provider,
+      invoice,
+      brand,
+      checkoutOrigin,
+      channel,
+      sig,
+      ts,
+      clientIp,
+    });
   if (!result.ok) {
     return jsonError(result.status || 502, result.error || 'gateway_init_failed', result.message || 'Could not initiate payment.');
   }
@@ -1795,13 +1816,14 @@ async function handleGatewayInit(request, env, providerRaw) {
     ok: true,
     provider: result.provider,
     sandbox: result.sandbox === true,
+    ...(result.mode ? { mode: result.mode } : {}),
     redirect_url: result.redirect_url,
   });
 }
 
 // GET/POST /api/gateway/:provider/callback — ALWAYS confirms server-side before marking paid.
 async function handleGatewayCallback(request, env, ctx, providerRaw) {
-  const provider = normalizeLocalPgwId(providerRaw);
+  const provider = normalizeHostedPgwId(providerRaw);
   if (!provider) return htmlResponse(renderErrorPage(400, 'Invalid Gateway', 'Unsupported payment gateway.'), 400);
 
   const payload = await readGatewayPayload(request);
@@ -1847,6 +1869,29 @@ async function handleGatewayCallback(request, env, ctx, providerRaw) {
   if (outcome === 'cancel') return withError('payment_cancelled');
   if (outcome === 'fail') return withError('payment_failed');
 
+  // Stripe MUST be verified strictly via signed webhook — never trust redirect query params!
+  if (provider === 'stripe') {
+    const target = new URL(fallbackBase);
+    if (invoice.status !== 'paid') {
+      target.searchParams.set('gw_status', 'awaiting_webhook');
+    }
+    return redirect303(target.toString());
+  }
+
+  // PayPal MUST capture/verify server-side via Orders v2 API before marking paid.
+  if (provider === 'paypal') {
+    const captured = await verifyPayPalCapture(env, {
+      brandCode,
+      invoiceNo: invoice.invoice_no,
+      payload,
+      ctx,
+    });
+    if (!captured.ok) {
+      return withError(captured.error || 'verification_failed');
+    }
+    return redirect303(fallbackBase);
+  }
+
   const verified = await verifyLocalGatewayCallback(env, {
     provider,
     brandCode,
@@ -1886,6 +1931,55 @@ async function handleGatewayIpn(request, env, ctx, providerRaw) {
     provider,
     invoice_no: invoiceNo,
     status: 'paid',
+  });
+}
+
+// POST /api/gateway/:provider/webhook — raw-body verified Stripe / PayPal webhooks.
+async function handleInternationalWebhook(request, env, ctx, providerRaw) {
+  const provider = normalizeInternationalPgwId(providerRaw);
+  if (!provider) return jsonError(400, 'invalid_gateway', 'Unsupported payment gateway.');
+  const url = new URL(request.url);
+  const brandCode = normalizeBrandCode(url.searchParams.get('brand') || url.searchParams.get('brand_unique_code') || '');
+  const rawBody = await request.text();
+
+  if (provider === 'stripe') {
+    const signatureHeader = request.headers.get('stripe-signature') || '';
+    const result = await verifyStripeWebhookEvent(env, {
+      rawBody,
+      signatureHeader,
+      brandCode,
+      ctx,
+    });
+    if (!result.ok) {
+      return jsonError(result.status || 400, result.error || 'webhook_verification_failed', result.message || 'Stripe webhook rejected.');
+    }
+    return jsonResponse({
+      ok: true,
+      provider: 'stripe',
+      ...(result.ignored ? { ignored: true, event_type: result.event_type } : { already: result.already === true, status: 'paid' }),
+    });
+  }
+
+  const headers = {
+    'paypal-auth-algo': request.headers.get('paypal-auth-algo') || '',
+    'paypal-cert-url': request.headers.get('paypal-cert-url') || '',
+    'paypal-transmission-id': request.headers.get('paypal-transmission-id') || '',
+    'paypal-transmission-sig': request.headers.get('paypal-transmission-sig') || '',
+    'paypal-transmission-time': request.headers.get('paypal-transmission-time') || '',
+  };
+  const result = await verifyPayPalWebhookEvent(env, {
+    rawBody,
+    headers,
+    brandCode,
+    ctx,
+  });
+  if (!result.ok) {
+    return jsonError(result.status || 400, result.error || 'webhook_verification_failed', result.message || 'PayPal webhook rejected.');
+  }
+  return jsonResponse({
+    ok: true,
+    provider: 'paypal',
+    ...(result.ignored ? { ignored: true, event_type: result.event_type } : { already: result.already === true, status: 'paid' }),
   });
 }
 
@@ -1947,7 +2041,7 @@ export async function handleRequest(request, env = {}, ctx = null) {
     if (path === '/ws/mfs' || path === '/api/mfs/ws') return handleMfsWebSocket(request, env);
     if (path.startsWith('/ws/checkout/')) return handleCheckoutWebSocket(request, env);
     if (path === '/ws/live') return handleLiveWebSocket(request, env);
-    const gwGetMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay)\/callback$/);
+    const gwGetMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay|stripe|paypal)\/callback$/);
     if (gwGetMatch) return handleGatewayCallback(request, env, ctx, gwGetMatch[1]);
 
     const parsed = parseCheckoutPath(path);
@@ -1972,11 +2066,12 @@ export async function handleRequest(request, env = {}, ctx = null) {
   }
 
   if (method === 'POST') {
-    const gwPostMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay)\/(init|callback|ipn)$/);
+    const gwPostMatch = path.match(/^\/api\/gateway\/(sslcommerz|shurjopay|aamarpay|stripe|paypal)\/(init|callback|ipn|webhook)$/);
     if (gwPostMatch) {
       const [, provider, action] = gwPostMatch;
       if (action === 'init') return handleGatewayInit(request, env, provider);
       if (action === 'callback') return handleGatewayCallback(request, env, ctx, provider);
+      if (action === 'webhook') return handleInternationalWebhook(request, env, ctx, provider);
       return handleGatewayIpn(request, env, ctx, provider);
     }
     if (path === '/api/paylinks/create') return handlePaylinkCreate(request, env);

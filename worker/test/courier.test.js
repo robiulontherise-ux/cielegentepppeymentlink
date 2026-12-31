@@ -34,7 +34,8 @@ const PARCEL = {
 
 test('courier config normalisation keeps only known providers and trims values', () => {
   assert.equal(normalizeCourierConfig({ provider: 'Steadfast' }).provider, 'steadfast');
-  assert.equal(normalizeCourierConfig({ provider: 'dhl' }).provider, '');
+  assert.equal(normalizeCourierConfig({ provider: 'dhl' }).provider, 'dhl');
+  assert.equal(normalizeCourierConfig({ provider: 'unknown_courier' }).provider, '');
   const config = normalizeCourierConfig({ provider: 'pathao', api_key: '  k  ', store_id: ' 42 ' });
   assert.equal(config.api_key, 'k');
   assert.equal(config.store_id, '42');

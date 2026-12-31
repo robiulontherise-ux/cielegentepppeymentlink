@@ -47,12 +47,19 @@ import {
 import { parseImageDataUrl, siteAssetsBase } from './payMethods.js';
 import {
   LOCAL_PGW_IDS,
+  configuredInternationalGatewayIds,
   configuredLocalGatewayIds,
   normalizeMerchantProviderId,
   publicMerchantConfigSummary,
   sanitizeMerchantConfigWrite,
   validateRequiredMerchantFields,
 } from './localGateways.js';
+import {
+  CUSTOM_COURIER_AUTH_TYPES,
+  CUSTOM_COURIER_HTTP_METHODS,
+  sanitizeFieldMapping,
+  validateSafeHttpsEndpoint,
+} from '../middle-worker/src/courier.js';
 
 const PAY_KV = (env) => env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
 
@@ -84,10 +91,24 @@ function brandOf(record, brandId) {
   };
 }
 
-export const LIVE_COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx']);
+export const LIVE_COURIER_PROVIDERS = Object.freeze([
+  'steadfast',
+  'pathao',
+  'redx',
+  'dhl',
+  'fedex',
+  'ups',
+  'aramex',
+  'custom',
+]);
 
 function trimStr(value, max = 500) {
   return String(value === null || value === undefined ? '' : value).trim().slice(0, max);
+}
+
+function toFlag(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  return value === true || value === 'true' || value === 1 || value === '1';
 }
 
 /**
@@ -103,7 +124,7 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
 
   const incomingAccessToken = trimStr(
     body?.access_token ?? cfg.access_token ?? cfg.pathao_access_token ?? cfg.redx_access_token ?? '',
-    500,
+    2000,
   );
   const incomingApiKey = trimStr(body?.api_key ?? settings.api_key ?? '', 200);
   const incomingSecretKey = trimStr(body?.secret_key ?? settings.secret_key ?? '', 200);
@@ -115,17 +136,51 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
     body?.delivery_area_id ?? cfg.delivery_area_id ?? cfg.redx_delivery_area_id ?? '',
     80,
   );
+  const incomingMerchantUsername = trimStr(body?.merchant_username ?? cfg.merchant_username ?? '', 120);
+  const incomingMerchantPassword = trimStr(body?.merchant_password ?? cfg.merchant_password ?? '', 200);
+  const incomingAccountNumber = trimStr(body?.account_number ?? cfg.account_number ?? '', 80);
+  const incomingAccountPin = trimStr(body?.account_pin ?? cfg.account_pin ?? '', 80);
+  const incomingAccountEntity = trimStr(body?.account_entity ?? cfg.account_entity ?? '', 16);
+  const incomingAccountCountry = trimStr(body?.account_country_code ?? cfg.account_country_code ?? '', 4).toUpperCase();
+  const incomingAuthToken = trimStr(body?.auth_token ?? cfg.auth_token ?? '', 1000);
+  const incomingEndpoint = trimStr(body?.api_endpoint ?? settings.api_endpoint ?? cfg.api_endpoint ?? '', 500);
+  const incomingMethod = trimStr(body?.http_method ?? cfg.http_method ?? '', 10).toUpperCase();
+  const incomingAuthType = trimStr(body?.auth_type ?? cfg.auth_type ?? '', 32).toLowerCase();
+  const incomingAuthHeader = trimStr(body?.auth_header_name ?? cfg.auth_header_name ?? '', 64);
+  const incomingTrackingPath = trimStr(body?.tracking_id_path ?? cfg.tracking_id_path ?? '', 120);
+  const incomingMapping = body?.field_mapping !== undefined
+    ? sanitizeFieldMapping(body.field_mapping)
+    : (cfg.field_mapping !== undefined ? sanitizeFieldMapping(cfg.field_mapping) : undefined);
 
   const next = {
     provider: rawProvider,
+    sandbox: toFlag(body?.sandbox ?? settings.sandbox ?? cfg.sandbox, Boolean(safeExisting.sandbox)),
     api_key: trimStr(safeExisting.api_key, 200),
     secret_key: trimStr(safeExisting.secret_key, 200),
     store_id: trimStr(safeExisting.store_id, 80),
-    access_token: trimStr(safeExisting.access_token, 500),
+    access_token: trimStr(safeExisting.access_token, 2000),
     delivery_area_id: trimStr(safeExisting.delivery_area_id, 80),
     paperfly_key: trimStr(safeExisting.paperfly_key, 200),
     merchant_username: trimStr(safeExisting.merchant_username, 120),
     merchant_password: trimStr(safeExisting.merchant_password, 200),
+    account_number: trimStr(safeExisting.account_number, 80),
+    account_pin: trimStr(safeExisting.account_pin, 80),
+    account_entity: trimStr(safeExisting.account_entity, 16),
+    account_country_code: trimStr(safeExisting.account_country_code, 4).toUpperCase(),
+    shipper_name: trimStr(body?.shipper_name ?? cfg.shipper_name ?? safeExisting.shipper_name ?? '', 120),
+    shipper_phone: trimStr(body?.shipper_phone ?? cfg.shipper_phone ?? safeExisting.shipper_phone ?? '', 32),
+    shipper_email: trimStr(body?.shipper_email ?? cfg.shipper_email ?? safeExisting.shipper_email ?? '', 160),
+    shipper_street: trimStr(body?.shipper_street ?? cfg.shipper_street ?? safeExisting.shipper_street ?? '', 200),
+    shipper_city: trimStr(body?.shipper_city ?? cfg.shipper_city ?? safeExisting.shipper_city ?? '', 80),
+    shipper_postal_code: trimStr(body?.shipper_postal_code ?? cfg.shipper_postal_code ?? safeExisting.shipper_postal_code ?? '', 32),
+    shipper_country_code: trimStr(body?.shipper_country_code ?? cfg.shipper_country_code ?? safeExisting.shipper_country_code ?? '', 4).toUpperCase(),
+    api_endpoint: trimStr(safeExisting.api_endpoint, 500),
+    http_method: CUSTOM_COURIER_HTTP_METHODS.includes(safeExisting.http_method) ? safeExisting.http_method : 'POST',
+    auth_type: CUSTOM_COURIER_AUTH_TYPES.includes(safeExisting.auth_type) ? safeExisting.auth_type : 'bearer',
+    auth_header_name: trimStr(safeExisting.auth_header_name, 64),
+    auth_token: trimStr(safeExisting.auth_token, 1000),
+    tracking_id_path: trimStr(safeExisting.tracking_id_path, 120),
+    field_mapping: sanitizeFieldMapping(safeExisting.field_mapping),
     updated_at: trimStr(settings.updated_at, 40) || new Date().toISOString(),
   };
 
@@ -140,6 +195,32 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
     const token = incomingAccessToken || incomingApiKey;
     if (token) next.access_token = token;
     if (incomingDeliveryAreaId) next.delivery_area_id = incomingDeliveryAreaId;
+  } else if (rawProvider === 'dhl') {
+    if (incomingApiKey) next.api_key = incomingApiKey;
+    if (incomingSecretKey) next.secret_key = incomingSecretKey;
+    if (incomingAccountNumber) next.account_number = incomingAccountNumber;
+  } else if (rawProvider === 'fedex' || rawProvider === 'ups') {
+    if (incomingAccessToken) next.access_token = incomingAccessToken;
+    if (incomingAccountNumber) next.account_number = incomingAccountNumber;
+  } else if (rawProvider === 'aramex') {
+    if (incomingMerchantUsername) next.merchant_username = incomingMerchantUsername;
+    if (incomingMerchantPassword) next.merchant_password = incomingMerchantPassword;
+    if (incomingAccountNumber) next.account_number = incomingAccountNumber;
+    if (incomingAccountPin) next.account_pin = incomingAccountPin;
+    if (incomingAccountEntity) next.account_entity = incomingAccountEntity;
+    if (incomingAccountCountry) next.account_country_code = incomingAccountCountry;
+  } else if (rawProvider === 'custom') {
+    if (incomingEndpoint) next.api_endpoint = incomingEndpoint;
+    if (CUSTOM_COURIER_HTTP_METHODS.includes(incomingMethod)) next.http_method = incomingMethod;
+    if (CUSTOM_COURIER_AUTH_TYPES.includes(incomingAuthType)) next.auth_type = incomingAuthType;
+    if (body?.auth_header_name !== undefined || cfg.auth_header_name !== undefined) {
+      next.auth_header_name = incomingAuthHeader;
+    }
+    if (incomingAuthToken) next.auth_token = incomingAuthToken;
+    if (body?.tracking_id_path !== undefined || cfg.tracking_id_path !== undefined) {
+      next.tracking_id_path = incomingTrackingPath;
+    }
+    if (incomingMapping !== undefined) next.field_mapping = incomingMapping;
   }
 
   return next;
@@ -151,14 +232,25 @@ function safeCourierSettingsView(settings) {
     const hasAccessToken = Boolean(trimStr(
       safeView.config.access_token || safeView.config.pathao_access_token || safeView.config.redx_access_token,
     ));
+    const hasAuthToken = Boolean(trimStr(safeView.config.auth_token));
+    const hasAccountPin = Boolean(trimStr(safeView.config.account_pin));
+    const hasMerchantPassword = Boolean(trimStr(safeView.config.merchant_password));
     const {
       access_token: _omit,
       pathao_access_token: _omitP,
       redx_access_token: _omitR,
+      auth_token: _omitAuth,
+      account_pin: _omitPin,
+      merchant_password: _omitPwd,
+      api_key: _omitKey,
+      secret_key: _omitSec,
       ...publicConfig
     } = safeView.config;
     safeView.config = publicConfig;
     safeView.has_access_token = hasAccessToken;
+    safeView.has_auth_token = hasAuthToken;
+    safeView.has_account_pin = hasAccountPin;
+    safeView.has_merchant_password = hasMerchantPassword;
   }
   return safeView;
 }
@@ -200,7 +292,13 @@ export function gatewayList(record = {}) {
   for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
     push('local_merchant', pgwId);
   }
-  if (record.international_api === true) push('international', 'stripe');
+  const intlConfigured = configuredInternationalGatewayIds(record.merchant_config);
+  for (const intlId of intlConfigured) {
+    push('international', intlId);
+  }
+  if (!intlConfigured.length && record.international_api === true) {
+    push('international', 'stripe');
+  }
   return out;
 }
 
@@ -565,15 +663,58 @@ PAY_WRITE_ROUTES.push(
       const owned = await assertBrandOwned(env, auth, brandId);
       if (!owned.ok) return owned.response;
       const current = await readSettings(PAY_KV(env), key(clientId, 'courier_settings', brandId), {});
-      const incomingConfig = body?.config && typeof body.config === 'object' ? body.config : {};
+      const provider = trimStr(body?.provider || current?.provider || '', 24).toLowerCase();
       const currentConfig = current?.config && typeof current.config === 'object' ? current.config : {};
+      const incomingConfig = body?.config && typeof body.config === 'object' ? body.config : {};
+
+      if (provider === 'custom') {
+        const candidateEndpoint = trimStr(body?.api_endpoint ?? incomingConfig.api_endpoint ?? current?.api_endpoint ?? '', 500);
+        const endpointCheck = validateSafeHttpsEndpoint(candidateEndpoint);
+        if (!endpointCheck.ok) {
+          return jsonError(400, endpointCheck.error, endpointCheck.message);
+        }
+      }
+
       const mergedConfig = { ...currentConfig, ...incomingConfig };
-      // Preserve stored access_token when the client leaves the field blank.
+      // Preserve write-only secrets when the client leaves fields blank.
       const accessToken = trimStr(
         body?.access_token ?? incomingConfig.access_token ?? incomingConfig.pathao_access_token ?? incomingConfig.redx_access_token ?? '',
-        500,
-      ) || trimStr(currentConfig.access_token, 500);
+        2000,
+      ) || trimStr(currentConfig.access_token, 2000);
       if (accessToken) mergedConfig.access_token = accessToken;
+
+      const authToken = trimStr(body?.auth_token ?? incomingConfig.auth_token ?? '', 1000)
+        || trimStr(currentConfig.auth_token, 1000);
+      if (authToken) mergedConfig.auth_token = authToken;
+
+      const accountPin = trimStr(body?.account_pin ?? incomingConfig.account_pin ?? '', 80)
+        || trimStr(currentConfig.account_pin, 80);
+      if (accountPin) mergedConfig.account_pin = accountPin;
+
+      const merchantPassword = trimStr(body?.merchant_password ?? incomingConfig.merchant_password ?? '', 200)
+        || trimStr(currentConfig.merchant_password, 200);
+      if (merchantPassword) mergedConfig.merchant_password = merchantPassword;
+
+      if (body?.field_mapping !== undefined || incomingConfig.field_mapping !== undefined) {
+        mergedConfig.field_mapping = sanitizeFieldMapping(body?.field_mapping ?? incomingConfig.field_mapping);
+      }
+      if (body?.tracking_id_path !== undefined || incomingConfig.tracking_id_path !== undefined) {
+        mergedConfig.tracking_id_path = trimStr(body?.tracking_id_path ?? incomingConfig.tracking_id_path, 120);
+      }
+      if (body?.http_method !== undefined || incomingConfig.http_method !== undefined) {
+        const m = trimStr(body?.http_method ?? incomingConfig.http_method, 10).toUpperCase();
+        mergedConfig.http_method = CUSTOM_COURIER_HTTP_METHODS.includes(m) ? m : 'POST';
+      }
+      if (body?.auth_type !== undefined || incomingConfig.auth_type !== undefined) {
+        const t = trimStr(body?.auth_type ?? incomingConfig.auth_type, 32).toLowerCase();
+        mergedConfig.auth_type = CUSTOM_COURIER_AUTH_TYPES.includes(t) ? t : 'bearer';
+      }
+      if (body?.auth_header_name !== undefined || incomingConfig.auth_header_name !== undefined) {
+        mergedConfig.auth_header_name = trimStr(body?.auth_header_name ?? incomingConfig.auth_header_name, 64);
+      }
+      // Never store raw api_key/secret_key inside config bag.
+      delete mergedConfig.api_key;
+      delete mergedConfig.secret_key;
 
       const settings = normalizeCourierSettings({
         ...current,

@@ -57,7 +57,7 @@ export const SITE_ROW_KINDS = Object.freeze(['posts', 'categories', 'pages']);
 
 export const CUSTOMER_SITE_TYPES = Object.freeze(['ecommerce', 'digital']);
 
-export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx', 'dhl', 'fedex', 'aramex', 'custom']);
+export const COURIER_PROVIDERS = Object.freeze(['steadfast', 'pathao', 'redx', 'dhl', 'fedex', 'ups', 'aramex', 'custom']);
 
 export const MFS_PROVIDER_IDS = Object.freeze([
   'bkash',
@@ -323,6 +323,7 @@ export function normalizeCourierSettings(row = {}) {
     api_endpoint: safeUrl(row.api_endpoint),
     api_key: text(row.api_key, 300),
     secret_key: text(row.secret_key, 300),
+    sandbox: flag(row.sandbox, false),
     config: row.config && typeof row.config === 'object' ? row.config : {},
     auto_courier_on_full_cod: flag(row.auto_courier_on_full_cod, false),
     auto_courier_on_advance: flag(row.auto_courier_on_advance, false),
@@ -336,6 +337,7 @@ export function courierSettingsView(row = {}) {
   return {
     provider: safe.provider,
     api_endpoint: safe.api_endpoint,
+    sandbox: safe.sandbox,
     has_api_key: Boolean(safe.api_key),
     has_secret_key: Boolean(safe.secret_key),
     config: safe.config,

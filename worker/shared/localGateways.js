@@ -12,12 +12,21 @@
 import { isPlatformHost, normalizeDomainHost } from './domainAllowlist.js';
 
 export const LOCAL_PGW_IDS = Object.freeze(['sslcommerz', 'shurjopay', 'aamarpay']);
+export const INTERNATIONAL_PGW_IDS = Object.freeze(['stripe', 'paypal']);
+export const HOSTED_PGW_IDS = Object.freeze([...LOCAL_PGW_IDS, ...INTERNATIONAL_PGW_IDS]);
 export const ALL_MERCHANT_PROVIDER_IDS = Object.freeze([
   'bkash',
   'nagad',
   'sslcommerz',
   'shurjopay',
   'aamarpay',
+  'stripe',
+  'paypal',
+]);
+
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA',
+  'PYG', 'RWF', 'UGX', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
 ]);
 
 export const LOCAL_GATEWAY_ENDPOINTS = Object.freeze({
@@ -61,12 +70,44 @@ export const LOCAL_GATEWAY_ENDPOINTS = Object.freeze({
       hosts: Object.freeze(['sandbox.aamarpay.com']),
     }),
   }),
+  stripe: Object.freeze({
+    live: Object.freeze({
+      sessions: 'https://api.stripe.com/v1/checkout/sessions',
+      init: 'https://api.stripe.com/v1/checkout/sessions',
+      hosts: Object.freeze(['checkout.stripe.com']),
+    }),
+    sandbox: Object.freeze({
+      sessions: 'https://api.stripe.com/v1/checkout/sessions',
+      init: 'https://api.stripe.com/v1/checkout/sessions',
+      hosts: Object.freeze(['checkout.stripe.com']),
+    }),
+  }),
+  paypal: Object.freeze({
+    live: Object.freeze({
+      base: 'https://api-m.paypal.com',
+      token: 'https://api-m.paypal.com/v1/oauth2/token',
+      orders: 'https://api-m.paypal.com/v2/checkout/orders',
+      init: 'https://api-m.paypal.com/v2/checkout/orders',
+      verifyWebhook: 'https://api-m.paypal.com/v1/notifications/verify-webhook-signature',
+      hosts: Object.freeze(['www.paypal.com', 'paypal.com']),
+    }),
+    sandbox: Object.freeze({
+      base: 'https://api-m.sandbox.paypal.com',
+      token: 'https://api-m.sandbox.paypal.com/v1/oauth2/token',
+      orders: 'https://api-m.sandbox.paypal.com/v2/checkout/orders',
+      init: 'https://api-m.sandbox.paypal.com/v2/checkout/orders',
+      verifyWebhook: 'https://api-m.sandbox.paypal.com/v1/notifications/verify-webhook-signature',
+      hosts: Object.freeze(['www.sandbox.paypal.com', 'sandbox.paypal.com']),
+    }),
+  }),
 });
 
 export const LOCAL_GATEWAY_META = Object.freeze({
   sslcommerz: Object.freeze({ id: 'sslcommerz', name: 'SSLCommerz', logo: '', short: 'SSL' }),
   shurjopay: Object.freeze({ id: 'shurjopay', name: 'ShurjoPay', logo: '', short: 'SP' }),
   aamarpay: Object.freeze({ id: 'aamarpay', name: 'AamarPay', logo: '', short: 'AP' }),
+  stripe: Object.freeze({ id: 'stripe', name: 'Stripe', logo: '/assets/international/stripe.png', short: 'STR' }),
+  paypal: Object.freeze({ id: 'paypal', name: 'PayPal', logo: '/assets/international/paypal.png', short: 'PP' }),
 });
 
 function trimStr(value, max = 500) {
@@ -80,9 +121,40 @@ function toBool(value, fallback = false) {
   return fallback;
 }
 
+export function normalizeCurrencyCode(value, fallback = 'USD') {
+  const code = trimStr(value, 8).toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : fallback;
+}
+
+export function isZeroDecimalCurrency(currency) {
+  return ZERO_DECIMAL_CURRENCIES.has(normalizeCurrencyCode(currency, ''));
+}
+
+export function toMinorUnits(amount, currency) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || !(num > 0)) return 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(num) : Math.round((num + Number.EPSILON) * 100);
+}
+
+export function fromMinorUnits(minorAmount, currency) {
+  const num = Number(minorAmount);
+  if (!Number.isFinite(num) || !(num > 0)) return 0;
+  return isZeroDecimalCurrency(currency) ? Math.round(num) : roundMoney2(num / 100);
+}
+
 export function normalizeLocalPgwId(value) {
   const id = trimStr(value, 32).toLowerCase();
   return LOCAL_PGW_IDS.includes(id) ? id : '';
+}
+
+export function normalizeInternationalPgwId(value) {
+  const id = trimStr(value, 32).toLowerCase();
+  return INTERNATIONAL_PGW_IDS.includes(id) ? id : '';
+}
+
+export function normalizeHostedPgwId(value) {
+  const id = trimStr(value, 32).toLowerCase();
+  return HOSTED_PGW_IDS.includes(id) ? id : '';
 }
 
 export function normalizeMerchantProviderId(value) {
@@ -93,7 +165,7 @@ export function normalizeMerchantProviderId(value) {
 }
 
 export function getLocalGatewayEndpoints(provider, sandbox = false) {
-  const id = normalizeLocalPgwId(provider);
+  const id = normalizeHostedPgwId(provider);
   if (!id) return null;
   const spec = LOCAL_GATEWAY_ENDPOINTS[id];
   return sandbox === true ? spec.sandbox : spec.live;
@@ -140,13 +212,35 @@ export function isLocalGatewayConfigured(provider, entry) {
   return false;
 }
 
+export function isInternationalGatewayConfigured(provider, entry) {
+  const id = normalizeInternationalPgwId(provider);
+  if (!id || !entry || typeof entry !== 'object') return false;
+  if (entry.active === false) return false;
+  if (id === 'stripe') {
+    return Boolean(trimStr(entry.secret_key, 300) && trimStr(entry.webhook_secret, 300));
+  }
+  if (id === 'paypal') {
+    return Boolean(trimStr(entry.client_id, 240) && trimStr(entry.client_secret, 300));
+  }
+  return false;
+}
+
+export function isHostedGatewayConfigured(provider, entry) {
+  return isLocalGatewayConfigured(provider, entry) || isInternationalGatewayConfigured(provider, entry);
+}
+
 export function configuredLocalGatewayIds(merchantConfig) {
   const cfg = merchantConfig && typeof merchantConfig === 'object' ? merchantConfig : {};
   return LOCAL_PGW_IDS.filter((id) => isLocalGatewayConfigured(id, cfg[id]));
 }
 
+export function configuredInternationalGatewayIds(merchantConfig) {
+  const cfg = merchantConfig && typeof merchantConfig === 'object' ? merchantConfig : {};
+  return INTERNATIONAL_PGW_IDS.filter((id) => isInternationalGatewayConfigured(id, cfg[id]));
+}
+
 export function isAllowedGatewayRedirectUrl(url, provider, sandbox = false) {
-  const id = normalizeLocalPgwId(provider);
+  const id = normalizeHostedPgwId(provider);
   if (!id) return false;
   const raw = trimStr(url, 2048);
   if (!raw) return false;
@@ -257,6 +351,33 @@ function sanitizeProviderEntry(id, incoming = {}, existing = {}, stamp = new Dat
       updated_at: stamp,
     };
   }
+  if (id === 'stripe') {
+    const rawMode = trimStr(src.mode || '', 16).toLowerCase();
+    const prevMode = trimStr(prev.mode || '', 16).toLowerCase();
+    let isTest = sandbox;
+    if (rawMode === 'test' || rawMode === 'sandbox') isTest = true;
+    else if (rawMode === 'live') isTest = false;
+    else if (src.sandbox === undefined && (prevMode === 'test' || prevMode === 'sandbox')) isTest = true;
+    else if (src.sandbox === undefined && prevMode === 'live') isTest = false;
+    return {
+      secret_key: trimStr(src.secret_key, 300) || trimStr(prev.secret_key, 300),
+      webhook_secret: trimStr(src.webhook_secret, 300) || trimStr(prev.webhook_secret, 300),
+      mode: isTest ? 'test' : 'live',
+      sandbox: isTest,
+      active,
+      updated_at: stamp,
+    };
+  }
+  if (id === 'paypal') {
+    return {
+      client_id: trimStr(src.client_id, 240) || trimStr(prev.client_id, 240),
+      client_secret: trimStr(src.client_secret, 300) || trimStr(prev.client_secret, 300),
+      webhook_id: trimStr(src.webhook_id, 160) || trimStr(prev.webhook_id, 160),
+      sandbox,
+      active,
+      updated_at: stamp,
+    };
+  }
   return null;
 }
 
@@ -290,11 +411,19 @@ export function publicMerchantConfigSummary(merchantConfig) {
   for (const id of ALL_MERCHANT_PROVIDER_IDS) {
     const entry = cfg[id];
     if (!entry || typeof entry !== 'object') {
-      out[id] = { configured: false, active: false, sandbox: false, identifier: '', updated_at: '' };
+      out[id] = {
+        configured: false,
+        active: false,
+        sandbox: false,
+        mode: 'live',
+        identifier: '',
+        updated_at: '',
+      };
       continue;
     }
     let identifier = '';
     let hasRequired = false;
+    let isSandbox = toBool(entry.sandbox, false);
     if (id === 'sslcommerz') {
       hasRequired = Boolean(trimStr(entry.store_id, 120) && trimStr(entry.store_passwd, 200));
       identifier = entry.store_id ? `Store: ${maskSecretIdentifier(entry.store_id)}` : '';
@@ -323,12 +452,23 @@ export function publicMerchantConfigSummary(merchantConfig) {
         && trimStr(entry.private_key, 4000),
       );
       identifier = entry.merchant_id ? `Merchant: ${maskSecretIdentifier(entry.merchant_id)}` : '';
+    } else if (id === 'stripe') {
+      hasRequired = Boolean(trimStr(entry.secret_key, 300) && trimStr(entry.webhook_secret, 300));
+      const modeVal = trimStr(entry.mode || '', 16).toLowerCase();
+      isSandbox = modeVal ? (modeVal === 'test' || modeVal === 'sandbox') : isSandbox;
+      identifier = entry.secret_key ? `Key: ${maskSecretIdentifier(entry.secret_key)}` : '';
+    } else if (id === 'paypal') {
+      hasRequired = Boolean(trimStr(entry.client_id, 240) && trimStr(entry.client_secret, 300));
+      identifier = entry.client_id ? `Client: ${maskSecretIdentifier(entry.client_id)}` : '';
     }
     out[id] = {
       configured: hasRequired,
       active: hasRequired && entry.active !== false,
-      sandbox: toBool(entry.sandbox, false),
+      sandbox: isSandbox,
+      mode: id === 'stripe' ? (isSandbox ? 'test' : 'live') : (isSandbox ? 'sandbox' : 'live'),
       identifier,
+      ...(id === 'paypal' ? { has_webhook_id: Boolean(trimStr(entry.webhook_id, 160)) } : {}),
+      ...(id === 'stripe' ? { has_webhook_secret: Boolean(trimStr(entry.webhook_secret, 300)) } : {}),
       updated_at: trimStr(entry.updated_at, 40),
     };
   }
@@ -368,6 +508,22 @@ export function validateRequiredMerchantFields(provider, entry = {}, existing = 
   if (id === 'nagad') {
     if (!has('merchant_id', 120) || !has('public_key', 4000) || !has('private_key', 4000)) {
       return { ok: false, message: 'All Nagad Merchant credential fields are required.' };
+    }
+    return { ok: true };
+  }
+  if (id === 'stripe') {
+    if (!has('secret_key', 300) || !has('webhook_secret', 300)) {
+      return { ok: false, message: 'Stripe Secret Key and Webhook Signing Secret are required.' };
+    }
+    const mode = trimStr(src.mode || prev.mode || '', 16).toLowerCase();
+    if (mode && !['live', 'test', 'sandbox'].includes(mode)) {
+      return { ok: false, message: 'Stripe mode must be live or test.' };
+    }
+    return { ok: true };
+  }
+  if (id === 'paypal') {
+    if (!has('client_id', 240) || !has('client_secret', 300)) {
+      return { ok: false, message: 'PayPal Client ID and Client Secret are required.' };
     }
     return { ok: true };
   }

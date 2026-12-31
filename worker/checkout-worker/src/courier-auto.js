@@ -99,22 +99,33 @@ export function buildCourierParcel(invoice) {
   const deliveryZone = String(invoice?.delivery_zone || fields?.delivery_zone || '');
   const deliveryCharge = Number(invoice?.delivery_charge ?? invoice?.delivery_fee ?? 0);
 
+  const customerEmail = String(invoice?.customer_email || fields?.customer_email || '').trim();
+  const recipientPostal = String(invoice?.recipient_postal_code || invoice?.postal_code || fields?.postal_code || fields?.zip || '').trim();
+  const recipientCountry = String(invoice?.recipient_country || invoice?.country || fields?.country || '').trim().toUpperCase();
+  const currency = String(invoice?.currency || '').trim().toUpperCase();
+  const itemSummary = itemsSummary || baseNote;
+
   return {
     order_id: String(invoice?.order_id || invoice?.invoice_no || ''),
     recipient_name: String(invoice?.customer_name || ''),
     recipient_phone: String(invoice?.customer_phone || ''),
+    ...(customerEmail ? { customer_email: customerEmail } : {}),
     recipient_address: extractCustomerAddress(invoice),
+    ...(recipientPostal ? { recipient_postal_code: recipientPostal } : {}),
+    ...(recipientCountry ? { recipient_country: recipientCountry } : {}),
     delivery_area: deliveryZone,
     delivery_zone: deliveryZone,
     delivery_charge: Number.isFinite(deliveryCharge) && deliveryCharge >= 0 ? deliveryCharge : 0,
-    recipient_city: invoice?.recipient_city ?? fields?.recipient_city ?? '',
+    recipient_city: invoice?.recipient_city ?? fields?.recipient_city ?? fields?.city ?? '',
     recipient_zone: invoice?.recipient_zone ?? fields?.recipient_zone ?? '',
     recipient_area: invoice?.recipient_area ?? fields?.recipient_area ?? '',
     cod_amount: codAmount,
     total_amount: total,
     declared_value: declaredValue,
+    ...(currency ? { currency } : {}),
     weight: Number(invoice?.parcel_weight) > 0 ? Number(invoice.parcel_weight) : 0.5,
     note,
+    ...(itemSummary ? { item_summary: itemSummary.slice(0, 240) } : {}),
     ...(orderItems.length > 0 ? { order_items: orderItems } : {}),
   };
 }

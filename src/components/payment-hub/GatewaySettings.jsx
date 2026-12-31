@@ -60,6 +60,7 @@ export default function GatewaySettings({
   const [selectedMerchantProvider, setSelectedMerchantProvider] = useState(null);
   const [selectedInternationalProvider, setSelectedInternationalProvider] = useState(null);
   const [internationalForm, setInternationalForm] = useState({});
+  const [internationalActive, setInternationalActive] = useState(true);
   const [merchantAppKey, setMerchantAppKey] = useState("");
   const [merchantAppSecret, setMerchantAppSecret] = useState("");
   const [merchantUsername, setMerchantUsername] = useState("");
@@ -346,6 +347,121 @@ export default function GatewaySettings({
     sslcommerz: "SSLCommerz",
     shurjopay: "ShurjoPay",
     aamarpay: "AamarPay",
+    stripe: "Stripe",
+    paypal: "PayPal",
+  };
+  const loadInternationalConfigForBrand = (brandId, provider) => {
+    const summary = merchantSummary?.[provider];
+    const isTest = summary?.configured ? (summary.sandbox === true || summary.mode === "test") : false;
+    setInternationalActive(summary?.configured ? summary.active !== false : true);
+    if (provider === "stripe") {
+      setInternationalForm({
+        mode: isTest ? "test" : "live",
+        secret_key: "",
+        webhook_secret: "",
+      });
+    } else if (provider === "paypal") {
+      setInternationalForm({
+        environment: isTest ? "Sandbox" : "Live",
+        client_id: "",
+        client_secret: "",
+        webhook_id: "",
+      });
+    } else {
+      setInternationalForm({});
+    }
+    void brandId;
+  };
+  const handleSaveInternational = async () => {
+    if (!selectedBrandId || !selectedInternationalProvider) {
+      showToast("Please select a brand and gateway provider", "error");
+      return;
+    }
+    const existingSummary = merchantSummary?.[selectedInternationalProvider];
+    const alreadyConfigured = Boolean(existingSummary?.configured);
+    let providerPayload = null;
+    if (selectedInternationalProvider === "stripe") {
+      const secretKey = String(internationalForm.secret_key || "").trim();
+      const webhookSecret = String(internationalForm.webhook_secret || "").trim();
+      const mode = String(internationalForm.mode || "live").toLowerCase() === "test" ? "test" : "live";
+      if (!alreadyConfigured && (!secretKey || !webhookSecret)) {
+        showToast("Stripe Secret Key and Webhook Signing Secret are required", "error");
+        return;
+      }
+      providerPayload = {
+        secret_key: secretKey,
+        webhook_secret: webhookSecret,
+        mode,
+        sandbox: mode === "test",
+        active: internationalActive,
+      };
+    } else if (selectedInternationalProvider === "paypal") {
+      const clientId = String(internationalForm.client_id || "").trim();
+      const clientSecret = String(internationalForm.client_secret || "").trim();
+      const webhookId = String(internationalForm.webhook_id || "").trim();
+      const sandbox = String(internationalForm.environment || "Live").toLowerCase() === "sandbox";
+      if (!alreadyConfigured && (!clientId || !clientSecret)) {
+        showToast("PayPal Client ID and Client Secret are required", "error");
+        return;
+      }
+      providerPayload = {
+        client_id: clientId,
+        client_secret: clientSecret,
+        webhook_id: webhookId,
+        sandbox,
+        active: internationalActive,
+      };
+    } else {
+      showToast("This provider is coming soon", "error");
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const brand = brands.find((b) => b.id === selectedBrandId);
+      const saved = await payApi.saveBrandSettings(selectedBrandId, {
+        merchant_provider: selectedInternationalProvider,
+        merchant_config: {
+          [selectedInternationalProvider]: providerPayload,
+        },
+        international_api: true,
+      });
+      const nextSummary = saved?.merchant_summary && typeof saved.merchant_summary === "object"
+        ? saved.merchant_summary
+        : {};
+      setMerchantSummary(nextSummary);
+      const displayIdentifier = nextSummary?.[selectedInternationalProvider]?.identifier
+        || existingSummary?.identifier
+        || `${MERCHANT_LABELS[selectedInternationalProvider]} (Configured)`;
+      const existingGw = gateways.find(
+        (g) => g.brand_id === selectedBrandId && g.provider === selectedInternationalProvider && g.type === "merchant"
+      );
+      await payApi.savePaymentNumber({
+        id: existingGw?.id,
+        brand_id: selectedBrandId,
+        provider: selectedInternationalProvider,
+        type: "merchant",
+        number: displayIdentifier,
+        min_amount: parseFloat(minAmount) || 1,
+        max_amount: parseFloat(maxAmount) || 1e5,
+        monthly_volume: 0,
+        status: internationalActive ? "on" : "off",
+      });
+      setInternationalForm({});
+      showToast(`${MERCHANT_LABELS[selectedInternationalProvider]} credentials saved securely!`, "success");
+      setIsCreating(false);
+      setSelectedInternationalProvider(null);
+      setSelectedMerchantProvider(null);
+      setSelectedProvider(null);
+      fetchGateways();
+      invokeCustomHostname({
+        action: "sync_brand",
+        brand_unique_code: brandCodeOf(brand, selectedBrandId)
+      }).catch((err) => console.warn("Worker KV sync error:", err));
+    } catch (err) {
+      showToast("Failed to save international gateway: " + (err?.message || ""), "error");
+    } finally {
+      setIsSaving(false);
+    }
   };
   const resetMerchantInputs = () => {
     setMerchantAppKey("");
@@ -776,29 +892,23 @@ export default function GatewaySettings({
     }
   ];
   const internationalProviders = [
-    { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Hosted card checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for international card and wallet checkout." },
-    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Orders + capture checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for PayPal checkout." },
+    { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Official Checkout Sessions API + HMAC-SHA256 webhook", gateway: true, comingSoon: false, disabled: false, note: "Accept global card and wallet payments via official Stripe Checkout Sessions. Webhooks are verified server-side before marking any order paid." },
+    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Official Orders v2 API (OAuth2 + Capture)", gateway: true, comingSoon: false, disabled: false, note: "Accept PayPal payments via official Orders v2 API. Payments are captured and verified server-side before fulfillment." },
     { id: "payoneer", name: "Payoneer", logoUrl: "/assets/international/payoneer.png", badge: "Global Payouts & Checkout", capability: "International checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for Payoneer integration." },
     { id: "cryptomus", name: "Cryptomus", logoUrl: "/assets/international/cryptomus.png", badge: "Crypto Gateway", capability: "Crypto invoice checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for crypto invoice checkout." }
   ];
   const internationalFieldConfig = {
     stripe: [
-      { label: "Environment", key: "environment", options: ["Sandbox / Test", "Live"], required: true },
-      { label: "Server API Key (Restricted key recommended)", key: "serverApiKey", type: "password", placeholder: "rk_live_... or sk_live_...", required: true },
-      { label: "Publishable Key (optional for hosted Checkout)", key: "publishableKey", placeholder: "pk_live_...", required: false },
-      { label: "Webhook Signing Secret", key: "webhookSecret", type: "password", placeholder: "whsec_...", required: true }
+      { label: "Mode", key: "mode", options: [{ value: "live", label: "Live" }, { value: "test", label: "Test" }], required: true },
+      { label: "Secret Key", key: "secret_key", type: "password", placeholder: "sk_live_... or sk_test_...", required: true },
+      { label: "Webhook Signing Secret", key: "webhook_secret", type: "password", placeholder: "whsec_...", required: true }
     ],
     paypal: [
-      { label: "Environment", key: "environment", options: ["Sandbox", "Live"], required: true },
-      { label: "Client ID", key: "clientId", placeholder: "PayPal client ID", required: true },
-      { label: "Client Secret", key: "clientSecret", type: "password", placeholder: "PayPal client secret", required: true },
-      { label: "Webhook ID", key: "webhookId", placeholder: "PayPal webhook ID", required: true }
+      { label: "Environment", key: "environment", options: [{ value: "Live", label: "Live" }, { value: "Sandbox", label: "Sandbox" }], required: true },
+      { label: "Client ID", key: "client_id", placeholder: "PayPal REST Client ID", required: true },
+      { label: "Client Secret", key: "client_secret", type: "password", placeholder: "PayPal REST Client Secret", required: true },
+      { label: "Webhook ID", key: "webhook_id", placeholder: "PayPal Webhook ID (optional)", required: false }
     ],
-    cryptomus: [
-      { label: "Merchant UUID", key: "merchantId", placeholder: "Cryptomus merchant UUID", required: true },
-      { label: "Payment API Key (not Payout API Key)", key: "apiKey", type: "password", placeholder: "Cryptomus payment API key", required: true },
-      { label: "Return URL", key: "returnUrl", type: "url", placeholder: "https://your-domain.com/payment/success", required: false }
-    ]
   };
   return <div className="max-w-6xl space-y-6">
       <div className="flex justify-between items-center mb-8">
@@ -866,7 +976,7 @@ export default function GatewaySettings({
                             </span>
                           </td>
                           <td className="px-6 py-4 text-slate-400">
-                              {isMerchant ? (["sslcommerz", "shurjopay", "aamarpay"].includes(gw.provider) ? "Hosted PGW (Verified)" : "Direct OTP / PIN") : (() => {
+                              {isMerchant ? (["stripe", "paypal"].includes(gw.provider) ? "International API (Verified)" : (["sslcommerz", "shurjopay", "aamarpay"].includes(gw.provider) ? "Hosted PGW (Verified)" : "Direct OTP / PIN")) : (() => {
       if (gw.type !== "personal" && gw.type) {
         return (gw.provider || "API").toUpperCase();
       }
@@ -969,6 +1079,19 @@ export default function GatewaySettings({
                           <td className="px-6 py-4 text-right">
                             <button className="text-blue-400 hover:text-blue-300 p-2" onClick={() => {
       if (isMerchant) {
+        if (["stripe", "paypal"].includes(gw.provider)) {
+          setActiveCategory("International");
+          setSelectedInternationalProvider(gw.provider);
+          setSelectedMerchantProvider(null);
+          setSelectedProvider(null);
+          setSelectedBrandId(gw.brand_id);
+          loadInternationalConfigForBrand(gw.brand_id, gw.provider);
+          setMinAmount(gw.min_amount ? String(gw.min_amount) : "1");
+          setMaxAmount(gw.max_amount ? String(gw.max_amount) : "100000");
+          setIsCreating(true);
+          setEditingId(gw.id);
+          return;
+        }
         setActiveCategory("Merchant");
         setSelectedMerchantProvider(gw.provider);
         setSelectedProvider(null);
@@ -1193,44 +1316,71 @@ export default function GatewaySettings({
                       </button>;
                     })}
                   </div>
-                </div> : <div className="border-t-2 border-red-600 pt-2.5 space-y-4">
+                </div> : <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2 px-0.5 flex-wrap">
                     <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#7fd6c3]" />
-                      <h3 className="text-[15px] leading-none font-bold text-slate-100">International</h3>
+                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
+                      <h3 className="text-lg font-bold text-slate-100">International Payment Gateways</h3>
                     </div>
-                    <span className="text-[11px] font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-0.5">
-                      Coming Soon — Launch focused on Bangladesh local payments
+                    <span className="text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-md px-2 py-0.5">
+                      {tGuide('Stripe ও PayPal এখন লাইভ', 'Stripe & PayPal are now live')}
                     </span>
                   </div>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-                    {internationalProviders.map((provider) => <button
+                    {internationalProviders.map((provider) => {
+                      const summary = merchantSummary?.[provider.id];
+                      const isConfigured = Boolean(summary?.configured);
+                      const isUnlocked = !provider.disabled && provider.gateway;
+                      const modeBadge = summary?.mode === "test" ? "Test" : (summary?.sandbox ? "Sandbox" : "Live");
+                      return <button
     key={provider.id}
     type="button"
-    disabled
-    aria-disabled="true"
-    title={`${provider.name} — Coming Soon`}
-    className="flex flex-col items-center justify-center px-4 py-4 bg-[#0d1424] border border-slate-800/80 rounded-[14px] transition-all gap-2.5 h-[134px] relative opacity-60 cursor-not-allowed select-none"
+    disabled={!isUnlocked}
+    aria-disabled={!isUnlocked}
+    title={isUnlocked ? `Configure ${provider.name}` : `${provider.name} — Coming Soon`}
+    onClick={() => {
+      if (!isUnlocked) return;
+      setSelectedInternationalProvider(provider.id);
+      setSelectedMerchantProvider(null);
+      setSelectedProvider(null);
+      if (selectedBrandId) loadInternationalConfigForBrand(selectedBrandId, provider.id);
+    }}
+    className={`flex flex-col items-center justify-center px-4 py-4 bg-[#0d1424] border rounded-[14px] transition-all gap-2 min-h-[146px] relative ${isUnlocked ? (isConfigured ? "border-emerald-500/40 hover:border-cyan-400/60 cursor-pointer" : "border-slate-800 hover:border-cyan-400/50 cursor-pointer") : "border-slate-800/80 opacity-60 cursor-not-allowed select-none"}`}
   >
-                        <span className="absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
-                          Coming Soon
-                        </span>
+                        {!isUnlocked ? (
+                          <span className="absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                            Coming Soon
+                          </span>
+                        ) : isConfigured ? (
+                          <span className={`absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${summary?.sandbox || summary?.mode === "test" ? "bg-amber-500/15 border-amber-500/30 text-amber-300" : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"}`}>
+                            {modeBadge}
+                          </span>
+                        ) : (
+                          <span className="absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border bg-cyan-500/15 border-cyan-500/30 text-cyan-300">
+                            Live API
+                          </span>
+                        )}
                         <div className="h-11 w-full flex items-center justify-center mt-2">
                           <img
     src={provider.logoUrl}
     alt={provider.name}
-    className="max-h-10 max-w-[124px] object-contain grayscale"
+    className={`max-h-10 max-w-[124px] object-contain ${isUnlocked ? "" : "grayscale"}`}
     onError={(e) => {
       e.target.src = `https://ui-avatars.com/api/?name=${provider.name}&background=1a2234&color=7fd6c3&bold=true`;
     }}
   />
                         </div>
-                        <span className="font-bold text-slate-400 text-[15px] leading-none block">{provider.name}</span>
-                      </button>)}
+                        <span className={`font-bold text-[15px] leading-none block ${isUnlocked ? "text-slate-100" : "text-slate-400"}`}>{provider.name}</span>
+                        <span className="text-[11px] text-slate-400 block">{provider.badge}</span>
+                        {isUnlocked && isConfigured && summary?.identifier && (
+                          <span className="text-[10px] font-mono text-emerald-300 block">{summary.identifier}</span>
+                        )}
+                      </button>;
+                    })}
                   </div>
                 </div>}
-            </div> : false && selectedInternationalProvider ? (
-    /* International gateways are locked as Coming Soon for launch */
+            </div> : selectedInternationalProvider && ["stripe", "paypal"].includes(selectedInternationalProvider) ? (
+    /* International Gateway Setup (Stripe / PayPal — write-only per brand) */
     <div className="bg-[#1a2234] border border-slate-800 rounded-xl p-6 relative max-w-3xl">
               <button
       onClick={() => setSelectedInternationalProvider(null)}
@@ -1242,9 +1392,14 @@ export default function GatewaySettings({
               {(() => {
       const provider = internationalProviders.find((item) => item.id === selectedInternationalProvider);
       const fields = internationalFieldConfig[selectedInternationalProvider] || [];
-      const webhookEndpoint = `https://api.socialagent.site/api/webhooks/${selectedInternationalProvider}`;
+      const currentBrand = brands.find((b) => String(b.id) === String(selectedBrandId));
+      const bCode = brandCodeOf(currentBrand, selectedBrandId);
+      const currentSummary = merchantSummary?.[selectedInternationalProvider];
+      const alreadySaved = Boolean(currentSummary?.configured);
+      const modeBadge = currentSummary?.mode === "test" ? "Test" : (currentSummary?.sandbox ? "Sandbox" : "Live");
+      const webhookEndpoint = `https://checkout.socialagent.site/api/gateway/${selectedInternationalProvider}/webhook?brand=${encodeURIComponent(bCode || "YOUR_BRAND_CODE")}`;
       return <>
-                    <div className="flex items-center gap-3 mb-6">
+                    <div className="flex items-center gap-3 mb-5">
                       <img src={provider?.logoUrl} alt={provider?.name} className="h-9 max-w-[120px] object-contain" />
                       <div>
                         <h3 className="text-xl font-bold text-white">{provider?.name} International Gateway</h3>
@@ -1252,17 +1407,35 @@ export default function GatewaySettings({
                       </div>
                     </div>
 
-                    <div className={`rounded-xl border p-4 text-sm ${provider?.gateway ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-100"}`}>
-                      <div className="font-bold mb-1">{provider?.gateway ? "Payment gateway capability" : "Not a generic payment gateway"}</div>
+                    {alreadySaved && (
+                      <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs">
+                        <div className="text-emerald-200">
+                          <span className="font-bold">Configured:</span>{" "}
+                          <span className="font-mono">{currentSummary.identifier}</span>{" "}
+                          <span className="ml-2 rounded border border-emerald-400/30 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                            {modeBadge}
+                          </span>
+                        </div>
+                        <span className="text-emerald-300/80">
+                          {tGuide('সেভ করা secret রাখতে ফাঁকা রাখুন।', 'Leave secret fields blank to keep saved credentials.')}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-200 mb-5">
+                      <div className="font-bold mb-1">Write-only Server-Side Verification</div>
                       <div className="text-xs leading-5 opacity-90">{provider?.note}</div>
                     </div>
 
                     <div className="space-y-6">
                       <div>
-                        <label className="block text-sm text-blue-400 font-medium mb-1.5">🏢 Select Brand</label>
+                        <label className="block text-sm text-blue-400 font-medium mb-1.5">Select Brand</label>
                         <select
         value={selectedBrandId}
-        onChange={(e) => setSelectedBrandId(e.target.value)}
+        onChange={(e) => {
+          setSelectedBrandId(e.target.value);
+          loadInternationalConfigForBrand(e.target.value, selectedInternationalProvider);
+        }}
         className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:outline-none focus:border-cyan-500 font-semibold"
       >
                           {Array.isArray(brands) && brands.map((b, idx) => <option key={brandOptionKey(b, idx)} value={brandOptionValue(b)} disabled={isBrandProcessing(b) || isBrandFailed(b) || !b?.id}>{brandOptionLabel(b)}</option>)}
@@ -1271,63 +1444,78 @@ export default function GatewaySettings({
 
                       <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4">
                         <div className="text-sm font-bold text-cyan-200 mb-1">
-                          {tGuide('Social Agent Webhook URL — provider dashboard-এ বসাবেন', 'Social Agent Webhook URL — paste in provider dashboard')}
+                          {tGuide('Webhook URL — আপনার provider dashboard-এ বসান', 'Webhook URL — paste in your provider dashboard')}
                         </div>
                         <div className="text-xs text-cyan-100/80 mb-3">
                           {tGuide(
-                            'Client এই URL নিজের provider account-এর Webhooks / Callback / Notification settings-এ যোগ করবে। Client-এর নিজের webhook URL এখানে দেওয়ার দরকার নেই; provider event আগে Social Agent-তে আসবে, তারপর Social Agent client website-এ configured merchant webhook পাঠাবে।',
-                            'Add this URL in your provider account Webhooks / Callback / Notification settings. Provider events arrive at Social Agent first, then forward to your configured merchant webhook.',
+                            selectedInternationalProvider === 'stripe'
+                              ? 'Stripe Dashboard → Developers → Webhooks-এ এই URL যোগ করুন এবং checkout.session.completed event চালু করুন।'
+                              : 'PayPal Developer → Webhooks-এ এই URL যোগ করুন এবং PAYMENT.CAPTURE.COMPLETED event চালু করুন।',
+                            selectedInternationalProvider === 'stripe'
+                              ? 'Add this URL under Stripe Dashboard → Developers → Webhooks and enable checkout.session.completed.'
+                              : 'Add this URL under PayPal Developer → Webhooks and enable PAYMENT.CAPTURE.COMPLETED.',
                           )}
                         </div>
                         <code className="block rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-emerald-300 break-all">{webhookEndpoint}</code>
-                        <div className="text-[11px] text-slate-400 mt-2">
-                          {tGuide(
-                            'Provider dashboard-এ payment completed/succeeded এবং refund/failed events enable করুন। Secret/signature verification Social Agent backend-এ হবে।',
-                            'Enable payment completed/succeeded and refund/failed events in the provider dashboard. Secret/signature verification runs on the Social Agent backend.',
-                          )}
-                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {fields.length > 0 ? fields.map((field) => <div key={field.key} className={field.key === "callbackUrl" ? "md:col-span-2" : ""}>
-                            <label className="block text-xs font-semibold text-slate-300 mb-1">{field.label} {field.required !== false ? "*" : "(optional)"}</label>
+                        {fields.map((field) => <div key={field.key}>
+                            <label className="block text-xs font-semibold text-slate-300 mb-1">
+                              {field.label} {field.required !== false && !alreadySaved ? "*" : "(optional)"}
+                            </label>
                             {field.options ? <select
-        value={internationalForm[field.key] || field.options[0]}
+        value={internationalForm[field.key] || field.options[0].value}
         onChange={(e) => setInternationalForm((prev) => ({ ...prev, [field.key]: e.target.value }))}
         className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-cyan-500"
       >
-                                {field.options.map((option) => <option key={option} value={option}>{option}</option>)}
+                                {field.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                               </select> : <input
         type={field.type || "text"}
+        autoComplete={field.type === "password" ? "new-password" : "off"}
         value={internationalForm[field.key] || ""}
         onChange={(e) => setInternationalForm((prev) => ({ ...prev, [field.key]: e.target.value }))}
-        placeholder={field.placeholder}
-        required={field.required !== false}
+        placeholder={alreadySaved && field.type === "password" ? "Saved (leave blank to keep)" : field.placeholder}
+        required={field.required !== false && !alreadySaved}
         className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-cyan-500 font-mono"
       />}
-                          </div>) : null}
+                          </div>)}
                       </div>
 
                       <div className="flex items-center justify-between p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
                         <div>
                           <div className="text-sm font-semibold text-white">Enable Gateway Status</div>
-                          <div className="text-xs text-slate-400">Allow customers to use this gateway after API connection is completed</div>
+                          <div className="text-xs text-slate-400">Show on checkout for eligible orders</div>
                         </div>
                         <button
         type="button"
-        onClick={() => setInternationalForm((prev) => ({ ...prev, active: prev.active === "false" ? "true" : "false" }))}
-        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${internationalForm.active !== "false" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400"}`}
+        onClick={() => setInternationalActive((prev) => !prev)}
+        className={`px-3 py-1.5 rounded-lg text-xs font-bold ${internationalActive ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400"}`}
       >
-                          {internationalForm.active !== "false" ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
+                          {internationalActive ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
                         </button>
                       </div>
 
                       <div className="pt-4 border-t border-slate-800 flex gap-4">
+                        {alreadySaved && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMerchantGateway(selectedBrandId, selectedInternationalProvider)}
+                            className="bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/50 font-bold py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2"
+                          >
+                            <Trash2 className="w-4 h-4" /> Remove
+                          </button>
+                        )}
                         <button type="button" onClick={() => setSelectedInternationalProvider(null)} className="px-5 py-3 rounded-xl border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 font-bold">
                           Cancel
                         </button>
-                        <button type="button" disabled={!provider?.gateway} onClick={() => showToast(provider?.gateway ? "Gateway configuration saved for preview. Backend API connection is not enabled yet." : "This provider cannot be enabled as an automated payment gateway.", provider?.gateway ? "success" : "error")} className="flex-1 bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 disabled:text-slate-400 text-slate-950 font-bold py-3 px-4 rounded-xl transition-colors">
-                          {provider?.gateway ? "Save Gateway Configuration" : "Gateway Unavailable"}
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={handleSaveInternational}
+                          className="flex-1 bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold py-3 px-4 rounded-xl transition-colors"
+                        >
+                          {isSaving ? "Saving..." : `Save ${provider?.name} Credentials`}
                         </button>
                       </div>
                     </div>
