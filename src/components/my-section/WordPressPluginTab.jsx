@@ -31,14 +31,14 @@ export default function WordPressPluginTab({ showToast }) {
         <div className="ms-plugin-header">
           <div>
             <div className="ms-chip-group ms-mb-sm">
-              <span className="ms-badge-blue-outline">WooCommerce v2.7.0 • Invoice/Webhook Ready</span>
+              <span className="ms-badge-blue-outline">WooCommerce v2.8.0 • Live API & Webhook Synced</span>
               <span className="ms-badge-emerald-outline">Mixed-Cart Blocker Included</span>
             </div>
             <h3 className="ms-heading-md ms-flex-head">
               <Plug size={20} className="ms-text-blue" /> Social Agent WooCommerce Plugin
             </h3>
             <p className="ms-muted-xs ms-mt-xs">
-              আপনার ওয়ার্ডপ্রেস সাইটে পেমেন্ট গেটওয়ে যুক্ত করতে final plugin ZIP ডাউনলোড করুন। এতে invoice_no mapping, চার product webhook handling, digital delivery link এবং বাধ্যতামূলক HMAC signature verification রয়েছে। WooCommerce Payment Settings-এ API Key ও Webhook Signing Secret সেট করুন।
+              আপনার ওয়ার্ডপ্রেস সাইটে পেমেন্ট গেটওয়ে যুক্ত করতে updated plugin ZIP ডাউনলোড করুন। এতে <code>brand_unique_code</code>, <code>cart</code> mapping, <code>checkout.paid</code> ও <code>checkout.test</code> webhook handling, বাধ্যতামূলক <code>x-sa-signature</code> (HMAC-SHA256) verification এবং পেমেন্ট কনফার্ম (<code>paid</code>) হওয়ার পরই PDF / Google Drive / Telegram digital delivery দেখানোর সিকিউরিটি রয়েছে।
             </p>
           </div>
           <button type="button" className="ms-btn ms-btn-blue-lg" disabled={downloading} onClick={handleDownload}>

@@ -54,7 +54,7 @@ export default function DocumentationDocsTab({ showToast }) {
   const getWebhookFileName = () => {
     switch (webhookFrameworkTab) {
       case 'laravel':
-        return 'app/Http/Controllers/Social AgentWebhookController.php';
+        return 'app/Http/Controllers/SocialAgentWebhookController.php';
       case 'php':
         return 'webhook.php (Core PHP)';
       case 'nodejs':
@@ -62,7 +62,7 @@ export default function DocumentationDocsTab({ showToast }) {
       case 'python':
         return 'views_webhook.py (Django / Flask)';
       default:
-        return 'Social AgentWebhookController.php';
+        return 'SocialAgentWebhookController.php';
     }
   };
 
@@ -933,13 +933,18 @@ export default function DocumentationDocsTab({ showToast }) {
                 ধাপ ১: API Endpoint ও Headers
               </h4>
               <pre className="bg-slate-950 p-4 rounded-2xl border border-slate-800 text-xs font-mono text-emerald-300">
-{`ENDPOINT: POST https://api.socialagent.site/v1/create-checkout
+{`POST https://api.socialagent.site/v1/create-checkout
+(alias: POST https://api.socialagent.site/api/checkout)
+VERIFY: GET https://api.socialagent.site/v1/invoices/:invoice_no
+(alias: GET https://api.socialagent.site/v1/orders/:invoice_no)
+
 HEADERS:
   Authorization: Bearer <YOUR_BRAND_API_KEY>
+  x-brand-code: <YOUR_BRAND_UNIQUE_CODE>
   Content-Type: application/json`}
               </pre>
-              <p className="text-[11px] text-slate-400">
-                * কোনো Brand ID আলাদা পাস করার দরকার নেই—API Key থেকেই Social Agent Server Engine সংশ্লিষ্ট ব্র্যান্ড শনাক্ত করে নেবে।
+              <p className="text-[11px] text-amber-300">
+                * <code>POST /v1/create-checkout</code>-এ <strong><code>brand_unique_code</code></strong> (JSON body-তে অথবা <code>x-brand-code</code> header-এ) পাঠানো <strong>বাধ্যতামূলক</strong>—না পাঠালে API <code>400 missing_brand_unique_code</code> ফিরিয়ে দেয়।
               </p>
               <div className="bg-blue-950/30 border border-blue-500/30 rounded-2xl p-4 space-y-2 text-xs text-slate-300">
                 <h4 className="font-bold text-blue-300">Payment-create Controller Credential Setup</h4>
@@ -997,11 +1002,15 @@ Authorization: Bearer &lt;SOCIALAGENT_API_KEY&gt;`}</pre>
                   <li>Social Agent সাথে সাথে <code>invoice_no</code> এবং payment-required হলে <code>checkout_url</code> রিটার্ন করে; controller-কে <code>invoice_no</code> নিজের order table-এ সংরক্ষণ করতে হবে।</li>
                 </ol>
                 <div className="bg-slate-900/80 border border-emerald-500/20 rounded-xl p-3 space-y-2">
-                  <p className="font-semibold text-emerald-300">Payment-create Response Contract</p>
+                  <p className="font-semibold text-emerald-300">Payment-create Response Contract (HTTP 201 Created)</p>
                   <pre className="bg-slate-950 p-3 rounded-xl text-emerald-200 overflow-x-auto">{`{
+  "ok": true,
   "success": true,
-  "invoice_no": "Social Agent-invoice-no",
-  "checkout_url": "https://checkout.socialagent.site/web/...",
+  "invoice_no": "INV-...",
+  "order_id": "ORD-9812",
+  "brand_unique_code": "12-000012",
+  "status": "pending",
+  "checkout_url": "https://checkout.socialagent.site/web/12-000012/INV-...?sig=...&ts=...",
   "requires_payment": true,
   "product_type": "physical_full_payment",
   "product_price": 1250,
@@ -1009,7 +1018,7 @@ Authorization: Bearer &lt;SOCIALAGENT_API_KEY&gt;`}</pre>
   "payable_amount": 1370,
   "cod_due": 0
 }`}</pre>
-                  <p className="text-slate-400">Payment-create controller এই response থেকে <code>invoice_no</code> save করবে এবং <code>checkout_url</code>-এ customer-কে redirect করবে। Full COD হলে <code>requires_payment: false</code> থাকবে এবং checkout_url নাও থাকতে পারে।</p>
+                  <p className="text-slate-400">API সফল হলে <strong>HTTP 201</strong> ফেরত দেয়। Payment-create controller এই response থেকে <code>invoice_no</code> save করবে এবং <code>checkout_url</code>-এ customer-কে redirect করবে। Full COD হলে <code>requires_payment: false</code> থাকবে এবং <code>checkout_url</code> <code>null</code> হবে।</p>
                 </div>
               </div>
             </div>
@@ -1031,160 +1040,90 @@ Authorization: Bearer &lt;SOCIALAGENT_API_KEY&gt;`}</pre>
             </div>
 
             <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-4 space-y-2 text-xs">
-              <h4 className="font-bold text-amber-300">Webhook Secret ও Signature সেটআপ</h4>
-              <p className="text-slate-300">Secret কখনো frontend, JSON payload বা GitHub-এ রাখবেন না। এটি merchant backend-এর environment secret হিসেবে রাখুন এবং একই secret দিয়ে raw request body-এর HMAC-SHA256 hash যাচাই করুন।</p>
-              <pre className="bg-slate-950 p-3 rounded-xl text-amber-200 overflow-x-auto">{`SOCIALAGENT_WEBHOOK_SECRET=আপনার-দীর্ঘ-র‌্যান্ডম-secret
-Header: X-Social Agent-Signature: <hex HMAC-SHA256(raw request body)>
-Laravel: .env + config cache
-Node.js: process.env.SOCIALAGENT_WEBHOOK_SECRET
-Python: os.environ["SOCIALAGENT_WEBHOOK_SECRET"]
-Raw PHP: getenv("SOCIALAGENT_WEBHOOK_SECRET")`}</pre>
-              <p className="text-slate-400">Signature যাচাই সফল না হওয়া পর্যন্ত order status, payment status বা digital link update করবেন না।</p>
+              <h4 className="font-bold text-amber-300">Live Webhook Secret ও HMAC-SHA256 Signature Contract</h4>
+              <p className="text-slate-300">
+                Secret কখনো frontend, JSON payload বা GitHub-এ রাখবেন না। Invoice-এ <code>webhook_url</code> পাঠালে সেখানেই webhook যাবে; না পাঠালে <strong>My Section → Webhooks</strong>-এ সেট করা Brand Webhook URL-এ (fallback) যাবে।
+              </p>
+              <pre className="bg-slate-950 p-3 rounded-xl text-amber-200 overflow-x-auto">{`SOCIALAGENT_WEBHOOK_SECRET=Dashboard-এর-webhook-secret
+
+LIVE HEADERS:
+  x-sa-event: checkout.paid        (test webhook-এ: checkout.test)
+  x-sa-timestamp: <unix_seconds>
+  x-sa-signature: <lowercase hex HMAC-SHA256>
+
+SIGNING MESSAGE (pipe-delimited, NOT raw JSON body):
+  "{invoice_no}|{status}|{amount}|{ref}|{x-sa-timestamp}"
+
+Retries: network error / HTTP 429 / 5xx হলে সর্বোচ্চ 3 বার (2s বিরতি, 5s timeout)।`}</pre>
+              <p className="text-slate-400">
+                <strong>নিরাপত্তা নিয়ম:</strong> Constant-time compare দিয়ে <code>x-sa-signature</code> যাচাই এবং <code>status === "paid"</code> নিশ্চিত না হওয়া পর্যন্ত কোনো digital delivery link (PDF / Google Drive / Telegram invite) আনলক করবেন না।
+              </p>
               <div className="bg-slate-950/70 border border-amber-500/20 rounded-xl p-3 space-y-1.5">
-                <p className="font-semibold text-amber-200">Success/Webhook Controller Setup:</p>
+                <p className="font-semibold text-amber-200">Success / Webhook Controller Setup:</p>
                 <ol className="list-decimal pl-5 space-y-1 text-slate-300">
-                  <li>Dashboard → <strong>Webhooks</strong> → আপনার brand নির্বাচন করে client backend-এর webhook URL দিন।</li>
-                  <li>Dashboard যে generated webhook secret দেখাবে, সেটি copy করুন; নতুন secret নিজে বানানোর প্রয়োজন নেই।</li>
-                  <li>Client backend-এ শুধু environment secret হিসেবে বসান: <code>SOCIALAGENT_WEBHOOK_SECRET=...</code>।</li>
-                  <li>Laravel/Raw PHP/Node/Python controller raw request body দিয়ে <code>X-Social Agent-Signature</code> যাচাই করবে।</li>
+                  <li><code>POST /v1/create-checkout</code> payload-এ <code>webhook_url</code> দিন, অথবা Dashboard → <strong>My Section → Webhooks</strong>-এ fallback Brand Webhook URL সেট করুন।</li>
+                  <li>Dashboard-এ থাকা webhook secret-টি আপনার backend env-এ <code>SOCIALAGENT_WEBHOOK_SECRET</code> হিসেবে রাখুন।</li>
+                  <li>Backend controller <code>x-sa-event</code> (<code>checkout.paid</code> / <code>checkout.test</code>), <code>x-sa-timestamp</code> এবং <code>x-sa-signature</code> (<code>invoice_no|status|amount|ref|ts</code>-এর HMAC-SHA256) যাচাই করবে।</li>
+                  <li>Webhook মিস হলে server-side verification-এর জন্য <code>GET https://api.socialagent.site/v1/invoices/:invoice_no</code> (alias <code>/v1/orders/:invoice_no</code>) কল করতে পারবেন—এতে কখনো delivery link বা secret ফেরত দেওয়া হয় না।</li>
                 </ol>
-                <p className="text-slate-400">Payment-create controller-এ <code>SOCIALAGENT_API_KEY</code> লাগে; success controller-এ <code>SOCIALAGENT_WEBHOOK_SECRET</code> লাগে—দুটি আলাদা credential।</p>
-                <p className="text-slate-400">Webhook status contract: Digital ও Physical Full Payment-এ <code>status: paid</code>, Physical Advance-এ <code>status: advance_paid</code>, আর Full COD courier event-এ <code>status: cod_confirmed</code> থাকবে।</p>
               </div>
             </div>
 
-            {/* Webhook JSON Payload */}
+            {/* Live Flat Webhook JSON Payloads */}
             <div className="space-y-4">
-              <span className="text-xs font-bold text-slate-300">Webhook POST Payload Samples (ক্যাটাগরি অনুযায়ী আলাদা পে-লোড):</span>
-              
-              {/* Product 1: Digital Webhook */}
-              <div className="bg-slate-950 p-4 rounded-2xl border border-blue-500/30 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold text-blue-400">১. ডিজিটাল প্রোডাক্টের Webhook Payload (কোর্স / ইবুক):</span>
-                  <span className="text-[10px] bg-blue-500/10 text-blue-300 px-2 py-0.5 rounded font-mono">product_type: digital</span>
-                </div>
-                <pre className="text-xs font-mono text-blue-200 overflow-x-auto">
-{`{
-  "event": "payment.completed",
-  "event_time": "2026-10-18T10:00:00.000Z",
-  "data": {
-    "invoice_no": "8f2b1c9a-0000-4000-8000-9812000000",
-    "order_id": "ORD-9812",
-    "product_name": "Fullstack AI Mastery Course",
-    "product_type": "digital",
-    "currency": "USD",
-    "product_price": 1500,
-    "total_price": 1500,
-    "payable_amount": 1500,
-    "cod_due": 0,
-    "status": "paid",
-    "delivery": {
-      "telegram_link": "https://t.me/+join_onetime_secret",
-      "facebook_group_link": "https://facebook.com/groups/aimasteryvip",
-      "facebook_access_code": "MCP-8921",
-      "google_drive_link": "https://drive.google.com/drive/folders/sample_materials"
-    },
-    "courier": null
-  }
-}`}
-                </pre>
-              </div>
+              <span className="text-xs font-bold text-slate-300">Live Webhook POST Payload Samples (Flat JSON — real checkoutworker output):</span>
 
-              {/* Product 2: Physical Advance Webhook */}
-              <div className="bg-slate-950 p-4 rounded-2xl border border-amber-500/30 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold text-amber-400">২. ফিজিক্যাল প্রোডাক্ট (Advance + COD) Webhook Payload:</span>
-                  <span className="text-[10px] bg-amber-500/10 text-amber-300 px-2 py-0.5 rounded font-mono">product_type: physical_advance</span>
-                </div>
-                <pre className="text-xs font-mono text-amber-200 overflow-x-auto">
-{`{
-  "event": "payment.completed",
-  "event_time": "2026-10-18T10:00:00.000Z",
-  "data": {
-    "invoice_no": "8f2b1c9a-0000-4000-8000-7734000000",
-    "order_id": "ORD-7734",
-    "product_name": "Wireless Noise Cancelling Headphones",
-    "product_type": "physical_advance",
-    "currency": "USD",
-    "product_price": 1250,
-    "courier_charge": 120,
-    "total_price": 1370,
-    "payable_amount": 150,
-    "cod_due": 1220,
-    "status": "advance_paid",
-    "courier": {
-      "provider": "steadfast",
-      "tracking_code": "STDF-883108",
-      "tracking_url": "https://steadfast.com.bd/tracking/STDF-883108"
-    }
-  }
-}`}
-                </pre>
-              </div>
-
-              {/* Product 3: Physical 100% COD Webhook */}
               <div className="bg-slate-950 p-4 rounded-2xl border border-emerald-500/30 space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold text-emerald-400">৩. ফিজিক্যাল প্রোডাক্ট (১০০% Full COD / Just Form) Webhook Payload:</span>
-                  <span className="text-[10px] bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded font-mono">product_type: physical_cod</span>
+                  <span className="text-xs font-bold text-emerald-400">১. Paid Webhook Payload (header: <code>x-sa-event: checkout.paid</code>):</span>
+                  <span className="text-[10px] bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded font-mono">status: "paid"</span>
                 </div>
                 <pre className="text-xs font-mono text-emerald-200 overflow-x-auto">
 {`{
-  "event": "order.courier_booked",
-  "event_time": "2026-10-18T10:00:00.000Z",
-  "data": {
-    "invoice_no": "8f2b1c9a-0000-4000-8000-5519000000",
-    "order_id": "ORD-5519",
-    "product_name": "Leather Executive Wallet",
-    "product_type": "physical_cod",
-    "currency": "USD",
-    "product_price": 1200,
-    "courier_charge": 120,
-    "total_price": 1320,
-    "payable_amount": 0,
-    "cod_due": 1320,
-    "status": "cod_confirmed",
-    "courier": {
-      "provider": "steadfast",
-      "tracking_code": "STDF-883109",
-      "tracking_url": "https://steadfast.com.bd/tracking/STDF-883109"
-    }
-  }
+  "invoice_no": "inv_9f8a12bc",
+  "status": "paid",
+  "amount": 1500,
+  "ref": "USER_45_ORDER_901",
+  "customer_email": "rahim@example.com",
+  "customer_phone": "01712345678",
+  "product_name": "Fullstack AI Mastery Course",
+  "brand_unique_code": "12-000012",
+  "order_id": "ORD-9812",
+  "currency": "BDT",
+  "paid_at": "2026-10-18T10:00:00.000Z",
+  "signature": "<same as x-sa-signature>",
+  "timestamp": "1792317600"
 }`}
                 </pre>
+                <p className="text-[11px] text-slate-400">
+                  ডিজিটাল প্রোডাক্টের PDF / Google Drive / Telegram one-time link শুধু <code>status === "paid"</code> নিশ্চিত হওয়ার পরই গ্রাহককে দেখাবেন বা আপনার DB থেকে আনলক করবেন।
+                </p>
               </div>
 
-              {/* Product 4: Physical Full Payment Webhook */}
-              <div className="bg-slate-950 p-4 rounded-2xl border border-cyan-500/30 space-y-2">
+              <div className="bg-slate-950 p-4 rounded-2xl border border-blue-500/30 space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-bold text-cyan-400">৪. ফিজিক্যাল প্রোডাক্ট (Full Payment) Webhook Payload:</span>
-                  <span className="text-[10px] bg-cyan-500/10 text-cyan-300 px-2 py-0.5 rounded font-mono">product_type: physical_full_payment</span>
+                  <span className="text-xs font-bold text-blue-400">২. Test Ping Payload (header: <code>x-sa-event: checkout.test</code>):</span>
+                  <span className="text-[10px] bg-blue-500/10 text-blue-300 px-2 py-0.5 rounded font-mono">test: true</span>
                 </div>
-                <pre className="text-xs font-mono text-cyan-200 overflow-x-auto">
+                <pre className="text-xs font-mono text-blue-200 overflow-x-auto">
 {`{
-  "event": "payment.completed",
-  "event_time": "2026-10-18T10:00:00.000Z",
-  "data": {
-    "invoice_no": "8f2b1c9a-0000-4000-8000-8840000000",
-    "order_id": "ORD-8840",
-    "product_name": "Premium Physical Product",
-    "product_type": "physical_full_payment",
-    "currency": "USD",
-    "product_price": 1250,
-    "courier_charge": 120,
-    "total_price": 1370,
-    "payable_amount": 1370,
-    "cod_due": 0,
-    "status": "paid",
-    "courier": {
-      "provider": "steadfast",
-      "tracking_code": "STDF-883110",
-      "tracking_url": "https://steadfast.com.bd/tracking/STDF-883110"
-    }
-  }
+  "event": "checkout.test",
+  "test": true,
+  "invoice_no": "TEST-1792317600",
+  "order_id": "TEST-1792317600",
+  "status": "test",
+  "amount": 0,
+  "ref": "webhook-test",
+  "currency": "BDT",
+  "brand_unique_code": "12-000012",
+  "paid_at": "2026-10-18T10:00:00.000Z",
+  "signature": "<same as x-sa-signature>",
+  "timestamp": "1792317600"
 }`}
                 </pre>
-                <p className="text-[11px] text-slate-400">Physical full payment-এর ক্ষেত্রেও courier object পাঠানো হবে; courier booking সম্পন্ন হলে provider, tracking_code এবং tracking_url-এর বাস্তব value বসবে।</p>
+                <p className="text-[11px] text-slate-400">
+                  Test webhook-এও একই <code>invoice_no|status|amount|ref|timestamp</code> ফরম্যাটে <code>x-sa-signature</code> সাইন থাকে। Signature যাচাইয়ের পর HTTP <code>200</code> ফেরত দিন।
+                </p>
               </div>
             </div>
 
@@ -1261,9 +1200,9 @@ Raw PHP: getenv("SOCIALAGENT_WEBHOOK_SECRET")`}</pre>
               <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 space-y-1.5 text-xs text-slate-300">
                 <h5 className="font-bold text-white">Webhook কন্ট্রোলার যেভাবে কাজ করে:</h5>
                 <ol className="list-decimal pl-5 space-y-1">
-                  <li><strong>HMAC-SHA256 সিগনেচার ভেরিফিকেশন:</strong> <code>X-Social Agent-Signature</code> হেডারের মাধ্যমে প্রেরিত ডাটার নিরাপত্তা ও বৈধতা নিশ্চিত করে।</li>
-                  <li><strong>অর্ডার ম্যাপিং:</strong> webhook-এর <code>invoice_no</code> দিয়ে আপনার লোকাল ডাটাবেজে অর্ডার খুঁজে বের করুন। <code>invoice_no</code> হলো Social Agent-এর canonical invoice number; <code>order_id</code> থাকলে অতিরিক্ত মিল হিসেবে ব্যবহার করুন, কিন্তু order_id না থাকলেও invoice_no দিয়ে verification সম্পন্ন হবে।</li>
-                  <li><strong>ইভেন্ট হ্যান্ডলিং:</strong> <code>payment.completed</code> হলে ডিজিটাল (পাসকোড প্রদান) বা ফিজিক্যাল (অ্যাডভান্স কনফার্ম ও শিপমেন্ট প্রস্তুত) আপডেট করে। <code>order.courier_booked</code> হলে কুরিয়ার ট্র্যাকিং কোড সংরক্ষণ করে।</li>
+                  <li><strong>HMAC-SHA256 সিগনেচার ভেরিফিকেশন:</strong> <code>x-sa-signature</code> এবং <code>x-sa-timestamp</code> হেডার দিয়ে <code>invoice_no|status|amount|ref|ts</code> স্ট্রিং-এর HMAC-SHA256 constant-time তুলনা করে যাচাই করে।</li>
+                  <li><strong>অর্ডার ম্যাপিং:</strong> webhook-এর canonical <code>invoice_no</code> (এবং থাকলে <code>order_id</code>) দিয়ে লোকাল ডাটাবেজে অর্ডার খুঁজে বের করে; idempotent আপডেট রাখে।</li>
+                  <li><strong>ইভেন্ট হ্যান্ডলিং:</strong> <code>x-sa-event: checkout.test</code> হলে HTTP <code>200</code> দেয়; <code>x-sa-event: checkout.paid</code> ও <code>status === "paid"</code> হলেই অর্ডার পেইড মার্ক করে এবং digital delivery (PDF / Google Drive / Telegram link) আনলক করে।</li>
                 </ol>
               </div>
             </div>
@@ -1290,14 +1229,24 @@ Raw PHP: getenv("SOCIALAGENT_WEBHOOK_SECRET")`}</pre>
             </div>
 
             <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-3">
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block">Production Base URL</span>
-              <div className="font-mono text-sm sm:text-base font-bold text-emerald-400 bg-slate-900/90 p-4 rounded-xl border border-emerald-500/30 select-all flex items-center justify-between">
-                <span>https://api.socialagent.site/v1/create-checkout</span>
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block">Create Checkout Endpoint (HTTP 201)</span>
+              <div className="font-mono text-sm sm:text-base font-bold text-emerald-400 bg-slate-900/90 p-4 rounded-xl border border-emerald-500/30 select-all flex items-center justify-between gap-2">
+                <span>POST https://api.socialagent.site/v1/create-checkout</span>
                 <button
                   onClick={() => handleCopy('https://api.socialagent.site/v1/create-checkout', 99)}
-                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 font-sans transition-all border border-slate-700"
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 font-sans transition-all border border-slate-700 shrink-0"
                 >
                   {copiedIndex === 99 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy URL
+                </button>
+              </div>
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block pt-2">Verify Invoice / Order Endpoint (alias: /v1/orders/:invoice_no)</span>
+              <div className="font-mono text-sm font-bold text-cyan-400 bg-slate-900/90 p-4 rounded-xl border border-cyan-500/30 select-all flex items-center justify-between gap-2">
+                <span>GET https://api.socialagent.site/v1/invoices/:invoice_no</span>
+                <button
+                  onClick={() => handleCopy('https://api.socialagent.site/v1/invoices/:invoice_no', 100)}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 font-sans transition-all border border-slate-700 shrink-0"
+                >
+                  {copiedIndex === 100 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy URL
                 </button>
               </div>
             </div>
@@ -1306,11 +1255,27 @@ Raw PHP: getenv("SOCIALAGENT_WEBHOOK_SECRET")`}</pre>
               <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold block">Required Headers</span>
               <pre className="font-mono text-xs text-slate-300 bg-slate-900/90 p-4 rounded-xl border border-slate-800 overflow-x-auto">
 {`Content-Type: application/json
-Authorization: Bearer <YOUR_BRAND_API_KEY>`}
+Authorization: Bearer <YOUR_BRAND_API_KEY>
+x-brand-code: <YOUR_BRAND_UNIQUE_CODE>`}
               </pre>
-              <p className="text-[11px] text-slate-400 leading-relaxed pt-1">
-                * ব্র্যান্ডের API Key পেতে ড্যাশবোর্ডের মেনু থেকে <strong>Brand</strong> সেকশনে যান। কোনো Brand ID আলাদা পাস করতে হবে না, API Key থেকে Social Agent Server Engine অটো ব্র্যান্ড ডিটেক্ট করবে।
+              <p className="text-[11px] text-amber-300 leading-relaxed pt-1">
+                * ব্র্যান্ডের API Key ও <code>brand_unique_code</code> পেতে ড্যাশবোর্ডের <strong>Brand Settings</strong> সেকশনে যান। <code>POST /v1/create-checkout</code>-এ <code>brand_unique_code</code> (body বা <code>x-brand-code</code> header) <strong>বাধ্যতামূলক</strong>। <code>GET /v1/invoices/:invoice_no</code> কখনো delivery link বা secret রিটার্ন করে না (status যাচাইয়ে নিরাপদ)।
               </p>
+            </div>
+
+            <div className="bg-slate-950 p-5 rounded-2xl border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">cURL Quick Test (Create + Verify)</span>
+                <button
+                  onClick={() => handleCopy(curlQuickExample, 101)}
+                  className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs rounded-lg flex items-center gap-1 border border-slate-700"
+                >
+                  {copiedIndex === 101 ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />} Copy cURL
+                </button>
+              </div>
+              <pre className="font-mono text-xs text-emerald-200 bg-slate-900/90 p-4 rounded-xl border border-slate-800 overflow-x-auto">
+{curlQuickExample}
+              </pre>
             </div>
           </div>
         </div>
@@ -1386,12 +1351,16 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
                           invoice_no: 'inv_9f8a12bc',
                           status: 'paid',
                           amount: 1200,
-                          currency: 'BDT',
                           ref: 'USER_45_ORDER_901',
-                          product_name: 'Full Course Bundle',
-                          customer_name: 'Rahim',
                           customer_email: 'rahim@example.com',
                           customer_phone: '01700000000',
+                          product_name: 'Full Course Bundle',
+                          brand_unique_code: '12-000012',
+                          order_id: 'ORD-901',
+                          currency: 'BDT',
+                          paid_at: '2026-10-18T10:00:00.000Z',
+                          signature: '<hex hmac-sha256>',
+                          timestamp: '1792317600',
                         },
                         null,
                         2,
@@ -1409,16 +1378,20 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
   "invoice_no": "inv_9f8a12bc",
   "status": "paid",
   "amount": 1200,
-  "currency": "BDT",
   "ref": "USER_45_ORDER_901",
-  "product_name": "Full Course Bundle",
-  "customer_name": "Rahim",
   "customer_email": "rahim@example.com",
-  "customer_phone": "01700000000"
+  "customer_phone": "01700000000",
+  "product_name": "Full Course Bundle",
+  "brand_unique_code": "12-000012",
+  "order_id": "ORD-901",
+  "currency": "BDT",
+  "paid_at": "2026-10-18T10:00:00.000Z",
+  "signature": "<hex hmac-sha256>",
+  "timestamp": "1792317600"
 }`}
               </pre>
               <p className="text-[11px] text-amber-300 leading-relaxed">
-                ⚠️ নিরাপত্তা নিয়ম: শুধু <code className="font-mono">success_url</code> রিডাইরেক্ট দেখে কখনো অর্ডার বা কোর্স চালু করবেন না—সবসময় <strong className="text-white">HMAC-SHA256</strong> সিগনেচার যাচাই করেই Webhook থেকে অ্যাক্টিভ করুন।
+                ⚠️ নিরাপত্তা নিয়ম: শুধু <code className="font-mono">success_url</code> রিডাইরেক্ট দেখে কখনো অর্ডার বা কোর্স চালু করবেন না—সবসময় <code className="font-mono">x-sa-signature</code> (HMAC-SHA256 of <code className="font-mono">invoice_no|status|amount|ref|x-sa-timestamp</code>) যাচাই এবং <code className="font-mono">status === "paid"</code> নিশ্চিত করেই digital delivery (PDF / Drive / Telegram) অ্যাক্টিভ করুন।
               </p>
             </div>
 
@@ -1429,7 +1402,7 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
                   type="button"
                   onClick={() =>
                     handleCopy(
-                      'Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append &ref=<USER_ID_OR_ORDER_ID> (redirect unauthenticated users to my own login page first). (2) Create a POST /api/socialagent-webhook endpoint that verifies the X-Signature header using HMAC-SHA256 against process.env.SOCIAL_AGENT_WEBHOOK_SECRET, checks payload.status === "paid", prevents duplicate processing by payload.invoice_no, saves the order/access under payload.ref in my database, and displays it inside the customer dashboard.',
+                      'Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append &ref=<USER_ID_OR_ORDER_ID> (redirect unauthenticated users to my own login page first). (2) Create a POST /api/socialagent-webhook endpoint that reads x-sa-event, x-sa-timestamp, and x-sa-signature, verifies x-sa-signature as lowercase hex HMAC-SHA256 of `${payload.invoice_no}|${payload.status}|${payload.amount}|${payload.ref}|${timestamp}` using process.env.SOCIALAGENT_WEBHOOK_SECRET and constant-time compare (crypto.timingSafeEqual), returns 200 for x-sa-event === "checkout.test", and only on x-sa-event === "checkout.paid" && payload.status === "paid" deduplicates by payload.invoice_no, saves the order/access under payload.ref, and unlocks digital delivery links (PDF, Google Drive, Telegram).',
                       203,
                     )
                   }
@@ -1439,7 +1412,7 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
                 </button>
               </div>
               <p className="text-xs text-slate-300 leading-relaxed bg-slate-900/80 p-3 rounded-xl border border-slate-800">
-                Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append <code className="font-mono text-cyan-300">&amp;ref=&lt;USER_ID_OR_ORDER_ID&gt;</code> (redirect unauthenticated users to my own login page first). (2) Create a <code className="font-mono text-emerald-300">POST /api/socialagent-webhook</code> endpoint that verifies the <code className="font-mono text-amber-300">X-Signature</code> header using HMAC-SHA256 against <code className="font-mono text-slate-200">SOCIAL_AGENT_WEBHOOK_SECRET</code>, checks <code className="font-mono text-emerald-300">payload.status === "paid"</code>, deduplicates by <code className="font-mono text-slate-200">invoice_no</code>, saves the order/access under <code className="font-mono text-cyan-300">payload.ref</code> in my database, and displays it inside the customer dashboard.
+                Add a Social Agent Payment Link integration to my website: (1) Before sending a logged-in user to my Social Agent Payment Link URL, append <code className="font-mono text-cyan-300">&amp;ref=&lt;USER_ID_OR_ORDER_ID&gt;</code> (redirect unauthenticated users to my own login page first). (2) Create a <code className="font-mono text-emerald-300">POST /api/socialagent-webhook</code> endpoint that verifies <code className="font-mono text-amber-300">x-sa-signature</code> as hex HMAC-SHA256 of <code className="font-mono text-slate-200">&#36;&#123;invoice_no&#125;|&#36;&#123;status&#125;|&#36;&#123;amount&#125;|&#36;&#123;ref&#125;|&#36;&#123;x-sa-timestamp&#125;</code> against <code className="font-mono text-slate-200">SOCIALAGENT_WEBHOOK_SECRET</code> (constant-time compare), responds 200 to <code className="font-mono text-blue-300">x-sa-event: checkout.test</code>, and strictly gates digital delivery links (PDF / Google Drive / Telegram) behind <code className="font-mono text-emerald-300">x-sa-event === "checkout.paid" &amp;&amp; status === "paid"</code>.
               </p>
             </div>
           </div>
@@ -1528,14 +1501,44 @@ Authorization: Bearer <YOUR_BRAND_API_KEY>`}
 
 // ------------------------------------------------------------------------- CODE PAYLOADS -----------------
 
+const curlQuickExample = `# 1. Create Checkout (returns HTTP 201 Created)
+curl -X POST https://api.socialagent.site/v1/create-checkout \\
+  -H "Authorization: Bearer YOUR_BRAND_API_KEY" \\
+  -H "x-brand-code: 12-000012" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "brand_unique_code": "12-000012",
+    "order_id": "ORD-9812",
+    "product_type": "digital",
+    "product_name": "Fullstack AI Mastery Course",
+    "currency": "BDT",
+    "product_price": 1500,
+    "cart": [{ "name": "Fullstack AI Mastery Course", "price": 1500, "qty": 1, "type": "digital" }],
+    "customer_name": "Rahim Ahmed",
+    "customer_email": "rahim@example.com",
+    "customer_phone": "01712345678",
+    "success_url": "https://yourwebsite.com/payment/callback",
+    "webhook_url": "https://yourwebsite.com/api/socialagent/webhook"
+  }'
+
+# 2. Verify Invoice Server-Side (alias: /v1/orders/:invoice_no)
+curl -X GET https://api.socialagent.site/v1/invoices/INV_NO_HERE \\
+  -H "Authorization: Bearer YOUR_BRAND_API_KEY" \\
+  -H "x-brand-code: 12-000012"`;
+
 const digitalJsonPayload = `{
+  "brand_unique_code": "12-000012",
   "order_id": "ORD-9812",
   "product_name": "Fullstack AI Mastery Course",
   "product_type": "digital",
-  "currency": "USD",
+  "currency": "BDT",
   "product_price": 1500,
+  "cart": [
+    { "name": "Fullstack AI Mastery Course", "price": 1500, "qty": 1, "type": "digital" }
+  ],
   "success_url": "https://yourwebsite.com/payment/callback",
   "cancel_url": "https://yourwebsite.com/payment/cancel",
+  "webhook_url": "https://yourwebsite.com/api/socialagent/webhook",
   "customer_name": "Rahim Ahmed",
   "customer_phone": "01712345678",
   "customer_email": "rahim@example.com",
@@ -1545,15 +1548,20 @@ const digitalJsonPayload = `{
 }`;
 
 const advanceJsonPayload = `{
+  "brand_unique_code": "12-000012",
   "order_id": "ORD-7734",
   "product_name": "Wireless Noise Cancelling Headphones",
   "product_type": "physical_advance",
-  "currency": "USD",
+  "currency": "BDT",
   "product_price": 1250,
   "courier_charge": 120,
   "advance_amount": 150,
+  "cart": [
+    { "name": "Wireless Noise Cancelling Headphones", "price": 1250, "qty": 1, "type": "physical" }
+  ],
   "success_url": "https://yourwebsite.com/payment/callback",
   "cancel_url": "https://yourwebsite.com/payment/cancel",
+  "webhook_url": "https://yourwebsite.com/api/socialagent/webhook",
   "customer_name": "Tanvir Hasan",
   "customer_phone": "01812345678",
   "customer_email": "tanvir@example.com",
@@ -1561,14 +1569,19 @@ const advanceJsonPayload = `{
 }`;
 
 const fullPaymentJsonPayload = `{
+  "brand_unique_code": "12-000012",
   "order_id": "ORD-8840",
   "product_name": "Premium Physical Product",
   "product_type": "physical_full_payment",
-  "currency": "USD",
+  "currency": "BDT",
   "product_price": 1250,
   "courier_charge": 120,
+  "cart": [
+    { "name": "Premium Physical Product", "price": 1250, "qty": 1, "type": "physical" }
+  ],
   "success_url": "https://yourwebsite.com/order/success",
   "cancel_url": "https://yourwebsite.com/checkout",
+  "webhook_url": "https://yourwebsite.com/api/socialagent/webhook",
   "customer_name": "Karim Hasan",
   "customer_phone": "01700000000",
   "customer_email": "karim@example.com",
@@ -1576,303 +1589,259 @@ const fullPaymentJsonPayload = `{
 }`;
 
 const codJsonPayload = `{
+  "brand_unique_code": "12-000012",
   "order_id": "ORD-5519",
   "product_name": "Leather Executive Wallet",
   "product_type": "physical_cod",
-  "currency": "USD",
+  "currency": "BDT",
   "product_price": 1200,
   "courier_charge": 120,
+  "cart": [
+    { "name": "Leather Executive Wallet", "price": 1200, "qty": 1, "type": "physical" }
+  ],
   "success_url": "https://yourwebsite.com/order/success",
   "cancel_url": "https://yourwebsite.com/checkout",
+  "webhook_url": "https://yourwebsite.com/api/socialagent/webhook",
   "customer_name": "Mohammad Ali",
   "customer_phone": "01912345678",
   "customer_email": "ali@example.com",
   "customer_address": "Chawkbazar, Chittagong"
 }`;
 
-// 1. Laravel Controller (PHP) with 3 Architecture Guards
+// 1. Laravel Controller (PHP) synced with live POST /v1/create-checkout
 const laravelFullController = `<?php
 
 namespace App\\Http\\Controllers;
 
 use Illuminate\\Http\\Request;
 use Illuminate\\Support\\Facades\\Http;
-use Illuminate\\Support\\Facades\\Cache;
 use App\\Models\\Order;
 
 class PaymentController extends Controller
 {
-    /**
-     * Social Agent চেকআউট ইনিশিয়ালাইজ করুন (3-Level Guard Architecture সহ)
-     */
     public function initiatePayment(Request $request)
     {
-        // -------------------------------------------------------------------------
-        // গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
-        // -------------------------------------------------------------------------
-        $cartItems = $request->input('cart_items', []); // e.g. [['id' => 1, 'type' => 'digital'], ...]
-        if (!empty($cartItems)) {
+        $cart = $request->input('cart', []); // [['name' => 'Course', 'price' => 1500, 'qty' => 1, 'type' => 'digital']]
+        if (!empty($cart)) {
             $digitalCount = 0;
             $physicalCount = 0;
-
-            foreach ($cartItems as $item) {
+            foreach ($cart as $item) {
                 if (($item['type'] ?? '') === 'digital') {
                     $digitalCount++;
                 } else {
                     $physicalCount++;
                 }
             }
-
-            // রুল ১: মিক্সড কার্ট সম্পূর্ণ নিষিদ্ধ (ডিজিটাল + ফিজিক্যাল একসাথে নয়)
             if ($digitalCount > 0 && $physicalCount > 0) {
-                return back()->with('error', 'কার্ট পলিসি এরর: ডিজিটাল এবং ফিজিক্যাল প্রোডাক্ট একই সাথে এক কার্টে কেনা নিষিদ্ধ। অনুগ্রহ করে আলাদা অর্ডার করুন।');
+                return back()->with('error', 'ডিজিটাল এবং ফিজিক্যাল প্রোডাক্ট একই অর্ডারে কেনা যাবে না।');
             }
-
-            // রুল ২: ডিজিটাল প্রোডাক্ট এক অর্ডারে সর্বোচ্চ ১টি নেওয়া যাবে
             if ($digitalCount > 1) {
-                return back()->with('error', 'কার্ট পলিসি এরর: ডিজিটাল প্রোডাক্টের ক্ষেত্রে এক অর্ডারে সর্বোচ্চ ১টি প্রোডাক্ট নেওয়া যাবে।');
+                return back()->with('error', 'এক অর্ডারে সর্বোচ্চ ১টি ডিজিটাল প্রোডাক্ট নেওয়া যাবে।');
             }
         }
 
-        // -------------------------------------------------------------------------
-        // গার্ড ৩: ৪ ধরনের প্রোডাক্টের স্মার্ট অটো-ডিটেকশন ও পে-লোড প্রস্তুতি
-        // -------------------------------------------------------------------------
-        // ৫০০+ পুরোনো প্রোডাক্টের ডাটাবেজ আপডেট ছাড়াই ক্যাটাগরি বা ফাইল দেখে অটো ডিটেকশন:
-        // $isDigital = (!empty($product->download_link) || in_array($product->category_id, [1, 5]));
-        // $detectedType = $isDigital ? 'digital' : (($advanceAmount > 0) ? 'physical_advance' : 'physical_cod');
         $productType = strtolower(trim((string) $request->input('product_type', '')));
         $allowedTypes = ['digital', 'physical_advance', 'physical_full_payment', 'physical_cod'];
         if (!in_array($productType, $allowedTypes, true)) {
             return back()->with('error', 'Unsupported product_type.');
         }
-        $orderId = $request->input('order_id');
-        $productName = $request->input('product_name');
 
+        $orderId = $request->input('order_id');
         if (empty($orderId)) {
             return back()->with('error', 'order_id আবশ্যক।');
         }
 
+        $brandCode = env('SOCIALAGENT_BRAND_CODE');
         $productPrice = (float) $request->input('product_price', 0);
-        // কুরিয়ার চার্জ ডাইনামিকালি রিকোয়েস্ট বা প্রোডাক্ট থেকে নিন (ফ্রি ডেলিভারি হলে ০ থাকবে):
         $courierCharge = (float) $request->input('courier_charge', 0);
-        // আপনার ডাটাবেজ বা রিকোয়েস্ট থেকে কারেন্সি নিন (যেমন: BDT, USD, EUR ইত্যাদি):
-        $currency = strtoupper(trim($request->input('currency', 'BDT')));
 
         $payload = [
-            'order_id'         => $orderId,
-            'product_name'     => $productName ?: 'General Item',
-            'product_type'     => $productType,
-            'currency'         => $currency,
-            'customer_name'    => $request->input('customer_name', 'Guest Customer'),
-            'customer_phone'   => $request->input('customer_phone', ''),
-            'customer_email'   => $request->input('customer_email', ''),
-            'customer_address' => $request->input('customer_address', ''),
-            'success_url'     => route('payment.success'),
-            'cancel_url'       => route('payment.cancel'),
+            'brand_unique_code' => $brandCode,
+            'order_id'          => (string) $orderId,
+            'product_name'      => $request->input('product_name', 'Order #' . $orderId),
+            'product_type'      => $productType,
+            'currency'          => strtoupper(trim($request->input('currency', 'BDT'))),
+            'cart'              => $cart,
+            'customer_name'     => $request->input('customer_name', 'Guest Customer'),
+            'customer_phone'    => $request->input('customer_phone', ''),
+            'customer_email'    => $request->input('customer_email', ''),
+            'customer_address'  => $request->input('customer_address', ''),
+            'success_url'       => route('payment.success'),
+            'cancel_url'        => route('payment.cancel'),
+            'webhook_url'       => route('socialagent.webhook'),
+            'ref'               => (string) $orderId,
         ];
 
         if ($productType === 'digital') {
-            // ডিজিটাল: ১০০% পেমেন্ট ও রিটার্ন URL আবশ্যক
             if ($productPrice <= 0) {
                 return back()->with('error', 'ডিজিটাল প্রোডাক্টের জন্য product_price আবশ্যক।');
             }
             $payload['product_price'] = $productPrice;
-            $payload['telegram_link'] = $request->input('telegram_link', 'https://t.me/+secret_link');
+            $payload['amount'] = $productPrice;
+            $payload['telegram_link'] = $request->input('telegram_link');
             $payload['facebook_group_link'] = $request->input('facebook_group_link');
             $payload['google_drive_link'] = $request->input('google_drive_link');
         } elseif ($productType === 'physical_advance') {
-            // ফিজিক্যাল অ্যাডভান্স: টোটাল এমাউন্ট, কুরিয়ার চার্জ এবং অ্যাডভান্স ফি
-            if ($productPrice <= 0) {
-                return back()->with('error', 'ফিজিক্যাল প্রোডাক্টের জন্য product_price আবশ্যক।');
-            }
-            // ক্লায়েন্টের প্রোডাক্ট/স্টোর থেকে ডাইনামিক অগ্রিম ফি; total-এর সমান হলে due COD শূন্য হবে:
-            $advanceAmount = (float) $request->input('advance_amount', 0);
             $payload['product_price'] = $productPrice;
             $payload['courier_charge'] = $courierCharge;
-            $payload['advance_amount'] = $advanceAmount;
-        } elseif ($productType === 'physical_full_payment') {
-            $payload['product_price'] = $productPrice;
-            $payload['courier_charge'] = $courierCharge;
-        } else { // physical_cod
-            // ১০০% ক্যাশ অন ডেলিভারি: গেটওয়ে চার্জ ০ এবং বাকি টাকা কুরিয়ার ডিউ
+            $payload['advance_amount'] = (float) $request->input('advance_amount', 0);
+        } else {
             $payload['product_price'] = $productPrice;
             $payload['courier_charge'] = $courierCharge;
         }
 
-        // Social Agent Worker Endpoint এ একক সেন্ট্রাল POST Call
+        // Returns HTTP 201 Created on success
         $response = Http::withHeaders([
             'Authorization' => 'Bearer ' . env('SOCIALAGENT_API_KEY'),
+            'x-brand-code'  => $brandCode,
             'Content-Type'  => 'application/json',
         ])->post('https://api.socialagent.site/v1/create-checkout', $payload);
 
         if ($response->successful()) {
             $data = $response->json();
-            $invoiceNo = $data['invoice_no'] ?? null;
-            if ($invoiceNo) {
-                // নিজের order row-তে invoice_no সংরক্ষণ করুন; পরের webhook-এ invoice_no থাকবে, order_id থাকলে অতিরিক্ত মিল হবে।
-                Order::where('id', $orderId)->orWhere('order_id', $orderId)->update(['socialagent_invoice_no' => $invoiceNo]);
+            if (!empty($data['invoice_no'])) {
+                Order::where('id', $orderId)->orWhere('order_id', $orderId)->update([
+                    'socialagent_invoice_no' => $data['invoice_no'],
+                ]);
             }
             if (!empty($data['checkout_url'])) {
                 return redirect()->away($data['checkout_url']);
             }
-            if (isset($data['requires_payment']) && $data['requires_payment'] === false) {
-                return redirect()->route('order.success')->with('success', 'ক্যাশ অন ডেলিভারি অর্ডার সফলভাবে কনফার্ম হয়েছে!');
+            if (($data['requires_payment'] ?? true) === false) {
+                return redirect()->route('order.success')->with('success', 'Full COD অর্ডার কনফার্ম হয়েছে!');
             }
         }
 
-        return back()->with('error', 'Checkout error: ' . ($response->json('error') ?? 'Social Agent সার্ভারের সাথে সংযোগে ব্যর্থ হয়েছে।'));
+        return back()->with('error', 'Checkout error: ' . ($response->json('message') ?? $response->json('error') ?? 'Request failed.'));
+    }
+
+    // Server-side verification fallback (never exposes delivery links)
+    public function verifyInvoice(string $invoiceNo)
+    {
+        $response = Http::withHeaders([
+            'Authorization' => 'Bearer ' . env('SOCIALAGENT_API_KEY'),
+            'x-brand-code'  => env('SOCIALAGENT_BRAND_CODE'),
+        ])->get("https://api.socialagent.site/v1/invoices/{$invoiceNo}");
+
+        return $response->json();
     }
 }`;
 
-// 2. Raw PHP (Core PHP) with 3 Architecture Guards
+// 2. Raw PHP (Core PHP) synced with live POST /v1/create-checkout
 const rawPhpController = `<?php
-/**
- * Raw PHP Integration for Social Agent (With cart rules and 4-product validation)
- */
+$apiKey = getenv('SOCIALAGENT_API_KEY');
+$brandCode = getenv('SOCIALAGENT_BRAND_CODE');
+$endpoint = 'https://api.socialagent.site/v1/create-checkout';
 
-$apiKey = "YOUR_SOCIALAGENT_API_KEY_HERE";
-$endpoint = "https://api.socialagent.site/v1/create-checkout";
-
-// -------------------------------------------------------------------------
-// গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
-// -------------------------------------------------------------------------
-$cart = $_SESSION['cart'] ?? [];
+$cart = $_SESSION['cart'] ?? []; // [['name' => 'Item', 'price' => 1500, 'qty' => 1, 'type' => 'digital']]
 if (!empty($cart)) {
     $digitalCount = 0;
     $physicalCount = 0;
     foreach ($cart as $item) {
-        if (($item['type'] ?? '') === 'digital') {
-            $digitalCount++;
-        } else {
-            $physicalCount++;
-        }
+        if (($item['type'] ?? '') === 'digital') $digitalCount++;
+        else $physicalCount++;
     }
-    // রুল ১: মিক্সড কার্ট সম্পূর্ণ নিষিদ্ধ
-    if ($digitalCount > 0 && $physicalCount > 0) {
-        die("কার্ট পলিসি এরর: একই সাথে ডিজিটাল ও ফিজিক্যাল প্রোডাক্ট কেনা যাবে না।");
-    }
-    // রুল ২: ডিজিটাল সর্বোচ্চ ১টি
-    if ($digitalCount > 1) {
-        die("কার্ট পলিসি এরর: এক অর্ডারে সর্বোচ্চ ১টি ডিজিটাল প্রোডাক্ট নেওয়া যাবে।");
-    }
+    if ($digitalCount > 0 && $physicalCount > 0) die('Mixed cart is not allowed.');
+    if ($digitalCount > 1) die('Only 1 digital product is allowed per order.');
 }
 
-// -------------------------------------------------------------------------
-// গার্ড ৩: ৪ ধরনের প্রোডাক্ট স্মার্ট অটো-ডিটেকশন ও পে-লোড প্রস্তুতি
-// -------------------------------------------------------------------------
-// ৫০০+ পুরোনো প্রোডাক্টের ডাটাবেজ আপডেট ছাড়াই ক্যাটাগরি বা ফাইল দেখে অটো ডিটেকশন:
-// $isDigital = (!empty($product['download_link']) || in_array($product['category_id'] ?? 0, [3, 7]));
-// $detectedType = $isDigital ? 'digital' : (($advance > 0) ? 'physical_advance' : 'physical_cod');
 $productType = strtolower(trim((string) ($_POST['product_type'] ?? '')));
 $allowedTypes = ['digital', 'physical_advance', 'physical_full_payment', 'physical_cod'];
-if (!in_array($productType, $allowedTypes, true)) {
-    die('Unsupported product_type.');
-}
+if (!in_array($productType, $allowedTypes, true)) die('Unsupported product_type.');
+
 $orderId = $_POST['order_id'] ?? null;
-$productName = $_POST['product_name'] ?? "E-Commerce Product";
+if (empty($orderId)) die('order_id is required.');
 
-if (empty($orderId)) {
-    die("order_id আবশ্যক।");
-}
-
-// ডাইনামিক কারেন্সি (BDT, USD, EUR ইত্যাদি):
-$currency = strtoupper(trim($_POST['currency'] ?? 'BDT'));
-
-// প্রোডাক্টের আসল মূল্য ও কুরিয়ার চার্জ ফর্ম বা ডাটাবেজ থেকে ডাইনামিকালি নিন (ফ্রি ডেলিভারি হলে ০):
 $productPrice = (float) ($_POST['product_price'] ?? 0);
 $courierCharge = (float) ($_POST['courier_charge'] ?? 0);
+$baseUrl = ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https://' : 'http://') . $_SERVER['HTTP_HOST'];
 
 $payload = [
-    "order_id"         => $orderId,
-    "product_name"     => $productName,
-    "product_type"     => $productType,
-    "currency"         => $currency,
-    "customer_name"    => $_POST['customer_name'] ?? "Customer Name",
-    "customer_phone"   => $_POST['customer_phone'] ?? "",
-    "customer_email"   => $_POST['customer_email'] ?? "",
-    "customer_address" => $_POST['customer_address'] ?? "",
-    // সাইটের নিজস্ব ডোমেন ও ডাইনামিক রিটার্ন পাথ:
-    "success_url"     => ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? "https://" : "http://") . $_SERVER['HTTP_HOST'] . "/payment_success.php",
-    "cancel_url"       => ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? "https://" : "http://") . $_SERVER['HTTP_HOST'] . "/cart.php"
+    'brand_unique_code' => $brandCode,
+    'order_id'          => (string) $orderId,
+    'product_name'      => $_POST['product_name'] ?? ('Order #' . $orderId),
+    'product_type'      => $productType,
+    'currency'          => strtoupper(trim($_POST['currency'] ?? 'BDT')),
+    'cart'              => $cart,
+    'customer_name'     => $_POST['customer_name'] ?? 'Customer',
+    'customer_phone'    => $_POST['customer_phone'] ?? '',
+    'customer_email'    => $_POST['customer_email'] ?? '',
+    'customer_address'  => $_POST['customer_address'] ?? '',
+    'success_url'       => $baseUrl . '/payment_success.php',
+    'cancel_url'        => $baseUrl . '/cart.php',
+    'webhook_url'       => $baseUrl . '/webhook.php',
+    'ref'               => (string) $orderId,
 ];
 
 if ($productType === 'digital') {
-    if ($productPrice <= 0) die("ডিজিটাল পণ্যের product_price আবশ্যক।");
+    if ($productPrice <= 0) die('product_price is required for digital products.');
     $payload['product_price'] = $productPrice;
-    $payload['telegram_link'] = "https://t.me/+join_chat";
+    $payload['amount'] = $productPrice;
+    $payload['telegram_link'] = $_POST['telegram_link'] ?? null;
     $payload['facebook_group_link'] = $_POST['facebook_group_link'] ?? null;
     $payload['google_drive_link'] = $_POST['google_drive_link'] ?? null;
 } elseif ($productType === 'physical_advance') {
-    $advance = (float) ($_POST['advance_amount'] ?? 0); // total-এর সমান হলে physical full payment
     $payload['product_price'] = $productPrice;
     $payload['courier_charge'] = $courierCharge;
-    $payload['advance_amount'] = $advance;
-} elseif ($productType === 'physical_full_payment') {
-    $payload['product_price'] = $productPrice;
-    $payload['courier_charge'] = $courierCharge;
-} else { // physical_cod
+    $payload['advance_amount'] = (float) ($_POST['advance_amount'] ?? 0);
+} else {
     $payload['product_price'] = $productPrice;
     $payload['courier_charge'] = $courierCharge;
 }
 
-// cURL রিকোয়েস্ট একক এন্ডপয়েন্টে
 $ch = curl_init($endpoint);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 curl_setopt($ch, CURLOPT_POST, true);
 curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
 curl_setopt($ch, CURLOPT_HTTPHEADER, [
-    "Authorization: Bearer " . $apiKey,
-    "Content-Type: application/json"
+    'Authorization: Bearer ' . $apiKey,
+    'x-brand-code: ' . $brandCode,
+    'Content-Type: application/json',
 ]);
 
 $response = curl_exec($ch);
-$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 
-$result = json_decode($response, true);
-$invoiceNo = $result['invoice_no'] ?? null;
-if ($httpCode === 200 && $invoiceNo) {
-    // $pdo হলো আপনার বিদ্যমান merchant database PDO connection।
-    $saveInvoice = $pdo->prepare(
-        'UPDATE orders SET socialagent_invoice_no = :invoice_no WHERE id = :order_id OR order_id = :order_id'
-    );
-    $saveInvoice->execute([
-        ':invoice_no' => $invoiceNo,
-        ':order_id' => $orderId,
-    ]);
-}
-// invoice_no-ই পরের webhook verification-এর canonical identifier; order_id থাকলে অতিরিক্ত মিল হবে।
+$result = json_decode($response, true) ?: [];
+$isOk = ($httpCode >= 200 && $httpCode < 300); // Live API returns HTTP 201 Created
 
-if ($httpCode === 200 && !empty($result['checkout_url'])) {
-    header("Location: " . $result['checkout_url']);
+if ($isOk && !empty($result['invoice_no'])) {
+    $saveInvoice = $pdo->prepare('UPDATE orders SET socialagent_invoice_no = :invoice_no WHERE id = :order_id OR order_id = :order_id');
+    $saveInvoice->execute([':invoice_no' => $result['invoice_no'], ':order_id' => $orderId]);
+}
+
+if ($isOk && !empty($result['checkout_url'])) {
+    header('Location: ' . $result['checkout_url']);
     exit;
-} elseif ($httpCode === 200 && (($result['requires_payment'] ?? true) === false)) {
+} elseif ($isOk && (($result['requires_payment'] ?? true) === false)) {
     header('Location: ' . $payload['success_url']);
     exit;
 } else {
-    echo "Social Agent Error: " . ($result['error'] ?? 'Connection Failed');
+    echo 'Social Agent Error: ' . htmlspecialchars($result['message'] ?? $result['error'] ?? 'Connection Failed', ENT_QUOTES, 'UTF-8');
 }
 ?>`;
 
-// 3. Node.js (Express / Axios) with 3 Architecture Guards
+// 3. Node.js (Express / Axios) synced with live POST /v1/create-checkout
 const nodeJsFullController = `const express = require('express');
 const axios = require('axios');
+const db = require('../db');
 const app = express();
 
 app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
 
-const SOCIALAGENT_API_KEY = process.env.SOCIALAGENT_API_KEY || 'your_api_key_here';
+const SOCIALAGENT_API_KEY = process.env.SOCIALAGENT_API_KEY;
+const SOCIALAGENT_BRAND_CODE = process.env.SOCIALAGENT_BRAND_CODE;
 const SOCIALAGENT_ENDPOINT = 'https://api.socialagent.site/v1/create-checkout';
 
 app.post('/api/checkout', async (req, res) => {
   try {
     const {
-      cart_items = [],
+      cart = [], // [{ name, price, qty, type: 'digital' | 'physical' }]
       product_type,
       order_id,
-      product_name = 'Item',
-      product_price = null,
+      product_name = 'Order',
+      product_price = 0,
       courier_charge = 0,
       advance_amount = 0,
       currency = 'BDT',
@@ -1881,192 +1850,198 @@ app.post('/api/checkout', async (req, res) => {
       customer_email = '',
       customer_address = '',
       success_url,
-      cancel_url
+      cancel_url,
+      webhook_url
     } = req.body;
+
     const allowedTypes = ['digital', 'physical_advance', 'physical_full_payment', 'physical_cod'];
     const finalProductType = String(product_type || '').toLowerCase().trim();
     if (!allowedTypes.includes(finalProductType)) {
       return res.status(400).json({ error: 'Unsupported product_type.' });
     }
-    const priceValue = Number(product_price ?? 0);
-    const courierChargeValue = Number(courier_charge || 0);
-    const advanceAmountValue = Number(advance_amount || 0);
+    if (!order_id) return res.status(400).json({ error: 'order_id is required.' });
 
-    // -------------------------------------------------------------------------
-    // গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
-    // -------------------------------------------------------------------------
-    if (cart_items.length > 0) {
-      const digitalCount = cart_items.filter(i => i.type === 'digital').length;
-      const physicalCount = cart_items.filter(i => i.type !== 'digital').length;
-
+    if (cart.length > 0) {
+      const digitalCount = cart.filter((i) => i.type === 'digital').length;
+      const physicalCount = cart.filter((i) => i.type !== 'digital').length;
       if (digitalCount > 0 && physicalCount > 0) {
-        return res.status(400).json({ error: 'কার্ট পলিসি এরর: ডিজিটাল ও ফিজিক্যাল পণ্য একসাথে এক অর্ডারে কেনা যাবে না।' });
+        return res.status(400).json({ error: 'Mixed cart (digital + physical) is not allowed.' });
       }
       if (digitalCount > 1) {
-        return res.status(400).json({ error: 'কার্ট পলিসি এরর: ডিজিটাল প্রোডাক্ট এক অর্ডারে সর্বোচ্চ ১টি নেওয়া যাবে।' });
+        return res.status(400).json({ error: 'Only 1 digital product is allowed per order.' });
       }
     }
 
-    // -------------------------------------------------------------------------
-    // গার্ড ৩: ৪ ধরনের প্রোডাক্ট স্মার্ট অটো-ডিটেকশন ও পে-লোড প্রস্তুতি
-    // -------------------------------------------------------------------------
-    // ৫০০+ পুরোনো পণ্যের ডাটাবেজ আপডেট ছাড়াই ক্যাটাগরি বা ফাইল দেখে অটো ডিটেকশন:
-    // const isDigital = Boolean(product?.download_link || [3, 7].includes(product?.category_id));
-    // const detectedType = isDigital ? 'digital' : (advance_amount > 0 ? 'physical_advance' : 'physical_cod');
-    const finalCurrency = String(currency || 'BDT').toUpperCase();
-
-    if (!order_id) {
-      return res.status(400).json({ error: 'order_id ফিল্ড আবশ্যক।' });
-    }
-
+    const baseUrl = \`\${req.protocol}://\${req.get('host')}\`;
+    const priceValue = Number(product_price || 0);
     const payload = {
-      order_id,
+      brand_unique_code: SOCIALAGENT_BRAND_CODE,
+      order_id: String(order_id),
       product_name,
       product_type: finalProductType,
-      currency: finalCurrency,
+      currency: String(currency || 'BDT').toUpperCase(),
+      cart,
       customer_name,
       customer_phone,
       customer_email,
       customer_address,
-      success_url: success_url || (req.protocol + '://' + req.get('host') + '/payment/success'),
-      cancel_url: cancel_url || (req.protocol + '://' + req.get('host') + '/cart')
+      success_url: success_url || \`\${baseUrl}/payment/success\`,
+      cancel_url: cancel_url || \`\${baseUrl}/cart\`,
+      webhook_url: webhook_url || \`\${baseUrl}/api/socialagent/webhook\`,
+      ref: String(order_id)
     };
 
     if (finalProductType === 'digital') {
-      if (priceValue <= 0) return res.status(400).json({ error: 'ডিজিটাল প্রোডাক্টের জন্য product_price আবশ্যক।' });
+      if (priceValue <= 0) return res.status(400).json({ error: 'product_price is required for digital products.' });
       payload.product_price = priceValue;
-      payload.telegram_link = 'https://t.me/+join_group';
-      payload.facebook_group_link = req.body.facebook_group_link || null;
-      payload.google_drive_link = req.body.google_drive_link || null;
+      payload.amount = priceValue;
+      payload.telegram_link = req.body.telegram_link || undefined;
+      payload.facebook_group_link = req.body.facebook_group_link || undefined;
+      payload.google_drive_link = req.body.google_drive_link || undefined;
     } else if (finalProductType === 'physical_advance') {
-      if (priceValue <= 0) return res.status(400).json({ error: 'ফিজিক্যাল প্রোডাক্টের জন্য product_price আবশ্যক।' });
       payload.product_price = priceValue;
-      payload.courier_charge = courierChargeValue;
-      payload.advance_amount = advanceAmountValue;
-    } else if (finalProductType === 'physical_full_payment') {
+      payload.courier_charge = Number(courier_charge || 0);
+      payload.advance_amount = Number(advance_amount || 0);
+    } else {
       payload.product_price = priceValue;
-      payload.courier_charge = courierChargeValue;
-    } else { // physical_cod
-      payload.product_price = priceValue;
-      payload.courier_charge = courierChargeValue;
+      payload.courier_charge = Number(courier_charge || 0);
     }
 
+    // Live API returns HTTP 201 Created (Axios accepts all 2xx automatically)
     const response = await axios.post(SOCIALAGENT_ENDPOINT, payload, {
       headers: {
         Authorization: \`Bearer \${SOCIALAGENT_API_KEY}\`,
+        'x-brand-code': SOCIALAGENT_BRAND_CODE,
         'Content-Type': 'application/json'
       }
     });
 
-    const invoiceNo = response.data.invoice_no || null;
-    if (invoiceNo) {
-      // db হলো আপনার বিদ্যমান PostgreSQL/MySQL client বা query adapter।
+    if (response.data.invoice_no) {
       await db.query(
         'UPDATE orders SET socialagent_invoice_no = $1 WHERE id = $2 OR order_id = $2',
-        [invoiceNo, order_id]
+        [response.data.invoice_no, order_id]
       );
     }
-    // invoice_no-ই পরের webhook verification-এর canonical identifier; order_id থাকলে অতিরিক্ত মিল হবে。
 
     if (response.data.checkout_url) {
       return res.redirect(response.data.checkout_url);
     }
-
-    return res.json({ success: true, message: 'COD Order booked', data: response.data });
+    return res.json({ success: true, data: response.data });
   } catch (error) {
-    return res.status(500).json({ error: error.response?.data?.error || error.message });
+    return res.status(500).json({
+      error: error.response?.data?.message || error.response?.data?.error || error.message
+    });
   }
+});
+
+// Server-side status verification (alias: /v1/orders/:invoice_no)
+app.get('/api/verify/:invoiceNo', async (req, res) => {
+  const response = await axios.get(
+    \`https://api.socialagent.site/v1/invoices/\${encodeURIComponent(req.params.invoiceNo)}\`,
+    {
+      headers: {
+        Authorization: \`Bearer \${SOCIALAGENT_API_KEY}\`,
+        'x-brand-code': SOCIALAGENT_BRAND_CODE
+      }
+    }
+  );
+  return res.json(response.data);
 });`;
 
-// 4. Python (Django / Flask / Requests) with 3 Architecture Guards
-const pythonFullController = `import requests
+// 4. Python (Django / Flask / Requests) synced with live POST /v1/create-checkout
+const pythonFullController = `import os
+import requests
 from django.db.models import Q
 from orders.models import Order
 
-SOCIALAGENT_API_KEY = "your_brand_api_key_here"
+SOCIALAGENT_API_KEY = os.environ["SOCIALAGENT_API_KEY"]
+SOCIALAGENT_BRAND_CODE = os.environ["SOCIALAGENT_BRAND_CODE"]
 SOCIALAGENT_ENDPOINT = "https://api.socialagent.site/v1/create-checkout"
 
-    # -------------------------------------------------------------------------
-    # গার্ড ২: কার্ট পলিসি ও মিক্সড প্রোডাক্ট গার্ড (Cart Integrity Rules)
-    # -------------------------------------------------------------------------
-    cart_items = request_data.get('cart_items', [])
-    if cart_items:
-        digital_count = sum(1 for item in cart_items if item.get('type') == 'digital')
-        physical_count = sum(1 for item in cart_items if item.get('type') != 'digital')
-
+def create_checkout(request_data):
+    cart = request_data.get("cart", [])  # [{"name": "Item", "price": 1500, "qty": 1, "type": "digital"}]
+    if cart:
+        digital_count = sum(1 for item in cart if item.get("type") == "digital")
+        physical_count = sum(1 for item in cart if item.get("type") != "digital")
         if digital_count > 0 and physical_count > 0:
-            return {"error": "কার্ট পলিসি এরর: একই সাথে ডিজিটাল ও ফিজিক্যাল প্রোডাক্ট কেনা নিষিদ্ধ।"}
+            return {"error": "Mixed cart (digital + physical) is not allowed."}
         if digital_count > 1:
-            return {"error": "কার্ট পলিসি এরর: ডিজিটাল প্রোডাক্ট এক অর্ডারে সর্বোচ্চ ১টি নেওয়া যাবে।"}
+            return {"error": "Only 1 digital product is allowed per order."}
 
-    # -------------------------------------------------------------------------
-    # গার্ড ৩: ৪ ধরনের প্রোডাক্ট স্মার্ট অটো-ডিটেকশন ও পে-লোড প্রস্তুতি
-    # -------------------------------------------------------------------------
-    # ৫০০+ পুরোনো পণ্যের ক্যাটাগরি বা ফাইল দেখে অটো ডিটেকশন:
-    # is_digital = bool(product.get("download_link") or product.get("category_id") in [3, 7])
-    # detected_type = "digital" if is_digital else ("physical_advance" if advance_amount > 0 else "physical_cod")
-    product_type = str(request_data.get('product_type') or '').lower().strip()
-    allowed_types = {'digital', 'physical_advance', 'physical_full_payment', 'physical_cod'}
+    product_type = str(request_data.get("product_type") or "").lower().strip()
+    allowed_types = {"digital", "physical_advance", "physical_full_payment", "physical_cod"}
     if product_type not in allowed_types:
         return {"error": "Unsupported product_type."}
-    if not request_data.get('order_id'):
-        return {"error": "order_id আবশ্যক।"}
-    product_price = float(request_data.get('product_price') or 0)
-    courier_charge = float(request_data.get('courier_charge') or 0) # ফ্রি ডেলিভারি হলে ০ থাকবে
+    order_id = request_data.get("order_id")
+    if not order_id:
+        return {"error": "order_id is required."}
+
+    product_price = float(request_data.get("product_price") or 0)
+    courier_charge = float(request_data.get("courier_charge") or 0)
 
     payload = {
-        "order_id": request_data['order_id'],
-        "product_name": request_data.get('product_name', "Digital E-Book"),
+        "brand_unique_code": SOCIALAGENT_BRAND_CODE,
+        "order_id": str(order_id),
+        "product_name": request_data.get("product_name", f"Order #{order_id}"),
         "product_type": product_type,
-        "currency": (request_data.get('currency') or "BDT").upper(),
-        "customer_name": request_data.get('customer_name', "Guest"),
-        "customer_phone": request_data.get('customer_phone', ""),
-        "customer_email": request_data.get('customer_email', ""),
-        "customer_address": request_data.get('customer_address', "Dhaka"),
-        # সাইটের ডাইনামিক ডোমেন বা রিকোয়েস্ট URL:
-        "success_url": request_data.get('success_url') or "/payment/callback",
-        "cancel_url": request_data.get('cancel_url') or "/cart"
+        "currency": (request_data.get("currency") or "BDT").upper(),
+        "cart": cart,
+        "customer_name": request_data.get("customer_name", "Guest"),
+        "customer_phone": request_data.get("customer_phone", ""),
+        "customer_email": request_data.get("customer_email", ""),
+        "customer_address": request_data.get("customer_address", ""),
+        "success_url": request_data.get("success_url") or "https://yourwebsite.com/payment/callback",
+        "cancel_url": request_data.get("cancel_url") or "https://yourwebsite.com/cart",
+        "webhook_url": request_data.get("webhook_url") or "https://yourwebsite.com/api/socialagent/webhook",
+        "ref": str(order_id),
     }
 
-    if product_type == 'digital':
+    if product_type == "digital":
         if product_price <= 0:
-            return {"error": "ডিজিটাল প্রোডাক্টের জন্য price ফিল্ড আবশ্যক।"}
+            return {"error": "product_price is required for digital products."}
         payload["product_price"] = product_price
-        payload["telegram_link"] = "https://t.me/+vip_invite"
+        payload["amount"] = product_price
+        payload["telegram_link"] = request_data.get("telegram_link")
         payload["facebook_group_link"] = request_data.get("facebook_group_link")
         payload["google_drive_link"] = request_data.get("google_drive_link")
-    elif product_type == 'physical_advance':
-        advance = float(request_data.get('advance_amount') or 0)
+    elif product_type == "physical_advance":
         payload["product_price"] = product_price
         payload["courier_charge"] = courier_charge
-        payload["advance_amount"] = advance
-    elif product_type == 'physical_full_payment':
-        payload["product_price"] = product_price
-        payload["courier_charge"] = courier_charge
-    else: # physical_cod
+        payload["advance_amount"] = float(request_data.get("advance_amount") or 0)
+    else:
         payload["product_price"] = product_price
         payload["courier_charge"] = courier_charge
 
     headers = {
         "Authorization": f"Bearer {SOCIALAGENT_API_KEY}",
-        "Content-Type": "application/json"
+        "x-brand-code": SOCIALAGENT_BRAND_CODE,
+        "Content-Type": "application/json",
     }
 
-    response = requests.post(SOCIALAGENT_ENDPOINT, json=payload, headers=headers)
+    # Live API returns HTTP 201 Created
+    response = requests.post(SOCIALAGENT_ENDPOINT, json=payload, headers=headers, timeout=30)
     result = response.json()
-    invoice_no = result.get('invoice_no')
-    if response.status_code == 200 and invoice_no:
-        # আপনার Django Order model/ORM বা বিদ্যমান DB adapter ব্যবহার করুন।
-        Order.objects.filter(Q(pk=request_data['order_id']) | Q(order_id=request_data['order_id'])).update(socialagent_invoice_no=invoice_no)
-    # invoice_no-ই পরের webhook verification-এর canonical identifier; order_id থাকলে অতিরিক্ত মিল হবে।
 
-    if response.status_code == 200:
+    if 200 <= response.status_code < 300:
+        invoice_no = result.get("invoice_no")
+        if invoice_no:
+            Order.objects.filter(Q(pk=order_id) | Q(order_id=order_id)).update(socialagent_invoice_no=invoice_no)
         if result.get("checkout_url"):
-            return {"redirect": result["checkout_url"]}
-        return {"success": True, "order_id": request_data['order_id'], "requires_payment": result.get("requires_payment", True)}
-    else:
-        return {"error": result.get("error", "API request failed")}
-`;
+            return {"redirect": result["checkout_url"], "invoice_no": invoice_no}
+        return {"success": True, "order_id": order_id, "requires_payment": result.get("requires_payment", True)}
+
+    return {"error": result.get("message") or result.get("error") or "API request failed"}
+
+def verify_invoice(invoice_no):
+    res = requests.get(
+        f"https://api.socialagent.site/v1/invoices/{invoice_no}",
+        headers={
+            "Authorization": f"Bearer {SOCIALAGENT_API_KEY}",
+            "x-brand-code": SOCIALAGENT_BRAND_CODE,
+        },
+        timeout=15,
+    )
+    return res.json()`;
 
 const laravelWebhookCode = `<?php
 
@@ -2075,643 +2050,264 @@ namespace App\\Http\\Controllers;
 use Illuminate\\Http\\Request;
 use App\\Models\\Order;
 
-class Social AgentWebhookController extends Controller
+class SocialAgentWebhookController extends Controller
 {
     /**
-     * Social Agent Webhook Listener & Order Fulfillment
-     * Synchronized with the API service
+     * Live headers:
+     *   x-sa-event: checkout.paid | checkout.test
+     *   x-sa-timestamp: <unix seconds>
+     *   x-sa-signature: hex HMAC-SHA256("{invoice_no}|{status}|{amount}|{ref}|{ts}", secret)
      */
     public function handle(Request $request)
     {
-        $rawPayload = $request->getContent();
-        $receivedSignature = $request->header('X-Social Agent-Signature');
-        $webhookSecret = env('SOCIALAGENT_WEBHOOK_SECRET');
+        $webhookSecret     = (string) env('SOCIALAGENT_WEBHOOK_SECRET', '');
+        $receivedSignature = strtolower(trim((string) $request->header('x-sa-signature', '')));
+        $timestamp         = trim((string) $request->header('x-sa-timestamp', ''));
+        $event             = trim((string) $request->header('x-sa-event', ''));
+        $payload           = $request->json()->all();
 
-        // -------------------------------------------------------------------------
-        // ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
-        // -------------------------------------------------------------------------
-        if (empty($webhookSecret) || $webhookSecret === 'your_webhook_secret_here' || empty($receivedSignature)) {
-            return response()->json(['error' => 'Webhook signature configuration or header is missing.'], 401);
-        }
-        $expectedSignature = hash_hmac('sha256', $rawPayload, $webhookSecret);
-        if (!hash_equals($expectedSignature, (string)$receivedSignature)) {
-            return response()->json(['error' => 'Invalid webhook signature.'], 401);
+        if ($webhookSecret === '' || $receivedSignature === '' || $timestamp === '') {
+            return response()->json(['error' => 'Missing webhook secret or x-sa-* headers.'], 401);
         }
 
-        $payload = $request->all();
-        $event = $payload['event'] ?? '';
-        $data = $payload['data'] ?? $payload;
+        $invoiceNo = (string) ($payload['invoice_no'] ?? '');
+        $status    = (string) ($payload['status'] ?? '');
+        $amount    = $payload['amount'] ?? 0;
+        $ref       = (string) ($payload['ref'] ?? '');
 
-        // -------------------------------------------------------------------------
-        // ২. canonical invoice_no এবং optional order_id দিয়ে অর্ডার অনুসন্ধান
-        // -------------------------------------------------------------------------
-        $orderId = $data['order_id'] ?? $payload['order_id'] ?? null;
-        $invoiceNo = $data['invoice_no'] ?? $payload['invoice_no'] ?? null;
+        $signingText = "{$invoiceNo}|{$status}|{$amount}|{$ref}|{$timestamp}";
+        $expectedSignature = hash_hmac('sha256', $signingText, $webhookSecret);
 
-        if (!$orderId && !$invoiceNo) {
-            return response()->json(['error' => 'Missing order_id or invoice_no in webhook.'], 400);
+        if (!hash_equals(strtolower($expectedSignature), $receivedSignature)) {
+            return response()->json(['error' => 'Invalid x-sa-signature.'], 401);
         }
 
-        // নিজের database-এ আগে সংরক্ষিত order_id ও invoice_no দুটোই মিলতে হবে।
+        if ($event === 'checkout.test' || !empty($payload['test'])) {
+            return response()->json(['status' => 'ok', 'event' => 'checkout.test'], 200);
+        }
+
+        if ($event !== 'checkout.paid' || $status !== 'paid') {
+            return response()->json(['status' => 'ignored'], 200);
+        }
+
+        $orderId = $payload['order_id'] ?? null;
         $orderQuery = Order::query();
-        if ($orderId) {
-            $orderQuery->where(function ($query) use ($orderId) {
-                $query->where('id', $orderId)->orWhere('order_id', $orderId);
-            });
-        }
-        if ($invoiceNo) {
+        if ($invoiceNo !== '') {
             $orderQuery->where('socialagent_invoice_no', $invoiceNo);
+        } elseif ($orderId) {
+            $orderQuery->where('id', $orderId)->orWhere('order_id', $orderId);
         }
         $order = $orderQuery->first();
-
         if (!$order) {
-            return response()->json(['error' => 'Order not found in merchant database.'], 404);
+            return response()->json(['error' => 'Order not found.'], 404);
         }
 
-        // -------------------------------------------------------------------------
-        // ৩. ইভেন্ট ১: ডিজিটাল বা ফিজিক্যাল অ্যাডভান্স পেমেন্ট সফল হওয়া
-        // -------------------------------------------------------------------------
-        if ($event === 'payment.completed') {
-            $productType = $data['order_type'] ?? $data['product_type'] ?? $order->product_type ?? 'digital';
-            $paidAmount = $data['payable_amount'] ?? $data['amount_paid'] ?? $data['amount'] ?? 0;
-
-            if ($productType === 'digital') {
-                // ডিজিটাল প্রোডাক্ট: ১০০% পেমেন্ট সফল, অ্যাক্সেস ও ডেলিভারি লিংক সংরক্ষণ
-                $delivery = is_array($data['delivery'] ?? null) ? $data['delivery'] : [];
-                $digitalPasscode = $delivery['facebook_access_code'] ?? $delivery['passcode'] ?? null;
-                $telegramLink    = $delivery['telegram_link'] ?? null;
-                $fbGroupLink     = $delivery['facebook_group_link'] ?? null;
-                $driveLink       = $delivery['google_drive_link'] ?? null;
-
-                $order->update([
-                    'payment_status' => 'paid',
-                    'order_status'   => 'completed',
-                    'amount_paid'    => $paidAmount,
-                    'access_passcode'=> $digitalPasscode,
-                    'telegram_link'  => $telegramLink,
-                    'facebook_group' => $fbGroupLink,
-                    'google_drive'   => $driveLink,
-                ]);
-            } else {
-                // ফিজিক্যাল প্রোডাক্ট (অ্যাডভান্স পেইড): অগ্রিম কনফার্ম, বাকি টাকা কুরিয়ারে ডিউ ও ট্র্যাকিং
-                $trackingCode = $data['courier']['tracking_code'] ?? $data['courier_tracking_code'] ?? null;
-                $trackingUrl  = $data['courier']['tracking_url'] ?? $data['tracking_url'] ?? null;
-                $provider     = $data['courier']['provider'] ?? $data['courier_provider'] ?? 'steadfast';
-
-                $isFullPayment = ($productType === 'physical_full_payment');
-                $order->update([
-                    'payment_status'   => $isFullPayment ? 'paid' : 'advance_paid',
-                    'order_status'     => 'ready_for_dispatch',
-                    'advance_amount'   => $isFullPayment ? 0 : $paidAmount,
-                    'courier_due'      => $isFullPayment ? 0 : ($data['cod_due'] ?? $order->cod_due),
-                    'courier_provider' => $provider,
-                    'courier_tracking' => $trackingCode,
-                    'tracking_url'     => $trackingUrl,
-                ]);
-            }
-
-            if ($productType === 'digital') {
-                return response()->json([
-                    'status' => 'success',
-                    'message' => 'Digital payment processed and access links granted.',
-                    'order_id' => $orderId,
-                    'product_type' => 'digital',
-                    'passcode' => $digitalPasscode,
-                    'telegram_link' => $telegramLink,
-                    'facebook_group_link' => $fbGroupLink,
-                    'google_drive_link' => $driveLink,
-                    'digital_access' => [
-                        'passcode' => $digitalPasscode,
-                        'telegram_link' => $telegramLink,
-                        'facebook_group_link' => $fbGroupLink,
-                        'google_drive_link' => $driveLink,
-                    ]
-                ], 200);
-            } else {
-                return response()->json([
-                    'status' => 'success',
-                    'message' => $isFullPayment ? 'Physical full payment processed and shipment prepared.' : 'Physical advance payment recorded and courier tracking initialized.',
-                    'order_id' => $orderId,
-                    'product_type' => $productType,
-                    'advance_amount' => $paidAmount,
-                    'courier_due' => $isFullPayment ? 0 : ($data['cod_due'] ?? $order->cod_due),
-                    'courier_provider' => $provider,
-                    'tracking_code' => $trackingCode,
-                    'tracking_url' => $trackingUrl,
-                    'courier' => [
-                        'provider' => $provider,
-                        'tracking_code' => $trackingCode,
-                        'tracking_url' => $trackingUrl,
-                    ]
-                ], 200);
-            }
-        }
-
-        // -------------------------------------------------------------------------
-        // ৪. ইভেন্ট ২: ১০০% Full COD অর্ডারে কুরিয়ার বুকিং নিশ্চিত হওয়া
-        // -------------------------------------------------------------------------
-        if ($event === 'order.courier_booked') {
-            $courier = $data['courier'] ?? [];
-            $trackingCode = $courier['tracking_code'] ?? ($data['courier_tracking_code'] ?? null);
-            $provider = $courier['provider'] ?? 'steadfast';
-            $trackingUrl = $courier['tracking_url'] ?? null;
-
+        // Only unlock digital delivery (PDF / Drive / Telegram) after verified status === 'paid'
+        if ($order->payment_status !== 'paid') {
             $order->update([
-                'order_status'     => 'shipped',
-                'courier_provider' => $provider,
-                'courier_tracking' => $trackingCode,
-                'tracking_url'     => $trackingUrl,
+                'payment_status' => 'paid',
+                'order_status'   => 'completed',
+                'amount_paid'    => $amount,
+                'paid_at'        => $payload['paid_at'] ?? now(),
+                'digital_unlocked' => true,
             ]);
-
-            return response()->json([
-                'status' => 'success',
-                'message' => 'Courier booking recorded with parcel tracking URL.',
-                'order_id' => $orderId,
-                'courier_provider' => $provider,
-                'tracking_code' => $trackingCode,
-                'tracking_url' => $trackingUrl,
-                'courier' => [
-                    'provider' => $provider,
-                    'tracking_code' => $trackingCode,
-                    'tracking_url' => $trackingUrl,
-                ]
-            ], 200);
         }
 
-        return response()->json(['status' => 'ignored', 'message' => 'Event not handled.'], 200);
+        return response()->json(['status' => 'success', 'invoice_no' => $invoiceNo], 200);
     }
-}
-`;
+}`;
 
 const rawPhpWebhookCode = `<?php
-/**
- * Social Agent Webhook Listener & Order Fulfillment (Core PHP / PDO)
- * Synchronized with the API service
- */
-
 header('Content-Type: application/json');
 
-$webhookSecret = getenv('SOCIALAGENT_WEBHOOK_SECRET');
-$rawPayload = file_get_contents('php://input');
-$receivedSignature = $_SERVER['HTTP_X_SOCIALAGENT_SIGNATURE'] ?? '';
+$webhookSecret     = (string) (getenv('SOCIALAGENT_WEBHOOK_SECRET') ?: '');
+$receivedSignature = strtolower(trim((string) ($_SERVER['HTTP_X_SA_SIGNATURE'] ?? '')));
+$timestamp         = trim((string) ($_SERVER['HTTP_X_SA_TIMESTAMP'] ?? ''));
+$event             = trim((string) ($_SERVER['HTTP_X_SA_EVENT'] ?? ''));
+$payload           = json_decode(file_get_contents('php://input'), true);
 
-// -------------------------------------------------------------------------
-// ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
-// -------------------------------------------------------------------------
-if (empty($webhookSecret) || $webhookSecret === 'your_webhook_secret_here' || empty($receivedSignature)) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Webhook signature configuration or header is missing.']);
-    exit;
-}
-$expectedSignature = hash_hmac('sha256', $rawPayload, $webhookSecret);
-if (!hash_equals($expectedSignature, (string)$receivedSignature)) {
-    http_response_code(401);
-    echo json_encode(['error' => 'Invalid webhook signature.']);
-    exit;
-}
-
-$payload = json_decode($rawPayload, true);
-if (!$payload) {
+if (!is_array($payload)) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid JSON payload.']);
     exit;
 }
 
-$event = $payload['event'] ?? '';
-$data = $payload['data'] ?? $payload;
-
-// -------------------------------------------------------------------------
-// ২. canonical invoice_no এবং optional order_id
-// -------------------------------------------------------------------------
-$orderId = $data['order_id'] ?? $payload['order_id'] ?? null;
-$invoiceNo = $data['invoice_no'] ?? $payload['invoice_no'] ?? null;
-
-if (!$orderId && !$invoiceNo) {
-    http_response_code(400);
-    echo json_encode(['error' => 'Missing order_id or invoice_no in webhook.']);
+if ($webhookSecret === '' || $receivedSignature === '' || $timestamp === '') {
+    http_response_code(401);
+    echo json_encode(['error' => 'Missing webhook secret or x-sa-* headers.']);
     exit;
 }
 
-// $pdo আপনার existing merchant bootstrap/database connection থেকে নিন।
-// উদাহরণ: require __DIR__ . '/bootstrap.php'; যেখানে $pdo তৈরি হয়েছে。
-if (!isset($pdo) || !($pdo instanceof PDO)) {
-    http_response_code(500);
-    echo json_encode(['error' => 'Merchant PDO connection is not configured.']);
+$invoiceNo = (string) ($payload['invoice_no'] ?? '');
+$status    = (string) ($payload['status'] ?? '');
+$amount    = $payload['amount'] ?? 0;
+$ref       = (string) ($payload['ref'] ?? '');
+
+$signingText = "{$invoiceNo}|{$status}|{$amount}|{$ref}|{$timestamp}";
+$expectedSignature = hash_hmac('sha256', $signingText, $webhookSecret);
+
+if (!hash_equals(strtolower($expectedSignature), $receivedSignature)) {
+    http_response_code(401);
+    echo json_encode(['error' => 'Invalid x-sa-signature.']);
     exit;
 }
-$conditions = [];
-$params = [];
-if ($orderId) {
-    $conditions[] = '(id = :order_id OR order_id = :order_id)';
-    $params[':order_id'] = $orderId;
+
+if ($event === 'checkout.test' || !empty($payload['test'])) {
+    echo json_encode(['status' => 'ok', 'event' => 'checkout.test']);
+    exit;
 }
-if ($invoiceNo) {
-    $conditions[] = 'socialagent_invoice_no = :invoice_no';
-    $params[':invoice_no'] = $invoiceNo;
+
+if ($event !== 'checkout.paid' || $status !== 'paid') {
+    echo json_encode(['status' => 'ignored']);
+    exit;
 }
-$lookup = $pdo->prepare('SELECT * FROM orders WHERE ' . implode(' AND ', $conditions) . ' LIMIT 1');
-$lookup->execute($params);
+
+// $pdo must be initialized by your bootstrap
+$lookup = $pdo->prepare('SELECT * FROM orders WHERE socialagent_invoice_no = :invoice_no LIMIT 1');
+$lookup->execute([':invoice_no' => $invoiceNo]);
 $order = $lookup->fetch();
 if (!$order) {
     http_response_code(404);
-    echo json_encode(['error' => 'Order not found in merchant database.']);
-    exit;
-}
-$merchantOrderId = $order['id'];
-
-// -------------------------------------------------------------------------
-// ৩. ইভেন্ট ১: ডিজিটাল বা ফিজিক্যাল অ্যাডভান্স পেমেন্ট সফল হওয়া
-// -------------------------------------------------------------------------
-if ($event === 'payment.completed') {
-    $productType = $data['order_type'] ?? $data['product_type'] ?? 'digital';
-    $paidAmount = (float)($data['payable_amount'] ?? $data['amount_paid'] ?? $data['amount'] ?? 0);
-            $delivery = is_array($data['delivery'] ?? null) ? $data['delivery'] : [];
-            $passcode = $delivery['facebook_access_code'] ?? $delivery['passcode'] ?? '';
-            $telegramLink = $delivery['telegram_link'] ?? '';
-            $fbGroupLink = $delivery['facebook_group_link'] ?? '';
-            $driveLink = $delivery['google_drive_link'] ?? '';
-    $codDue = $data['cod_due'] ?? null;
-    $trackingCode = $data['courier']['tracking_code'] ?? $data['courier_tracking_code'] ?? '';
-    $trackingUrl = $data['courier']['tracking_url'] ?? $data['tracking_url'] ?? '';
-    $provider = $data['courier']['provider'] ?? $data['courier_provider'] ?? 'steadfast';
-
-    if ($productType === 'digital') {
-        // ডিজিটাল: ১০০% ফুল পেমেন্ট সফল, পাসকোড ও এক্সেস লিংক কনফার্ম
-        $save = $pdo->prepare("UPDATE orders SET payment_status = 'paid', order_status = 'completed', amount_paid = :amount, socialagent_passcode = :passcode, telegram_link = :telegram, facebook_group = :facebook, google_drive = :drive WHERE id = :id");
-        $save->execute([':amount' => $paidAmount, ':passcode' => $passcode, ':telegram' => $telegramLink, ':facebook' => $fbGroupLink, ':drive' => $driveLink, ':id' => $merchantOrderId]);
-
-        echo json_encode([
-            'status' => 'success',
-            'message' => 'Digital payment processed and access links granted.',
-            'order_id' => $orderId,
-            'product_type' => 'digital',
-            'passcode' => $passcode,
-            'telegram_link' => $telegramLink,
-            'facebook_group_link' => $fbGroupLink,
-            'google_drive_link' => $driveLink,
-            'digital_access' => [
-                'passcode' => $passcode,
-                'telegram_link' => $telegramLink,
-                'facebook_group_link' => $fbGroupLink,
-                'google_drive_link' => $driveLink,
-            ]
-        ]);
-        exit;
-    } else {
-        // ফিজিক্যাল অ্যাডভান্স: অগ্রিম পেমেন্ট কনফার্ম, পার্সেল শিপমেন্ট ও ট্র্যাকিং প্রস্তুত
-        $isFullPayment = ($productType === 'physical_full_payment');
-        $save = $pdo->prepare("UPDATE orders SET payment_status = :payment_status, order_status = 'ready_for_dispatch', advance_amount = :amount, courier_due = :cod_due, courier_provider = :provider, courier_tracking = :tracking, tracking_url = :tracking_url WHERE id = :id");
-        $save->execute([':payment_status' => $isFullPayment ? 'paid' : 'advance_paid', ':amount' => $isFullPayment ? 0 : $paidAmount, ':cod_due' => $isFullPayment ? 0 : $codDue, ':provider' => $provider, ':tracking' => $trackingCode, ':tracking_url' => $trackingUrl, ':id' => $merchantOrderId]);
-
-        echo json_encode([
-            'status' => 'success',
-            'message' => $isFullPayment ? 'Physical full payment processed and shipment prepared.' : 'Physical advance payment recorded and courier tracking initialized.',
-            'order_id' => $orderId,
-            'product_type' => $productType,
-            'advance_amount' => $paidAmount,
-            'cod_due' => $codDue,
-            'courier_provider' => $provider,
-            'tracking_code' => $trackingCode,
-            'tracking_url' => $trackingUrl,
-            'courier' => [
-                'provider' => $provider,
-                'tracking_code' => $trackingCode,
-                'tracking_url' => $trackingUrl,
-            ]
-        ]);
-        exit;
-    }
-}
-
-// -------------------------------------------------------------------------
-// ৪. ইভেন্ট ২: ১০০% Full COD অর্ডারে কুরিয়ার বুকিং নিশ্চিত হওয়া
-// -------------------------------------------------------------------------
-if ($event === 'order.courier_booked') {
-    $save = $pdo->prepare("UPDATE orders SET order_status = 'shipped', courier_provider = :provider, courier_tracking = :tracking, tracking_url = :tracking_url WHERE id = :id");
-    $save->execute([':provider' => $data['courier']['provider'] ?? 'steadfast', ':tracking' => $data['courier']['tracking_code'] ?? ($data['courier_tracking_code'] ?? ''), ':tracking_url' => $data['courier']['tracking_url'] ?? ($data['tracking_url'] ?? ''), ':id' => $merchantOrderId]);
-    $trackingCode = $data['courier']['tracking_code'] ?? $data['courier_tracking_code'] ?? '';
-    $provider = $data['courier']['provider'] ?? 'steadfast';
-    $trackingUrl = $data['courier']['tracking_url'] ?? '';
-
-
-    echo json_encode([
-        'status' => 'success',
-        'message' => 'Courier tracking updated successfully with parcel tracking URL.',
-        'order_id' => $orderId,
-        'courier_provider' => $provider,
-        'tracking_code' => $trackingCode,
-        'tracking_url' => $trackingUrl,
-        'courier' => [
-            'provider' => $provider,
-            'tracking_code' => $trackingCode,
-            'tracking_url' => $trackingUrl,
-        ]
-    ]);
+    echo json_encode(['error' => 'Order not found.']);
     exit;
 }
 
-echo json_encode(['status' => 'ignored']);
+// Strictly unlock digital delivery (PDF / Google Drive / Telegram) only when status === 'paid'
+if (($order['payment_status'] ?? '') !== 'paid') {
+    $save = $pdo->prepare("UPDATE orders SET payment_status = 'paid', order_status = 'completed', amount_paid = :amount, digital_unlocked = 1 WHERE id = :id");
+    $save->execute([':amount' => (float) $amount, ':id' => $order['id']]);
+}
+
+echo json_encode(['status' => 'success', 'invoice_no' => $invoiceNo]);
 ?>`;
 
 const nodeJsWebhookCode = `const express = require('express');
 const crypto = require('crypto');
-const db = require('../db'); // আপনার existing PostgreSQL query client
+const db = require('../db');
 const app = express();
 
-// গুরুত্বপূর্ণ: সিগনেচার ভেরিফিকেশনের জন্য হুবহু raw body প্রয়োজন
-app.use(express.json({
-  verify: (req, res, buf) => {
-    req.rawBody = buf.toString('utf8');
-  }
-}));
+app.use(express.json());
 
-const WEBHOOK_SECRET = process.env.SOCIALAGENT_WEBHOOK_SECRET;
+const WEBHOOK_SECRET = process.env.SOCIALAGENT_WEBHOOK_SECRET || '';
 
 app.post('/api/socialagent/webhook', async (req, res) => {
   try {
-    const receivedSignature = req.headers['x-socialagent-signature'];
+    const receivedSignature = String(req.headers['x-sa-signature'] || '').trim().toLowerCase();
+    const timestamp = String(req.headers['x-sa-timestamp'] || '').trim();
+    const event = String(req.headers['x-sa-event'] || '').trim();
+    const payload = req.body || {};
 
-    // -------------------------------------------------------------------------
-    // ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
-    // -------------------------------------------------------------------------
-    if (!WEBHOOK_SECRET || WEBHOOK_SECRET === 'your_webhook_secret_here' || !receivedSignature) {
-      return res.status(401).json({ error: 'Webhook signature configuration or header is missing.' });
+    if (!WEBHOOK_SECRET || !receivedSignature || !timestamp) {
+      return res.status(401).json({ error: 'Missing webhook secret or x-sa-* headers.' });
     }
+
+    const invoiceNo = String(payload.invoice_no || '');
+    const status = String(payload.status || '');
+    const amount = payload.amount ?? 0;
+    const ref = String(payload.ref || '');
+
+    // Exact live signing string (pipe-delimited)
+    const signingText = \`\${invoiceNo}|\${status}|\${amount}|\${ref}|\${timestamp}\`;
     const expectedSignature = crypto
       .createHmac('sha256', WEBHOOK_SECRET)
-      .update(req.rawBody || JSON.stringify(req.body))
+      .update(signingText)
       .digest('hex');
 
-    if (receivedSignature !== expectedSignature) {
-      return res.status(401).json({ error: 'Invalid webhook signature.' });
+    const a = Buffer.from(expectedSignature, 'hex');
+    const b = Buffer.from(receivedSignature, 'hex');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(401).json({ error: 'Invalid x-sa-signature.' });
     }
 
-    const { event, data } = req.body;
-    const eventData = data || req.body;
+    if (event === 'checkout.test' || payload.test) {
+      return res.status(200).json({ status: 'ok', event: 'checkout.test' });
+    }
 
-    // -------------------------------------------------------------------------
-    // ২. canonical invoice_no এবং optional order_id
-    // -------------------------------------------------------------------------
-    const orderId = eventData.order_id || req.body.order_id;
-    const invoiceNo = eventData.invoice_no || req.body.invoice_no;
+    if (event !== 'checkout.paid' || status !== 'paid') {
+      return res.status(200).json({ status: 'ignored' });
+    }
 
-    if (!orderId && !invoiceNo) {
-      return res.status(400).json({ error: 'Missing order_id or invoice_no in webhook.' });
-    }
-    const lookupConditions = [];
-    const lookupParams = [];
-    if (orderId) {
-      lookupParams.push(orderId);
-      lookupConditions.push('(id::text = $' + lookupParams.length + ' OR order_id = $' + lookupParams.length + ')');
-    }
-    if (invoiceNo) {
-      lookupParams.push(invoiceNo);
-      lookupConditions.push('socialagent_invoice_no = $' + lookupParams.length);
-    }
-    const lookupSql = 'SELECT * FROM orders WHERE ' + lookupConditions.join(' AND ') + ' LIMIT 1';
-    const orderResult = await db.query(
-      lookupSql,
-      lookupParams
+    const orderRes = await db.query(
+      'SELECT * FROM orders WHERE socialagent_invoice_no = $1 LIMIT 1',
+      [invoiceNo]
     );
-    const order = orderResult.rows[0];
-    if (!order) return res.status(404).json({ error: 'Order not found in merchant database.' });
+    const order = orderRes.rows[0];
+    if (!order) return res.status(404).json({ error: 'Order not found.' });
 
-    // -------------------------------------------------------------------------
-    // ৩. ইভেন্ট ১: ডিজিটাল বা ফিজিক্যাল অ্যাডভান্স পেমেন্ট সফল হওয়া
-    // -------------------------------------------------------------------------
-    if (event === 'payment.completed') {
-      const productType = eventData.order_type || eventData.product_type || 'digital';
-      const paidAmount = eventData.payable_amount ?? eventData.amount_paid ?? eventData.amount;
-
-      if (productType === 'digital') {
-        // ডিজিটাল: ১০০% পেমেন্ট সফল, পাসকোড ও এক্সেস লিংক প্রদান
-        const delivery = eventData.delivery || {};
-        const passcode = delivery.facebook_access_code || delivery.passcode || '';
-        const telegramLink = delivery.telegram_link || '';
-        const fbGroupLink = delivery.facebook_group_link || '';
-        const driveLink = delivery.google_drive_link || '';
-        await db.query('UPDATE orders SET payment_status = $1, order_status = $2, amount_paid = $3, socialagent_passcode = $4, telegram_link = $5, facebook_group = $6, google_drive = $7 WHERE id = $8', ['paid', 'completed', paidAmount, passcode, telegramLink, fbGroupLink, driveLink, order.id]);
-
-        return res.status(200).json({
-          status: 'success',
-          message: 'Digital payment processed and access links granted.',
-          order_id: orderId,
-          product_type: 'digital',
-          passcode,
-          telegram_link: telegramLink,
-          facebook_group_link: fbGroupLink,
-          google_drive_link: driveLink,
-          digital_access: {
-            passcode,
-            telegram_link: telegramLink,
-            facebook_group_link: fbGroupLink,
-            google_drive_link: driveLink
-          }
-        });
-      } else {
-        // ফিজিক্যাল অ্যাডভান্স: অগ্রিম পেমেন্ট কনফার্ম, বাকি টাকা ও কুরিয়ার ট্র্যাকিং
-        const codDue = eventData.cod_due;
-        const trackingCode = eventData.courier?.tracking_code || eventData.courier_tracking_code;
-        const trackingUrl = eventData.courier?.tracking_url || eventData.tracking_url;
-        const provider = eventData.courier?.provider || eventData.courier_provider || 'steadfast';
-        const isFullPayment = productType === 'physical_full_payment';
-        await db.query('UPDATE orders SET payment_status = $1, order_status = $2, advance_amount = $3, courier_due = $4, courier_provider = $5, courier_tracking = $6, tracking_url = $7 WHERE id = $8', [isFullPayment ? 'paid' : 'advance_paid', 'ready_for_dispatch', isFullPayment ? 0 : paidAmount, isFullPayment ? 0 : codDue, provider, trackingCode, trackingUrl, order.id]);
-
-        return res.status(200).json({
-          status: 'success',
-          message: isFullPayment ? 'Physical full payment processed and shipment prepared.' : 'Physical advance payment recorded and courier tracking initialized.',
-          order_id: orderId,
-          product_type: productType,
-          advance_amount: paidAmount,
-          cod_due: isFullPayment ? 0 : codDue,
-          courier_provider: provider,
-          tracking_code: trackingCode,
-          tracking_url: trackingUrl,
-          courier: {
-            provider,
-            tracking_code: trackingCode,
-            tracking_url: trackingUrl
-          }
-        });
-      }
+    // Strictly unlock digital delivery (PDF / Google Drive / Telegram) only when status === 'paid'
+    if (order.payment_status !== 'paid') {
+      await db.query(
+        'UPDATE orders SET payment_status = $1, order_status = $2, amount_paid = $3, digital_unlocked = true WHERE id = $4',
+        ['paid', 'completed', Number(amount), order.id]
+      );
     }
 
-    // -------------------------------------------------------------------------
-    // ৪. ইভেন্ট ২: ১০০% Full COD অর্ডারে কুরিয়ার বুকিং নিশ্চিত হওয়া
-    // -------------------------------------------------------------------------
-    if (event === 'order.courier_booked') {
-      const trackingCode = eventData.courier?.tracking_code || eventData.courier_tracking_code;
-      const provider = eventData.courier?.provider || eventData.courier_provider || 'steadfast';
-      const trackingUrl = eventData.courier?.tracking_url || eventData.tracking_url;
-      await db.query('UPDATE orders SET order_status = $1, courier_provider = $2, courier_tracking = $3, tracking_url = $4 WHERE id = $5', ['shipped', provider, trackingCode, trackingUrl, order.id]);
-
-      return res.status(200).json({
-        status: 'success',
-        message: 'Courier booking saved with parcel tracking URL.',
-        order_id: orderId,
-        courier_provider: provider,
-        tracking_code: trackingCode,
-        tracking_url: trackingUrl,
-        courier: {
-          provider,
-          tracking_code: trackingCode,
-          tracking_url: trackingUrl
-        }
-      });
-    }
-
-    return res.status(200).json({ status: 'ignored' });
+    return res.status(200).json({ status: 'success', invoice_no: invoiceNo });
   } catch (error) {
-    console.error('Webhook processing error:', error);
     return res.status(500).json({ error: error.message });
   }
-});
-`;
+});`;
 
-const pythonWebhookCode = `import hmac
-import hashlib
+const pythonWebhookCode = `import hashlib
+import hmac
 import json
 import os
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
-from django.db.models import Q
-from orders.models import Order  # আপনার existing Order model
+from orders.models import Order
 
-WEBHOOK_SECRET = os.getenv("SOCIALAGENT_WEBHOOK_SECRET")
+WEBHOOK_SECRET = os.environ.get("SOCIALAGENT_WEBHOOK_SECRET", "")
 
 @csrf_exempt
 def socialagent_webhook_view(request):
-    """
-    Social Agent Webhook Listener & Order Fulfillment (Django / Flask)
-    Synchronized with the API service
-    """
     if request.method != "POST":
         return JsonResponse({"error": "Method not allowed. Use POST."}, status=405)
 
-    raw_body = request.body.decode('utf-8')
-    received_signature = request.headers.get("X-Social Agent-Signature", "")
+    received_signature = (request.headers.get("x-sa-signature") or "").strip().lower()
+    timestamp = (request.headers.get("x-sa-timestamp") or "").strip()
+    event = (request.headers.get("x-sa-event") or "").strip()
 
-    # -------------------------------------------------------------------------
-    # ১. সিকিউরিটি গার্ড: HMAC-SHA256 সিগনেচার ভেরিফিকেশন
-    # -------------------------------------------------------------------------
-    if not WEBHOOK_SECRET or WEBHOOK_SECRET == "your_webhook_secret_here" or not received_signature:
-        return JsonResponse({"error": "Webhook signature configuration or header is missing."}, status=401)
-    expected_signature = hmac.new(
-        WEBHOOK_SECRET.encode('utf-8'),
-        raw_body.encode('utf-8'),
-        hashlib.sha256
-    ).hexdigest()
-
-    if not hmac.compare_digest(expected_signature, received_signature):
-        return JsonResponse({"error": "Invalid webhook signature."}, status=401)
+    if not WEBHOOK_SECRET or not received_signature or not timestamp:
+        return JsonResponse({"error": "Missing webhook secret or x-sa-* headers."}, status=401)
 
     try:
-        payload = json.loads(raw_body)
+        payload = json.loads(request.body.decode("utf-8"))
     except json.JSONDecodeError:
         return JsonResponse({"error": "Invalid JSON payload."}, status=400)
 
-    event = payload.get("event")
-    data = payload.get("data") or payload
+    invoice_no = str(payload.get("invoice_no") or "")
+    status = str(payload.get("status") or "")
+    amount = payload.get("amount", 0)
+    ref = str(payload.get("ref") or "")
 
-    # -------------------------------------------------------------------------
-    # ২. ক্লায়েন্ট order_id ও invoice_no
-    # -------------------------------------------------------------------------
-    order_id = data.get("order_id") or payload.get("order_id")
-    invoice_no = data.get("invoice_no") or payload.get("invoice_no")
+    signing_text = f"{invoice_no}|{status}|{amount}|{ref}|{timestamp}"
+    expected_signature = hmac.new(
+        WEBHOOK_SECRET.encode("utf-8"),
+        signing_text.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
-    if not order_id and not invoice_no:
-        return JsonResponse({"error": "Missing order_id or invoice_no in webhook."}, status=400)
-    lookup = Q()
-    if order_id:
-        lookup &= (Q(id=order_id) | Q(order_id=order_id))
-    if invoice_no:
-        lookup &= Q(socialagent_invoice_no=invoice_no)
-    order = Order.objects.filter(lookup).first()
+    if not hmac.compare_digest(expected_signature.lower(), received_signature):
+        return JsonResponse({"error": "Invalid x-sa-signature."}, status=401)
+
+    if event == "checkout.test" or payload.get("test"):
+        return JsonResponse({"status": "ok", "event": "checkout.test"}, status=200)
+
+    if event != "checkout.paid" or status != "paid":
+        return JsonResponse({"status": "ignored"}, status=200)
+
+    order = Order.objects.filter(socialagent_invoice_no=invoice_no).first()
     if not order:
-        return JsonResponse({"error": "Order not found in merchant database."}, status=404)
+        return JsonResponse({"error": "Order not found."}, status=404)
 
-    # -------------------------------------------------------------------------
-    # ৩. ইভেন্ট ১: ডিজিটাল বা ফিজিক্যাল অ্যাডভান্স পেমেন্ট সফল হওয়া
-    # -------------------------------------------------------------------------
-    if event == "payment.completed":
-        product_type = data.get("order_type") or data.get("product_type") or "digital"
-        paid_amount = data.get("payable_amount") or data.get("amount_paid") or data.get("amount")
+    # Strictly unlock digital delivery (PDF / Google Drive / Telegram) only when status == "paid"
+    if order.payment_status != "paid":
+        Order.objects.filter(pk=order.pk).update(
+            payment_status="paid",
+            order_status="completed",
+            amount_paid=amount,
+            digital_unlocked=True,
+        )
 
-        if product_type == "digital":
-            # ডিজিটাল প্রোডাক্ট: ১০০% পেমেন্ট সফল, পাসকোড ও এক্সেস লিংক ডেলিভারি
-            delivery = data.get("delivery") or {}
-            passcode = delivery.get("facebook_access_code") or delivery.get("passcode")
-            telegram_link = delivery.get("telegram_link")
-            fb_group_link = delivery.get("facebook_group_link")
-            drive_link = delivery.get("google_drive_link")
-            Order.objects.filter(pk=order.pk).update(payment_status="paid", order_status="completed", amount_paid=paid_amount, socialagent_passcode=passcode, telegram_link=telegram_link, facebook_group=fb_group_link, google_drive=drive_link)
-
-            return JsonResponse({
-                "status": "success",
-                "message": "Digital payment processed and access links granted.",
-                "order_id": order_id,
-                "product_type": "digital",
-                "passcode": passcode,
-                "telegram_link": telegram_link,
-                "facebook_group_link": fb_group_link,
-                "google_drive_link": drive_link,
-                "digital_access": {
-                    "passcode": passcode,
-                    "telegram_link": telegram_link,
-                    "facebook_group_link": fb_group_link,
-                    "google_drive_link": drive_link,
-                }
-            })
-        else:
-            # ফিজিক্যাল অ্যাডভান্স: অগ্রিম পেমেন্ট নিশ্চিত, বাকি টাকা COD ও কুরিয়ার ট্র্যাকিং
-            cod_due = data.get("cod_due")
-            courier = data.get("courier") or {}
-            tracking_code = courier.get("tracking_code") or data.get("courier_tracking_code")
-            tracking_url = courier.get("tracking_url") or data.get("tracking_url")
-            provider = courier.get("provider") or data.get("courier_provider") or "steadfast"
-            is_full_payment = product_type == "physical_full_payment"
-            Order.objects.filter(pk=order.pk).update(payment_status="paid" if is_full_payment else "advance_paid", order_status="ready_for_dispatch", advance_amount=0 if is_full_payment else paid_amount, cod_due=0 if is_full_payment else cod_due, courier_provider=provider, courier_tracking=tracking_code, tracking_url=tracking_url)
-
-            return JsonResponse({
-                "status": "success",
-                "message": "Physical full payment processed and shipment prepared." if is_full_payment else "Physical advance payment recorded and courier tracking initialized.",
-                "order_id": order_id,
-                "product_type": product_type,
-                "advance_amount": paid_amount,
-                "cod_due": 0 if is_full_payment else cod_due,
-                "courier_provider": provider,
-                "tracking_code": tracking_code,
-                "tracking_url": tracking_url,
-                "courier": {
-                    "provider": provider,
-                    "tracking_code": tracking_code,
-                    "tracking_url": tracking_url,
-                }
-            })
-
-    # -------------------------------------------------------------------------
-    # ৪. ইভেন্ট ২: ১০০% Full COD অর্ডারে কুরিয়ার বুকিং নিশ্চিত হওয়া
-    # -------------------------------------------------------------------------
-    elif event == "order.courier_booked":
-        courier = data.get("courier") or {}
-        tracking_code = courier.get("tracking_code") or data.get("courier_tracking_code")
-        provider = courier.get("provider", "steadfast")
-        tracking_url = courier.get("tracking_url") or data.get("tracking_url")
-        Order.objects.filter(pk=order.pk).update(order_status="shipped", courier_provider=provider, courier_tracking=tracking_code, tracking_url=tracking_url)
-
-        return JsonResponse({
-            "status": "success",
-            "message": "Courier booked successfully with parcel tracking URL.",
-            "order_id": order_id,
-            "courier_provider": provider,
-            "tracking_code": tracking_code,
-            "tracking_url": tracking_url,
-            "courier": {
-                "provider": provider,
-                "tracking_code": tracking_code,
-                "tracking_url": tracking_url,
-            }
-        })
-
-    return JsonResponse({"status": "ignored"})
+    return JsonResponse({"status": "success", "invoice_no": invoice_no}, status=200)
 `;

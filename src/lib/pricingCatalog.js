@@ -76,7 +76,7 @@ export const SOCIAL_AGENT_PLANS = {
     options: [
       ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
-      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API, MFS ও local gateway-ready flow', 4.0], // ৳500
+      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API payment integration, MFS ও local gateway-ready flow', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
@@ -92,24 +92,27 @@ export const SOCIAL_AGENT_PLANS = {
     subtitle: 'Digital product, recorded course & live class businesses',
     base: {
       title: 'Digital Social AI Agent (Base)',
-      description: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog ও Telegram one-time link',
+      description: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog এবং Telegram automation, PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
       priceUsd: 6.4, // ৳800
     },
     audience:
-      'Course, membership, recorded video, live class বা digital product বিক্রি করেন—তাদের জন্য payment-এর পর controlled access, adaptive streaming ও live classroom।',
-    orderModes: null,
+      'Course, membership, recorded video, live class বা digital product বিক্রি করেন—তাদের জন্য Payment Link, custom-website API payment integration ও paid-only digital delivery (Telegram automation, PDF files, Google Drive links ও download links included free)।',
+    orderModes: [
+      ['none', 'Base / Without Payment Link', 'Social catalog ও chat-only setup (Payment Link ছাড়া)', 0],
+      ['link', 'Payment Link Mode', 'Payment Link + Telegram automation, PDF files, Google Drive ও digital download links (included free)', 3.2], // ৳400
+    ],
     options: [
       ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — course বা digital purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
-      ['sitePayment', 'Site Payment', 'Payment Link বা Payment API + Telegram anti-piracy one-time link', 4.0], // ৳500
+      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API payment integration — Telegram automation, PDF files, Google Drive ও digital download links included free', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
       ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
     ],
     sections: [
-      ['Social Section', 'Digital Social Agent, Social CAPI, Add Platform ও Extra Credits'],
-      ['Site Section', 'No-Code Website, Site Payment, Telegram Anti-Piracy, CNAME Edge Cache ও Site CAPI'],
+      ['Social Section', 'Digital Social Agent, Payment Link (free digital delivery included), Social CAPI, Add Platform ও Extra Credits'],
+      ['Site Section', 'No-Code Website, Site Payment (Payment Link + API integration), Free Digital Delivery (Telegram, PDF, Drive, download links), CNAME Edge Cache ও Site CAPI'],
     ],
   },
 };

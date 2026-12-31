@@ -71,7 +71,7 @@ const CATEGORY_ADDONS = {
   digital: {
     baseId: 'digital_social_base',
     orderModeIds: [],
-    socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    socialAddonIds: ['order_mode_payment_link', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
     siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
 };
@@ -82,16 +82,16 @@ const SERVICE_COPY = {
     en: '1 base channel included (add extra channels as add-ons), 3,000 AI reply credits, and a smart product catalog',
   },
   digital_social_base: {
-    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog ও Telegram one-time link',
-    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, and Telegram one-time link',
+    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog এবং Telegram automation, PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
+    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, plus Telegram automation, PDF files, Google Drive links, and digital download links (included free with Payment Link)',
   },
   order_mode_full_cod: {
     bn: 'শুধু নাম-ঠিকানা নিয়ে Full COD order নেওয়া',
     en: 'Collect Full COD orders using only name and address',
   },
   order_mode_payment_link: {
-    bn: 'Advance / delivery charge + Full COD এবং Buyer Protection',
-    en: 'Advance / delivery charge + Full COD and Buyer Protection',
+    bn: 'Payment Link (Advance / Full Pay + Buyer Protection) — Telegram automation, PDF files, Google Drive ও digital download links ফ্রি',
+    en: 'Payment Link (Advance / Full Pay + Buyer Protection) — includes Telegram automation, PDF files, Google Drive links, and digital download links free',
   },
   social_capi: {
     bn: '100,000 events / 30 days — paid purchase event server-side পাঠায় (CNAME লাগে না)',
@@ -114,8 +114,8 @@ const SERVICE_COPY = {
     en: 'Embedded fast storefront with free subdomain, custom domain readiness & built-in CMS',
   },
   site_payment: {
-    bn: 'Payment Link বা API, Personal MFS ও local gateway flow',
-    en: 'Payment Link or API, Personal MFS, and local gateway flow',
+    bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation, PDF files, Google Drive ও digital download links ফ্রি',
+    en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation, PDF files, Google Drive links, and digital download links free',
   },
   web_ai_agent_widget: {
     bn: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',

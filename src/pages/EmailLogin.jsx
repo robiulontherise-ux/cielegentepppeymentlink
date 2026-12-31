@@ -244,7 +244,7 @@ export default function EmailLogin() {
     setError('');
     setNotice('');
   }
-  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode('cod'); setExtraChannels(0); setEnabled({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
+  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode(nextCategory === 'digital' ? 'none' : 'cod'); setExtraChannels(0); setEnabled({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
   async function signInWithPassword(event) {

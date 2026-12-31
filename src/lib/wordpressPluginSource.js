@@ -4,8 +4,8 @@ export const WORDPRESS_PLUGIN_PHP_CODE = `<?php
 /**
  * Plugin Name: Social Agent Smart Dual-Gateway for WooCommerce
  * Plugin URI: https://socialagent.site
- * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD courier automation and instant digital delivery portal. Fully synchronized with Social Agent API Worker & Edge Functions.
- * Version: 2.7.0
+ * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD support and paid-only digital delivery (Telegram, PDF, Google Drive, download links). Synced with live Social Agent API Worker.
+ * Version: 2.8.0
  * Author: Social Agent
  * Author URI: https://socialagent.site
  * Text Domain: socialagent-gateway
@@ -25,14 +25,14 @@ function socialagent_init_smart_gateway_class() {
         return;
     }
 
-    class WC_Gateway_Social Agent extends WC_Payment_Gateway {
+    class WC_Gateway_SocialAgent extends WC_Payment_Gateway {
 
         public function __construct() {
             $this->id                 = 'socialagent';
             $this->icon               = 'https://socialagent.site/assets/aistudio/image-Photoroom__67__e509f24d.png';
             $this->has_fields         = false;
             $this->method_title       = 'Social Agent Dual-Gateway';
-            $this->method_description = 'Accept Personal MFS (TrxID) & Merchant Gateways (OTP/PIN) with Smart Cart Detection, Instant Digital Delivery & Courier Tracking.';
+            $this->method_description = 'Accept Personal MFS (TrxID) & Merchant Gateways with Smart Cart Detection, paid-only Digital Delivery (PDF / Drive / Telegram), and signed checkout.paid webhooks.';
 
             $this->supports = array(
                 'products',
@@ -42,12 +42,13 @@ function socialagent_init_smart_gateway_class() {
             $this->init_form_fields();
             $this->init_settings();
 
-            $this->title          = $this->get_option('title', 'bKash / Nagad / Rocket / Cards (Social Agent)');
-            $this->description    = $this->get_option('description', 'Pay securely via bKash, Nagad, Rocket, Upay, or Cards.');
-            $this->enabled        = $this->get_option('enabled', 'yes');
-            $this->api_key        = trim($this->get_option('api_key', ''));
-            $this->api_endpoint   = trim($this->get_option('api_endpoint', 'https://api.socialagent.site/v1/create-checkout'));
-            $this->webhook_secret = trim($this->get_option('webhook_secret', ''));
+            $this->title             = $this->get_option('title', 'bKash / Nagad / Rocket / Cards (Social Agent)');
+            $this->description       = $this->get_option('description', 'Pay securely via bKash, Nagad, Rocket, Upay, or Cards.');
+            $this->enabled           = $this->get_option('enabled', 'yes');
+            $this->brand_unique_code = trim($this->get_option('brand_unique_code', ''));
+            $this->api_key           = trim($this->get_option('api_key', ''));
+            $this->api_endpoint      = trim($this->get_option('api_endpoint', 'https://api.socialagent.site/v1/create-checkout'));
+            $this->webhook_secret    = trim($this->get_option('webhook_secret', ''));
 
             // Actions & Webhooks
             add_action('woocommerce_update_options_payment_gateways_' . $this->id, array($this, 'process_admin_options'));
@@ -83,10 +84,18 @@ function socialagent_init_smart_gateway_class() {
                     'description' => __('Payment instructions visible to customers.', 'socialagent-gateway'),
                     'default'     => __('Pay instantly using Personal MFS or Automatic Merchant Gateway.', 'socialagent-gateway'),
                 ),
+                'brand_unique_code' => array(
+                    'title'       => __('Brand Unique Code (Required)', 'socialagent-gateway'),
+                    'type'        => 'text',
+                    'description' => __('Required by POST /v1/create-checkout. Find it in Social Agent Dashboard > Brand Settings (sent as brand_unique_code and x-brand-code header).', 'socialagent-gateway'),
+                    'default'     => '',
+                    'placeholder' => '12-000012',
+                    'desc_tip'    => true,
+                ),
                 'api_key' => array(
                     'title'       => __('Social Agent Live API Key', 'socialagent-gateway'),
                     'type'        => 'password',
-                    'description' => __('Find your unique API Key in Social Agent Dashboard > Brand Settings.', 'socialagent-gateway'),
+                    'description' => __('Find your Brand API Key in Social Agent Dashboard > Brand Settings. Sent as Authorization: Bearer <api_key>.', 'socialagent-gateway'),
                     'default'     => '',
                     'placeholder' => 'mp_live_...',
                     'desc_tip'    => true,
@@ -94,7 +103,7 @@ function socialagent_init_smart_gateway_class() {
                 'api_endpoint' => array(
                     'title'       => __('API Worker Endpoint', 'socialagent-gateway'),
                     'type'        => 'text',
-                    'description' => __('Social Agent Cloudflare Worker Checkout URL.', 'socialagent-gateway'),
+                    'description' => __('Live Social Agent Checkout API URL.', 'socialagent-gateway'),
                     'default'     => 'https://api.socialagent.site/v1/create-checkout',
                     'placeholder' => 'https://api.socialagent.site/v1/create-checkout',
                     'desc_tip'    => true,
@@ -102,14 +111,14 @@ function socialagent_init_smart_gateway_class() {
                 'webhook_secret' => array(
                     'title'       => __('Webhook Signing Secret (Required)', 'socialagent-gateway'),
                     'type'        => 'password',
-                    'description' => __('Required. Store the same backend HMAC-SHA256 secret used by Social Agent to sign X-Social Agent-Signature.', 'socialagent-gateway'),
+                    'description' => __('Required. Store the exact webhook secret from Social Agent Dashboard > My Section > Webhooks. Used to verify x-sa-signature (HMAC-SHA256 of invoice_no|status|amount|ref|ts).', 'socialagent-gateway'),
                     'default'     => '',
                     'desc_tip'    => true,
                 ),
                 'advance_amount' => array(
                     'title'       => __('Physical Advance Amount', 'socialagent-gateway'),
                     'type'        => 'number',
-                    'description' => __('Enter advance fee to charge online for physical products (e.g. 150 TK delivery fee). Set 0 for 100% Cash On Delivery (Just Form).', 'socialagent-gateway'),
+                    'description' => __('Enter advance fee to charge online for physical products (e.g. 150). Set 0 for 100% Cash On Delivery (Just Form).', 'socialagent-gateway'),
                     'default'     => '150',
                     'desc_tip'    => true,
                 )
@@ -154,95 +163,87 @@ function socialagent_init_smart_gateway_class() {
                 return array('result' => 'fail', 'redirect' => '');
             }
 
-            if (empty($this->api_key)) {
-                wc_add_notice(__('Social Agent API Key কনফিগার করা নেই। অনুগ্রহ করে ওয়ার্ডপ্রেস অ্যাডমিন প্যানেল থেকে Social Agent সেটিংস চেক করুন।', 'socialagent-gateway'), 'error');
+            if (empty($this->api_key) || empty($this->brand_unique_code)) {
+                wc_add_notice(__('Social Agent API Key এবং Brand Unique Code কনফিগার করা নেই। অনুগ্রহ করে WooCommerce > Settings > Payments > Social Agent সেটিংস চেক করুন।', 'socialagent-gateway'), 'error');
                 return array('result' => 'fail', 'redirect' => '');
             }
 
             $total_amount = (float) $order->get_total();
+            $shipping_fee = (float) $order->get_shipping_total();
+            $product_subtotal = max(0, $total_amount - $shipping_fee);
 
-            // ১. স্মার্ট কার্ট স্ক্যান: ডিজিটাল বনাম ফিজিক্যাল ডিটেকশন
+            // ১. স্মার্ট কার্ট স্ক্যান: ডিজিটাল বনাম ফিজিক্যাল ডিটেকশন (live checkout.js reads body.cart)
             $is_digital = true;
             $items = $order->get_items();
-            $cart_items_data = array();
+            $cart = array();
 
             foreach ($items as $item) {
                 $product = $item->get_product();
-                $cart_items_data[] = array(
-                    'product_id'   => $item->get_product_id(),
-                    'product_name' => $item->get_name(),
-                    'quantity'     => $item->get_quantity(),
-                    'total'        => (float) $item->get_total(),
+                $item_is_digital = $product && !$product->needs_shipping() && ($product->is_virtual() || $product->is_downloadable());
+                $qty = max(1, (int) $item->get_quantity());
+                $line_total = (float) $item->get_total();
+                $cart[] = array(
+                    'name'  => $item->get_name(),
+                    'price' => round($line_total / $qty, 2),
+                    'qty'   => $qty,
+                    'type'  => $item_is_digital ? 'digital' : 'physical',
                 );
-                if ($product) {
-                    if ($product->needs_shipping() || (!$product->is_virtual() && !$product->is_downloadable())) {
-                        $is_digital = false;
-                    }
+                if (!$item_is_digital) {
+                    $is_digital = false;
                 }
             }
 
-            // ২. পে-লোড প্রস্তুতি (API Worker /v1/create-checkout এর সাথে শতভাগ ফিল্ড সামঞ্জস্যপূর্ণ)
+            // ২. পে-লোড প্রস্তুতি (live POST /v1/create-checkout contract)
             $first_item = reset($items);
             $first_product_name = $first_item ? $first_item->get_name() : ('Order #' . $order_id);
-            $shipping_fee = (float) $order->get_shipping_total();
             $order_currency = $order->get_currency();
             $advance_config = (float) $this->get_option('advance_amount', 150);
-
-            // API Worker expects success_url, order_id, customer info
             $return_url = $this->get_return_url($order);
+            $webhook_url = home_url('/?wc-api=socialagent_webhook');
 
             $payload = array(
-                'order_id'         => (string) $order_id,
-                'product_name'     => $first_product_name,
-                'currency'         => $order_currency,
-                'customer_name'    => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
-                'customer_phone'   => $order->get_billing_phone(),
-                'customer_email'   => $order->get_billing_email(),
-                'customer_address' => trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2() . ', ' . $order->get_billing_city()),
-                'success_url'     => $return_url,
-                'cancel_url'       => wc_get_checkout_url(),
-                'cart_items'       => $cart_items_data,
-                'metadata'         => array(
-                    'store_platform' => 'woocommerce',
-                    'order_id'       => (string) $order_id,
-                    'customer_id'    => $order->get_customer_id()
-                )
+                'brand_unique_code' => $this->brand_unique_code,
+                'order_id'          => (string) $order_id,
+                'product_name'      => $first_product_name,
+                'currency'          => $order_currency,
+                'customer_name'     => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
+                'customer_phone'    => $order->get_billing_phone(),
+                'customer_email'    => $order->get_billing_email(),
+                'customer_address'  => trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2() . ', ' . $order->get_billing_city()),
+                'success_url'       => $return_url,
+                'cancel_url'        => wc_get_checkout_url(),
+                'webhook_url'       => $webhook_url,
+                'ref'               => 'wc_order_' . (string) $order_id,
+                'cart'              => $cart,
             );
 
             if ($is_digital) {
-                // ডিজিটাল প্রোডাক্ট: ১০০% ফুল পেমেন্ট
-                $payload['product_type'] = 'digital';
+                $payload['product_type']  = 'digital';
                 $payload['product_price'] = $total_amount;
+                $payload['amount']        = $total_amount;
             } else {
-                // ফিজিক্যাল প্রোডাক্ট চেকার: ১০০% সিওডি নাকি অ্যাডভান্স
-                $payload['product_price'] = $total_amount;
+                $payload['product_price']  = $product_subtotal > 0 ? $product_subtotal : $total_amount;
                 $payload['courier_charge'] = $shipping_fee;
 
                 if ($advance_config <= 0) {
-                    // ১০০% ক্যাশ অন ডেলিভারি (Just Form): গেটওয়ে চার্জ ০
-                    $payload['product_type'] = 'physical_cod';
-                    $payload['product_price'] = $total_amount;
+                    $payload['product_type']   = 'physical_cod';
                     $payload['advance_amount'] = 0;
-                } elseif ($advance_config >= ($total_amount + $shipping_fee)) {
-                    // ফিজিক্যাল ফুল পেমেন্ট: পণ্য + কুরিয়ার চার্জ সম্পূর্ণ অনলাইনে
-                    $payload['product_type'] = 'physical_full_payment';
-                    $payload['product_price'] = $total_amount;
+                } elseif ($advance_config >= ($payload['product_price'] + $shipping_fee)) {
+                    $payload['product_type']   = 'physical_full_payment';
                 } else {
-                    // ফিজিক্যাল অ্যাডভান্স: আংশিক পেমেন্ট, বাকি টাকা COD
-                    $advance_charge = $advance_config;
-                    $payload['product_type'] = 'physical_advance';
-                    $payload['product_price'] = $total_amount;
-                    $payload['advance_amount'] = $advance_charge;
+                    $payload['product_type']   = 'physical_advance';
+                    $payload['advance_amount'] = $advance_config;
                 }
             }
 
-            // ৩. Social Agent API Worker-এ কল পাঠানো
+            // ৩. Social Agent API Worker-এ POST কল (returns HTTP 201 Created on success)
             $api_url = !empty($this->api_endpoint) ? $this->api_endpoint : 'https://api.socialagent.site/v1/create-checkout';
 
             $response = wp_remote_post($api_url, array(
                 'headers'     => array(
                     'Content-Type'  => 'application/json',
                     'Authorization' => 'Bearer ' . $this->api_key,
+                    'x-brand-code'  => $this->brand_unique_code,
                 ),
                 'body'        => wp_json_encode($payload),
                 'timeout'     => 45,
@@ -254,29 +255,31 @@ function socialagent_init_smart_gateway_class() {
                 return array('result' => 'fail', 'redirect' => '');
             }
 
-            $status_code = wp_remote_retrieve_response_code($response);
+            $status_code = (int) wp_remote_retrieve_response_code($response);
             $body = json_decode(wp_remote_retrieve_body($response), true);
+            if (!is_array($body)) {
+                $body = array();
+            }
 
-            // invoice_no is the canonical invoice number.
-            $invoice_no = $body['invoice_no'] ?? '';
+            $invoice_no = sanitize_text_field($body['invoice_no'] ?? '');
             if (!empty($invoice_no)) {
-                $order->update_meta_data('_socialagent_invoice_no', sanitize_text_field($invoice_no));
+                $order->update_meta_data('_socialagent_invoice_no', $invoice_no);
                 $order->save();
             }
 
-            // রিডাইরেক্ট লিঙ্ক গ্রহণ (checkout_url অথবা payment_url)
-            $checkout_url = !empty($body['checkout_url']) ? $body['checkout_url'] : (!empty($body['payment_url']) ? $body['payment_url'] : '');
+            $is_http_ok = ($status_code >= 200 && $status_code < 300);
+            $checkout_url = !empty($body['checkout_url']) ? $body['checkout_url'] : '';
 
-            if (!empty($checkout_url)) {
+            if ($is_http_ok && !empty($checkout_url)) {
                 return array(
                     'result'   => 'success',
                     'redirect' => $checkout_url
                 );
             }
 
-            // সরাসরি পেমেন্ট ছাড়া সম্পন্ন হলে (যেমন নো-পেমেন্ট বা ফুল সিওডি ব্যাকগ্রাউন্ড বুকিং)
-            if (isset($body['requires_payment']) && $body['requires_payment'] === false) {
-                $order->payment_complete();
+            // Full COD (no online payment required)
+            if ($is_http_ok && isset($body['requires_payment']) && $body['requires_payment'] === false) {
+                $order->update_status('on-hold', __('Social Agent Full COD order confirmed.', 'socialagent-gateway'));
                 WC()->cart->empty_cart();
                 return array(
                     'result'   => 'success',
@@ -284,245 +287,140 @@ function socialagent_init_smart_gateway_class() {
                 );
             }
 
-            $error_message = $body['error'] ?? __('চেকআউট সেশন তৈরি করা সম্ভব হয়নি (স্ট্যাটাস: ' . $status_code . ')। অনুগ্রহ করে পুনরায় চেষ্টা করুন।', 'socialagent-gateway');
-            wc_add_notice($error_message, 'error');
+            $error_message = $body['message'] ?? ($body['error'] ?? sprintf(__('চেকআউট সেশন তৈরি করা সম্ভব হয়নি (স্ট্যাটাস: %d)। অনুগ্রহ করে পুনরায় চেষ্টা করুন।', 'socialagent-gateway'), $status_code));
+            wc_add_notice(esc_html((string) $error_message), 'error');
             return array('result' => 'fail', 'redirect' => '');
         }
 
         /**
-         * Webhook Handler: Real-time sync with Social Agent Edge Functions / Supabase
+         * Webhook Handler: Synced with live checkoutworker & My Section fallback webhook.
          * Listens to: https://your-site.com/?wc-api=socialagent_webhook
+         *
+         * Live headers:
+         *   x-sa-event: checkout.paid | checkout.test
+         *   x-sa-timestamp: <unix seconds>
+         *   x-sa-signature: hex HMAC-SHA256("{invoice_no}|{status}|{amount}|{ref}|{timestamp}", secret)
          */
         public function handle_webhook() {
             $input = file_get_contents('php://input');
-            $event_data = json_decode($input, true);
+            $payload = json_decode($input, true);
 
-            if (empty($event_data)) {
-                wp_send_json(array('status' => 'ignored', 'message' => 'Empty payload'), 400);
+            if (empty($payload) || !is_array($payload)) {
+                wp_send_json(array('status' => 'ignored', 'message' => 'Empty or invalid JSON payload'), 400);
                 exit;
             }
 
-            // বাধ্যতামূলক HMAC-SHA256 signature যাচাই—সফল না হলে payment update হবে না।
-            $signature = $_SERVER['HTTP_X_SOCIALAGENT_SIGNATURE'] ?? $_SERVER['HTTP_X_SIGNATURE'] ?? '';
-            if (empty($this->webhook_secret) || empty($signature)) {
-                wp_send_json(array('status' => 'error', 'message' => 'Webhook secret or signature is missing'), 401);
-                exit;
-            }
-            $expected_signature = hash_hmac('sha256', $input, $this->webhook_secret);
-            if (!hash_equals($expected_signature, $signature)) {
-                wp_send_json(array('status' => 'error', 'message' => 'Invalid webhook signature'), 401);
+            $signature = isset($_SERVER['HTTP_X_SA_SIGNATURE']) ? trim((string) $_SERVER['HTTP_X_SA_SIGNATURE']) : '';
+            $timestamp = isset($_SERVER['HTTP_X_SA_TIMESTAMP']) ? trim((string) $_SERVER['HTTP_X_SA_TIMESTAMP']) : (string) ($payload['timestamp'] ?? '');
+            $event     = isset($_SERVER['HTTP_X_SA_EVENT']) ? trim((string) $_SERVER['HTTP_X_SA_EVENT']) : (string) ($payload['event'] ?? '');
+
+            if (empty($this->webhook_secret) || empty($signature) || empty($timestamp)) {
+                wp_send_json(array('status' => 'error', 'message' => 'Webhook secret, x-sa-signature, or x-sa-timestamp header is missing'), 401);
                 exit;
             }
 
-            // ইভেন্ট নাম নির্ধারণ (সরাসরি 'event' বা 'data.event' বা 'type')
-            $event = $event_data['event'] ?? ($event_data['type'] ?? '');
-            $payload = !empty($event_data['data']) && is_array($event_data['data']) ? $event_data['data'] : $event_data;
+            $invoice_no = (string) ($payload['invoice_no'] ?? '');
+            $status     = (string) ($payload['status'] ?? '');
+            $amount     = $payload['amount'] ?? 0;
+            $ref        = (string) ($payload['ref'] ?? '');
 
-            // -------------------------------------------------------------------------
-            // ইভেন্ট ২: পেমেন্ট সফল সম্পন্ন (payment.completed)
-            // -------------------------------------------------------------------------
-            if ($event === 'payment.completed') {
-                // order_id গ্রহণ (payload এর রুট বা ডাটার ভেতর থেকে)
-                $order_id = $payload['order_id'] ?? ($event_data['order_id'] ?? null);
-                $trx_id   = $payload['trx_id'] ?? ($payload['transaction_id'] ?? 'N/A');
-                $invoice  = $payload['invoice_no'] ?? '';
-                $channel  = $payload['gateway_used'] ?? ($payload['payment_channel'] ?? ($payload['gateway'] ?? 'MFS'));
+            $signing_text = $invoice_no . '|' . $status . '|' . $amount . '|' . $ref . '|' . $timestamp;
+            $expected_signature = hash_hmac('sha256', $signing_text, $this->webhook_secret);
 
-                // দুটো identifier থাকলে দুটোই একই order-এ match হতে হবে; একটি থাকলে সেই identifier-ই যথেষ্ট।
-                if (!empty($order_id) && !empty($invoice)) {
-                    $order = wc_get_order($order_id);
-                    if (!$order || (string) $order->get_meta('_socialagent_invoice_no') !== (string) $invoice) {
-                        $order = null;
-                    }
-                } elseif (!empty($order_id)) {
-                    $order = wc_get_order($order_id);
-                } elseif (!empty($invoice)) {
-                    $invoice_orders = wc_get_orders(array(
-                        'limit'      => 1,
-                        'type'       => 'shop_order',
-                        'meta_key'   => '_socialagent_invoice_no',
-                        'meta_value' => sanitize_text_field($invoice),
-                    ));
-                    $order = !empty($invoice_orders) ? $invoice_orders[0] : null;
-                    if ($order) {
-                        $order_id = $order->get_id();
+            if (!hash_equals(strtolower($expected_signature), strtolower($signature))) {
+                wp_send_json(array('status' => 'error', 'message' => 'Invalid x-sa-signature'), 401);
+                exit;
+            }
+
+            // Test ping from Social Agent Dashboard > My Section > Webhooks
+            if ($event === 'checkout.test' || !empty($payload['test'])) {
+                wp_send_json(array('status' => 'ok', 'event' => 'checkout.test', 'received' => true), 200);
+                exit;
+            }
+
+            if ($event !== 'checkout.paid' || $status !== 'paid') {
+                wp_send_json(array('status' => 'ignored', 'event' => $event, 'payload_status' => $status), 200);
+                exit;
+            }
+
+            $order_id = $payload['order_id'] ?? null;
+            $order = null;
+
+            if (!empty($order_id) && !empty($invoice_no)) {
+                $candidate = wc_get_order($order_id);
+                if ($candidate) {
+                    $saved_invoice = (string) $candidate->get_meta('_socialagent_invoice_no');
+                    if ($saved_invoice === '' || $saved_invoice === $invoice_no) {
+                        $order = $candidate;
                     }
                 }
+            } elseif (!empty($order_id)) {
+                $order = wc_get_order($order_id);
+            } elseif (!empty($invoice_no)) {
+                $invoice_orders = wc_get_orders(array(
+                    'limit'      => 1,
+                    'type'       => 'shop_order',
+                    'meta_key'   => '_socialagent_invoice_no',
+                    'meta_value' => sanitize_text_field($invoice_no),
+                ));
+                $order = !empty($invoice_orders) ? $invoice_orders[0] : null;
+            }
 
-                // ডিজিটাল এক্সেস ও সোশ্যাল লিংকস (nested delivery বা root fallback)
-                $delivery = !empty($payload['delivery']) && is_array($payload['delivery']) ? $payload['delivery'] : array();
-                $passcode = $payload['fb_passcode'] ?? ($payload['passcode'] ?? ($delivery['facebook_access_code'] ?? ($delivery['passcode'] ?? '')));
-                $fb_group = $payload['facebook_group_link'] ?? ($payload['fb_group'] ?? ($delivery['facebook_group_link'] ?? ''));
-                $drive_link = $payload['google_drive_link'] ?? ($payload['drive_link'] ?? ($delivery['google_drive_link'] ?? ''));
-                $telegram_link = $payload['telegram_link'] ?? ($delivery['telegram_link'] ?? '');
-
-                // ফিজিক্যাল অ্যাডভান্স ও কুরিয়ার ট্র্যাকিং
-                $amount_paid = $payload['payable_amount'] ?? ($payload['amount_paid'] ?? ($payload['amount'] ?? 0));
-                $cod_due = $payload['cod_due'] ?? null;
-                $tracking_code = $payload['courier_tracking_code'] ?? ($payload['courier']['tracking_code'] ?? '');
-                $tracking_url = $payload['tracking_url'] ?? ($payload['courier']['tracking_url'] ?? '');
-                $courier_provider = $payload['courier']['provider'] ?? ($payload['courier_provider'] ?? '');
-
-                $product_type = $payload['product_type'] ?? ($event_data['product_type'] ?? 'digital');
-                $is_digital = ($product_type === 'digital');
-                if ($order) {
-                    // অর্ডার স্ট্যাটাস পেইড মার্ক করা
-                    $order->payment_complete($trx_id !== 'N/A' ? $trx_id : '');
-
-                    if (!empty($invoice)) {
-                        $order->update_meta_data('_socialagent_invoice_no', sanitize_text_field($invoice));
-                    }
-                    if ($trx_id !== 'N/A') {
-                        $order->update_meta_data('_socialagent_trx_id', sanitize_text_field($trx_id));
-                    }
-                    if (!empty($channel)) {
-                        $order->update_meta_data('_socialagent_channel', sanitize_text_field($channel));
-                    }
-                    if ($is_digital && !empty($passcode)) {
-                        $order->update_meta_data('_socialagent_passcode', sanitize_text_field($passcode));
-                    }
-                    if ($is_digital && !empty($fb_group)) {
-                        $order->update_meta_data('_socialagent_fb_group', esc_url_raw($fb_group));
-                    }
-                    if ($is_digital && !empty($drive_link)) {
-                        $order->update_meta_data('_socialagent_drive_link', esc_url_raw($drive_link));
-                    }
-                    if ($is_digital && !empty($telegram_link)) {
-                        $order->update_meta_data('_socialagent_telegram_link', esc_url_raw($telegram_link));
-                    }
-                    if ($amount_paid > 0) {
-                        $order->update_meta_data('_socialagent_advance_paid', sanitize_text_field($amount_paid));
-                    }
-                    if ($cod_due !== null) {
-                        $order->update_meta_data('_socialagent_cod_due', sanitize_text_field($cod_due));
-                    }
-                    if (!empty($tracking_code)) {
-                        $order->update_meta_data('_socialagent_courier_tracking', sanitize_text_field($tracking_code));
-                    }
-                    if (!empty($tracking_url)) {
-                        $order->update_meta_data('_socialagent_courier_url', esc_url_raw($tracking_url));
-                    }
-                    if (!empty($courier_provider)) {
-                        $order->update_meta_data('_socialagent_courier_provider', sanitize_text_field($courier_provider));
-                    }
-
-                    $order->save();
-
-                    // সুস্পষ্ট অর্ডার নোট যুক্ত করা
-                    $note = sprintf(
-                        __('Social Agent পেমেন্ট সফলভাবে ভেরিফাইড হয়েছে। ইনভয়েস: %s, TrxID: %s, মেথড: %s', 'socialagent-gateway'),
-                        !empty($invoice) ? $invoice : 'N/A',
-                        $trx_id,
-                        $channel
-                    );
-                    $order->add_order_note($note);
-
-                    if (!empty($passcode)) {
-                        $order->add_order_note(sprintf(__('ডিজিটাল এক্সেস পাসকোড: %s', 'socialagent-gateway'), $passcode));
-                    }
-
-                    wp_send_json(array_merge(
-                        array(
-                            'status' => 'success',
-                            'message' => 'Payment processed successfully.',
-                            'order_id' => $order_id,
-                            'invoice_no' => $invoice,
-                            'trx_id' => $trx_id,
-                            'product_type' => $product_type,
-                            'amount_paid' => $amount_paid,
-                            'cod_due' => $cod_due,
-                        ),
-                        $is_digital
-                            ? array(
-                                'telegram_link' => $telegram_link,
-                                'facebook_group_link' => $fb_group,
-                                'google_drive_link' => $drive_link,
-                                'passcode' => $passcode,
-                                'digital_access' => array(
-                                    'passcode' => $passcode,
-                                    'telegram_link' => $telegram_link,
-                                    'facebook_group_link' => $fb_group,
-                                    'google_drive_link' => $drive_link,
-                                ),
-                            )
-                            : array(
-                                'tracking_code' => $tracking_code,
-                                'tracking_url' => $tracking_url,
-                                'courier_provider' => $courier_provider,
-                                'courier' => array(
-                                    'provider' => $courier_provider,
-                                    'tracking_code' => $tracking_code,
-                                    'tracking_url' => $tracking_url,
-                                ),
-                            )
-                    ), 200);
-                    exit;
-                }
-
-                wp_send_json(array('status' => 'error', 'message' => 'Order not found: ' . $order_id), 404);
+            if (!$order) {
+                wp_send_json(array('status' => 'error', 'message' => 'Order not found for invoice: ' . $invoice_no), 404);
                 exit;
             }
 
-            // -------------------------------------------------------------------------
-            // ইভেন্ট ৩: কুরিয়ারে অটো পার্সেল বুকিং সম্পন্ন (order.courier_booked)
-            // -------------------------------------------------------------------------
-            if ($event === 'order.courier_booked') {
-                $order_id = $payload['order_id'] ?? ($event_data['order_id'] ?? null);
-                $invoice  = $payload['invoice_no'] ?? '';
-                $courier  = $payload['courier'] ?? array();
-                if (!empty($order_id) && !empty($invoice)) {
-                    $order = wc_get_order($order_id);
-                    if (!$order || (string) $order->get_meta('_socialagent_invoice_no') !== (string) $invoice) {
-                        $order = null;
-                    }
-                } elseif (!empty($order_id)) {
-                    $order = wc_get_order($order_id);
-                } elseif (!empty($invoice)) {
-                    $invoice_orders = wc_get_orders(array(
-                        'limit'      => 1,
-                        'type'       => 'shop_order',
-                        'meta_key'   => '_socialagent_invoice_no',
-                        'meta_value' => sanitize_text_field($invoice),
-                    ));
-                    $order = !empty($invoice_orders) ? $invoice_orders[0] : null;
-                    if ($order) $order_id = $order->get_id();
-                }
-
-                if ($order) {
-                    $tracking_code = $courier['tracking_code'] ?? ($payload['courier_tracking_code'] ?? ($payload['tracking_code'] ?? 'N/A'));
-                    $provider      = strtoupper($courier['provider'] ?? ($payload['courier_provider'] ?? ($payload['provider'] ?? 'STEADFAST')));
-                    $tracking_url  = $courier['tracking_url'] ?? ($payload['tracking_url'] ?? '');
-
-                    $order->update_meta_data('_socialagent_courier_tracking', sanitize_text_field($tracking_code));
-                    $order->update_meta_data('_socialagent_courier_provider', sanitize_text_field($provider));
-                    if (!empty($tracking_url)) {
-                        $order->update_meta_data('_socialagent_courier_url', esc_url_raw($tracking_url));
-                    }
-                    $order->save();
-
-                    $order->add_order_note(sprintf(__('স্বয়ংক্রিয়ভাবে %s কুরিয়ারে পার্সেল বুক করা হয়েছে। ট্র্যাকিং কোড: %s', 'socialagent-gateway'), $provider, $tracking_code));
-
-                    wp_send_json(array(
-                        'status' => 'success',
-                        'message' => 'Courier tracking updated successfully.',
-                        'order_id' => $order_id,
-                        'tracking_code' => $tracking_code,
-                        'tracking_url' => $tracking_url,
-                        'courier_provider' => $provider,
-                        'courier' => array(
-                            'provider' => $provider,
-                            'tracking_code' => $tracking_code,
-                            'tracking_url' => $tracking_url,
-                        )
-                    ), 200);
-                    exit;
-                }
-
-                wp_send_json(array('status' => 'error', 'message' => 'Order not found: ' . $order_id), 404);
-                exit;
+            // Idempotent update: avoid double-processing already paid orders
+            if (!$order->is_paid()) {
+                $order->payment_complete(sanitize_text_field($invoice_no));
             }
 
-            wp_send_json(array('status' => 'unhandled_event', 'event' => $event), 200);
+            if (!empty($invoice_no)) {
+                $order->update_meta_data('_socialagent_invoice_no', sanitize_text_field($invoice_no));
+            }
+            if (!empty($ref)) {
+                $order->update_meta_data('_socialagent_ref', sanitize_text_field($ref));
+            }
+            if ($amount !== '' && $amount !== null) {
+                $order->update_meta_data('_socialagent_amount_paid', sanitize_text_field((string) $amount));
+            }
+            if (!empty($payload['currency'])) {
+                $order->update_meta_data('_socialagent_currency', sanitize_text_field((string) $payload['currency']));
+            }
+            if (!empty($payload['paid_at'])) {
+                $order->update_meta_data('_socialagent_paid_at', sanitize_text_field((string) $payload['paid_at']));
+            }
+
+            // Optional digital delivery fields only persisted after verified status === 'paid'
+            if (!empty($payload['passcode'])) {
+                $order->update_meta_data('_socialagent_passcode', sanitize_text_field((string) $payload['passcode']));
+            }
+            if (!empty($payload['facebook_group_link'])) {
+                $order->update_meta_data('_socialagent_fb_group', esc_url_raw((string) $payload['facebook_group_link']));
+            }
+            if (!empty($payload['google_drive_link'])) {
+                $order->update_meta_data('_socialagent_drive_link', esc_url_raw((string) $payload['google_drive_link']));
+            }
+            if (!empty($payload['telegram_link'])) {
+                $order->update_meta_data('_socialagent_telegram_link', esc_url_raw((string) $payload['telegram_link']));
+            }
+
+            $order->save();
+            $order->add_order_note(sprintf(
+                __('Social Agent checkout.paid verified. Invoice: %s, Amount: %s %s, Ref: %s', 'socialagent-gateway'),
+                sanitize_text_field($invoice_no),
+                sanitize_text_field((string) $amount),
+                sanitize_text_field((string) ($payload['currency'] ?? '')),
+                sanitize_text_field($ref)
+            ));
+
+            wp_send_json(array(
+                'status'     => 'success',
+                'event'      => 'checkout.paid',
+                'order_id'   => $order->get_id(),
+                'invoice_no' => $invoice_no,
+            ), 200);
             exit;
         }
 
@@ -530,7 +428,7 @@ function socialagent_init_smart_gateway_class() {
          * Customer Thank You Page Details (Payment Success Page)
          */
         public function thankyou_page($order_id) {
-            $this->render_socialagent_success_card($order_id, 'thankyou');
+            $this->render_socialagent_success_card($order_id);
         }
 
         /**
@@ -541,118 +439,91 @@ function socialagent_init_smart_gateway_class() {
                 $order = wc_get_order($order);
             }
             if ($order) {
-                $this->render_socialagent_success_card($order->get_id(), 'my_account');
+                $this->render_socialagent_success_card($order->get_id());
             }
         }
 
         /**
-         * Render High-Fidelity Success Card for Digital Delivery & Courier Tracking
+         * Render verified payment summary card.
+         * Security: Digital delivery links/passcodes are STRICTLY hidden until $order->is_paid() is true.
          */
-        private function render_socialagent_success_card($order_id, $context = 'thankyou') {
+        private function render_socialagent_success_card($order_id) {
             $order = wc_get_order($order_id);
             if (!$order) return;
 
             $invoice       = $order->get_meta('_socialagent_invoice_no');
-            $trx_id        = $order->get_meta('_socialagent_trx_id');
-            $channel       = $order->get_meta('_socialagent_channel');
-            $passcode      = $order->get_meta('_socialagent_passcode');
-            $fb_group      = $order->get_meta('_socialagent_fb_group');
-            $drive_link    = $order->get_meta('_socialagent_drive_link');
-            $telegram_link = $order->get_meta('_socialagent_telegram_link');
-            $tracking_code = $order->get_meta('_socialagent_courier_tracking');
-            $provider      = $order->get_meta('_socialagent_courier_provider');
-            $tracking_url  = $order->get_meta('_socialagent_courier_url');
+            $amount_paid   = $order->get_meta('_socialagent_amount_paid');
+            $currency      = $order->get_meta('_socialagent_currency');
+            $is_paid       = $order->is_paid();
 
-            // কেবল Social Agent পেমেন্ট বা ট্র্যাকিং থাকলে কার্ড শো হবে
-            if (empty($invoice) && empty($trx_id) && empty($tracking_code)) {
+            if (empty($invoice)) {
                 return;
             }
 
+            $passcode      = $is_paid ? $order->get_meta('_socialagent_passcode') : '';
+            $fb_group      = $is_paid ? $order->get_meta('_socialagent_fb_group') : '';
+            $drive_link    = $is_paid ? $order->get_meta('_socialagent_drive_link') : '';
+            $telegram_link = $is_paid ? $order->get_meta('_socialagent_telegram_link') : '';
+            $downloads     = $is_paid ? $order->get_downloadable_items() : array();
             ?>
-            <div style="background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border: 1.5px solid #86efac; border-radius: 14px; padding: 22px; margin: 24px 0; box-shadow: 0 4px 16px rgba(22, 101, 52, 0.08); font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
-
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; border-bottom: 1px solid #bbf7d0; padding-bottom: 12px;">
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <span style="display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; background: #22c55e; color: #fff; border-radius: 50%; font-size: 18px; font-weight: bold;">✓</span>
-                        <div>
-                            <h3 style="color: #14532d; margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.2px;">Social Agent পেমেন্ট ভেরিফাইড</h3>
-                            <p style="color: #166534; margin: 2px 0 0 0; font-size: 13px;">আপনার অর্ডারটি সফলভাবে গৃহীত ও নিশ্চিত করা হয়েছে।</p>
-                        </div>
-                    </div>
-                    <?php if (!empty($invoice)): ?>
-                        <div style="background: #dcfce7; color: #166534; font-weight: 700; font-size: 13px; padding: 4px 12px; border-radius: 20px; border: 1px solid #86efac;">
-                            ইনভয়েস: <?php echo esc_html($invoice); ?>
-                        </div>
-                    <?php endif; ?>
-                </div>
-
-                <!-- পেমেন্ট ইনফো গ্রিড -->
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; font-size: 14px;">
-                    <?php if (!empty($trx_id) && $trx_id !== 'N/A'): ?>
-                        <div style="background: rgba(255,255,255,0.7); padding: 10px 14px; border-radius: 8px; border: 1px solid #bbf7d0;">
-                            <span style="color: #4b5563; font-size: 11px; text-transform: uppercase; font-weight: 700; display: block;">Transaction ID</span>
-                            <strong style="color: #0f172a; font-family: monospace; font-size: 14px;"><?php echo esc_html($trx_id); ?></strong>
-                        </div>
-                    <?php endif; ?>
-
-                    <?php if (!empty($channel)): ?>
-                        <div style="background: rgba(255,255,255,0.7); padding: 10px 14px; border-radius: 8px; border: 1px solid #bbf7d0;">
-                            <span style="color: #4b5563; font-size: 11px; text-transform: uppercase; font-weight: 700; display: block;">Payment Gateway</span>
-                            <strong style="color: #0f172a;"><?php echo esc_html($channel); ?></strong>
-                        </div>
-                    <?php endif; ?>
-
-                    <?php if (!empty($tracking_code) && $tracking_code !== 'N/A'): ?>
-                        <div style="background: rgba(255,255,255,0.7); padding: 10px 14px; border-radius: 8px; border: 1px solid #93c5fd;">
-                            <span style="color: #1e40af; font-size: 11px; text-transform: uppercase; font-weight: 700; display: block;">Courier Delivery (<?php echo esc_html($provider ?: 'Steadfast'); ?>)</span>
-                            <strong style="color: #1e3a8a; font-family: monospace; font-size: 14px;"><?php echo esc_html($tracking_code); ?></strong>
-                            <?php if (!empty($tracking_url)): ?>
-                                <a href="<?php echo esc_url($tracking_url); ?>" target="_blank" style="display: block; font-size: 12px; color: #2563eb; text-decoration: underline; margin-top: 2px;">পার্সেল ট্র্যাক করুন &rarr;</a>
-                            <?php endif; ?>
-                        </div>
-                    <?php endif; ?>
-                </div>
-
-                <!-- ডিজিটাল প্রোডাক্ট এক্সেস ও বাটন সেকশন -->
-                <?php if (!empty($passcode) || !empty($fb_group) || !empty($drive_link) || !empty($telegram_link)): ?>
-                    <div style="background: #ffffff; border: 1.5px dashed #10b981; border-radius: 10px; padding: 16px; margin-top: 14px;">
-                        <h4 style="margin: 0 0 8px 0; color: #065f46; font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 6px;">
-                            🎁 ডিজিটাল প্রোডাক্ট ডেলিভারি ও অ্যাক্সেস
-                        </h4>
-                        <p style="color: #374151; font-size: 13px; margin: 0 0 12px 0;">
-                            আপনার কেনা ডিজিটাল কোর্সের পাসকোড ও এক্সেস লিংক নিচে দেওয়া হলো:
+            <div style="background: <?php echo $is_paid ? '#f0fdf4' : '#fefce8'; ?>; border: 1.5px solid <?php echo $is_paid ? '#86efac' : '#fde047'; ?>; border-radius: 14px; padding: 20px; margin: 24px 0; font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                    <div>
+                        <h3 style="color: <?php echo $is_paid ? '#14532d' : '#713f12'; ?>; margin: 0; font-size: 18px; font-weight: 800;">
+                            <?php echo $is_paid ? esc_html__('Social Agent পেমেন্ট ভেরিফাইড', 'socialagent-gateway') : esc_html__('পেমেন্ট ভেরিফিকেশনের অপেক্ষায়', 'socialagent-gateway'); ?>
+                        </h3>
+                        <p style="color: <?php echo $is_paid ? '#166534' : '#854d0e'; ?>; margin: 4px 0 0 0; font-size: 13px;">
+                            <?php echo $is_paid
+                                ? esc_html__('আপনার পেমেন্ট সফলভাবে নিশ্চিত করা হয়েছে।', 'socialagent-gateway')
+                                : esc_html__('Signed checkout.paid webhook পাওয়ার পরই ডিজিটাল ডাউনলোড ও অ্যাক্সেস লিংক চালু হবে।', 'socialagent-gateway'); ?>
                         </p>
+                    </div>
+                    <div style="background: #ffffff; color: #0f172a; font-weight: 700; font-size: 13px; padding: 4px 12px; border-radius: 20px; border: 1px solid #cbd5e1;">
+                        <?php echo esc_html__('ইনভয়েস: ', 'socialagent-gateway') . esc_html($invoice); ?>
+                    </div>
+                </div>
+
+                <?php if ($is_paid && !empty($amount_paid)): ?>
+                    <p style="margin: 12px 0 0 0; font-size: 13px; color: #166534;">
+                        <strong><?php echo esc_html__('পরিশোধিত:', 'socialagent-gateway'); ?></strong>
+                        <?php echo esc_html($amount_paid . ($currency ? ' ' . $currency : '')); ?>
+                    </p>
+                <?php endif; ?>
+
+                <?php if ($is_paid && (!empty($passcode) || !empty($fb_group) || !empty($drive_link) || !empty($telegram_link) || !empty($downloads))): ?>
+                    <div style="background: #ffffff; border: 1.5px dashed #10b981; border-radius: 10px; padding: 16px; margin-top: 14px;">
+                        <h4 style="margin: 0 0 10px 0; color: #065f46; font-size: 15px; font-weight: 800;">
+                            <?php echo esc_html__('ডিজিটাল ডেলিভারি ও অ্যাক্সেস', 'socialagent-gateway'); ?>
+                        </h4>
 
                         <?php if (!empty($passcode)): ?>
-                            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; background: #ecfdf5; padding: 10px 14px; border-radius: 8px;">
-                                <span style="font-size: 13px; font-weight: 700; color: #047857;">ফেসবুক গ্রুপ পাসকোড:</span>
-                                <code style="background: #059669; color: #ffffff; padding: 4px 10px; border-radius: 6px; font-size: 15px; font-weight: 900; letter-spacing: 1px; font-family: monospace;"><?php echo esc_html($passcode); ?></code>
+                            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px; background: #ecfdf5; padding: 10px 14px; border-radius: 8px;">
+                                <span style="font-size: 13px; font-weight: 700; color: #047857;"><?php echo esc_html__('পাসকোড:', 'socialagent-gateway'); ?></span>
+                                <code style="background: #059669; color: #ffffff; padding: 4px 10px; border-radius: 6px; font-size: 14px; font-weight: 800;"><?php echo esc_html($passcode); ?></code>
                             </div>
                         <?php endif; ?>
 
-                        <!-- অ্যাকশন বাটনসমূহ -->
                         <div style="display: flex; flex-wrap: wrap; gap: 10px;">
                             <?php if (!empty($fb_group)): ?>
-                                <a href="<?php echo esc_url($fb_group); ?>" target="_blank" style="display: inline-flex; align-items: center; gap: 6px; background: #1877f2; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 18px; border-radius: 8px; text-decoration: none; box-shadow: 0 2px 6px rgba(24, 119, 242, 0.3);">
-                                    📘 জয়েন ফেসবুক ভিআইপি গ্রুপ
+                                <a href="<?php echo esc_url($fb_group); ?>" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; background: #1877f2; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 16px; border-radius: 8px; text-decoration: none;">
+                                    <?php echo esc_html__('Join Facebook VIP Group', 'socialagent-gateway'); ?>
                                 </a>
                             <?php endif; ?>
 
                             <?php if (!empty($drive_link)): ?>
-                                <a href="<?php echo esc_url($drive_link); ?>" target="_blank" style="display: inline-flex; align-items: center; gap: 6px; background: #0f9d58; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 18px; border-radius: 8px; text-decoration: none; box-shadow: 0 2px 6px rgba(15, 157, 88, 0.3);">
-                                    📁 গুগল ড্রাইভ ফাইল ডাউনলোড
+                                <a href="<?php echo esc_url($drive_link); ?>" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; background: #0f9d58; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 16px; border-radius: 8px; text-decoration: none;">
+                                    <?php echo esc_html__('Open Google Drive / PDF', 'socialagent-gateway'); ?>
                                 </a>
                             <?php endif; ?>
 
                             <?php if (!empty($telegram_link)): ?>
-                                <a href="<?php echo esc_url($telegram_link); ?>" target="_blank" style="display: inline-flex; align-items: center; gap: 6px; background: #229ed9; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 18px; border-radius: 8px; text-decoration: none; box-shadow: 0 2px 6px rgba(34, 158, 217, 0.3);">
-                                    ✈️ টেলিগ্রাম কমিউনিটি
+                                <a href="<?php echo esc_url($telegram_link); ?>" target="_blank" rel="noopener noreferrer" style="display: inline-flex; align-items: center; background: #229ed9; color: #ffffff; font-weight: 700; font-size: 13px; padding: 9px 16px; border-radius: 8px; text-decoration: none;">
+                                    <?php echo esc_html__('Join Telegram', 'socialagent-gateway'); ?>
                                 </a>
                             <?php endif; ?>
                         </div>
                     </div>
                 <?php endif; ?>
-
             </div>
             <?php
         }
@@ -662,40 +533,39 @@ function socialagent_init_smart_gateway_class() {
 // Register Gateway in WooCommerce
 add_filter('woocommerce_payment_gateways', 'socialagent_add_smart_gateway_class');
 function socialagent_add_smart_gateway_class($gateways) {
-    $gateways[] = 'WC_Gateway_Social Agent';
+    $gateways[] = 'WC_Gateway_SocialAgent';
     return $gateways;
 }
 `;
 
 export const WORDPRESS_PLUGIN_README = `=== Social Agent Smart Dual-Gateway for WooCommerce ===
 Contributors: socialagent
-Tags: socialagent, bkash, nagad, rocket, upay, payment gateway, bangladesh, courier, steadfast, pathao
+Tags: socialagent, bkash, nagad, rocket, upay, payment gateway, bangladesh, digital delivery
 Requires at least: 5.4
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 2.7.0
+Stable tag: 2.8.0
 License: GPLv2 or later
 
-Accept Personal MFS (TrxID) & Merchant Gateways (OTP/PIN) with Smart Cart Detection, Instant Digital Delivery & Courier Tracking in Bangladesh.
+Accept Personal MFS (TrxID) & Merchant Gateways with Smart Cart Detection, paid-only digital delivery (PDF, Google Drive, Telegram), and HMAC-verified checkout.paid webhooks.
 
 == Description ==
-Social Agent Smart Dual-Gateway allows WooCommerce stores in Bangladesh to accept payments seamlessly:
-- Automatic Cart Scanning: Identifies digital products and physical products.
+Social Agent Smart Dual-Gateway connects WooCommerce stores directly to the live Social Agent API Worker:
+- Sends POST https://api.socialagent.site/v1/create-checkout with Authorization: Bearer <api_key>, x-brand-code header, brand_unique_code, cart items ({ name, price, qty, type }), webhook_url, and success_url.
+- Handles HTTP 201 Created responses and stores _socialagent_invoice_no on the WooCommerce order.
+- Verifies incoming webhooks strictly via x-sa-signature (hex HMAC-SHA256 of "{invoice_no}|{status}|{amount}|{ref}|{timestamp}") and handles x-sa-event: checkout.paid and checkout.test.
 - Single Digital Order Guard & Mixed-Cart Protection built-in.
-- Advance Delivery Charge support for Physical Products (charges advance fee online, leaves rest as COD).
-- Instant Digital Delivery Portal: Automatically provides Facebook Group VIP Passcodes, Google Drive download buttons, and Telegram invites on Thank-you and My Account Order pages.
-- Courier Auto-Tracking: Shows Steadfast/Pathao tracking codes and parcel status in customer's order history.
-- Real-time Webhook Synchronization for zero-waste Edge Function invocations.
-- Fully compatible with Social Agent Cloudflare API Worker (/v1/create-checkout).
+- Strictly hides digital delivery links (PDF / Google Drive / Telegram / passcode) until status === 'paid' ($order->is_paid()).
+- Supports server-side verification fallback via GET https://api.socialagent.site/v1/invoices/:invoice_no (alias /v1/orders/:invoice_no).
 
 == Installation ==
 1. Upload \`socialagent-woocommerce.zip\` via WordPress Admin > Plugins > Add New > Upload Plugin.
 2. Activate the plugin.
 3. Go to WooCommerce > Settings > Payments > Social Agent Dual-Gateway.
-4. Enter your Social Agent Live API Key from your Social Agent Dashboard > Brand Settings.
-5. Set the same HMAC-SHA256 secret in Webhook Signing Secret (Required); never expose it in frontend code.
-6. Configure your Social Agent webhook payload URL as: https://your-site.com/?wc-api=socialagent_webhook
-7. Save changes. The plugin rejects every webhook with a missing or invalid X-Social Agent-Signature.
+4. Enter your Brand Unique Code and Social Agent Live API Key from Social Agent Dashboard > Brand Settings.
+5. Set the exact HMAC-SHA256 Webhook Signing Secret from Social Agent Dashboard > My Section > Webhooks.
+6. The plugin automatically sends webhook_url: https://your-site.com/?wc-api=socialagent_webhook (and also works with the My Section Brand Webhook fallback).
+7. Save changes. Every webhook missing a valid x-sa-signature and x-sa-timestamp is rejected with HTTP 401.
 `;
 
 /**
