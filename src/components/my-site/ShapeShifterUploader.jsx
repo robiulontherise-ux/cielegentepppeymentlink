@@ -119,61 +119,132 @@ export default function ShapeShifterUploader({
   const renderPreview = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas || !sourceUrl) return;
-    const img = new Image();
-    const isData = String(sourceUrl).startsWith('data:');
-    if (!isData) img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      const rawW = img.naturalWidth || img.width;
-      const rawH = img.naturalHeight || img.height;
-      if (!rawW || !rawH) return;
-      const scale = Math.min(1, MAX_CANVAS_DIM / Math.max(rawW, rawH));
-      const w = Math.max(1, Math.round(rawW * scale));
-      const h = Math.max(1, Math.round(rawH * scale));
-      setSourceSize({ width: rawW, height: rawH });
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      if (tab === 'circle') {
-        const rect = circleCropRect(w, h);
-        canvas.width = rect.diameter;
-        canvas.height = rect.diameter;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(rect.diameter / 2, rect.diameter / 2, rect.radius, 0, Math.PI * 2);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(img, -rect.offset_x, -rect.offset_y, w, h);
-        ctx.restore();
-      } else {
-        canvas.width = w;
-        canvas.height = h;
-        ctx.clearRect(0, 0, w, h);
-        const pct = tab === 'square' ? 0 : roundRadiusPct(slider) / 100;
-        const radius = pct * Math.min(w, h);
-        ctx.save();
-        ctx.beginPath();
-        drawRoundedRectPath(ctx, 0, 0, w, h, radius);
-        ctx.closePath();
-        ctx.clip();
-        ctx.drawImage(img, 0, 0, w, h);
-        ctx.restore();
+    let cancelled = false;
+    let objectUrlToRevoke = '';
+    const controller = new AbortController();
+
+    const drawFromUrl = (targetSrc) => new Promise((resolve, reject) => {
+      const img = new Image();
+      const isLocal = String(targetSrc).startsWith('data:') || String(targetSrc).startsWith('blob:');
+      if (!isLocal) img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        if (cancelled) { resolve(true); return; }
+        const rawW = img.naturalWidth || img.width;
+        const rawH = img.naturalHeight || img.height;
+        if (!rawW || !rawH) { reject(new Error('empty_dimensions')); return; }
+        const scale = Math.min(1, MAX_CANVAS_DIM / Math.max(rawW, rawH));
+        const w = Math.max(1, Math.round(rawW * scale));
+        const h = Math.max(1, Math.round(rawH * scale));
+        setSourceSize({ width: rawW, height: rawH });
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { reject(new Error('no_canvas_context')); return; }
+        if (tab === 'circle') {
+          const rect = circleCropRect(w, h);
+          canvas.width = rect.diameter;
+          canvas.height = rect.diameter;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(rect.diameter / 2, rect.diameter / 2, rect.radius, 0, Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(img, -rect.offset_x, -rect.offset_y, w, h);
+          ctx.restore();
+        } else {
+          canvas.width = w;
+          canvas.height = h;
+          ctx.clearRect(0, 0, w, h);
+          const pct = tab === 'square' ? 0 : roundRadiusPct(slider) / 100;
+          const radius = pct * Math.min(w, h);
+          ctx.save();
+          ctx.beginPath();
+          drawRoundedRectPath(ctx, 0, 0, w, h, radius);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(img, 0, 0, w, h);
+          ctx.restore();
+        }
+        try {
+          setPreviewUrl(canvas.toDataURL('image/png'));
+          setError('');
+          resolve(true);
+        } catch (err) {
+          reject(err || new Error('canvas_tainted'));
+        }
+      };
+      img.onerror = () => reject(new Error('image_load_failed'));
+      img.src = targetSrc;
+    });
+
+    const loadAndRender = async () => {
+      const raw = String(sourceUrl || '');
+      const isLocal = raw.startsWith('data:') || raw.startsWith('blob:');
+      if (isLocal) {
+        try {
+          await drawFromUrl(raw);
+        } catch {
+          if (!cancelled) {
+            setPreviewUrl('');
+            setError('Could not load this image for cropping. Choose a JPG, PNG, or WebP file from your device.');
+          }
+        }
+        return;
       }
+
+      // Remote image (R2 CDN / external HTTPS): prefer CORS fetch -> Blob URL -> Canvas,
+      // then fall back to same-origin authenticated proxy so canvas export never taints.
       try {
-        setPreviewUrl(canvas.toDataURL('image/png'));
-        setError('');
+        const corsRes = await fetch(raw, { mode: 'cors', credentials: 'omit', signal: controller.signal });
+        if (corsRes.ok) {
+          const blob = await corsRes.blob();
+          if (blob.size > 0 && blob.type.startsWith('image/')) {
+            objectUrlToRevoke = URL.createObjectURL(blob);
+            await drawFromUrl(objectUrlToRevoke);
+            return;
+          }
+        }
       } catch {
-        setPreviewUrl('');
-        setError('Cross-origin image cannot be cropped directly — please choose the file from your device.');
+        // Fall through to same-origin authenticated media proxy.
+      }
+      if (cancelled) return;
+
+      try {
+        const proxyUrl = `/api/site/read/nc-admin/media-proxy?url=${encodeURIComponent(raw)}`;
+        const proxyRes = await fetch(proxyUrl, { credentials: 'same-origin', signal: controller.signal });
+        if (proxyRes.ok) {
+          const blob = await proxyRes.blob();
+          if (blob.size > 0 && blob.type.startsWith('image/')) {
+            if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
+            objectUrlToRevoke = URL.createObjectURL(blob);
+            await drawFromUrl(objectUrlToRevoke);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to direct crossOrigin Image attempt.
+      }
+      if (cancelled) return;
+
+      try {
+        await drawFromUrl(raw);
+      } catch {
+        if (!cancelled) {
+          setPreviewUrl('');
+          setError('Could not load this image for cropping. Choose a JPG, PNG, or WebP file from your device.');
+        }
       }
     };
-    img.onerror = () => {
-      setPreviewUrl('');
-      setError('Could not load this image for cropping. Choose a JPG, PNG, or WebP file from your device.');
+
+    void loadAndRender();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
     };
-    img.src = sourceUrl;
   }, [sourceUrl, tab, slider]);
 
-  useEffect(() => { renderPreview(); }, [renderPreview]);
+  useEffect(() => renderPreview(), [renderPreview]);
 
   function handleFile(event) {
     const file = event.target.files && event.target.files[0];

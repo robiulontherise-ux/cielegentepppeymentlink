@@ -35,6 +35,9 @@ export function normalizeCouponRecord(raw, code = '') {
   if (value <= 0) return null;
   // `enabled:false` (Admin Panel toggle) is stored as `status:"off"`.
   const status = raw.enabled === false || String(raw.status || '').toLowerCase() === 'off' ? 'off' : 'active';
+  const linkId = typeof raw.link_id === 'string'
+    ? raw.link_id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64)
+    : '';
   return {
     code: normalizedCode,
     type,
@@ -44,16 +47,23 @@ export function normalizeCouponRecord(raw, code = '') {
     max_uses: Math.max(Math.trunc(Number(raw.max_uses) || 0), 0),
     used_count: Math.max(Math.trunc(Number(raw.used_count) || 0), 0),
     status,
+    link_id: linkId,
     expires_at: typeof raw.expires_at === 'string' ? raw.expires_at.trim().slice(0, 40) : '',
     updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
   };
 }
 
 // Returns { ok, discount, coupon, error }. `coupon` is the public projection.
-export function validateCoupon(raw, { subtotal = 0, now = Date.now() } = {}) {
+export function validateCoupon(raw, { subtotal = 0, now = Date.now(), linkId = '' } = {}) {
   const record = normalizeCouponRecord(raw);
   if (!record) return { ok: false, discount: 0, coupon: null, error: 'coupon_not_found' };
   if (record.status !== 'active') return { ok: false, discount: 0, coupon: null, error: 'coupon_inactive' };
+  if (record.link_id) {
+    const requestedLink = String(linkId || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 64);
+    if (!requestedLink || requestedLink !== record.link_id) {
+      return { ok: false, discount: 0, coupon: null, error: 'coupon_wrong_product' };
+    }
+  }
   const expires = Date.parse(record.expires_at || '');
   if (Number.isFinite(expires) && expires <= now) {
     return { ok: false, discount: 0, coupon: null, error: 'coupon_expired' };
@@ -72,6 +82,7 @@ export function validateCoupon(raw, { subtotal = 0, now = Date.now() } = {}) {
       value: record.value,
       min_total: record.min_total,
       max_discount: record.max_discount,
+      ...(record.link_id ? { link_id: record.link_id } : {}),
       discount: result.discount,
     },
     error: '',
@@ -91,12 +102,12 @@ export async function readCoupon(kv, brandCode, code) {
   }
 }
 
-// Read + validate in one call, against the current subtotal.
-export async function readAndValidateCoupon(kv, brandCode, code, { subtotal = 0, now = Date.now() } = {}) {
+// Read + validate in one call, against the current subtotal (and optional link_id scope).
+export async function readAndValidateCoupon(kv, brandCode, code, { subtotal = 0, now = Date.now(), linkId = '' } = {}) {
   const normalized = normalizeCouponCode(code);
   if (!normalized) return { ok: false, discount: 0, coupon: null, error: 'invalid_coupon_code' };
   const record = await readCoupon(kv, brandCode, normalized);
-  return validateCoupon(record, { subtotal, now });
+  return validateCoupon(record, { subtotal, now, linkId });
 }
 
 // Best-effort usage counter (paid transition only). Never throws.
@@ -125,5 +136,6 @@ export function publicCoupon(record) {
     value: record.value,
     min_total: record.min_total,
     max_discount: record.max_discount,
+    ...(record.link_id ? { link_id: record.link_id } : {}),
   };
 }

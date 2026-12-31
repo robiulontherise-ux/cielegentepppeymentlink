@@ -212,6 +212,8 @@ function couponErrorMessage(code) {
       return 'This coupon has expired.';
     case 'coupon_exhausted':
       return 'This coupon has reached its usage limit.';
+    case 'coupon_wrong_product':
+      return 'This coupon is only valid for a specific product or course.';
     case 'min_total_not_met':
       return 'This coupon needs a higher order total.';
     default:
@@ -412,6 +414,7 @@ async function handleInvoiceCreate(request, env) {
   if (couponCode && paylink.coupon_enabled !== false) {
     couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
       subtotal: roundMoney(baseQuote.product_price + baseQuote.delivery_fee),
+      linkId: paylink.link_id || '',
     });
     if (!couponResult.ok) {
       return jsonError(400, couponResult.error || 'invalid_coupon', couponErrorMessage(couponResult.error));
@@ -658,6 +661,7 @@ async function handleInvoiceQuote(request, env) {
   if (couponCode && invoice.coupon_enabled !== false) {
     couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
       subtotal: roundMoney(baseQuote.product_price + baseQuote.delivery_fee),
+      linkId: invoice.link_id || '',
     });
     if (!couponResult.ok) {
       return jsonError(400, couponResult.error || 'invalid_coupon', couponErrorMessage(couponResult.error));

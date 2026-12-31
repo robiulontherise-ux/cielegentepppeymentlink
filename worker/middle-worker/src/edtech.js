@@ -825,12 +825,28 @@ export function buildRealtimeKitRoomRequest({ accountId, appId, token, title = '
 }
 
 // Clean setup state used when Stream / RealtimeKit env vars are absent.
+export const R2_DIRECT_UPLOAD_ENV = Object.freeze([
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET_NAME',
+]);
+
+export function r2DirectUploadMissingEnv(env = {}) {
+  return R2_DIRECT_UPLOAD_ENV.filter((name) => !text(env[name], 256));
+}
+
+export function isR2DirectUploadConfigured(env = {}) {
+  return r2DirectUploadMissingEnv(env).length === 0;
+}
+
 export function integrationState(env = {}) {
   const streamAccount = text(env.STREAM_ACCOUNT_ID, 64);
   const streamToken = text(env.STREAM_API_TOKEN, 200);
   const rtkAccount = text(env.REALTIMEKIT_ACCOUNT_ID || env.STREAM_ACCOUNT_ID, 64);
   const rtkApp = text(env.REALTIMEKIT_APP_ID, 64);
   const rtkToken = text(env.REALTIMEKIT_API_TOKEN, 200);
+  const r2Missing = r2DirectUploadMissingEnv(env);
   return {
     stream: {
       configured: Boolean(streamAccount && streamToken),
@@ -846,6 +862,10 @@ export function integrationState(env = {}) {
     },
     r2: {
       configured: true,
+      direct_upload_configured: r2Missing.length === 0,
+      worker_proxy_max_bytes: 100 * 1024 * 1024,
+      required_direct_upload_env: [...R2_DIRECT_UPLOAD_ENV],
+      missing_direct_upload_env: r2Missing,
       path: '{brand_unique_code}/{course_id}/thumbnails/... and {brand_unique_code}/{course_id}/notes/...',
     },
   };

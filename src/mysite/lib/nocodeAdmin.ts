@@ -689,6 +689,59 @@ export function ncDeleteEdtechMedia(
   );
 }
 
+export function ncPresignEdtechR2Upload(
+  site: NcSiteRef | null,
+  payload: { course_id: string; lesson_id?: string; filename: string; content_type: string; file_size: number },
+) {
+  return ncRequest<{
+    ok?: boolean;
+    configured?: boolean;
+    error?: string;
+    missing_env?: string[];
+    worker_proxy_max_bytes?: number;
+    key?: string;
+    upload_url?: string;
+    content_type?: string;
+    expires_in?: number;
+    quota?: NcEdtechQuota;
+    message?: string;
+  }>('/api/nc/v1/admin/edtech/r2-presign', {
+    method: 'POST',
+    site,
+    body: payload,
+  });
+}
+
+export function ncUploadToPresignedPut(
+  uploadUrl: string,
+  file: File,
+  contentType: string,
+  onProgress?: (percent: number) => void,
+): Promise<{ ok: boolean; status: number; message?: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl, true);
+    if (contentType) xhr.setRequestHeader('Content-Type', contentType);
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+        }
+      };
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve({ ok: true, status: xhr.status });
+      } else {
+        resolve({ ok: false, status: xhr.status, message: `Direct R2 upload failed (HTTP ${xhr.status}).` });
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during direct R2 upload (check bucket CORS settings).'));
+    xhr.send(file);
+  });
+}
+
 export function ncUploadToDirectUrl(
   uploadUrl: string,
   file: File,

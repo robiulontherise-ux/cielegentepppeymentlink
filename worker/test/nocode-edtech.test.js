@@ -644,9 +644,16 @@ test('course posts link customers to the gated /account/course/:id page', async 
     { slug: 'math-101', title: 'Math 101', category: 'classes', serial: 1, course_id: 'math-101', price: 500 },
   ], async () => {
     const worker = await loadClientWorker();
-    const response = await worker.fetch(new Request('https://shop.example/category/classes/math-101'), clientEnv('edtech'), { waitUntil() {} });
-    const html = await response.text();
-    assert.match(html, /href="\/account\/course\/math-101">Buy \/ Access Course</);
+    const anonResponse = await worker.fetch(new Request('https://shop.example/category/classes/math-101'), clientEnv('edtech'), { waitUntil() {} });
+    const anonHtml = await anonResponse.text();
+    assert.match(anonHtml, /return_to=https%3A%2F%2Fshop\.example%2Faccount%2Fcourse%2Fmath-101/);
+    assert.match(anonHtml, />Sign In to Buy \/ Access Course</);
+
+    const authResponse = await worker.fetch(new Request('https://shop.example/category/classes/math-101', {
+      headers: { cookie: 'nc_session=fake-session-token' },
+    }), clientEnv('edtech'), { waitUntil() {} });
+    const authHtml = await authResponse.text();
+    assert.match(authHtml, /href="\/account\/course\/math-101">Buy \/ Access Course</);
   });
 });
 

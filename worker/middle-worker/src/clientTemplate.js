@@ -3019,7 +3019,7 @@ function renderCoursePage(options) {
         return '<div class="live-item" data-live-card data-schedule="' + escHtml(entry.schedule_at || '') + '">'
           + '<p class="row"><strong>' + escHtml(entry.title || ('Live Session #' + (idx + 1))) + '</strong>'
           + (subjLabel ? '<span class="pill">' + escHtml(subjLabel) + '</span>' : '')
-          + (entry.schedule_at ? '<span class="pill">' + escHtml(entry.schedule_at) + '</span>' : '<span class="pill">Not scheduled</span>')
+          + (entry.schedule_at ? '<span class="pill" data-live-local-time="' + escHtml(entry.schedule_at) + '">' + escHtml(entry.schedule_at) + '</span>' : '<span class="pill">Not scheduled</span>')
           + '<span class="live-countdown" data-live-countdown hidden></span>'
           + '</p>'
           + '<p class="live-wait-note" data-live-wait hidden>Live class has not started yet — please wait here.</p>'
@@ -3076,6 +3076,8 @@ function buildCourseScript(course) {
     + 'function say(id, text){var el=document.getElementById(id);if(el)el.textContent=text;}'
     + 'function postJson(path, payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
     + 'function parseScheduleTs(raw){var s=String(raw||"").trim();if(!s)return NaN;var norm=/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$/.test(s)?s:s.replace(" ","T");var t=Date.parse(norm);return isFinite(t)?t:NaN;}'
+    + 'function fmtLocalTime(raw){var ts=parseScheduleTs(raw);if(!isFinite(ts))return String(raw||"");try{return new Date(ts).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});}catch(e){return String(raw||"");}}'
+    + 'document.querySelectorAll("[data-live-local-time]").forEach(function(el){var raw=el.getAttribute("data-live-local-time")||"";if(raw)el.textContent=fmtLocalTime(raw);});'
     + 'function fmtCountdown(ms){var sec=Math.max(0,Math.floor(ms/1000));var d=Math.floor(sec/86400);var h=Math.floor((sec%86400)/3600);var m=Math.floor((sec%3600)/60);var s=sec%60;var p=[];if(d>0)p.push(d+"d");p.push((h<10&&d>0?"0":"")+h+"h");p.push((m<10?"0":"")+m+"m");p.push((s<10?"0":"")+s+"s");return p.join(" ");}'
     + 'function updateLiveCountdowns(){var cards=document.querySelectorAll("[data-live-card]");var now=Date.now();cards.forEach(function(card){var raw=card.getAttribute("data-schedule")||"";var ts=parseScheduleTs(raw);var cd=card.querySelector("[data-live-countdown]");var wt=card.querySelector("[data-live-wait]");var jb=card.querySelector("[data-join-live-btn]");if(!isFinite(ts)){if(cd)cd.hidden=true;if(wt)wt.hidden=true;return;}var diff=ts-now;if(diff>0){if(cd){cd.hidden=false;cd.textContent="Starts in "+fmtCountdown(diff);}if(wt)wt.hidden=false;if(jb)jb.hidden=true;}else{if(cd){cd.hidden=false;cd.textContent="Live now";}if(wt)wt.hidden=true;if(jb)jb.hidden=false;}});}'
     + 'updateLiveCountdowns();setInterval(updateLiveCountdowns,1000);'
@@ -3784,10 +3786,18 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           '<a class="btn-primary" href="' + escHtml(safeUrl(button.url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(button.label) + '</a>'
         )).join('') + '</div>'
         : '';
-      // Course posts send the customer to the gated dashboard page (access_list checked there).
+      // Course posts require student login before opening checkout/course access so purchased course_id attaches to /account/courses.
+      const courseTargetPath = post.course_id ? '/account/course/' + encodeURIComponent(post.course_id) : '';
+      const courseLoginHref = (() => {
+        if (!courseTargetPath) return loginHref;
+        const base = String(loginHref || '/login');
+        const sep = base.indexOf('?') >= 0 ? '&' : '?';
+        return base + sep + 'return_to=' + encodeURIComponent(url.origin + courseTargetPath);
+      })();
       const accessHtml = post.course_id
-        ? '<div class="row" style="margin-top:16px"><a class="btn-primary" href="/account/course/'
-          + encodeURIComponent(post.course_id) + '">Buy / Access Course</a></div>'
+        ? '<div class="row" style="margin-top:16px"><a class="btn-primary" href="'
+          + escHtml(sessionToken ? courseTargetPath : safeUrl(courseLoginHref))
+          + '">' + (sessionToken ? 'Buy / Access Course' : 'Sign In to Buy / Access Course') + '</a></div>'
         : '';
       const thumb = postThumb(post);
       const clampVideoRadius = (val) => {
@@ -4134,6 +4144,8 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + 'fetch(url,opts).then(function(r){if(r.status===401){window.location.href=login;return null;}return r.ok?r.json():null;})'
           + '.then(function(d){if(d&&d.ok){saved=!saved;paint();}b.disabled=false;}).catch(function(){b.disabled=false;});});})();</script>'
         : '';
+      const hasRenderedBlocks = Array.isArray(post.design_blocks) && post.design_blocks.length > 0;
+      const hasBodyContent = hasRenderedBlocks || String(post.body || '').trim().length > 0;
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         hostname: url.hostname,
@@ -4149,7 +4161,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         body: '<article class="post-box">'
           + promoVideoHtml
           + (!hasVariants && !promoIsDirect && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
-          + '<h1>' + escHtml(post.title) + '</h1>'
+          + (!hasBodyContent && post.title ? '<h1>' + escHtml(post.title) + '</h1>' : '')
           + '<div class="post-meta-bar">'
           + authenticityBadge(post)
           + stockBadge(post)
@@ -4159,7 +4171,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + '</div>'
           + (!hasVariants && Number(post.price) > 0 ? '<p class="price">' + escHtml(post.price) + '</p>' : '')
           + variantShowcaseHtml
-          + (Array.isArray(post.design_blocks) && post.design_blocks.length
+          + (hasRenderedBlocks
             ? renderDesignBlocks(post, catalogBySlug)
             : '<div style="white-space:pre-wrap">' + escHtml(post.body || '') + '</div>')
           + accessHtml

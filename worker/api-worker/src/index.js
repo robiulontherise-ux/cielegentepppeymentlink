@@ -172,6 +172,7 @@ async function handleCreateCheckout(request, env) {
   if (invoiceInput.coupon_code && invoiceInput.coupon_enabled !== false) {
     const coupon = await readAndValidateCoupon(env.BRAND_KV, brand.brandUniqueCode, invoiceInput.coupon_code, {
       subtotal: roundMoney(Number(invoiceInput.product_price) + Number(invoiceInput.delivery_fee || 0)),
+      linkId: invoiceInput.link_id || '',
     });
     if (!coupon.ok) {
       return apiError(400, coupon.error || 'invalid_coupon', 'This coupon cannot be applied to this order.');

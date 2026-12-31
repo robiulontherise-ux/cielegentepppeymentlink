@@ -861,6 +861,8 @@ async function syncNoCodePost(env, brandCode, row, { remove = false } = {}) {
     video_radius: Math.max(0, Math.min(40, Math.round(Number(row.video_radius ?? row?.digital_settings?.video_radius) || 0))),
     isHidden: row.is_hidden === true,
     course_id: row.course_id || '',
+    product_category_tag: String(row.product_category_tag || '').trim().toLowerCase().slice(0, 40),
+    authenticity_type: String(row.authenticity_type || '').trim().toLowerCase().slice(0, 24),
     serial,
     updatedAt: Date.now(),
   };
@@ -1168,6 +1170,75 @@ export const SITE_BUILDER_READ_ROUTES = [
     method: 'GET',
     path: '/nc-admin/edtech/quota',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/quota'),
+  },
+  {
+    method: 'GET',
+    path: '/nc-admin/media-proxy',
+    handler: async ({ url, auth }) => {
+      if (!auth) return jsonError(401, 'unauthorized', 'Authentication required.');
+      const rawTarget = String(url?.searchParams?.get('url') || '').trim();
+      if (!rawTarget) return jsonError(400, 'missing_url', 'Query param url is required.');
+      let parsed;
+      try {
+        parsed = new URL(rawTarget);
+      } catch {
+        return jsonError(400, 'invalid_url', 'Invalid image URL.');
+      }
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+        return jsonError(400, 'invalid_protocol', 'Only public https:// image URLs are allowed.');
+      }
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const isPrivateHost = !host
+        || host === 'localhost'
+        || host.endsWith('.local')
+        || host.endsWith('.internal')
+        || /^127\./.test(host)
+        || /^10\./.test(host)
+        || /^192\.168\./.test(host)
+        || /^169\.254\./.test(host)
+        || /^0\./.test(host)
+        || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+        || host === '::1'
+        || host.startsWith('fc')
+        || host.startsWith('fd')
+        || host.startsWith('fe80');
+      if (isPrivateHost) {
+        return jsonError(403, 'forbidden_host', 'Private or local addresses are not allowed.');
+      }
+      try {
+        const upstream = await fetch(parsed.toString(), {
+          method: 'GET',
+          redirect: 'follow',
+          headers: { accept: 'image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8' },
+        });
+        if (!upstream.ok) {
+          return jsonError(upstream.status === 404 ? 404 : 502, 'image_fetch_failed', `Upstream image returned HTTP ${upstream.status}.`);
+        }
+        const ct = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!ct.startsWith('image/') || ct === 'image/svg+xml') {
+          return jsonError(415, 'not_an_image', 'Proxy only allows raster image responses (PNG, JPG, WebP, GIF, AVIF).');
+        }
+        const maxBytes = 10 * 1024 * 1024;
+        const lenHeader = Number(upstream.headers.get('content-length') || 0);
+        if (lenHeader > maxBytes) {
+          return jsonError(413, 'image_too_large', 'Image exceeds the 10 MB proxy limit.');
+        }
+        const buf = await upstream.arrayBuffer();
+        if (buf.byteLength > maxBytes) {
+          return jsonError(413, 'image_too_large', 'Image exceeds the 10 MB proxy limit.');
+        }
+        return new Response(buf, {
+          status: 200,
+          headers: {
+            'content-type': ct,
+            'cache-control': 'private, no-store',
+            'x-content-type-options': 'nosniff',
+          },
+        });
+      } catch (err) {
+        return jsonError(502, 'proxy_error', `Could not fetch image: ${String(err?.message || err).slice(0, 120)}`);
+      }
+    },
   },
   {
     method: 'GET',
@@ -1985,6 +2056,11 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     method: 'POST',
     path: '/nc-admin/stream/direct-upload',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/stream/direct-upload'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/edtech/r2-presign',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/edtech/r2-presign'),
   },
   { method: 'POST', path: '/nc-sites/create', handler: createNcSiteProxy },
   {

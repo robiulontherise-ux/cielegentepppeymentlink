@@ -52,6 +52,7 @@ import {
   normalizeTeacherJoinRole,
   normalizeTopupPackages,
   quotaView,
+  r2DirectUploadMissingEnv,
   recordingIsReady,
   recordingSignatureText,
   reorderCurriculum,
@@ -3115,6 +3116,22 @@ function parsePostFields(body, existing, siteType = '') {
       ? !(body.show_views === false || body.show_views === 'false' || body.show_views === 0 || body.show_views === '0')
       : (base.show_views !== false),
     course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
+    post_coupon: (() => {
+      const raw = body.post_coupon !== undefined ? body.post_coupon : base.post_coupon;
+      if (!raw || typeof raw !== 'object') return null;
+      const code = normalizeCouponCode(raw.code || '');
+      if (!code) return null;
+      const type = String(raw.type || '').toLowerCase() === 'percent' ? 'percent' : 'fixed';
+      const value = Math.max(0, Number(raw.value) || 0);
+      if (value <= 0) return null;
+      return {
+        code,
+        type,
+        value: type === 'percent' ? Math.min(value, 100) : value,
+        max_uses: Math.max(Math.trunc(Number(raw.max_uses) || 0), 0),
+        expires_at: typeof raw.expires_at === 'string' ? raw.expires_at.trim().slice(0, 40) : '',
+      };
+    })(),
     sync_to_social_agent: body.sync_to_social_agent !== undefined
       ? truthyFlag(body.sync_to_social_agent)
       : (base.sync_to_social_agent !== false),
@@ -3208,6 +3225,9 @@ async function syncNoCodePostPaylink(request, env, check, record) {
     currency: String(brandRecord?.currency || 'BDT').toUpperCase(),
     product_category: record.product_category === 'edtech' ? 'edtech' : 'ecommerce',
     product_type: checkoutProductType,
+    product_category_tag: record.product_category_tag || '',
+    authenticity_type: record.authenticity_type || '',
+    require_login: record.product_category === 'edtech' || Boolean(record.course_id),
     coupon_enabled: true,
     course_id: record.course_id || '',
     success_url: successUrl,
@@ -3435,6 +3455,24 @@ export async function handleAdminCreatePost(request, env) {
       writeCategoryIndex(env, brand, category, syncedIndex),
     ]);
   }
+  const effectiveLinkId = derivePostLinkId(record.slug, record.link_id);
+  if (record.post_coupon && record.post_coupon.code && effectiveLinkId) {
+    const cCode = normalizeCouponCode(record.post_coupon.code);
+    const existingCoupon = cCode ? await readBrandKv(env, couponKey(brand, cCode), null) : null;
+    const cRecord = cCode ? normalizeCouponRecord({
+      ...record.post_coupon,
+      code: cCode,
+      link_id: effectiveLinkId,
+      status: 'active',
+      updated_at: new Date().toISOString(),
+    }, cCode) : null;
+    if (cRecord) {
+      await writeBrandKv(env, couponKey(brand, cCode), {
+        ...cRecord,
+        used_count: existingCoupon && Number(existingCoupon.used_count) > 0 ? Number(existingCoupon.used_count) : cRecord.used_count,
+      });
+    }
+  }
 
   await purgeClientWorkerCache(check.site, env);
   return json({ ok: true, post: record, serial, category, paylink_sync: paylinkSync }, existing ? 200 : 201, request, env);
@@ -3502,6 +3540,24 @@ export async function handleAdminUpdatePost(request, env, slugParam, categoryPar
       writeBrandKv(env, postKeys.post(brand, nextCategory, slug), nextPost),
       writeCategoryIndex(env, brand, nextCategory, syncedIndex),
     ]);
+  }
+  const effectiveLinkId = derivePostLinkId(nextPost.slug, nextPost.link_id);
+  if (nextPost.post_coupon && nextPost.post_coupon.code && effectiveLinkId) {
+    const cCode = normalizeCouponCode(nextPost.post_coupon.code);
+    const existingCoupon = cCode ? await readBrandKv(env, couponKey(brand, cCode), null) : null;
+    const cRecord = cCode ? normalizeCouponRecord({
+      ...nextPost.post_coupon,
+      code: cCode,
+      link_id: effectiveLinkId,
+      status: 'active',
+      updated_at: new Date().toISOString(),
+    }, cCode) : null;
+    if (cRecord) {
+      await writeBrandKv(env, couponKey(brand, cCode), {
+        ...cRecord,
+        used_count: existingCoupon && Number(existingCoupon.used_count) > 0 ? Number(existingCoupon.used_count) : cRecord.used_count,
+      });
+    }
   }
 
   await purgeClientWorkerCache(check.site, env);
@@ -3712,7 +3768,114 @@ export async function handleAdminUpload(request, env) {
 // ---------- F1b. Private EdTech Direct Video + Thumbnail R2 (`EDTECH_MEDIA`) ----------
 
 const EDTECH_VIDEO_TYPES = { 'video/mp4': 'mp4', 'video/webm': 'webm' };
-const EDTECH_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB Worker multipart ceiling
+const EDTECH_VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB Worker RAM proxy ceiling (direct R2 presign unlocks multi-GB)
+
+function hexEncodeBytes(bytes) {
+  return Array.from(new Uint8Array(bytes)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256HexBytes(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(text || '')));
+  return hexEncodeBytes(buf);
+}
+
+async function hmacSha256Raw(keyBytes, message) {
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  return new Uint8Array(await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(message)));
+}
+
+function encodeRfc3986(str) {
+  return encodeURIComponent(str).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+// POST /api/nc/v1/admin/edtech/r2-presign -> AWS SigV4 presigned PUT URL for direct-to-R2 multi-GB uploads.
+export async function handleAdminEdtechR2Presign(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const missing = r2DirectUploadMissingEnv(env);
+  if (missing.length > 0) {
+    return json({
+      ok: false,
+      configured: false,
+      error: 'r2_direct_upload_not_configured',
+      missing_env: missing,
+      worker_proxy_max_bytes: EDTECH_VIDEO_MAX_BYTES,
+      message: `Direct-to-R2 multi-GB upload requires env secrets: ${missing.join(', ')}. Until configured, private R2 uploads use the Worker proxy (100 MB limit); use Adaptive Streaming (Cloudflare Stream Direct Upload) for multi-GB videos.`,
+    }, 503, request, env);
+  }
+  const body = await readJson(request);
+  const courseId = normalizeCourseId(body.course_id);
+  if (!courseId) return json({ message: 'A valid course_id is required.' }, 400, request, env);
+  const lessonId = normalizeCourseId(body.lesson_id) || `lesson-${crypto.randomUUID().slice(0, 8)}`;
+  const rawMime = String(body.content_type || '').split(';')[0].trim().toLowerCase();
+  const ext = EDTECH_VIDEO_TYPES[rawMime] || (String(body.filename || '').toLowerCase().endsWith('.webm') ? 'webm' : 'mp4');
+  const contentType = rawMime === 'video/webm' ? 'video/webm' : 'video/mp4';
+  const fileSize = Math.max(0, Math.floor(Number(body.file_size || body.size_bytes) || 0));
+  if (fileSize <= 0) return json({ message: 'file_size (bytes) is required.' }, 400, request, env);
+
+  const quota = await readEdtechQuota(env, check.brandCode, check.site);
+  const packages = await readEdtechTopupPackages(env);
+  if (quota.r2_bytes_used + fileSize > quota.r2_bytes_total) {
+    const view = quotaView(quota, packages);
+    return json({
+      ok: false,
+      error: 'r2_quota_exhausted',
+      code: 'r2_quota_exhausted',
+      message: `Private storage limit reached (${view.r2_gb_used.toFixed(2)} GB / ${view.r2_gb_total.toFixed(2)} GB). Upgrade your EdTech storage plan in Billing to upload this file.`,
+      quota: view,
+    }, 402, request, env);
+  }
+
+  const clientSegment = normalizeEdtechClientSegment(check.site, check.brandCode);
+  const objectKey = `${clientSegment}/${check.brandCode}/${courseId}/videos/${lessonId}/${crypto.randomUUID()}.${ext}`;
+  const accountId = String(env.R2_ACCOUNT_ID).trim();
+  const accessKeyId = String(env.R2_ACCESS_KEY_ID).trim();
+  const secretAccessKey = String(env.R2_SECRET_ACCESS_KEY).trim();
+  const bucket = String(env.R2_BUCKET_NAME).trim();
+  const host = `${accountId}.r2.cloudflarestorage.com`;
+  const canonicalUri = `/${encodeRfc3986(bucket)}/${objectKey.split('/').map(encodeRfc3986).join('/')}`;
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+  const region = 'auto';
+  const service = 's3';
+  const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const expiresSec = 3600;
+  const queryParams = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${accessKeyId}/${credentialScope}`],
+    ['X-Amz-Date', amzDate],
+    ['X-Amz-Expires', String(expiresSec)],
+    ['X-Amz-SignedHeaders', 'content-type;host'],
+  ].sort((a, b) => a[0].localeCompare(b[0]));
+  const canonicalQuery = queryParams.map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`).join('&');
+  const canonicalHeaders = `content-type:${contentType}\nhost:${host}\n`;
+  const canonicalRequest = ['PUT', canonicalUri, canonicalQuery, canonicalHeaders, 'content-type;host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, await sha256HexBytes(canonicalRequest)].join('\n');
+  const kDate = await hmacSha256Raw(new TextEncoder().encode(`AWS4${secretAccessKey}`), dateStamp);
+  const kRegion = await hmacSha256Raw(kDate, region);
+  const kService = await hmacSha256Raw(kRegion, service);
+  const kSigning = await hmacSha256Raw(kService, 'aws4_request');
+  const signature = hexEncodeBytes(await hmacSha256Raw(kSigning, stringToSign));
+  const uploadUrl = `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+
+  // Reserve quota optimistically on presign issuance (same pattern as Stream direct upload).
+  const updatedQuota = await writeEdtechQuota(env, check.brandCode, addR2Bytes(quota, fileSize));
+  return json({
+    ok: true,
+    key: objectKey,
+    upload_url: uploadUrl,
+    content_type: contentType,
+    expires_in: expiresSec,
+    quota: quotaView(updatedQuota, packages),
+  }, 200, request, env);
+}
 const EDTECH_NOTES_TYPES = {
   'application/pdf': 'pdf',
   'text/plain': 'txt',
@@ -5827,6 +5990,7 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminSaveCoupon(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/topup') return await handleAdminEdtechTopup(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/media-upload') return await handleAdminEdtechMediaUpload(request, env);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/r2-presign') return await handleAdminEdtechR2Presign(request, env);
       if (method === 'DELETE' && pathname === '/api/nc/v1/admin/edtech/media') return await handleAdminEdtechMediaDelete(request, env, url);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/stream/direct-upload') return await handleAdminStreamDirectUpload(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/live/room') return await handleAdminLiveRoom(request, env);

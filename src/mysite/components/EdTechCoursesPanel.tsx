@@ -38,11 +38,13 @@ import {
   ncIsSiteConfigured,
   ncListCourses,
   ncListExams,
+  ncPresignEdtechR2Upload,
   ncSaveCourse,
   ncSaveExam,
   ncStreamDirectUpload,
   ncUploadEdtechMedia,
   ncUploadToDirectUrl,
+  ncUploadToPresignedPut,
 } from '../lib/nocodeAdmin';
 import { resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import { showConfirm } from '../../components/my-site/siteBridge';
@@ -408,6 +410,13 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   }, [thumbFile]);
 
   const [quota, setQuota] = useState<NcEdtechQuota | null>(null);
+  const [r2DirectConfigured, setR2DirectConfigured] = useState(false);
+  const [r2MissingEnv, setR2MissingEnv] = useState<string[]>([
+    'R2_ACCOUNT_ID',
+    'R2_ACCESS_KEY_ID',
+    'R2_SECRET_ACCESS_KEY',
+    'R2_BUCKET_NAME',
+  ]);
 
   const loadQuota = useCallback(async () => {
     if (!siteConfigured) return;
@@ -416,10 +425,60 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       if (res.ok && res.data?.quota) {
         setQuota(res.data.quota);
       }
+      const r2Info = (res.data as any)?.integrations?.r2;
+      if (r2Info && typeof r2Info === 'object') {
+        setR2DirectConfigured(r2Info.direct_upload_configured === true);
+        if (Array.isArray(r2Info.missing_direct_upload_env)) {
+          setR2MissingEnv(r2Info.missing_direct_upload_env);
+        }
+      }
     } catch {
       // Keep UI functional even if quota endpoint is temporarily unreachable.
     }
   }, [siteConfigured, siteRef]);
+
+  const getLocalTzLabel = () => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local';
+      const offsetMin = -new Date().getTimezoneOffset();
+      const sign = offsetMin >= 0 ? '+' : '-';
+      const absH = Math.floor(Math.abs(offsetMin) / 60);
+      const absM = Math.abs(offsetMin) % 60;
+      const utcTag = absM ? `UTC${sign}${absH}:${String(absM).padStart(2, '0')}` : `UTC${sign}${absH}`;
+      return `${tz} (${utcTag})`;
+    } catch {
+      return 'Local time';
+    }
+  };
+
+  const toLocalDatetimeInput = (raw: string) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    const d = new Date(trimmed);
+    if (!Number.isFinite(d.getTime())) return trimmed.slice(0, 16);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const localDatetimeInputToIso = (raw: string) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/(Z|[+-]\d{2}:\d{2})$/i.test(trimmed)) return trimmed;
+    const d = new Date(trimmed);
+    return Number.isFinite(d.getTime()) ? d.toISOString() : trimmed;
+  };
+
+  const formatLocalSchedule = (raw: string) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return 'Unscheduled';
+    const d = new Date(trimmed);
+    if (!Number.isFinite(d.getTime())) return trimmed.replace('T', ' ');
+    try {
+      return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    } catch {
+      return trimmed.replace('T', ' ');
+    }
+  };
 
   const loadCourses = useCallback(async (keepSelectedId?: string) => {
     if (!siteConfigured) return;
@@ -816,8 +875,22 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         setVideoFile(null);
         return;
       }
-      if (file.size <= 0 || file.size > VIDEO_MAX_BYTES) {
-        setFormError(`Video must be 100 MB or smaller (selected file is ${formatBytes(file.size)}). Use Adaptive Streaming for larger videos.`);
+      if (file.size <= 0) {
+        setFormError('Selected video file is empty.');
+        if (videoInputRef.current) videoInputRef.current.value = '';
+        setVideoFile(null);
+        return;
+      }
+      if (!r2DirectConfigured && file.size > VIDEO_MAX_BYTES) {
+        setFormError(
+          `Direct-to-R2 multi-GB upload needs env secrets (${r2MissingEnv.join(', ')}). Without them, private R2 uploads go through the Worker proxy (100 MB max; selected ${formatBytes(file.size)}). Switch to Option B — Adaptive Streaming for multi-GB videos.`,
+        );
+        if (videoInputRef.current) videoInputRef.current.value = '';
+        setVideoFile(null);
+        return;
+      }
+      if (r2DirectConfigured && quota && typeof quota.r2_bytes_left === 'number' && file.size > quota.r2_bytes_left) {
+        setFormError(`Not enough private storage quota for this file (${formatBytes(file.size)} needed, ${formatBytes(quota.r2_bytes_left)} left). Upgrade your EdTech storage plan.`);
         if (videoInputRef.current) videoInputRef.current.value = '';
         setVideoFile(null);
         return;
@@ -1027,34 +1100,60 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       let nextVideoSigned: boolean | undefined;
 
       if (uploadMode === 'private' && (videoFile || thumbFile || notesFile)) {
-        setUploadStage('Uploading to Social Agent Private Cloud Storage...');
-        const uploadRes = await ncUploadEdtechMedia(
-          siteRef,
-          {
+        const useDirectR2ForVideo = Boolean(videoFile && r2DirectConfigured);
+        if (useDirectR2ForVideo && videoFile) {
+          setUploadStage('Preparing direct multi-GB upload to private R2...');
+          const videoMime = String(videoFile.type || '').split(';')[0].trim().toLowerCase() === 'video/webm' ? 'video/webm' : 'video/mp4';
+          const presign = await ncPresignEdtechR2Upload(siteRef, {
             course_id: selectedCourse.course_id,
             lesson_id: resolvedLessonId,
-            video: videoFile,
-            thumbnail: thumbFile,
-            notes: notesFile,
-          },
-          (pct) => setUploadProgress(pct),
-        );
-        if (uploadRes.data?.quota) setQuota(uploadRes.data.quota);
-        if (!uploadRes.ok) {
-          setFormError(mapUploadError(uploadRes.status, uploadRes.data?.message, uploadRes.data?.code || uploadRes.data?.error));
-          return;
-        }
-        if (uploadRes.data?.video_r2_key) nextVideoR2Key = uploadRes.data.video_r2_key;
-        if (uploadRes.data?.thumb_r2_key) {
-          nextThumbR2Key = uploadRes.data.thumb_r2_key;
-          if (thumbFile) {
-            const previewUrl = URL.createObjectURL(thumbFile);
-            setSessionThumbPreviews((prev) => ({ ...prev, [uploadRes.data.thumb_r2_key!]: previewUrl }));
+            filename: videoFile.name,
+            content_type: videoMime,
+            file_size: videoFile.size,
+          });
+          if (presign.data?.quota) setQuota(presign.data.quota);
+          if (!presign.ok || !presign.data?.upload_url || !presign.data?.key) {
+            setFormError(presign.data?.message || 'Could not start direct-to-R2 upload.');
+            return;
           }
+          setUploadStage(`Uploading ${formatBytes(videoFile.size)} directly to private R2...`);
+          const putRes = await ncUploadToPresignedPut(presign.data.upload_url, videoFile, presign.data.content_type || videoMime, (pct) => setUploadProgress(pct));
+          if (!putRes.ok) {
+            setFormError(putRes.message || `Direct R2 upload failed (HTTP ${putRes.status}).`);
+            return;
+          }
+          nextVideoR2Key = presign.data.key;
         }
-        if (uploadRes.data?.notes_key || uploadRes.data?.notes_r2_key) {
-          nextNotesKey = uploadRes.data.notes_key || uploadRes.data.notes_r2_key;
-          nextNotesName = uploadRes.data.notes_name || notesFile?.name || 'notes.pdf';
+        if (thumbFile || notesFile || (videoFile && !useDirectR2ForVideo)) {
+          setUploadStage('Uploading to Social Agent Private Cloud Storage...');
+          const uploadRes = await ncUploadEdtechMedia(
+            siteRef,
+            {
+              course_id: selectedCourse.course_id,
+              lesson_id: resolvedLessonId,
+              video: useDirectR2ForVideo ? null : videoFile,
+              thumbnail: thumbFile,
+              notes: notesFile,
+            },
+            (pct) => setUploadProgress(pct),
+          );
+          if (uploadRes.data?.quota) setQuota(uploadRes.data.quota);
+          if (!uploadRes.ok) {
+            setFormError(mapUploadError(uploadRes.status, uploadRes.data?.message, uploadRes.data?.code || uploadRes.data?.error));
+            return;
+          }
+          if (uploadRes.data?.video_r2_key) nextVideoR2Key = uploadRes.data.video_r2_key;
+          if (uploadRes.data?.thumb_r2_key) {
+            nextThumbR2Key = uploadRes.data.thumb_r2_key;
+            if (thumbFile) {
+              const previewUrl = URL.createObjectURL(thumbFile);
+              setSessionThumbPreviews((prev) => ({ ...prev, [uploadRes.data.thumb_r2_key!]: previewUrl }));
+            }
+          }
+          if (uploadRes.data?.notes_key || uploadRes.data?.notes_r2_key) {
+            nextNotesKey = uploadRes.data.notes_key || uploadRes.data.notes_r2_key;
+            nextNotesName = uploadRes.data.notes_name || notesFile?.name || 'notes.pdf';
+          }
         }
       } else if (uploadMode === 'streaming') {
         if (videoFile) {
@@ -1230,7 +1329,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       id: entryId,
       subject_id: liveSubjectId,
       title,
-      schedule_at: liveScheduleAt.trim(),
+      schedule_at: localDatetimeInputToIso(liveScheduleAt),
       join_url: joinClean ? safeHttpsUrl(joinClean) : '',
       replay_url: replayClean ? safeHttpsUrl(replayClean) : '',
     };
@@ -1247,7 +1346,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setEditingLiveId(entry.id);
     setLiveSubjectId(entry.subject_id || '');
     setLiveTitle(entry.title || '');
-    setLiveScheduleAt(entry.schedule_at || '');
+    setLiveScheduleAt(toLocalDatetimeInput(entry.schedule_at || ''));
     setLiveJoinUrl(entry.join_url || '');
     setLiveReplayUrl(entry.replay_url || '');
     setLiveError(null);
@@ -2143,7 +2242,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         <span>Option A — Low-Cost Direct Video</span>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">
-                        Social Agent Private Cloud Storage · MP4/WebM ≤100 MB + Thumbnail ≤3 MB · Zero student limit
+                        {r2DirectConfigured
+                          ? 'Direct-to-R2 presigned upload enabled · Multi-GB MP4/WebM gated by storage quota · Zero student limit'
+                          : 'Worker-proxy limit: 100 MB (needs R2 S3 secrets for direct multi-GB uploads) · Use Option B for multi-GB videos'}
                       </p>
                     </button>
 
@@ -2164,13 +2265,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     >
                       <div className="flex items-center gap-2 text-xs font-bold">
                         <Video className={`w-4 h-4 ${uploadMode === 'streaming' ? 'text-cyan-400' : 'text-slate-400'}`} />
-                        <span>Option B — Adaptive Streaming</span>
+                        <span>Option B — Adaptive Streaming (Recommended for multi-GB)</span>
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">
-                        Watch-minute based adaptive bitrate streaming for smooth playback on any network
+                        Browser-to-Cloudflare direct upload (no Worker RAM limit) · Gated by watch-minute quota
                       </p>
                     </button>
                   </div>
+                  {uploadMode === 'private' && !r2DirectConfigured && (
+                    <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+                      <strong>Honest limit:</strong> Cloudflare Workers cannot buffer multi-GB uploads through RAM. To unlock direct-to-R2 multi-GB uploads, set these 4 secrets:{' '}
+                      <span className="font-mono text-amber-100">{r2MissingEnv.join(', ')}</span>. Meanwhile, use <strong>Option B — Adaptive Streaming</strong> for multi-GB course videos.
+                    </div>
+                  )}
                 </div>
 
                 {/* File Pickers */}
@@ -2179,7 +2286,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
                         <Film className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>{uploadMode === 'private' ? 'Video File (MP4 / WebM, max 100 MB)' : 'Video File (Adaptive Streaming)'}</span>
+                        <span>
+                          {uploadMode === 'private'
+                            ? (r2DirectConfigured ? 'Video File (MP4 / WebM, direct multi-GB)' : 'Video File (MP4 / WebM, proxy max 100 MB)')
+                            : 'Video File (Adaptive Streaming, multi-GB)'}
+                        </span>
                       </span>
                       {videoFile && (
                         <button
@@ -2565,13 +2676,32 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Date &amp; Time</label>
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-medium text-slate-300">Date &amp; Time</label>
+                          <span className="text-[10px] font-mono text-sky-300">{getLocalTzLabel()}</span>
+                        </div>
                         <input
                           type="datetime-local"
                           value={liveScheduleAt}
                           onChange={(e) => setLiveScheduleAt(e.target.value)}
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
                         />
+                        <div className="flex items-center gap-1.5 mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setLiveScheduleAt(toLocalDatetimeInput(new Date().toISOString()))}
+                            className="px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            Start Live Now
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLiveScheduleAt(toLocalDatetimeInput(new Date(Date.now() + 15 * 60 * 1000).toISOString()))}
+                            className="px-2 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 text-[10px] font-bold cursor-pointer"
+                          >
+                            +15 min
+                          </button>
+                        </div>
                       </div>
                     </div>
 
@@ -2641,7 +2771,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                 <div className="text-xs font-bold text-white truncate">{entry.title}</div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                                   <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">{subjName}</span>
-                                  <span>{entry.schedule_at ? entry.schedule_at.replace('T', ' ') : 'Unscheduled'}</span>
+                                  <span>{formatLocalSchedule(entry.schedule_at)}</span>
                                   {entry.replay_url && <span className="text-emerald-300">· Replay ready</span>}
                                   {entry.join_url && <span className="text-sky-300">· Join link set</span>}
                                 </div>

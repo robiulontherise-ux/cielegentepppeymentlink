@@ -483,6 +483,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form' | 'gadget'>('physical');
   const [paymentMode, setPaymentMode] = useState<'full_advance' | 'partial_advance' | 'full_cod'>('full_advance');
   const [productCategoryTag, setProductCategoryTag] = useState<string>('general');
+  const [customCategoryTags, setCustomCategoryTags] = useState<string[]>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('sa_custom_product_categories') : '';
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string' && x.trim()) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [addingCustomCat, setAddingCustomCat] = useState(false);
+  const [newCustomCatName, setNewCustomCatName] = useState('');
+  // Optional single-post / product coupon strictly scoped to this post's link_id
+  const [postCouponCode, setPostCouponCode] = useState('');
+  const [postCouponType, setPostCouponType] = useState<'percent' | 'fixed'>('percent');
+  const [postCouponValue, setPostCouponValue] = useState('');
+  const [postCouponMaxUses, setPostCouponMaxUses] = useState('');
+  const [postCouponExpiresAt, setPostCouponExpiresAt] = useState('');
   const [digitalSettings, setDigitalSettings] = useState<any>({ buttons: [] });
   // Inventory (3 ON/OFF controls) — completely separate from the courier settings.
   const [productStock, setProductStock] = useState<number>(-1);
@@ -1428,11 +1445,26 @@ ${defaultHomeContent}`
     setDeliveryZones({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120, custom_zones: [] });
     setVariantsList([]);
     setExpandedVariantIdx(null);
-    setCustomerFieldsList([
-      { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
-      { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
-      { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
-    ]);
+    setAddingCustomCat(false);
+    setNewCustomCatName('');
+    setPostCouponCode('');
+    setPostCouponType('percent');
+    setPostCouponValue('');
+    setPostCouponMaxUses('');
+    setPostCouponExpiresAt('');
+    setCustomerFieldsList(
+      designerSiteKind === 'edtech'
+        ? [
+            { name: 'customer_name', label: 'Your name (optional)', type: 'text', required: false, placeholder: 'Full name' },
+            { name: 'customer_phone', label: 'Phone number (optional)', type: 'tel', required: false, placeholder: '01XXXXXXXXX' },
+            { name: 'customer_email', label: 'Email (optional)', type: 'email', required: false, placeholder: 'student@example.com' },
+          ]
+        : [
+            { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+            { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+            { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+          ],
+    );
     setShowThumbnailShaper(false);
     setPostContent(`# New Admission Module
 
@@ -1548,6 +1580,15 @@ Write comprehensive lecture notes, problem sets, and key insights here.
         ...(s && typeof s === 'object' && s.stock !== undefined && s.stock !== '' ? { stock: Number(s.stock) } : {}),
       })) : [],
     })) : []);
+    const savedPostCoupon = editAny.post_coupon;
+    setPostCouponCode(String(savedPostCoupon?.code || ''));
+    setPostCouponType(savedPostCoupon?.type === 'fixed' ? 'fixed' : 'percent');
+    setPostCouponValue(savedPostCoupon?.value ? String(savedPostCoupon.value) : '');
+    setPostCouponMaxUses(savedPostCoupon?.max_uses ? String(savedPostCoupon.max_uses) : '');
+    setPostCouponExpiresAt(String(savedPostCoupon?.expires_at || ''));
+    setAddingCustomCat(false);
+    setNewCustomCatName('');
+    const isCourseLikePost = legacyType === 'digital' || Boolean(p.course_id) || designerSiteKind === 'edtech';
     setCustomerFieldsList(
       Array.isArray(editAny.customer_fields) && editAny.customer_fields.length > 0
         ? editAny.customer_fields.map((f: any) => ({
@@ -1558,11 +1599,17 @@ Write comprehensive lecture notes, problem sets, and key insights here.
             placeholder: String(f?.placeholder || ''),
             options: Array.isArray(f?.options) ? f.options.map(String) : undefined,
           }))
-        : [
-            { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
-            { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
-            { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
-          ],
+        : isCourseLikePost
+          ? [
+              { name: 'customer_name', label: 'Your name (optional)', type: 'text', required: false, placeholder: 'Full name' },
+              { name: 'customer_phone', label: 'Phone number (optional)', type: 'tel', required: false, placeholder: '01XXXXXXXXX' },
+              { name: 'customer_email', label: 'Email (optional)', type: 'email', required: false, placeholder: 'student@example.com' },
+            ]
+          : [
+              { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
+              { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
+              { name: 'customer_address', label: 'Delivery address', type: 'textarea', required: true, placeholder: 'House, road, area, district' },
+            ],
     );
     setShowVariantsPanel(Array.isArray(editAny.variants) && editAny.variants.length > 0);
     // Prompt 6: restore structured designer blocks/shape when this post
@@ -1712,6 +1759,18 @@ ${effectiveContent}`
       // No-Code KV fields (serial / course link / price / explicit SEO columns)
       serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
       course_id: courseId.trim() || undefined,
+      post_coupon: (() => {
+        const cleanCode = postCouponCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        const val = Number(postCouponValue);
+        if (!cleanCode || !(val > 0)) return undefined;
+        return {
+          code: cleanCode,
+          type: postCouponType,
+          value: postCouponType === 'percent' ? Math.min(val, 100) : val,
+          max_uses: postCouponMaxUses === '' ? 0 : Math.max(0, Math.trunc(Number(postCouponMaxUses) || 0)),
+          expires_at: postCouponExpiresAt.trim(),
+        };
+      })(),
       price: Number(postPrice) || 0,
       seo_title: seoTitle.trim(),
       seo_description: effectiveSummary,
@@ -1822,6 +1881,7 @@ ${effectiveContent}`
             delivery_zones: newOrUpdatedPost.delivery_zones,
             variants: newOrUpdatedPost.variants,
             customer_fields: newOrUpdatedPost.customer_fields,
+            post_coupon: (newOrUpdatedPost as any).post_coupon || null,
           },
           editingPost
             ? { category: (editingPost as any).category_slug || categorySlug, slug: editingPost.slug }
@@ -3210,63 +3270,6 @@ ${effectiveContent}`
               </button>
             </div>
 
-            {/* Default Home Page Settings */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-5">
-              <div>
-                <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-indigo-400"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
-                  Default Home Page
-                </h3>
-                <p className="text-xs text-slate-400 mt-1">Configure what shows before selecting any category.</p>
-              </div>
-
-              <label className="flex items-center gap-3 cursor-pointer p-3 bg-slate-800 rounded-xl border border-slate-700">
-                <input
-                  type="checkbox"
-                  checked={showDefaultHome}
-                  onChange={(e) => setShowDefaultHome(e.target.checked)}
-                  className="w-4 h-4 text-indigo-500 bg-slate-900 border-slate-700 rounded"
-                />
-                <div>
-                  <span className="text-sm font-semibold text-slate-200 block">Enable Default Landing Page</span>
-                  <span className="text-xs text-slate-400">Shows the content below instead of all posts on root URL</span>
-                </div>
-              </label>
-
-              {showDefaultHome && (
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-slate-300">Page Content (HTML/Rich Text)</label>
-                  <div className="bg-slate-50 text-slate-900 rounded-xl overflow-hidden min-h-[300px]">
-                    <Editor
-                      value={defaultHomeContent}
-                      onChange={(e) => setDefaultHomeContent(e.target.value)}
-                      className="w-full p-4 font-sans text-sm"
-                    >
-                      <Toolbar>
-                        <BtnBold />
-                        <BtnItalic />
-                        <BtnUnderline />
-                        <BtnStrikeThrough />
-                        <Separator />
-                        <BtnNumberedList />
-                        <BtnBulletList />
-                        <BtnLink />
-                        <BtnClearFormatting />
-                        <BtnStyles />
-                      </Toolbar>
-                    </Editor>
-                  </div>
-                  
-                  <button
-                    onClick={handleSaveSettingsSubmit}
-                    className="w-full py-2.5 mt-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold shadow-md shadow-indigo-500/20"
-                  >
-                    Save Landing Page
-                  </button>
-                </div>
-              )}
-            </div>
-
             {/* Brand (client-owned) coupons — BRAND_KV `coupons:{brand}`, never Neon */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 h-fit space-y-4">
               <div>
@@ -3551,6 +3554,9 @@ ${effectiveContent}`
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
                   />
+                  <p className="mt-1 text-[10px] text-slate-400 leading-snug">
+                    Used for the post URL, slug, and payment link name — visitors see what you design in the editor below.
+                  </p>
                 </div>
 
                 <div className={designerSiteKind === 'edtech' ? 'md:col-span-3' : 'md:col-span-4'}>
@@ -4138,7 +4144,11 @@ ${effectiveContent}`
                       setPostContent((prev) => prev + snippet);
                     }
                   } else {
-                    setPostContent((prev) => prev + '<br/>' + snippet + '<br/>');
+                    const cleanSnippet = snippet.trim();
+                    setPostContent((prev) => {
+                      const base = prev.trimEnd();
+                      return base ? `${base}\n\n${cleanSnippet}\n\n` : `${cleanSnippet}\n\n`;
+                    });
                   }
                   showNotice(notice);
                 };
@@ -4359,7 +4369,7 @@ ${effectiveContent}`
                           <Editor
                             value={postContent}
                             onChange={(e) => setPostContent(e.target.value)}
-                            className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[300px]"
+                            className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[300px] [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-xl [&_img]:my-2 [&_img]:block [&_video]:max-w-full [&_video]:rounded-xl"
                             style={{ minHeight: '300px' }}
                           >
                             <Toolbar>
@@ -4452,6 +4462,13 @@ ${effectiveContent}`
                                       }`}>
                                         {isVid ? 'Video' : isImg ? 'Image' : 'Text'}
                                       </span>
+                                      {isImg && (() => {
+                                        const srcMatch = /<img[^>]+src=["']([^"']+)["']/i.exec(blk);
+                                        const safeThumbSrc = srcMatch ? safeHttpsUrl(srcMatch[1]) : '';
+                                        return safeThumbSrc ? (
+                                          <img src={safeThumbSrc} alt="" className="w-8 h-6 rounded object-cover border border-slate-700 shrink-0" />
+                                        ) : null;
+                                      })()}
                                       <span className="truncate flex-1 text-slate-200">{label}</span>
                                       <button
                                         type="button"
@@ -4563,9 +4580,11 @@ ${effectiveContent}`
                                 Full Post Preview
                               </div>
                               <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3 max-h-[380px] overflow-y-auto text-slate-100">
-                                <h4 className="text-base font-bold text-white">
-                                  {postTitle || 'Your Post Title'}
-                                </h4>
+                                {!postContent.trim() && (
+                                  <h4 className="text-base font-bold text-white">
+                                    {postTitle || 'Your Post Title'}
+                                  </h4>
+                                )}
                                 {safeHttpsUrl(postVideoUrl) && (
                                   <div className="space-y-1.5">
                                     {isDirectVideoUrl(postVideoUrl) ? (
@@ -5058,29 +5077,80 @@ ${effectiveContent}`
                       )}
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Product Category <span className="text-rose-400">*</span>
-                      </label>
-                      <select
-                        value={productCategoryTag}
-                        onChange={(e) => {
-                          const cat = e.target.value;
-                          setProductCategoryTag(cat);
-                          if (cat === 'gadget') {
-                            setProductType('gadget');
-                          } else {
-                            setProductType(paymentMode === 'full_cod' ? 'just_form' : 'physical');
-                          }
-                        }}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-cyan-500"
-                      >
-                        <option value="general">General</option>
-                        <option value="fashion">Fashion &amp; Apparel</option>
-                        <option value="gadget">Gadget (Electronics)</option>
-                        <option value="beauty">Beauty &amp; Care</option>
-                        <option value="books">Books &amp; Stationery</option>
-                        <option value="other">Other</option>
-                      </select>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="text-xs font-semibold text-slate-300">
+                          Product Category <span className="text-rose-400">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setAddingCustomCat((v) => !v)}
+                          className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                        >
+                          {addingCustomCat ? 'Cancel' : '+ Custom Category'}
+                        </button>
+                      </div>
+                      {addingCustomCat ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            placeholder="e.g. Home Decor"
+                            value={newCustomCatName}
+                            onChange={(e) => setNewCustomCatName(e.target.value)}
+                            className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-cyan-500/50 text-slate-100 text-xs focus:ring-2 focus:ring-cyan-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const slugVal = newCustomCatName.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+                              if (!slugVal) return;
+                              setCustomCategoryTags((prev) => {
+                                const next = prev.includes(slugVal) ? prev : [...prev, slugVal];
+                                try { window.localStorage.setItem('sa_custom_product_categories', JSON.stringify(next)); } catch {}
+                                return next;
+                              });
+                              setProductCategoryTag(slugVal);
+                              setProductType(slugVal === 'gadget' ? 'gadget' : (paymentMode === 'full_cod' ? 'just_form' : 'physical'));
+                              setNewCustomCatName('');
+                              setAddingCustomCat(false);
+                              showNotice(`Added custom category "${slugVal}".`);
+                            }}
+                            className="px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      ) : (
+                        <select
+                          value={productCategoryTag}
+                          onChange={(e) => {
+                            const cat = e.target.value;
+                            setProductCategoryTag(cat);
+                            if (cat === 'gadget') {
+                              setProductType('gadget');
+                            } else {
+                              setProductType(paymentMode === 'full_cod' ? 'just_form' : 'physical');
+                            }
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-cyan-500"
+                        >
+                          <option value="general">General</option>
+                          <option value="fashion">Fashion &amp; Apparel</option>
+                          <option value="gadget">Gadget (Electronics)</option>
+                          <option value="beauty">Beauty &amp; Care</option>
+                          <option value="books">Books &amp; Stationery</option>
+                          {customCategoryTags.map((tag) => (
+                            <option key={tag} value={tag}>
+                              {tag.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                            </option>
+                          ))}
+                          {productCategoryTag && !['general', 'fashion', 'gadget', 'beauty', 'books', 'other', ...customCategoryTags].includes(productCategoryTag) && (
+                            <option value={productCategoryTag}>
+                              {productCategoryTag.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                            </option>
+                          )}
+                          <option value="other">Other</option>
+                        </select>
+                      )}
                       <p className="text-[11px] text-slate-500 mt-1">
                         Category is kept separate from Payment Mode.
                       </p>
@@ -5184,22 +5254,75 @@ ${effectiveContent}`
                   </div>
                 )}
 
-                {/* EdTech seat count — the same stock field, optional for digital/course posts */}
+                {/* EdTech seat count — optional, blank maps to unlimited (-1) */}
                 {productType === 'digital' && (
                   <div className="border-t border-slate-800 pt-6 space-y-3">
-                    <h4 className="font-semibold text-slate-200 text-sm">Seat count (optional)</h4>
-                    <p className="text-[11px] text-slate-500">
-                      EdTech কোর্সে সিট সংখ্যা দিন (-1 = unlimited)। স্টক শেষ হলে ভর্তি বন্ধ হবে।
+                    <h4 className="font-semibold text-slate-200 text-sm">Max Seats (optional — leave blank for unlimited)</h4>
+                    <p className="text-[11px] text-slate-400">
+                      Leave empty for unlimited enrollment. Enter a number (e.g. 100) to cap total seats.
                     </p>
                     <input
                       type="number"
-                      min="-1"
-                      value={productStock}
-                      onChange={(e) => setProductStock(e.target.value === '' ? ('' as any) : Math.trunc(Number(e.target.value)))}
-                      className="w-full md:w-48 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500"
+                      min="1"
+                      placeholder="Unlimited"
+                      value={Number(productStock) > 0 ? productStock : ''}
+                      onChange={(e) => setProductStock(e.target.value === '' ? -1 : Math.max(1, Math.trunc(Number(e.target.value))))}
+                      className="w-full md:w-56 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-100 focus:border-fuchsia-500 focus:ring-1 focus:ring-fuchsia-500"
                     />
                   </div>
                 )}
+
+                {/* Optional Single-Post / Product Coupon strictly scoped to this post's link_id */}
+                <div className="border-t border-slate-800 pt-5 space-y-3">
+                  <div>
+                    <h4 className="font-semibold text-slate-200 text-sm flex items-center gap-2">
+                      <Tag className="w-4 h-4 text-emerald-400" />
+                      <span>Single-Post / Product Coupon (optional)</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Strictly valid ONLY for this post&apos;s Payment Link (<span className="font-mono">{(editingPost as any)?.link_id || postSlug || 'link_id'}</span>). Enforced server-side alongside your Global Store Coupons.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="CODE (e.g. HSC20)"
+                      value={postCouponCode}
+                      onChange={(e) => setPostCouponCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 font-mono"
+                    />
+                    <select
+                      value={postCouponType}
+                      onChange={(e) => setPostCouponType(e.target.value === 'fixed' ? 'fixed' : 'percent')}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    >
+                      <option value="percent">Percent (%)</option>
+                      <option value="fixed">Flat (৳)</option>
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Value"
+                      value={postCouponValue}
+                      onChange={(e) => setPostCouponValue(e.target.value)}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Max uses (0=∞)"
+                      value={postCouponMaxUses}
+                      onChange={(e) => setPostCouponMaxUses(e.target.value)}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    />
+                    <input
+                      type="datetime-local"
+                      value={postCouponExpiresAt}
+                      onChange={(e) => setPostCouponExpiresAt(e.target.value)}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 col-span-2 md:col-span-1"
+                    />
+                  </div>
+                </div>
 
                 {productType === 'digital' && (
                   <div className="border-t border-slate-800 pt-6">
@@ -5838,9 +5961,22 @@ ${effectiveContent}`
                           + Add Field
                         </button>
                       </div>
-                      <p className="text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2">
-                        When a buyer clicks Buy Now, they fill in the selected fields below before the payment button appears.
-                      </p>
+                      <div className="text-[11px] text-emerald-200/95 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2.5 space-y-1 leading-relaxed">
+                        <p>
+                          <strong>Where Buy Now appears &amp; Invoice fields:</strong> On the published post page, buyers click <strong>Buy Now</strong> (or <strong>Buy / Access Course</strong>) and fill in the fields listed below before payment. Every submitted value is saved directly onto the order Invoice.
+                        </p>
+                        <p className="text-emerald-300/90">
+                          Active fields saved to Invoice:{' '}
+                          <span className="font-mono">
+                            {customerFieldsList.filter((f) => f.label.trim()).map((f) => f.label.trim() + (f.required ? '*' : '')).join(', ') || 'Direct Buy Now (no extra fields required)'}
+                          </span>
+                        </p>
+                        {productType === 'digital' && (
+                          <p className="text-cyan-200">
+                            Course checkout automatically requires student <strong>Sign In</strong> so the purchased course attaches cleanly to <span className="font-mono">/account/courses</span>. No shipping address is needed for digital/course posts.
+                          </p>
+                        )}
+                      </div>
                       <div className="space-y-2">
                         {customerFieldsList.map((cf, fi) => (
                           <div key={fi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">
