@@ -373,7 +373,7 @@ async function handleInvoiceCreate(request, env) {
   const invoiceNo = createInvoiceNo();
   const stamp = currentTimestamp();
   const couponCode = sanitizeText(body.value.coupon_code, 32).toUpperCase();
-  const deliveryZone = normalizeDeliveryZone(body.value.delivery_zone);
+  const deliveryZone = normalizeDeliveryZone(body.value.delivery_zone, paylink.delivery_fees?.custom_zones || paylink.delivery_zones?.custom_zones);
   const rawOrderItems = Array.isArray(body.value.order_items)
     ? body.value.order_items
     : (Array.isArray(body.value.items) ? body.value.items : null);
@@ -642,7 +642,7 @@ async function handleInvoiceQuote(request, env) {
     return jsonError(409, 'invoice_expired', 'This invoice is no longer editable.');
   }
 
-  const deliveryZone = normalizeDeliveryZone(value.delivery_zone);
+  const deliveryZone = normalizeDeliveryZone(value.delivery_zone, invoice.delivery_fees?.custom_zones);
   const couponCode = sanitizeText(value.coupon_code, 32).toUpperCase();
   const baseQuote = computeOrderBreakdown({
     productCategory: invoice.product_category,
@@ -856,7 +856,7 @@ async function handleCheckoutPage(request, env, parsed) {
         prefillItems = [];
       }
     }
-    const prefillZone = normalizeDeliveryZone(params.zone || params.delivery_zone || paylink.delivery_zone || '');
+    const prefillZone = normalizeDeliveryZone(params.zone || params.delivery_zone || paylink.delivery_zone || '', paylink.delivery_fees?.custom_zones || paylink.delivery_zones?.custom_zones);
 
     const body = renderStep1Page({
       paylink: publicPaylink(paylink),

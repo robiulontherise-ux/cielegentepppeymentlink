@@ -54,11 +54,17 @@ function makeR2(initial = {}) {
       const bytes = body instanceof ArrayBuffer ? Buffer.from(body) : Buffer.from(body);
       store.set(key, { bytes, httpMetadata: options.httpMetadata || {} });
     },
-    async get(key) {
+    async get(key, options = {}) {
       const item = store.get(key);
       if (!item) return null;
+      let bytes = item.bytes;
+      if (options && options.range && typeof options.range.offset === 'number') {
+        const start = options.range.offset;
+        const end = typeof options.range.length === 'number' ? start + options.range.length : bytes.length;
+        bytes = bytes.subarray(start, end);
+      }
       return {
-        body: item.bytes,
+        body: bytes,
         size: item.bytes.length,
         httpMetadata: item.httpMetadata || {},
         writeHttpMetadata(headers) {
@@ -121,6 +127,17 @@ test('handleAdminUpload accepts video/mp4 with paired thumbnail file under nc-si
 
   const served = await handleGetPublicMedia(env, body.key);
   assert.equal(served.status, 200);
+  assert.equal(served.headers.get('accept-ranges'), 'bytes');
+  assert.equal(served.headers.get('access-control-allow-origin'), '*');
+
+  const partial = await handleGetPublicMedia(
+    env,
+    body.key,
+    new Request(`https://nc-middle.example/api/nc/v1/media/${body.key}`, { headers: { range: 'bytes=0-1' } }),
+  );
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), 'bytes 0-1/4');
+  assert.equal((await partial.arrayBuffer()).byteLength, 2);
 });
 
 test('handleAdminUpload accepts video/webm with valid https thumbnail_url', async () => {
@@ -140,30 +157,33 @@ test('handleAdminUpload accepts video/webm with valid https thumbnail_url', asyn
   assert.equal(body.thumbnail_url, thumbUrl);
 });
 
-test('handleAdminUpload rejects video without thumbnail (400) or with unsafe thumbnail_url (400)', async () => {
+test('handleAdminUpload allows optional thumbnail (201) and still rejects unsafe thumbnail_url (400)', async () => {
   const env = makeEnv();
 
   const noThumb = new FormData();
   noThumb.append('file', new File([new Uint8Array([1, 2, 3])], 'promo.mp4', { type: 'video/mp4' }));
   const resNoThumb = await handleAdminUpload(uploadRequest(noThumb), env);
-  assert.equal(resNoThumb.status, 400);
+  assert.equal(resNoThumb.status, 201);
   const bodyNoThumb = await resNoThumb.json();
-  assert.match(bodyNoThumb.message, /thumbnail/i);
-  assert.equal(env.SITE_ASSETS.store.size, 0);
+  assert.equal(bodyNoThumb.ok, true);
+  assert.equal(bodyNoThumb.thumbnail_url, '');
+  assert.equal(bodyNoThumb.thumbnail_key, '');
+  assert.equal(env.SITE_ASSETS.store.size, 1);
 
+  const badEnv = makeEnv();
   const badUrl = new FormData();
   badUrl.append('file', new File([new Uint8Array([1, 2, 3])], 'promo.mp4', { type: 'video/mp4' }));
   badUrl.append('thumbnail_url', 'javascript:alert(1)');
-  const resBadUrl = await handleAdminUpload(uploadRequest(badUrl), env);
+  const resBadUrl = await handleAdminUpload(uploadRequest(badUrl), badEnv);
   assert.equal(resBadUrl.status, 400);
-  assert.equal(env.SITE_ASSETS.store.size, 0);
+  assert.equal(badEnv.SITE_ASSETS.store.size, 0);
 
   const dataUrl = new FormData();
   dataUrl.append('file', new File([new Uint8Array([1, 2, 3])], 'promo.mp4', { type: 'video/mp4' }));
   dataUrl.append('thumbnail_url', 'data:image/png;base64,iVBORw0KGgo=');
-  const resDataUrl = await handleAdminUpload(uploadRequest(dataUrl), env);
+  const resDataUrl = await handleAdminUpload(uploadRequest(dataUrl), badEnv);
   assert.equal(resDataUrl.status, 400);
-  assert.equal(env.SITE_ASSETS.store.size, 0);
+  assert.equal(badEnv.SITE_ASSETS.store.size, 0);
 });
 
 test('handleAdminUpload rejects oversized promo video (>25 MB) with 413 and bad thumbnail type with 415', async () => {

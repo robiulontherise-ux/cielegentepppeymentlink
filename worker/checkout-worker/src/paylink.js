@@ -137,9 +137,13 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
     body.product_category ?? body.productCategory ?? body.category,
     brandSiteType === 'edtech' ? 'edtech' : 'ecommerce',
   );
-  const deliveryZone = normalizeDeliveryZone(body.delivery_zone ?? body.deliveryZone);
-  const baseAmount = Math.round(amount * 100) / 100;
   const hasVariantsInput = Array.isArray(body.variants) && body.variants.length > 0;
+  const rawDeliveryZones = body.delivery_zones || (hasVariantsInput ? DEFAULT_VARIANT_DELIVERY_ZONES : body.delivery_fees);
+  const customZonesSource = Array.isArray(rawDeliveryZones?.custom_zones)
+    ? rawDeliveryZones.custom_zones
+    : (Array.isArray(body.delivery_fees?.custom_zones) ? body.delivery_fees.custom_zones : []);
+  const deliveryZone = normalizeDeliveryZone(body.delivery_zone ?? body.deliveryZone, customZonesSource);
+  const baseAmount = Math.round(amount * 100) / 100;
   const variantCfg = normalizeVariantConfig({
     slider_interval_ms: body.slider_interval_ms,
     sold_badge: body.sold_badge,
@@ -149,14 +153,18 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
     trust_points: body.trust_points,
     order_instructions: body.order_instructions,
     order_video_url: body.order_video_url,
-    delivery_zones: body.delivery_zones || (hasVariantsInput ? DEFAULT_VARIANT_DELIVERY_ZONES : body.delivery_fees),
+    delivery_zones: rawDeliveryZones,
     variants: body.variants,
     customer_fields: body.customer_fields || body.fields,
   }, baseAmount);
   const rawDeliveryFees = body.delivery_fees ?? body.deliveryFees ?? (
     hasVariantsInput ? { ...variantCfg.delivery_zones, free: 0 } : brand?.raw?.delivery_fees
   );
-  const deliveryFees = normalizeDeliveryFees(rawDeliveryFees);
+  const deliveryFees = normalizeDeliveryFees(
+    variantCfg.delivery_zones.custom_zones && !rawDeliveryFees?.custom_zones
+      ? { ...rawDeliveryFees, custom_zones: variantCfg.delivery_zones.custom_zones }
+      : rawDeliveryFees,
+  );
   const advanceAmountRaw = Number(body.advance_amount ?? body.advanceAmount ?? 0);
   const advanceAmount = Number.isFinite(advanceAmountRaw) && advanceAmountRaw >= 0
     ? Math.round(advanceAmountRaw * 100) / 100

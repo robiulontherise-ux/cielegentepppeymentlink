@@ -70,11 +70,53 @@ export function normalizeProductType(value, fallback = 'digital') {
   return PRODUCT_TYPES.includes(fallback) ? fallback : 'digital';
 }
 
+// Validates optional merchant-defined delivery zones (e.g. international/region).
+// Client-submitted fees are never trusted — fees always come from the stored zone list.
+export function normalizeCustomZones(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of input.slice(0, 20)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const label = String(entry.label ?? entry.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!label) continue;
+    const key = String(entry.key ?? label)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    if (!key || DELIVERY_ZONES.includes(key) || seen.has(key)) continue;
+    seen.add(key);
+    const feeRaw = Number(entry.fee ?? entry.charge ?? entry.amount ?? 0);
+    out.push({
+      key,
+      label,
+      fee: Number.isFinite(feeRaw) && feeRaw >= 0 ? roundMoney(feeRaw) : 0,
+    });
+  }
+  return out;
+}
+
 // An empty value is allowed (the customer has not picked a zone yet) so the
 // checkout can render the selector before a fee is applied.
-export function normalizeDeliveryZone(value) {
+export function normalizeDeliveryZone(value, customZones = []) {
   const zone = String(value ?? '').trim().toLowerCase();
-  return DELIVERY_ZONES.includes(zone) ? zone : '';
+  if (DELIVERY_ZONES.includes(zone)) return zone;
+  const list = Array.isArray(customZones) ? customZones : [];
+  if (zone && list.some((z) => String(z?.key || '').trim().toLowerCase() === zone)) {
+    return zone;
+  }
+  return '';
+}
+
+export function resolveDeliveryZoneLabel(zone, customZones = []) {
+  if (!zone) return '';
+  if (DELIVERY_ZONE_LABELS[zone]) return DELIVERY_ZONE_LABELS[zone];
+  const matched = (Array.isArray(customZones) ? customZones : []).find(
+    (z) => String(z?.key || '').trim().toLowerCase() === zone,
+  );
+  return matched ? String(matched.label || zone) : zone;
 }
 
 export function normalizeDeliveryFees(input) {
@@ -87,14 +129,21 @@ export function normalizeDeliveryFees(input) {
       ? roundMoney(numeric)
       : DEFAULT_DELIVERY_FEES[zone];
   }
+  const customZones = normalizeCustomZones(source.custom_zones);
+  if (customZones.length > 0) out.custom_zones = customZones;
   return out;
 }
 
 // Delivery is only ever charged for a physical product with a chosen zone.
-export function deliveryFeeFor({ productType, deliveryZone, deliveryFees, courierCharge = 0 }) {
+export function deliveryFeeFor({ productType, deliveryZone, deliveryFees, customZones = null, courierCharge = 0 }) {
   if (normalizeProductType(productType) === 'digital') return 0;
-  const zone = normalizeDeliveryZone(deliveryZone);
-  if (zone) return normalizeDeliveryFees(deliveryFees)[zone];
+  const zones = normalizeCustomZones(customZones !== null ? customZones : deliveryFees?.custom_zones);
+  const zone = normalizeDeliveryZone(deliveryZone, zones);
+  if (zone) {
+    if (DELIVERY_ZONES.includes(zone)) return normalizeDeliveryFees(deliveryFees)[zone];
+    const matched = zones.find((z) => z.key === zone);
+    if (matched) return matched.fee;
+  }
   return roundMoney(courierCharge || 0);
 }
 
@@ -136,6 +185,7 @@ export function computeOrderBreakdown({
   courierCharge = 0,
   deliveryZone = '',
   deliveryFees = DEFAULT_DELIVERY_FEES,
+  customZones = null,
   advanceAmount = 0,
   directAmount = null,
   coupon = null,
@@ -144,8 +194,9 @@ export function computeOrderBreakdown({
   const type = normalizeProductType(productType);
   const price = roundMoney(productPrice || 0);
   const isDigital = type === 'digital';
-  const zone = isDigital ? '' : normalizeDeliveryZone(deliveryZone);
-  const fee = deliveryFeeFor({ productType: type, deliveryZone: zone, deliveryFees, courierCharge });
+  const resolvedCustomZones = normalizeCustomZones(customZones !== null ? customZones : deliveryFees?.custom_zones);
+  const zone = isDigital ? '' : normalizeDeliveryZone(deliveryZone, resolvedCustomZones);
+  const fee = deliveryFeeFor({ productType: type, deliveryZone: zone, deliveryFees, customZones: resolvedCustomZones, courierCharge });
   const subtotal = roundMoney(price + fee);
   const couponResult = couponDiscountFor(coupon, subtotal);
   const discount = couponResult.ok ? couponResult.discount : 0;
@@ -174,12 +225,13 @@ export function computeOrderBreakdown({
     codDue = net;
   }
 
+  const zoneLabel = zone ? resolveDeliveryZoneLabel(zone, resolvedCustomZones) : '';
   const couponCode = couponResult.ok ? String(coupon.code || '').trim().toUpperCase() : '';
   const lines = [{ key: 'product_price', label: 'Product price', amount: price }];
   if (!isDigital) {
     lines.push({
       key: 'delivery_fee',
-      label: zone ? `Delivery fee (${DELIVERY_ZONE_LABELS[zone]})` : 'Delivery fee',
+      label: zoneLabel ? `Delivery fee (${zoneLabel})` : 'Delivery fee',
       amount: fee,
     });
   }
@@ -196,7 +248,7 @@ export function computeOrderBreakdown({
     product_type: type,
     product_price: price,
     delivery_zone: zone,
-    delivery_zone_label: zone ? DELIVERY_ZONE_LABELS[zone] : '',
+    delivery_zone_label: zoneLabel,
     delivery_hidden: isDigital,
     delivery_fee: fee,
     coupon_code: couponCode,

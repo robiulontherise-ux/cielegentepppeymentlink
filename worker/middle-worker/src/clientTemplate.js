@@ -45,6 +45,7 @@ export const DEFAULT_DESIGN = Object.freeze({
   noticeBold: false,
   noticeFontStyle: 'sans',
   postStyle: 'seamless',
+  edtechCarousel: false,
   footerNote: '',
   primaryColor: '#10b981',
   bgColor: '#050505',
@@ -411,6 +412,7 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     noticeBold: parseBool(pickBranding('notice_bold', 'noticeBold'), fallback.noticeBold === true),
     noticeFontStyle: safeFontStyle(pickBranding('notice_font_style', 'noticeFontStyle'), fallback.noticeFontStyle || 'sans'),
     postStyle: safePostStyle(pickBranding('post_style', 'postStyle'), fallback.postStyle || 'seamless'),
+    edtechCarousel: parseBool(pickBranding('edtech_carousel', 'edtechCarousel'), fallback.edtechCarousel === true),
     footerNote: safeClearableText(input.footerNote, fallback.footerNote, 120),
     primaryColor: safeHex(pickBranding('primary_color', 'primaryColor'), fallback.primaryColor),
     bgColor: safeHex(pickBranding('bg_color', 'bgColor'), fallback.bgColor),
@@ -870,6 +872,7 @@ function getThemeDesign(env) {
     noticeBold: parseBool(d.noticeBold ?? d.notice_bold, false),
     noticeFontStyle: safeFontStyleLocal(d.noticeFontStyle ?? d.notice_font_style),
     postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
+    edtechCarousel: parseBool(d.edtechCarousel ?? d.edtech_carousel, false),
     footerNote: d.footerNote || '',
     primaryColor: safeColor(d.primaryColor, '#10b981'),
     bgColor: safeColor(d.bgColor, '#050505'),
@@ -1178,9 +1181,19 @@ function renderCards(posts, emptyMessage, design) {
   const list = publicPosts(posts);
   if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
   const styleClass = (design && design.postStyle === 'boxed') ? 'grid-boxed' : 'grid-seamless';
-  return '<div class="grid ' + styleClass + '">' + list.map((post, index) => {
+  const carouselClass = (design && design.edtechCarousel === true) ? ' grid-carousel' : '';
+  return '<div class="grid ' + styleClass + carouselClass + '">' + list.map((post, index) => {
     const thumb = postThumb(post);
-    return '<a class="card" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
+    const cardAnimMap = {
+      'fade-up': ' sa-card-fade-up',
+      'slide-left': ' sa-card-slide-left',
+      'slide-right': ' sa-card-slide-right',
+      'hover-lift': ' sa-card-hover-lift',
+      'zoom-soft': ' sa-card-zoom-soft',
+      'glow-border': ' sa-card-glow-border',
+    };
+    const cardAnimCls = cardAnimMap[String(post.card_animation || '').toLowerCase()] || '';
+    return '<a class="card' + cardAnimCls + '" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
       + '<div class="thumb">' + (thumb
         ? '<img src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" loading="lazy" />'
         : '<span class="thumb-fallback">' + escHtml(String(post.title || '?').slice(0, 1)) + '</span>') + '</div>'
@@ -1476,9 +1489,45 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.social-link:hover{opacity:1;border-color:var(--primary)}'
     + '.post-box{background:var(--card);border:1px solid rgba(255,255,255,.08);border-radius:var(--radius-card);padding:24px;max-width:780px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
     + '.post-cover{width:100%;max-height:380px;object-fit:cover;border-radius:calc(var(--radius-card) / 1.6);margin-bottom:18px}'
-    + '.post-video{width:100%;max-width:100%;display:block;margin-bottom:18px;background:#000}'
+    + '.post-video{width:100%;max-width:100%;display:block;margin-bottom:18px;background:#000;object-fit:contain}'
     + '.post-ext-video{margin:0 0 18px;padding:12px 14px;border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);background:rgba(255,255,255,.03)}'
     + '.post-ext-video a{color:var(--primary);text-decoration:underline;word-break:break-all}'
+    + '.sa-video-embed{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:calc(var(--radius-card) / 1.4);background:#000;margin-bottom:10px}'
+    + '.sa-video-embed iframe{position:absolute;inset:0;width:100%;height:100%;border:0}'
+    + '.sa-video-details{margin:14px 0;border:1px solid rgba(255,255,255,.14);border-radius:var(--radius-card);background:rgba(255,255,255,.03);overflow:hidden}'
+    + '.sa-video-details summary{cursor:pointer;padding:11px 16px;font-weight:700;font-size:.92rem;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px}'
+    + '.sa-video-details summary::-webkit-details-marker{display:none}'
+    + '.sa-video-details summary::after{content:"\\25BE";opacity:.75;transition:transform .2s ease}'
+    + '.sa-video-details[open] summary::after{transform:rotate(180deg)}'
+    + '.sa-video-details-body{padding:0 16px 16px;border-top:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:10px;font-size:.9rem;line-height:1.55}'
+    + '@keyframes sa-fade-in{from{opacity:0}to{opacity:1}}'
+    + '@keyframes sa-slide-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}'
+    + '@keyframes sa-slide-left{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:translateX(0)}}'
+    + '@keyframes sa-slide-right{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:translateX(0)}}'
+    + '@keyframes sa-soft-pulse{0%,100%{opacity:1}50%{opacity:.62}}'
+    + '@keyframes sa-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}'
+    + '.sa-anim-fade{animation:sa-fade-in .7s ease both}'
+    + '.sa-anim-slide-up{animation:sa-slide-up .65s cubic-bezier(.22,.61,.36,1) both}'
+    + '.sa-anim-slide-left{animation:sa-slide-left .65s cubic-bezier(.22,.61,.36,1) both;display:inline-block}'
+    + '.sa-anim-slide-right{animation:sa-slide-right .65s cubic-bezier(.22,.61,.36,1) both;display:inline-block}'
+    + '.sa-anim-pulse{animation:sa-soft-pulse 2.4s ease-in-out infinite}'
+    + '.sa-anim-shimmer{background-image:linear-gradient(90deg,currentColor 0%,#34d399 45%,#38bdf8 55%,currentColor 100%);background-size:220% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sa-shimmer 3.6s linear infinite}'
+    + '.sa-card-fade-up{animation:sa-slide-up .55s cubic-bezier(.22,.61,.36,1) both}'
+    + '.sa-card-slide-left{animation:sa-slide-left .55s cubic-bezier(.22,.61,.36,1) both}'
+    + '.sa-card-slide-right{animation:sa-slide-right .55s cubic-bezier(.22,.61,.36,1) both}'
+    + '.sa-card-hover-lift{transition:transform .24s ease,box-shadow .24s ease}.sa-card-hover-lift:hover{transform:translateY(-6px);box-shadow:0 16px 32px -12px rgba(0,0,0,.45)}'
+    + '.sa-card-zoom-soft .thumb img{transition:transform .35s ease}.sa-card-zoom-soft:hover .thumb img{transform:scale(1.05)}'
+    + '.sa-card-glow-border{transition:border-color .25s ease,box-shadow .25s ease}.sa-card-glow-border:hover{border-color:rgba(52,211,153,.65);box-shadow:0 0 0 1px rgba(52,211,153,.35),0 10px 28px -10px rgba(16,185,129,.3)}'
+    + '.grid.grid-carousel{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:14px;padding-bottom:10px;-webkit-overflow-scrolling:touch}'
+    + '.grid.grid-carousel>.card{flex:0 0 min(290px,82vw);scroll-snap-align:start}'
+    + '.sa-video-btn-details{margin:12px 0;display:block}'
+    + '.sa-video-btn-details summary{display:inline-flex;align-items:center;gap:8px;cursor:pointer;list-style:none;font-weight:700;border-radius:10px;border:0}'
+    + '.sa-video-btn-details summary::-webkit-details-marker{display:none}'
+    + '.sa-video-btn-body{margin-top:10px;border-radius:12px;overflow:hidden;border:1px solid rgba(255,255,255,.12);padding:8px;background:rgba(0,0,0,.22)}'
+    + '.live-item{padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:12px;margin-top:10px;background:rgba(255,255,255,.02)}'
+    + '.live-countdown{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86rem;padding:4px 10px;border-radius:8px;background:rgba(56,189,248,.14);color:#7dd3fc;font-weight:700}'
+    + '.live-wait-note{margin:6px 0 0;font-size:.86rem;opacity:.85}'
+    + '@media (prefers-reduced-motion:reduce){.sa-anim-fade,.sa-anim-slide-up,.sa-anim-slide-left,.sa-anim-slide-right,.sa-anim-pulse,.sa-anim-shimmer,.sa-card-fade-up,.sa-card-slide-left,.sa-card-slide-right,.sa-card-hover-lift,.sa-card-zoom-soft .thumb img,.sa-card-glow-border{animation:none!important;transition:none!important;transform:none!important}}'
     + '.vx-wrap{margin:16px 0 22px;display:flex;flex-direction:column;gap:16px}'
     + '.vx-gallery{position:relative;overflow:hidden;border-radius:var(--radius-card);border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.02)}'
     + '.vx-track{display:flex;transition:transform .42s cubic-bezier(.22,.61,.36,1);will-change:transform}'
@@ -1806,6 +1855,9 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<div><label>Show Hero Heading on Home</label><select name="showHeroHeading">'
     + '<option value="false"' + (design.showHeroHeading !== true ? ' selected' : '') + '>OFF (No duplicate heading)</option>'
     + '<option value="true"' + (design.showHeroHeading === true ? ' selected' : '') + '>ON (Show site name hero)</option></select></div>'
+    + '<div><label>Horizontal Carousel Row (Slide Left/Right)</label><select name="edtechCarousel">'
+    + '<option value="false"' + (design.edtechCarousel !== true ? ' selected' : '') + '>OFF (Standard Grid)</option>'
+    + '<option value="true"' + (design.edtechCarousel === true ? ' selected' : '') + '>ON (Smooth Horizontal Slide Row)</option></select></div>'
     + '<div><label>Tagline <button type="button" class="btn-ghost" data-clear-input="tagline" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="tagline" value="' + escHtml(design.tagline) + '" placeholder="Optional" /></div>'
     + '</div>'
     + '<div style="margin-bottom:10px;padding:10px;border:1px solid rgba(255,255,255,.08);border-radius:8px"><div style="font-weight:600;margin-bottom:6px;font-size:.88rem">Full Page Background</div><div class="grid2">'
@@ -2801,12 +2853,13 @@ function renderLockedPage(design, loginHref, siteType, message, userInfo, hostna
 }
 
 function renderCourseVideo(course) {
-  if (course.video_uid) {
-    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(course.video_uid)
+  const streamRef = course.video_playback_token || course.video_uid;
+  if (streamRef) {
+    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Course video"></iframe>';
   }
   if (course.video_url) {
-    return '<video class="course-video" controls preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
+    return '<video class="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
   }
   return '<div class="empty">Video will be added by the teacher.</div>';
 }
@@ -2839,6 +2892,7 @@ function renderQuotaCard() {
     + '<div><strong>Video storage / delivery</strong><div class="quota-bar"><span id="videoBar"></span></div><p class="hint" id="videoText">Loading…</p></div>'
     + '<div><strong>Live class minutes</strong><div class="quota-bar"><span id="liveBar"></span></div><p class="hint" id="liveText">Loading…</p></div>'
     + '</div>'
+    + '<div style="margin-top:10px"><strong>Private R2 storage</strong><div class="quota-bar"><span id="r2Bar"></span></div><p class="hint" id="r2Text">Loading…</p></div>'
     + '<div class="row" id="topupButtons" style="margin-top:12px"></div>'
     + '<p class="hint" id="quotaMsg"></p></div>';
 }
@@ -2875,12 +2929,13 @@ function renderCourseAdminPanel(course) {
 }
 
 function lessonVideoHtml(lesson) {
-  if (lesson.video_uid) {
-    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(lesson.video_uid)
+  const streamRef = lesson.video_playback_token || lesson.video_uid;
+  if (streamRef) {
+    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Lesson video"></iframe>';
   }
   if (lesson.video_url) {
-    return '<video class="course-video" controls preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
+    return '<video class="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
   }
   return '';
 }
@@ -2938,6 +2993,41 @@ function renderCoursePage(options) {
     : (stateView.can_join_live && live.join_url
       ? '<button class="btn-primary" type="button" data-join-live-btn>Join Live Class</button>'
       : '<button class="btn-ghost" type="button" disabled>' + (stateView.archived ? 'Live classes closed (archived)' : 'Join Live Class (not available yet)') + '</button>');
+  const liveList = Array.isArray(course.live_classes) && course.live_classes.length > 0
+    ? course.live_classes
+    : ((live.title || live.schedule_at || live.join_url || live.has_join || live.replay_url)
+        ? [{ id: 'live-1', subject_id: '', title: live.title || 'Live Class', schedule_at: live.schedule_at || '', join_url: live.join_url || '', has_join: Boolean(live.has_join || live.join_url), replay_url: live.replay_url || '', placeholder: live.placeholder || '' }]
+        : []);
+  const subjectNameById = {};
+  (Array.isArray(course.subjects) ? course.subjects : []).forEach((subj) => {
+    if (subj && subj.id) subjectNameById[String(subj.id)] = String(subj.name || subj.id);
+  });
+  const liveItemsHtml = liveList.length
+    ? liveList.map((entry, idx) => {
+        const lid = String(entry.id || ('live-' + (idx + 1)));
+        const subjLabel = entry.subject_id && subjectNameById[entry.subject_id] ? subjectNameById[entry.subject_id] : '';
+        const hasJoin = Boolean(entry.join_url || entry.has_join);
+        const safeReplay = entry.replay_url ? safeUrl(entry.replay_url) : '';
+        const joinControl = admin && entry.join_url
+          ? '<a class="btn-primary" href="' + escHtml(safeUrl(entry.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class (admin)</a>'
+          : (stateView.can_join_live && hasJoin
+            ? '<button class="btn-primary" type="button" data-join-live-btn data-live-id="' + escHtml(lid) + '">Join Live Class</button>'
+            : '<button class="btn-ghost" type="button" disabled>' + (stateView.archived ? 'Live classes closed (archived)' : 'Join Live Class (not available yet)') + '</button>');
+        const replayControl = safeReplay
+          ? '<a class="btn-ghost" href="' + escHtml(safeReplay) + '" target="_blank" rel="noopener noreferrer">Watch Replay</a>'
+          : '';
+        return '<div class="live-item" data-live-card data-schedule="' + escHtml(entry.schedule_at || '') + '">'
+          + '<p class="row"><strong>' + escHtml(entry.title || ('Live Session #' + (idx + 1))) + '</strong>'
+          + (subjLabel ? '<span class="pill">' + escHtml(subjLabel) + '</span>' : '')
+          + (entry.schedule_at ? '<span class="pill">' + escHtml(entry.schedule_at) + '</span>' : '<span class="pill">Not scheduled</span>')
+          + '<span class="live-countdown" data-live-countdown hidden></span>'
+          + '</p>'
+          + '<p class="live-wait-note" data-live-wait hidden>Live class has not started yet — please wait here.</p>'
+          + '<p class="row" style="margin-top:8px" data-live-actions>' + joinControl + replayControl + '</p>'
+          + (entry.placeholder ? '<p class="hint">' + escHtml(entry.placeholder) + '</p>' : '')
+          + '</div>';
+      }).join('')
+    : '<p class="row">' + schedule + joinHtml + '</p><p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p>';
   const telegramHtml = admin
     ? '<span class="pill">member_limit: ' + Number(telegram.member_limit || 1) + ' · tg_used: ' + (telegram.tg_used === true ? 'true' : 'false') + '</span>'
     : (telegram.tg_used === true
@@ -2949,8 +3039,7 @@ function renderCoursePage(options) {
     + renderAccountNav(options.siteType, '/account/access')
     + renderCurriculum(course)
     + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course) + '</div>'
-    + '<div class="panel"><h2>Live Class</h2><p class="row">' + schedule + joinHtml + '</p>'
-    + '<p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p></div>'
+    + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
     + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Private Telegram</h2><p class="row">' + telegramHtml + '</p></div>'
     + (admin ? renderCourseAdminPanel(course) : '')
@@ -2986,8 +3075,12 @@ function buildCourseScript(course) {
     + 'var CURRICULUM = ' + curriculumJson + ';'
     + 'function say(id, text){var el=document.getElementById(id);if(el)el.textContent=text;}'
     + 'function postJson(path, payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
-    + 'var joinBtn=document.querySelector("[data-join-live-btn]");'
-    + 'if(joinBtn){joinBtn.addEventListener("click",function(){if(confirm("Join the live class now?")){joinBtn.textContent="Opening live class...";joinBtn.disabled=true;window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join";}});}'
+    + 'function parseScheduleTs(raw){var s=String(raw||"").trim();if(!s)return NaN;var norm=/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$/.test(s)?s:s.replace(" ","T");var t=Date.parse(norm);return isFinite(t)?t:NaN;}'
+    + 'function fmtCountdown(ms){var sec=Math.max(0,Math.floor(ms/1000));var d=Math.floor(sec/86400);var h=Math.floor((sec%86400)/3600);var m=Math.floor((sec%3600)/60);var s=sec%60;var p=[];if(d>0)p.push(d+"d");p.push((h<10&&d>0?"0":"")+h+"h");p.push((m<10?"0":"")+m+"m");p.push((s<10?"0":"")+s+"s");return p.join(" ");}'
+    + 'function updateLiveCountdowns(){var cards=document.querySelectorAll("[data-live-card]");var now=Date.now();cards.forEach(function(card){var raw=card.getAttribute("data-schedule")||"";var ts=parseScheduleTs(raw);var cd=card.querySelector("[data-live-countdown]");var wt=card.querySelector("[data-live-wait]");var jb=card.querySelector("[data-join-live-btn]");if(!isFinite(ts)){if(cd)cd.hidden=true;if(wt)wt.hidden=true;return;}var diff=ts-now;if(diff>0){if(cd){cd.hidden=false;cd.textContent="Starts in "+fmtCountdown(diff);}if(wt)wt.hidden=false;if(jb)jb.hidden=true;}else{if(cd){cd.hidden=false;cd.textContent="Live now";}if(wt)wt.hidden=true;if(jb)jb.hidden=false;}});}'
+    + 'updateLiveCountdowns();setInterval(updateLiveCountdowns,1000);'
+    + 'var joinBtns=document.querySelectorAll("[data-join-live-btn]");'
+    + 'joinBtns.forEach(function(btn){btn.addEventListener("click",function(){if(confirm("Join the live class now?")){var lid=btn.getAttribute("data-live-id")||"";btn.textContent="Opening live class...";btn.disabled=true;var qs=lid?"?live_id="+encodeURIComponent(lid):"";window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join"+qs;}});});'
     + 'var tg=document.getElementById("tgBtn");'
     + 'if(tg){tg.addEventListener("click",function(){say("tgMsg","Loading invite...");'
     + 'postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/telegram",{}).then(function(r){'
@@ -3073,13 +3166,13 @@ function buildCourseScript(course) {
     + 'else if(act==="live"){createLiveRoom(s,l);}'
     + '}'
     + 'function msg(s,l,text){var node=document.querySelector("[data-msg=\\""+s+"-"+l+"\\"]");if(node)node.textContent=text;}'
-    + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
+    + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;CURRICULUM.subjects[s].lessons[l].video_signed=r.data.signed_playback===true;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
     + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
     + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var lesson=CURRICULUM.subjects[s].lessons[l];var body=new FormData();if(kind==="notes"){body.append("notes",file);body.append("course_id",COURSE_ID);body.append("lesson_id",lesson.id||"");fetch("/admin/api/edtech/media-upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.notes_key=r.data.notes_key||r.data.notes_r2_key||"";lesson.notes_name=r.data.notes_name||file.name||"notes.pdf";lesson.notes_url="";renderCurriculumEditor();msg(s,l,"Private PDF/notes uploaded. Save curriculum.");});return;}body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.thumb_url=r.data.url;renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
     + 'function saveOrder(kind,subjectId){var payload=kind==="subjects"?{subjects:CURRICULUM.subjects.map(function(s){return s.id;})}:{subject_id:subjectId,lessons:(CURRICULUM.subjects.filter(function(s){return s.id===subjectId;})[0].lessons||[]).map(function(l){return l.id;})};postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID)+"/reorder",payload).then(function(r){say("curriculumMsg",r.ok?"Order saved.":(r.data.message||"Order save failed."));});}'
     + 'function saveCurriculum(){var payload={course_id:COURSE_ID,class_name:el("curClass").value,subject:el("curSubject").value,subjects:CURRICULUM.subjects,display:{lessons_per_page:el("curLessonsPerPage").value,subjects_per_page:el("curSubjectsPerPage").value}};say("curriculumMsg","Saving...");postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID),payload).then(function(r){say("curriculumMsg",r.ok?"Saved!":(r.data.message||"Save failed."));if(r.ok)setTimeout(function(){location.reload();},700);});}'
     + 'if(el("curriculumList")){el("addSubject").addEventListener("click",function(){CURRICULUM.subjects=CURRICULUM.subjects||[];CURRICULUM.subjects.push({id:"subject-"+(Date.now().toString(36)),name:"New subject",serial:CURRICULUM.subjects.length+1,lessons:[]});renderCurriculumEditor();});el("saveCurriculum").addEventListener("click",saveCurriculum);renderCurriculumEditor();}'
-    + 'function renderQuota(q){if(!q)return;if(el("videoBar"))el("videoBar").style.width=q.video_percent+"%";if(el("liveBar"))el("liveBar").style.width=q.live_percent+"%";if(el("videoText"))el("videoText").textContent=q.video_left+" of "+q.video_total+" minutes left"+(q.video_exhausted?" — Top-Up required":"");if(el("liveText"))el("liveText").textContent=q.live_left+" of "+q.live_total+" minutes left"+(q.live_exhausted?" — Top-Up required":"");var host=el("topupButtons");if(!host)return;host.innerHTML="";var groups=[["video",q.packages.video],["live",q.packages.live]];for(var g=0;g<groups.length;g++){for(var i=0;i<groups[g][1].length;i++){var pack=groups[g][1][i];var button=document.createElement("button");button.type="button";button.className="btn-ghost";button.textContent=pack.name+" — "+pack.price;button.setAttribute("data-topup-kind",groups[g][0]);button.setAttribute("data-topup-id",pack.id);button.addEventListener("click",function(e){topup(e.currentTarget.getAttribute("data-topup-kind"),e.currentTarget.getAttribute("data-topup-id"));});host.appendChild(button);}}}'
+    + 'function renderQuota(q){if(!q)return;if(el("videoBar"))el("videoBar").style.width=q.video_percent+"%";if(el("liveBar"))el("liveBar").style.width=q.live_percent+"%";if(el("r2Bar"))el("r2Bar").style.width=(q.r2_percent||0)+"%";if(el("videoText"))el("videoText").textContent=q.video_left+" of "+q.video_total+" minutes left"+(q.video_exhausted?" — Top-Up required":"");if(el("liveText"))el("liveText").textContent=q.live_left+" of "+q.live_total+" minutes left"+(q.live_exhausted?" — Top-Up required":"");if(el("r2Text"))el("r2Text").textContent="Used: "+(Number(q.r2_gb_used||0)).toFixed(2)+" GB / "+(Number(q.r2_gb_total||0)).toFixed(2)+" GB"+(q.r2_exhausted?" — Upgrade required":"");var host=el("topupButtons");if(!host)return;host.innerHTML="";var groups=[["video",q.packages.video],["live",q.packages.live]];for(var g=0;g<groups.length;g++){for(var i=0;i<groups[g][1].length;i++){var pack=groups[g][1][i];var button=document.createElement("button");button.type="button";button.className="btn-ghost";button.textContent=pack.name+" — "+pack.price;button.setAttribute("data-topup-kind",groups[g][0]);button.setAttribute("data-topup-id",pack.id);button.addEventListener("click",function(e){topup(e.currentTarget.getAttribute("data-topup-kind"),e.currentTarget.getAttribute("data-topup-id"));});host.appendChild(button);}}}'
     + 'function refreshQuota(){fetch("/admin/api/edtech/quota",{headers:{"x-requested-with":"nc-course"},credentials:"same-origin"}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok||!r.data.ok){say("quotaMsg",r.data.message||"Quota unavailable.");return;}renderQuota(r.data.quota);});}'
     + 'function topup(kind,packageId){say("quotaMsg","Creating top-up invoice...");postJson("/admin/api/edtech/topup",{kind:kind,package_id:packageId}).then(function(r){if(r.ok&&r.data.pay_url){var base=r.data.billing_base||"";window.open(base+r.data.pay_url,"_blank","noopener");say("quotaMsg","Top-up invoice "+r.data.invoice_no+" created.");}else{say("quotaMsg",r.data.message||"Top-up unavailable.");}});}'
     + 'if(el("quotaPanel")){refreshQuota();}'
@@ -3316,6 +3409,24 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
+    // Student Results summary — proxies score, pass_marks & pass/fail/pending status.
+    if (url.pathname === '/account/api/results') {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/results', {
+        method: 'GET',
+        headers: {
+          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          accept: 'application/json',
+        },
+      });
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
     // Exam engine (start / submit / result / leaderboard / report) — student's own JWT.
     if (url.pathname.startsWith('/account/api/exams/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
@@ -3499,8 +3610,43 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       }), 200, { 'cache-control': 'no-store' });
     }
 
-    // ---- My Courses (4 tabs) + Exams / Results shortcuts (same real page) ----
-    if (url.pathname === '/account/courses' || url.pathname === '/account/classes' || url.pathname === '/account/live-class' || url.pathname === '/account/exams' || url.pathname === '/account/results') {
+    // ---- Student Results page (/account/results) ----
+    if (url.pathname === '/account/results') {
+      if (!sessionToken) return Response.redirect(loginHref, 302);
+      const body = '<section class="hero"><h1>My Results</h1><p>Scores, pass marks, and status across your enrolled courses.</p></section>'
+        + renderAccountNav(siteType, '/account/results')
+        + '<div class="panel"><div id="resultsMsg" class="hint">Loading results...</div><div id="resultsList"></div></div>'
+        + '<script>(function(){'
+        + 'var list=document.getElementById("resultsList"),msg=document.getElementById("resultsMsg");'
+        + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+        + 'fetch("/account/api/results",{credentials:"same-origin",headers:{"x-requested-with":"nc-results"}})'
+        + '.then(function(r){return r.json().catch(function(){return {};});})'
+        + '.then(function(d){if(!d||!d.ok){msg.textContent=(d&&d.message)||"Could not load results.";return;}'
+        + 'var rows=Array.isArray(d.results)?d.results:[];msg.textContent=rows.length?rows.length+" exam(s)":"";'
+        + 'if(!rows.length){list.innerHTML="<div class=empty>No exam results yet.</div>";return;}'
+        + 'list.innerHTML=rows.map(function(r){var st=String(r.result_status||"pending").toLowerCase();'
+        + 'var badge=st==="pass"?"Pass":(st==="fail"?"Fail":(st==="completed"?"Completed":(st==="not_attempted"?"Not Attempted":"Pending")));'
+        + 'var score=r.score===null||r.score===undefined?"—":(r.score+" / "+(r.max_marks||0));'
+        + 'var pm=Number(r.pass_marks)>0?(" · Pass mark: "+r.pass_marks):"";'
+        + 'return "<div class=panel><h3>"+esc(r.exam_title)+"</h3><p class=hint>"+esc(r.course_title)+" · "+esc(String(r.mode||"mcq").toUpperCase())+pm+"</p><p class=row><span class=pill>Score: "+esc(score)+"</span><span class=pill>"+badge+"</span></p></div>";}).join("");})'
+        + '.catch(function(){msg.textContent="Network error. Please refresh.";});'
+        + '})();</script>';
+      return htmlResponse(renderLayout({
+        title: withSiteTitle('My Results', design, url.hostname),
+        hostname: url.hostname,
+        origin: url.origin,
+        design: design,
+        loginHref: loginHref,
+        activeUser: true,
+        userInfo: sessionInfo,
+        siteType: siteType,
+        noindex: true,
+        body: body,
+      }), 200, { 'cache-control': 'no-store' });
+    }
+
+    // ---- My Courses (4 tabs) + Exams shortcuts (same real page) ----
+    if (url.pathname === '/account/courses' || url.pathname === '/account/classes' || url.pathname === '/account/live-class' || url.pathname === '/account/exams') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
       return htmlResponse(renderMyCoursesPage({
         design: design,
@@ -3668,8 +3814,34 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           return false;
         }
       };
+      const getSafeVideoEmbedUrl = (val) => {
+        if (!val) return '';
+        try {
+          const u = new URL(val);
+          if (u.protocol !== 'https:') return '';
+          const h = u.hostname.toLowerCase().replace(/^www\./, '');
+          if (h === 'youtu.be') {
+            const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+            return /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? 'https://www.youtube-nocookie.com/embed/' + id : '';
+          }
+          if (h === 'youtube.com' || h === 'm.youtube.com') {
+            const v = u.searchParams.get('v');
+            if (v && /^[a-zA-Z0-9_-]{6,20}$/.test(v)) return 'https://www.youtube-nocookie.com/embed/' + v;
+            const em = /^\/(?:embed|shorts|live)\/([a-zA-Z0-9_-]{6,20})/.exec(u.pathname);
+            if (em) return 'https://www.youtube-nocookie.com/embed/' + em[1];
+          }
+          if (h === 'vimeo.com') {
+            const vm = /^\/(\d{5,15})/.exec(u.pathname);
+            if (vm) return 'https://player.vimeo.com/video/' + vm[1];
+          }
+          return '';
+        } catch (e) {
+          return '';
+        }
+      };
       const promoVideoUrl = safeHttpsOnly(post.video_url);
       const promoIsDirect = isDirectVideo(promoVideoUrl);
+      const promoEmbedUrl = !promoIsDirect ? getSafeVideoEmbedUrl(promoVideoUrl) : '';
       const promoPoster = safeHttpsOnly(post.video_thumbnail || thumb);
       const promoRadius = clampVideoRadius(post.video_radius);
       const promoVideoHtml = promoVideoUrl
@@ -3678,7 +3850,9 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
             + (promoPoster ? ' poster="' + escHtml(promoPoster) + '"' : '')
             + ' style="border-radius:' + promoRadius + 'px"'
             + ' src="' + escHtml(promoVideoUrl) + '"></video>'
-          : '<div class="post-ext-video"><a href="' + escHtml(promoVideoUrl) + '" target="_blank" rel="noopener noreferrer">' + escHtml(promoVideoUrl) + '</a></div>')
+          : '<div class="post-ext-video"><a href="' + escHtml(promoVideoUrl) + '" target="_blank" rel="noopener noreferrer">' + escHtml(promoVideoUrl) + '</a>'
+            + (promoEmbedUrl ? '<div class="sa-video-embed"><iframe src="' + escHtml(promoEmbedUrl) + '" title="Embedded video" loading="lazy" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>' : '')
+            + '</div>')
         : '';
       // Prompt 6 showcase blocks reference real catalog rows by slug. Resolve
       // them from the public posts index so cards show real title/price/rating
@@ -3721,10 +3895,21 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           )).filter((s) => s.size) : [],
         }));
         const zonesSrc = post.delivery_zones && typeof post.delivery_zones === 'object' ? post.delivery_zones : {};
+        const customZones = Array.isArray(zonesSrc.custom_zones)
+          ? zonesSrc.custom_zones
+              .filter((z) => z && z.key && z.label)
+              .slice(0, 20)
+              .map((z) => ({
+                key: String(z.key).trim().toLowerCase(),
+                label: String(z.label).trim().slice(0, 60),
+                fee: Number.isFinite(Number(z.fee)) && Number(z.fee) >= 0 ? Number(z.fee) : 0,
+              }))
+          : [];
         const zones = {
           inside_dhaka: Number.isFinite(Number(zonesSrc.inside_dhaka)) && Number(zonesSrc.inside_dhaka) >= 0 ? Number(zonesSrc.inside_dhaka) : 70,
           sub_dhaka: Number.isFinite(Number(zonesSrc.sub_dhaka)) && Number(zonesSrc.sub_dhaka) >= 0 ? Number(zonesSrc.sub_dhaka) : 100,
           outside_dhaka: Number.isFinite(Number(zonesSrc.outside_dhaka)) && Number(zonesSrc.outside_dhaka) >= 0 ? Number(zonesSrc.outside_dhaka) : 120,
+          ...(customZones.length > 0 ? { custom_zones: customZones } : {}),
         };
         const cFields = Array.isArray(post.customer_fields) && post.customer_fields.length
           ? post.customer_fields.slice(0, 16)
@@ -3807,6 +3992,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + '<button type="button" class="vx-zone active" data-vx-zone="inside_dhaka">Inside Dhaka<strong>৳' + escHtml(String(zones.inside_dhaka)) + '</strong></button>'
           + '<button type="button" class="vx-zone" data-vx-zone="sub_dhaka">Sub-Dhaka<strong>৳' + escHtml(String(zones.sub_dhaka)) + '</strong></button>'
           + '<button type="button" class="vx-zone" data-vx-zone="outside_dhaka">Outside Dhaka<strong>৳' + escHtml(String(zones.outside_dhaka)) + '</strong></button>'
+          + customZones.map((cz) => '<button type="button" class="vx-zone" data-vx-zone="' + escHtml(cz.key) + '">' + escHtml(cz.label) + '<strong>৳' + escHtml(String(cz.fee)) + '</strong></button>').join('')
           + '</div></div>'
           + '<div class="vx-summary" id="sa-vx-summary">'
           + '<div class="vx-sum-row"><span>Item Subtotal</span><strong id="sa-vx-items-total">৳0</strong></div>'
@@ -3890,7 +4076,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + 'var rm=document.createElement("button");rm.type="button";rm.className="btn-ghost btn-sm";rm.textContent="Remove";'
           + 'rm.addEventListener("click",function(){cart.splice(ci,1);renderCart();});row.appendChild(rm);cartEl.appendChild(row);});renderMultiList();renderSummary();}'
           + 'function renderSummary(){var items=effectiveItems();var sub=0;items.forEach(function(it){sub+=(Number(it.unit_price)||0)*(Number(it.qty)||1);});'
-          + 'var fee=Number((cfg.delivery_zones||{})[zone]||0);var adv=Math.min(Number(cfg.advance_amount||0),sub+fee);var due=Math.max(0,sub+fee-adv);'
+          + 'var dz=cfg.delivery_zones||{};var fee=Number(dz[zone]);if(!isFinite(fee)){var cz=(dz.custom_zones||[]).find(function(x){return x&&x.key===zone;});fee=cz?Number(cz.fee||0):0;}var adv=Math.min(Number(cfg.advance_amount||0),sub+fee);var due=Math.max(0,sub+fee-adv);'
           + 'document.getElementById("sa-vx-items-total").textContent=fmt(sub);'
           + 'document.getElementById("sa-vx-delivery-fee").textContent=fmt(fee);'
           + 'document.getElementById("sa-vx-advance").textContent=fmt(adv);'

@@ -184,9 +184,12 @@ const Home: React.FC<HomeProps> = ({
                 5: 'lg:grid-cols-5',
                 6: 'lg:grid-cols-6',
               };
+              const isCarousel = siteSettings?.edtech_carousel === true && standardPosts.length > 1;
               const gridClasses = standardPosts.length === 1
                 ? "max-w-md mx-auto"
-                : `grid ${MOBILE_GRID[mobileCols]} md:grid-cols-2 ${DESKTOP_GRID[desktopCols]} gap-6`;
+                : (isCarousel
+                    ? "flex gap-5 overflow-x-auto snap-x snap-mandatory pb-3 -mx-1 px-1"
+                    : `grid ${MOBILE_GRID[mobileCols]} md:grid-cols-2 ${DESKTOP_GRID[desktopCols]} gap-6`);
 
               return (
                 <div className={gridClasses}>
@@ -194,9 +197,9 @@ const Home: React.FC<HomeProps> = ({
                     <div 
                       key={post.id}
                       onClick={() => onSelectPost(post)}
-                      className={isBoxed
+                      className={`${isCarousel ? 'min-w-[260px] sm:min-w-[300px] shrink-0 snap-start ' : ''}${isBoxed
                         ? "group flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-indigo-500/50 transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10"
-                        : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}
+                        : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}`}
                     >
                       {(post.show_thumbnail !== false) && (
                         <div className={`relative aspect-video overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>

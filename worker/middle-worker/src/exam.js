@@ -14,6 +14,7 @@
 //   - Teacher / admin Manual Override / Recheck.
 
 export const EXAM_MODES = Object.freeze(['mcq', 'offline']);
+export const EXAM_STATUSES = Object.freeze(['draft', 'published']);
 export const EXAM_EVAL_QUEUE = 'edtech-exam-eval-queue';
 export const EXAM_EVAL_QUEUES = Object.freeze(Array.from({ length: 8 }, (_, index) => `exam-eval-${index}`));
 // Shared failure sink: a failed Vision evaluation AND a failed billing / order notification
@@ -73,6 +74,11 @@ export function normalizeExamMode(value) {
   return EXAM_MODES.includes(mode) ? mode : 'mcq';
 }
 
+export function normalizeExamStatus(value, fallback = 'published') {
+  const status = String(value || '').trim().toLowerCase();
+  return EXAM_STATUSES.includes(status) ? status : fallback;
+}
+
 export function isMcqExam(exam) {
   return normalizeExamMode(exam?.mode) === 'mcq';
 }
@@ -107,6 +113,8 @@ export function normalizeExamGroup(raw, index = 0) {
     .map((question, questionIndex) => normalizeMcqQuestion(question, questionIndex))
     .filter(Boolean);
   const durationMins = int(raw.duration_mins, DEFAULT_OFFLINE_DURATION_MINS, 1440) || DEFAULT_OFFLINE_DURATION_MINS;
+  const passMarksRaw = num(raw.pass_marks, 0);
+  const passMarks = passMarksRaw > 0 ? Math.min(Math.round(passMarksRaw * 100) / 100, 10000) : 0;
   return {
     id: normalizeId(raw.id || raw.exam_id, `exam-${index + 1}`),
     title: text(raw.title || raw.name, 160) || `Exam ${index + 1}`,
@@ -115,6 +123,8 @@ export function normalizeExamGroup(raw, index = 0) {
     chapter: text(raw.chapter, 120),
     class_name: text(raw.class_name, 120),
     mode,
+    status: normalizeExamStatus(raw.status, 'published'),
+    pass_marks: passMarks,
     live_window_start: text(raw.live_window_start, 40),
     live_window_end: text(raw.live_window_end, 40),
     duration_mins: durationMins,
@@ -156,7 +166,7 @@ export function findExamGroup(courseExams, examId) {
 
 // `answers` is an array of selected option indexes (null/undefined = unanswered), one per
 // question in order. Negative marking only applies to a WRONG answer, never to a blank.
-export function gradeMcq(questions, answers = [], { negativeMark = 0 } = {}) {
+export function gradeMcq(questions, answers = [], { negativeMark = 0, passMarks = 0 } = {}) {
   const list = Array.isArray(questions) ? questions : [];
   const picked = Array.isArray(answers) ? answers : [];
   let total = 0;
@@ -188,6 +198,7 @@ export function gradeMcq(questions, answers = [], { negativeMark = 0 } = {}) {
     }
   });
   total = Math.round(total * 100) / 100;
+  const pm = Math.max(0, num(passMarks, 0));
   return {
     total_marks: total,
     max_marks: max,
@@ -196,8 +207,22 @@ export function gradeMcq(questions, answers = [], { negativeMark = 0 } = {}) {
     unanswered,
     total_questions: list.length,
     percent: max > 0 ? Math.round((Math.max(total, 0) / max) * 100) : 0,
+    ...(pm > 0 ? { pass_marks: pm, passed: total >= pm } : {}),
     per_question: perQuestion,
   };
+}
+
+export function evaluatePassStatus(attempt, exam) {
+  if (!attempt || typeof attempt !== 'object') return 'not_attempted';
+  const st = String(attempt.status || '').trim().toLowerCase();
+  if (st === 'queued' || st === 'pending' || st === 'processing' || st === 'evaluating' || st === 'grading' || st === 'in_progress') {
+    return 'pending';
+  }
+  const passMarks = Math.max(0, num(exam?.pass_marks, 0));
+  if (passMarks > 0) {
+    return num(attempt.total_marks, 0) >= passMarks ? 'pass' : 'fail';
+  }
+  return 'completed';
 }
 
 // ---------- Server-side anti-cheat session timer ----------

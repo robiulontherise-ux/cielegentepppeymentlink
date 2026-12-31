@@ -36,6 +36,8 @@ export interface Post {
   show_as_landing?: boolean;
   is_custom_page?: boolean;
   product_type?: 'physical' | 'digital' | 'just_form' | 'gadget';
+  product_category_tag?: string;
+  payment_mode?: 'full_advance' | 'partial_advance' | 'full_cod';
   // Inventory (3 ON/OFF controls) — kept separate from the courier settings.
   stock?: number;
   stock_auto_decrement?: boolean;
@@ -66,6 +68,7 @@ export interface Post {
   video_url?: string;
   video_thumbnail?: string;
   video_radius?: number;
+  card_animation?: string;
   summary?: string;
   tags?: string[];
   // No-Code Middle Worker KV fields
@@ -76,7 +79,6 @@ export interface Post {
   status?: 'published' | 'draft';
   show_on_home?: boolean;
   show_views?: boolean;
-  views_count?: number;
   seo_title?: string;
   seo_description?: string;
   seo_keywords?: string[];
@@ -122,6 +124,7 @@ export interface DeliveryZonesConfig {
   inside_dhaka: number;
   sub_dhaka: number;
   outside_dhaka: number;
+  custom_zones?: Array<{ key?: string; label: string; fee: number }>;
 }
 
 export interface CustomerFieldConfig {
@@ -211,6 +214,7 @@ export interface SiteSettings {
   notice_bold?: boolean;
   notice_font_style?: 'sans' | 'geometric' | 'display' | 'serif' | 'mono';
   post_style?: 'seamless' | 'boxed';
+  edtech_carousel?: boolean;
   primary_color: string;
   bg_color?: string;
   page_bg_mode?: 'solid' | 'linear' | 'radial';

@@ -8,7 +8,22 @@ import { ncGetSite, ncIsSiteConfigured, ncListCourses, ncPublishPost, ncUploadFi
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
-import { clampVideoRadius, isDirectVideoUrl, resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
+import {
+  CARD_ANIMATION_OPTIONS,
+  CardAnimationId,
+  TEXT_ANIMATION_OPTIONS,
+  TextAnimationId,
+  buildVideoButtonBlockHtml,
+  buildVideoDetailsBlockHtml,
+  cardAnimationClass,
+  clampVideoRadius,
+  getVideoEmbedUrl,
+  isDirectVideoUrl,
+  normalizeCardAnimation,
+  resolveSiteKind,
+  safeHttpsUrl,
+  sanitizePreviewHtml,
+} from '../lib/mediaUtils';
 import MediaHelper from './MediaHelper';
 import ShapeShifterUploader from '../../components/my-site/ShapeShifterUploader';
 import EdTechCoursesPanel from './EdTechCoursesPanel';
@@ -347,6 +362,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postStyle, setPostStyle] = useState<'seamless' | 'boxed'>(
     siteSettings?.post_style === 'boxed' ? 'boxed' : 'seamless'
   );
+  const [edtechCarousel, setEdtechCarousel] = useState<boolean>(
+    siteSettings?.edtech_carousel === true
+  );
   const [footerNote, setFooterNote] = useState(siteSettings?.footer_note || '');
   const [primaryColor, setPrimaryColor] = useState(siteSettings?.primary_color || '#10b981');
   const [bgColor, setBgColor] = useState(siteSettings?.bg_color || '#050505');
@@ -462,6 +480,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [availableCourses, setAvailableCourses] = useState<Array<{ course_id: string; title?: string; state?: string; status?: string }>>([]);
   const [customCourseIdMode, setCustomCourseIdMode] = useState(false);
   const [productType, setProductType] = useState<'physical' | 'digital' | 'just_form' | 'gadget'>('physical');
+  const [paymentMode, setPaymentMode] = useState<'full_advance' | 'partial_advance' | 'full_cod'>('full_advance');
+  const [productCategoryTag, setProductCategoryTag] = useState<string>('general');
   const [digitalSettings, setDigitalSettings] = useState<any>({ buttons: [] });
   // Inventory (3 ON/OFF controls) — completely separate from the courier settings.
   const [productStock, setProductStock] = useState<number>(-1);
@@ -469,7 +489,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [stockBlockWhenZero, setStockBlockWhenZero] = useState(true);
   const [lowStockAlert, setLowStockAlert] = useState(true);
   const [lowStockThreshold, setLowStockThreshold] = useState<number>(5);
-  // Gadget authenticity (mandatory for product_type "gadget").
+  // Gadget authenticity (mandatory when product category is "gadget").
   const [authenticityType, setAuthenticityType] = useState<'original' | 'master_copy' | 'copy' | ''>('');
   // KV post serial (1..n inside the category) + optional EdTech course_id link.
   const [postSerial, setPostSerial] = useState<number | ''>('');
@@ -479,7 +499,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [postVideoUrl, setPostVideoUrl] = useState('');
   const [postVideoThumbnail, setPostVideoThumbnail] = useState('');
   const [postVideoRadius, setPostVideoRadius] = useState<number>(0);
-  // Phase 3 Multi-Variant Product Gallery, BD Delivery Zones & Customer Fields (1 main link_id).
+  const [insideImages, setInsideImages] = useState<string[]>([]);
+  const [textAnimChoice, setTextAnimChoice] = useState<TextAnimationId>('none');
+  const [cardAnimation, setCardAnimation] = useState<CardAnimationId>('none');
+  const [dragBlockIdx, setDragBlockIdx] = useState<number | null>(null);
+  const [showVideoDetailsBuilder, setShowVideoDetailsBuilder] = useState(false);
+  const [vdAsButton, setVdAsButton] = useState(false);
+  const [vdLabel, setVdLabel] = useState('Watch Video & Details');
+  const [vdBtnColor, setVdBtnColor] = useState('#10b981');
+  const [vdBtnSize, setVdBtnSize] = useState<'sm' | 'md' | 'lg'>('md');
+  const [vdDetails, setVdDetails] = useState('');
+  const [vdVideoUrl, setVdVideoUrl] = useState('');
+  // Phase 3 Multi-Variant Product Gallery, BD + International Delivery Zones & Customer Fields (1 main link_id).
   const [showVariantsPanel, setShowVariantsPanel] = useState(false);
   const [sliderIntervalMs, setSliderIntervalMs] = useState<number>(3000);
   const [soldBadge, setSoldBadge] = useState('');
@@ -490,8 +521,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [orderInstructionsText, setOrderInstructionsText] = useState('');
   const [orderVideoUrl, setOrderVideoUrl] = useState('');
   const [advanceAmount, setAdvanceAmount] = useState<number>(0);
-  const [deliveryZones, setDeliveryZones] = useState<DeliveryZonesConfig>({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120 });
+  const [deliveryZones, setDeliveryZones] = useState<DeliveryZonesConfig>({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120, custom_zones: [] });
   const [variantsList, setVariantsList] = useState<ProductVariant[]>([]);
+  const [expandedVariantIdx, setExpandedVariantIdx] = useState<number | null>(null);
   const [customerFieldsList, setCustomerFieldsList] = useState<CustomerFieldConfig[]>([
     { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
     { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
@@ -662,6 +694,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           : 'sans'
       );
       setPostStyle(siteSettings.post_style === 'boxed' ? 'boxed' : 'seamless');
+      setEdtechCarousel(siteSettings.edtech_carousel === true);
       setFooterNote(siteSettings.footer_note || '');
       setPrimaryColor(siteSettings.primary_color || '#10b981');
       setBgColor(siteSettings.bg_color || '#050505');
@@ -747,6 +780,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       notice_bold: noticeBold,
       notice_font_style: noticeFontStyle,
       post_style: postStyle,
+      edtech_carousel: edtechCarousel,
       primary_color: primaryColor,
       bg_color: bgColor,
       page_bg_mode: bgMode,
@@ -1178,10 +1212,16 @@ ${defaultHomeContent}`
     setDesignerNote(singleBlockId ? 'Regenerating this block (12 credits)…' : 'Generating your post draft (35 credits)…');
     try {
       const mediaRefs: string[] = [];
-      if (postThumbnail.trim()) mediaRefs.push(`Thumbnail/Image URL: ${postThumbnail.trim()}`);
+      if (postThumbnail.trim()) mediaRefs.push(`Cover Thumbnail URL: ${postThumbnail.trim()}`);
+      insideImages.forEach((imgUrl, idx) => {
+        if (imgUrl.trim()) mediaRefs.push(`Inside Image ${idx + 1} URL: ${imgUrl.trim()}`);
+      });
       if (postVideoUrl.trim()) mediaRefs.push(`Video URL: ${postVideoUrl.trim()}`);
+      if (postVideoThumbnail.trim() && postVideoThumbnail.trim() !== postThumbnail.trim()) {
+        mediaRefs.push(`Video Thumbnail URL: ${postVideoThumbnail.trim()}`);
+      }
       const enrichedPrompt = mediaRefs.length
-        ? `${designerPrompt.trim()}\n\nMedia references:\n${mediaRefs.join('\n')}`.trim()
+        ? `${designerPrompt.trim()}\n\nAttached media URLs (use these exact URLs where appropriate):\n${mediaRefs.join('\n')}`.trim()
         : designerPrompt;
       const data = await designerApi('/generate', {
         method: 'POST',
@@ -1191,7 +1231,9 @@ ${defaultHomeContent}`
           prompt: enrichedPrompt,
           title: postTitle.trim(),
           thumbnail: postThumbnail.trim() || undefined,
+          inside_images: insideImages.length ? insideImages : undefined,
           video_url: postVideoUrl.trim() || undefined,
+          video_thumbnail: postVideoThumbnail.trim() || undefined,
           language: 'en',
           category: categories.find((c) => c.id === postCategory)?.slug || 'general',
           block_id: singleBlockId,
@@ -1316,7 +1358,12 @@ ${defaultHomeContent}`
     setPostTitle('');
     setPostSlug('');
     setPostCategory(categories[0]?.id || '');
-    setPostThumbnail('https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=1200&q=80');
+    setPostThumbnail('');
+    setInsideImages([]);
+    setShowVideoDetailsBuilder(false);
+    setVdLabel('Watch Video & Details');
+    setVdDetails('');
+    setVdVideoUrl('');
     setShowDetailsBtn(true);
     setShowShareBtn(true);
     setShowThumbnail(true);
@@ -1330,7 +1377,9 @@ ${defaultHomeContent}`
     setSeoTitle('');
     setSeoDescription('');
     setSeoKeywords('');
-    setProductType('physical');
+    setProductType(designerSiteKind === 'edtech' ? 'digital' : 'physical');
+    setPaymentMode('full_advance');
+    setProductCategoryTag('general');
     setDigitalSettings({ buttons: [] });
     setProductStock(-1);
     setStockAutoDecrement(true);
@@ -1345,6 +1394,11 @@ ${defaultHomeContent}`
     setPostVideoUrl('');
     setPostVideoThumbnail('');
     setPostVideoRadius(0);
+    setCardAnimation('none');
+    setDragBlockIdx(null);
+    setVdAsButton(false);
+    setVdBtnColor('#10b981');
+    setVdBtnSize('md');
     setShowSettingsPanel(false);
     setShowSeoPanel(false);
     setShowProductPanel(false);
@@ -1358,8 +1412,9 @@ ${defaultHomeContent}`
     setOrderInstructionsText('');
     setOrderVideoUrl('');
     setAdvanceAmount(0);
-    setDeliveryZones({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120 });
+    setDeliveryZones({ inside_dhaka: 70, sub_dhaka: 100, outside_dhaka: 120, custom_zones: [] });
     setVariantsList([]);
+    setExpandedVariantIdx(null);
     setCustomerFieldsList([
       { name: 'customer_name', label: 'Your name', type: 'text', required: true, placeholder: 'Full name' },
       { name: 'customer_phone', label: 'Phone number', type: 'tel', required: true, placeholder: '01XXXXXXXXX' },
@@ -1408,7 +1463,22 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setShowSeoPanel(false);
     setShowProductPanel(false);
     setShowThumbnailShaper(false);
-    setProductType(p.product_type || 'physical');
+    const legacyType = p.product_type || 'physical';
+    const editAnyEarly: any = p as any;
+    setProductType(legacyType);
+    setProductCategoryTag(
+      String(editAnyEarly.product_category_tag || (legacyType === 'gadget' ? 'gadget' : 'general')).toLowerCase()
+    );
+    const savedPm = String(editAnyEarly.payment_mode || '').toLowerCase();
+    if (savedPm === 'full_advance' || savedPm === 'partial_advance' || savedPm === 'full_cod') {
+      setPaymentMode(savedPm);
+    } else if (legacyType === 'just_form') {
+      setPaymentMode('full_cod');
+    } else if (Number(editAnyEarly.advance_amount) > 0) {
+      setPaymentMode('partial_advance');
+    } else {
+      setPaymentMode('full_advance');
+    }
     setDigitalSettings(p.digital_settings || { buttons: [] });
     setProductStock(typeof p.stock === 'number' ? p.stock : -1);
     setStockAutoDecrement(p.stock_auto_decrement !== false);
@@ -1425,6 +1495,14 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostVideoUrl(String(editAny.video_url ?? editAny.digital_settings?.video_url ?? ''));
     setPostVideoThumbnail(String(editAny.video_thumbnail ?? editAny.digital_settings?.video_thumbnail ?? ''));
     setPostVideoRadius(clampVideoRadius(editAny.video_radius ?? editAny.digital_settings?.video_radius ?? 0));
+    setInsideImages([]);
+    setCardAnimation(normalizeCardAnimation(editAny.card_animation ?? editAny.digital_settings?.card_animation));
+    setExpandedVariantIdx(null);
+    setShowVideoDetailsBuilder(false);
+    setVdAsButton(false);
+    setVdBtnColor('#10b981');
+    setVdBtnSize('md');
+    setVdVideoUrl('');
     setSliderIntervalMs(typeof editAny.slider_interval_ms === 'number' ? editAny.slider_interval_ms : 3000);
     setSoldBadge(String(editAny.sold_badge || ''));
     setStockStatus(editAny.stock_status === 'low_stock' || editAny.stock_status === 'out_of_stock' ? editAny.stock_status : 'in_stock');
@@ -1438,6 +1516,13 @@ Write comprehensive lecture notes, problem sets, and key insights here.
       inside_dhaka: Number(editAny.delivery_zones?.inside_dhaka ?? 70),
       sub_dhaka: Number(editAny.delivery_zones?.sub_dhaka ?? 100),
       outside_dhaka: Number(editAny.delivery_zones?.outside_dhaka ?? 120),
+      custom_zones: Array.isArray(editAny.delivery_zones?.custom_zones)
+        ? editAny.delivery_zones.custom_zones.map((z: any) => ({
+            ...(z?.key ? { key: String(z.key) } : {}),
+            label: String(z?.label || ''),
+            fee: Math.max(0, Number(z?.fee) || 0),
+          }))
+        : [],
     });
     setVariantsList(Array.isArray(editAny.variants) ? editAny.variants.map((v: any) => ({
       id: String(v?.id || ''),
@@ -1507,25 +1592,27 @@ Write comprehensive lecture notes, problem sets, and key insights here.
       return;
     }
 
+    const isPhysicalFlow = productType !== 'digital';
+    const isGadgetCategory = isPhysicalFlow && productCategoryTag === 'gadget';
+    const effectiveProductType: 'physical' | 'digital' | 'just_form' | 'gadget' = !isPhysicalFlow
+      ? 'digital'
+      : (isGadgetCategory ? 'gadget' : (paymentMode === 'full_cod' ? 'just_form' : 'physical'));
+
     // Gadget products must always declare Original / Master Copy / Copy before publishing.
-    if (productType === 'gadget' && !authenticityType) {
+    if (isGadgetCategory && !authenticityType) {
       showNotice('Gadget প্রোডাক্টে Original / Master Copy / Copy অবশ্যই নির্বাচন করতে হবে।');
       return;
     }
     // E-commerce physical/gadget products must carry a stock number (0 = out of stock,
     // -1 = unlimited). EdTech digital/course posts use the same field as a seat count.
-    if ((productType === 'physical' || productType === 'gadget') && (productStock === '' || Number.isNaN(Number(productStock)))) {
+    if (isPhysicalFlow && (productStock === '' || Number.isNaN(Number(productStock)))) {
       showNotice('স্টক (Stock) সংখ্যা দিন — ০ মানে স্টক শেষ, -১ মানে আনলিমিটেড।');
       return;
     }
-    // Uploaded direct MP4/WebM promo videos require a valid https:// thumbnail image.
+    // Video thumbnail is optional — use explicit video poster or cover thumbnail if set.
     const trimmedVideoUrl = postVideoUrl.trim();
     const effectiveVideoThumb = safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail);
     const clampedVideoRadius = clampVideoRadius(postVideoRadius);
-    if (trimmedVideoUrl && isDirectVideoUrl(trimmedVideoUrl) && !effectiveVideoThumb) {
-      showNotice('A thumbnail image URL is required before saving an uploaded promo video.');
-      return;
-    }
 
     // Normal mode with designer blocks: serialize the structured blocks
     // into the post body so every storefront (incl. plain-text fallback)
@@ -1564,14 +1651,16 @@ ${effectiveContent}`
       slug: postSlug.trim() || `post-${Date.now()}`,
       content: finalContent,
       category_id: validCategory as any,
-      thumbnail: postThumbnail.trim() || 'https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=1200&q=80',
+      thumbnail: postThumbnail.trim(),
       created_at: editingPost?.created_at || new Date().toISOString(),
       updated_at: new Date().toISOString(),
       views_count: editingPost?.views_count || 1,
       format_type: isLiveCode ? 'code' : 'standard',
       code_language: isLiveCode ? (codeLanguage || 'live_html') : undefined,
       is_custom_page: isCustomPage,
-      product_type: productType,
+      product_type: effectiveProductType,
+      product_category_tag: isPhysicalFlow ? productCategoryTag : undefined,
+      payment_mode: isPhysicalFlow ? paymentMode : 'full_advance',
       digital_settings: {
         ...(digitalSettings || { buttons: [] }),
         sync_to_social_agent: syncToSocialAgent,
@@ -1598,8 +1687,8 @@ ${effectiveContent}`
       stock_block_when_zero: stockBlockWhenZero,
       low_stock_alert: lowStockAlert,
       low_stock_threshold: Math.max(1, Number(lowStockThreshold) || 5),
-      // Gadget authenticity badge (mandatory for product_type "gadget").
-      authenticity_type: productType === 'gadget' ? authenticityType : undefined,
+      // Gadget authenticity badge (mandatory when product category is "gadget").
+      authenticity_type: isGadgetCategory ? authenticityType : undefined,
       show_details_btn: showDetailsBtn,
       show_share_btn: showShareBtn,
       show_thumbnail: showThumbnail,
@@ -1618,8 +1707,8 @@ ${effectiveContent}`
       status: postStatus,
       show_on_home: showOnHome,
       show_views: showViews,
-      views_count: editingPost?.views_count,
       slider_interval_ms: sliderIntervalMs,
+      card_animation: cardAnimation,
       sold_badge: soldBadge.trim() || undefined,
       stock_status: stockStatus,
       show_trust_accordion: showTrustAccordion,
@@ -1627,11 +1716,21 @@ ${effectiveContent}`
       trust_points: trustPointsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
       order_instructions: orderInstructionsText.trim() || undefined,
       order_video_url: safeHttpsUrl(orderVideoUrl) || undefined,
-      advance_amount: Math.max(0, Number(advanceAmount) || 0),
+      advance_amount: paymentMode === 'partial_advance' ? Math.max(0, Number(advanceAmount) || 0) : (paymentMode === 'full_cod' ? 0 : Math.max(0, Number(advanceAmount) || 0)),
       delivery_zones: {
         inside_dhaka: Math.max(0, Number(deliveryZones.inside_dhaka) || 0),
         sub_dhaka: Math.max(0, Number(deliveryZones.sub_dhaka) || 0),
         outside_dhaka: Math.max(0, Number(deliveryZones.outside_dhaka) || 0),
+        ...(() => {
+          const cleanCustom = (Array.isArray(deliveryZones.custom_zones) ? deliveryZones.custom_zones : [])
+            .map((z) => ({
+              label: String(z?.label || '').trim().slice(0, 60),
+              fee: Math.max(0, Number(z?.fee) || 0),
+              ...(z?.key ? { key: String(z.key).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_') } : {}),
+            }))
+            .filter((z) => z.label.length > 0);
+          return cleanCustom.length > 0 ? { custom_zones: cleanCustom } : {};
+        })(),
       },
       variants: variantsList
         .filter((v) => v.label.trim())
@@ -1674,13 +1773,15 @@ ${effectiveContent}`
             category: categorySlug,
             price: Number(postPrice) || 0,
             thumb_url: newOrUpdatedPost.thumbnail,
-            product_type: productType,
+            product_type: effectiveProductType,
+            product_category_tag: isPhysicalFlow ? productCategoryTag : undefined,
+            payment_mode: isPhysicalFlow ? paymentMode : 'full_advance',
             stock: Number(productStock),
             stock_auto_decrement: stockAutoDecrement,
             stock_block_when_zero: stockBlockWhenZero,
             low_stock_alert: lowStockAlert,
             low_stock_threshold: Math.max(1, Number(lowStockThreshold) || 5),
-            authenticity_type: productType === 'gadget' ? authenticityType : '',
+            authenticity_type: isGadgetCategory ? authenticityType : '',
             seoTitle: seoTitle.trim(),
             seoDescription: effectiveSummary,
             seoKeywords: tagsArray,
@@ -1695,6 +1796,7 @@ ${effectiveContent}`
             video_url: trimmedVideoUrl || undefined,
             video_thumbnail: trimmedVideoUrl && effectiveVideoThumb ? effectiveVideoThumb : undefined,
             video_radius: clampedVideoRadius,
+            card_animation: cardAnimation,
             advance_amount: newOrUpdatedPost.advance_amount,
             slider_interval_ms: newOrUpdatedPost.slider_interval_ms,
             sold_badge: newOrUpdatedPost.sold_badge,
@@ -1935,7 +2037,7 @@ ${effectiveContent}`
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>Posts &amp; Pages ({posts.filter(p => !p.is_custom_page).length})</span>
+              <span>Posts ({posts.filter(p => !p.is_custom_page).length})</span>
             </button>
             <button
               onClick={() => setActiveTab('pages')}
@@ -2014,7 +2116,7 @@ ${effectiveContent}`
             <div className="flex items-center justify-between mb-4 flex-wrap gap-4">
               <div>
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <span>Posts &amp; Pages</span>
+                  <span>Posts</span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Public</span>
                 </h2>
                 <p className="text-xs text-slate-400">
@@ -2907,6 +3009,20 @@ ${effectiveContent}`
                     </select>
                   </div>
                 </div>
+                {designerSiteKind === 'edtech' && (
+                  <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 cursor-pointer">
+                    <span>
+                      <strong className="text-emerald-300">Horizontal Carousel / Slide Row</strong>
+                      <span className="block text-[10px] text-slate-400">Smooth horizontal scroll/slide row for course cards on desktop &amp; mobile.</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={edtechCarousel}
+                      onChange={(e) => setEdtechCarousel(e.target.checked)}
+                      className="accent-emerald-500 w-4 h-4 shrink-0"
+                    />
+                  </label>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
                     <span className="text-xs text-slate-200">Show Hero Heading on Home</span>
@@ -3528,6 +3644,9 @@ ${effectiveContent}`
                         </button>
                       </div>
                     )}
+                    <p className="mt-1.5 text-[11px] text-slate-400 leading-snug">
+                      Upload course videos, schedule live classes, and create exams in <strong className="text-emerald-300">Courses &amp; Videos</strong> — link the course here to publish its post/sales page.
+                    </p>
                   </div>
                 ) : (
                   <div className="md:col-span-1">
@@ -4011,6 +4130,8 @@ ${effectiveContent}`
                     disableExternalEffects={disableExternalEffects}
                     thumbnail={postThumbnail}
                     onThumbnailChange={setPostThumbnail}
+                    insideImages={insideImages}
+                    onInsideImagesChange={setInsideImages}
                     videoUrl={postVideoUrl}
                     onVideoUrlChange={setPostVideoUrl}
                     videoThumbnail={postVideoThumbnail}
@@ -4026,58 +4147,461 @@ ${effectiveContent}`
 
                 return (
                   <>
-                    {/* MODE 1: MANUAL (CLEAN WYSIWYG + UNIFIED MEDIA HELPER) */}
+                    {/* MODE 1: MANUAL (CLEAN WYSIWYG + TOP FORMATTING BAR + LIVE OUTPUT PREVIEW) */}
                     {editorMode === 'manual' && (
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         {unifiedMediaHelper('indigo')}
                         <div className="bg-slate-100 rounded-xl overflow-hidden border border-slate-800 text-slate-900 shadow-xl">
-                          <div className="bg-slate-200 border-b border-slate-300 px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between">
-                      <span>Visual Rich Text Editor (সরাসরি কালার, ফন্ট ও ইমেজ দিয়ে ফরম্যাট করুন)</span>
-                      <span className="text-[11px] text-slate-500 font-normal">What You See Is What You Get</span>
-                    </div>
-                    <Editor
-                      value={postContent}
-                      onChange={(e) => setPostContent(e.target.value)}
-                      className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[420px]"
-                      style={{ minHeight: '420px' }}
-                    >
-                      <Toolbar>
-                        <BtnBold />
-                        <BtnItalic />
-                        <BtnUnderline />
-                        <BtnStrikeThrough />
-                        <Separator />
-                        <input
-                          type="color"
-                          onChange={(e) => document.execCommand('foreColor', false, e.target.value)}
-                          title="Text Color"
-                          className="w-6 h-6 p-0 border-0 cursor-pointer bg-transparent"
-                        />
-                        <Separator />
-                        <select
-                          onChange={(e) => document.execCommand('fontSize', false, e.target.value)}
-                          className="text-xs border border-slate-300 rounded px-1 bg-white text-slate-700 h-6"
-                          title="Text Size"
-                        >
-                          <option value="">Size</option>
-                          <option value="2">Small</option>
-                          <option value="3">Normal</option>
-                          <option value="4">Medium</option>
-                          <option value="5">Large</option>
-                          <option value="6">X-Large</option>
-                          <option value="7">Huge</option>
-                        </select>
-                        <Separator />
-                        <BtnNumberedList />
-                        <BtnBulletList />
-                        <BtnLink />
-                        <BtnClearFormatting />
-                        <BtnStyles />
-                      </Toolbar>
-                    </Editor>
-                  </div>
-                </div>
-              )}
+                          {/* Compact Top Formatting Bar: Text Color, Text Animation, Post Card Animation, Video/Details */}
+                          <div className="bg-slate-200 border-b border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600">Visual Editor</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700" title="Apply text color to selected text">
+                                <span>Text Color</span>
+                                <input
+                                  type="color"
+                                  onChange={(e) => document.execCommand('foreColor', false, e.target.value)}
+                                  className="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer bg-white"
+                                />
+                              </label>
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                                <span>Give Animation</span>
+                                <select
+                                  value={textAnimChoice}
+                                  onChange={(e) => setTextAnimChoice(e.target.value as TextAnimationId)}
+                                  className="text-[11px] border border-slate-300 rounded-md px-1.5 py-1 bg-white text-slate-800"
+                                >
+                                  {TEXT_ANIMATION_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const opt = TEXT_ANIMATION_OPTIONS.find((item) => item.id === textAnimChoice);
+                                  if (!opt || !opt.className) {
+                                    showNotice('Choose an animation style first.');
+                                    return;
+                                  }
+                                  const selected = typeof window !== 'undefined' ? String(window.getSelection?.() || '').trim() : '';
+                                  const text = selected || 'Animated highlight text';
+                                  insertMediaSnippet(`<span class="${opt.className}">${text.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`, `${opt.label} animation applied.`);
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Apply
+                              </button>
+                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700" title="How the post card appears/hovers on the home grid">
+                                <span>Card Anim</span>
+                                <select
+                                  value={cardAnimation}
+                                  onChange={(e) => setCardAnimation(normalizeCardAnimation(e.target.value))}
+                                  className="text-[11px] border border-slate-300 rounded-md px-1.5 py-1 bg-white text-slate-800"
+                                >
+                                  {CARD_ANIMATION_OPTIONS.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>{opt.label}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVdVideoUrl((prev) => prev || postVideoUrl || '');
+                                  setShowVideoDetailsBuilder((v) => !v);
+                                }}
+                                className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold cursor-pointer flex items-center gap-1"
+                              >
+                                <Video className="w-3 h-3" />
+                                <span>+ Video / Details</span>
+                              </button>
+                            </div>
+                          </div>
+                          {showVideoDetailsBuilder && (
+                            <div className="bg-slate-900 border-b border-slate-700 p-3.5 text-slate-100 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-bold text-cyan-300">Insert Video / Details Block</span>
+                                <div className="flex items-center gap-3">
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={vdAsButton}
+                                      onChange={(e) => setVdAsButton(e.target.checked)}
+                                      className="accent-emerald-500"
+                                    />
+                                    <span>Display as Button</span>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowVideoDetailsBuilder(false)}
+                                    className="text-slate-400 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="grid sm:grid-cols-2 gap-2.5">
+                                <input
+                                  type="text"
+                                  value={vdLabel}
+                                  onChange={(e) => setVdLabel(e.target.value)}
+                                  placeholder={vdAsButton ? 'Button text (e.g. Watch Demo)' : 'Title (e.g. Watch Video & Details)'}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                                />
+                                <input
+                                  type="url"
+                                  value={vdVideoUrl}
+                                  onChange={(e) => setVdVideoUrl(e.target.value)}
+                                  placeholder="Video URL (uploaded MP4/WebM or YouTube/Vimeo)"
+                                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                                />
+                              </div>
+                              {vdAsButton ? (
+                                <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+                                  <label className="inline-flex items-center gap-1.5">
+                                    <span>Button Color</span>
+                                    <input
+                                      type="color"
+                                      value={vdBtnColor}
+                                      onChange={(e) => setVdBtnColor(e.target.value)}
+                                      className="w-6 h-6 p-0 rounded border border-slate-700 bg-slate-950 cursor-pointer"
+                                    />
+                                  </label>
+                                  <label className="inline-flex items-center gap-1.5">
+                                    <span>Button Size</span>
+                                    <select
+                                      value={vdBtnSize}
+                                      onChange={(e) => setVdBtnSize(e.target.value as 'sm' | 'md' | 'lg')}
+                                      className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-slate-100"
+                                    >
+                                      <option value="sm">Small (sm)</option>
+                                      <option value="md">Medium (md)</option>
+                                      <option value="lg">Large (lg)</option>
+                                    </select>
+                                  </label>
+                                </div>
+                              ) : (
+                                <textarea
+                                  rows={2}
+                                  value={vdDetails}
+                                  onChange={(e) => setVdDetails(e.target.value)}
+                                  placeholder="Optional short description or details revealed when clicked..."
+                                  className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                                />
+                              )}
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setShowVideoDetailsBuilder(false)}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const targetVid = vdVideoUrl || postVideoUrl;
+                                    if (vdAsButton) {
+                                      const btnHtml = buildVideoButtonBlockHtml({
+                                        label: vdLabel || 'Watch Video',
+                                        color: vdBtnColor,
+                                        size: vdBtnSize,
+                                        videoUrl: targetVid,
+                                        posterUrl: safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail),
+                                        radius: postVideoRadius,
+                                      });
+                                      if (!btnHtml) {
+                                        showNotice('Add a valid https:// video URL first.');
+                                        return;
+                                      }
+                                      insertMediaSnippet(`\n${btnHtml}\n`, 'Video button inserted.');
+                                    } else {
+                                      const block = buildVideoDetailsBlockHtml({
+                                        label: vdLabel,
+                                        details: vdDetails,
+                                        videoUrl: targetVid,
+                                        posterUrl: safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail),
+                                        radius: postVideoRadius,
+                                      });
+                                      insertMediaSnippet(`\n${block}\n`, 'Video / Details button block inserted.');
+                                    }
+                                    setShowVideoDetailsBuilder(false);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  {vdAsButton ? 'Insert Video Button' : 'Insert Block'}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          <Editor
+                            value={postContent}
+                            onChange={(e) => setPostContent(e.target.value)}
+                            className="w-full p-5 font-sans text-sm leading-relaxed focus:outline-none min-h-[300px]"
+                            style={{ minHeight: '300px' }}
+                          >
+                            <Toolbar>
+                              <BtnBold />
+                              <BtnItalic />
+                              <BtnUnderline />
+                              <BtnStrikeThrough />
+                              <Separator />
+                              <select
+                                onChange={(e) => document.execCommand('fontSize', false, e.target.value)}
+                                className="text-xs border border-slate-300 rounded px-1 bg-white text-slate-700 h-6"
+                                title="Text Size"
+                              >
+                                <option value="">Size</option>
+                                <option value="2">Small</option>
+                                <option value="3">Normal</option>
+                                <option value="4">Medium</option>
+                                <option value="5">Large</option>
+                                <option value="6">X-Large</option>
+                                <option value="7">Huge</option>
+                              </select>
+                              <Separator />
+                              <BtnNumberedList />
+                              <BtnBulletList />
+                              <BtnLink />
+                              <BtnClearFormatting />
+                              <BtnStyles />
+                            </Toolbar>
+                          </Editor>
+                        </div>
+
+                        {/* Reorderable Content Blocks (Move Up / Move Down + Drag-and-Drop + Image Animation) */}
+                        {(() => {
+                          const rawBlocks = postContent
+                            .split(/\n{2,}|(?=<(?:img|video|details|div\s+class="sa-video-embed")[^>]*>)/i)
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          if (rawBlocks.length < 2) return null;
+                          const commitReorder = (nextBlocks: string[]) => {
+                            setPostContent(nextBlocks.join('\n\n'));
+                          };
+                          const moveBlock = (from: number, to: number) => {
+                            if (to < 0 || to >= rawBlocks.length || from === to) return;
+                            const next = [...rawBlocks];
+                            const [item] = next.splice(from, 1);
+                            next.splice(to, 0, item);
+                            commitReorder(next);
+                          };
+                          const applyAnimToBlock = (idx: number) => {
+                            const opt = TEXT_ANIMATION_OPTIONS.find((item) => item.id === textAnimChoice);
+                            const next = [...rawBlocks];
+                            const stripped = next[idx]
+                              .replace(/^<(?:div|span)\s+class="sa-anim-[a-z-]+">([\s\S]*)<\/(?:div|span)>$/i, '$1');
+                            next[idx] = opt && opt.className
+                              ? `<div class="${opt.className}">${stripped}</div>`
+                              : stripped;
+                            commitReorder(next);
+                            showNotice(opt && opt.className ? `Applied ${opt.label} to block ${idx + 1}.` : `Cleared animation on block ${idx + 1}.`);
+                          };
+                          return (
+                            <div className="rounded-xl border border-slate-800 bg-slate-900/75 p-3 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-slate-200">Reorder Blocks ({rawBlocks.length})</span>
+                                <span className="text-[10px] text-slate-400">Drag rows or use Up / Down buttons · Click Animate to apply selected animation</span>
+                              </div>
+                              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                                {rawBlocks.map((blk, bi) => {
+                                  const isImg = /<img\b/i.test(blk);
+                                  const isVid = /<(?:video|iframe)\b/i.test(blk) || /sa-video-btn-details/i.test(blk);
+                                  const plain = blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+                                  const label = isVid ? 'Video block' : isImg ? 'Image block' : (plain.slice(0, 60) || 'Text block');
+                                  return (
+                                    <div
+                                      key={bi}
+                                      draggable
+                                      onDragStart={() => setDragBlockIdx(bi)}
+                                      onDragOver={(ev) => ev.preventDefault()}
+                                      onDrop={() => {
+                                        if (dragBlockIdx !== null) moveBlock(dragBlockIdx, bi);
+                                        setDragBlockIdx(null);
+                                      }}
+                                      onDragEnd={() => setDragBlockIdx(null)}
+                                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-grab active:cursor-grabbing ${
+                                        dragBlockIdx === bi ? 'border-indigo-500 bg-indigo-500/15' : 'border-slate-800 bg-slate-950/80'
+                                      }`}
+                                    >
+                                      <span className="font-mono text-[10px] text-slate-500 w-5">{bi + 1}.</span>
+                                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
+                                        isVid ? 'bg-cyan-500/15 text-cyan-300' : isImg ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-300'
+                                      }`}>
+                                        {isVid ? 'Video' : isImg ? 'Image' : 'Text'}
+                                      </span>
+                                      <span className="truncate flex-1 text-slate-200">{label}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => applyAnimToBlock(bi)}
+                                        className="px-1.5 py-0.5 rounded bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                                        title="Apply selected Give Animation style to this block"
+                                      >
+                                        Animate
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={bi === 0}
+                                        onClick={() => moveBlock(bi, bi - 1)}
+                                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold cursor-pointer disabled:opacity-35"
+                                        aria-label="Move block up"
+                                      >
+                                        ↑
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={bi === rawBlocks.length - 1}
+                                        onClick={() => moveBlock(bi, bi + 1)}
+                                        className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold cursor-pointer disabled:opacity-35"
+                                        aria-label="Move block down"
+                                      >
+                                        ↓
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        {productType !== 'digital' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-[11px] text-slate-300">
+                            <span>
+                              Selling a physical product? Upload multiple images in <strong>1. Product / Inside Images</strong> above, and add variants/sizes below.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowVariantsPanel(true)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/35 text-emerald-300 font-semibold cursor-pointer shrink-0"
+                            >
+                              Open Variants &amp; Sizes ({variantsList.length})
+                            </button>
+                          </div>
+                        )}
+
+                        {/* Live Output Preview (Card Preview + Full Post Preview) */}
+                        <div className="rounded-xl border border-slate-700/80 bg-slate-950/90 p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
+                              <Eye className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Live Output Preview</span>
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              Updates live as you type, style text, or insert media
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                            {/* Home Grid Card Preview */}
+                            <div className="lg:col-span-4 space-y-1.5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Card Preview {cardAnimation !== 'none' ? `(${CARD_ANIMATION_OPTIONS.find((o) => o.id === cardAnimation)?.label})` : ''}
+                              </div>
+                              <div
+                                key={`card-prev-${cardAnimation}`}
+                                className={`rounded-xl border border-slate-800 bg-slate-900 overflow-hidden ${cardAnimationClass(cardAnimation)}`}
+                              >
+                                <div className="aspect-[16/10] bg-slate-950 overflow-hidden flex items-center justify-center">
+                                  {(() => {
+                                    const cardImg =
+                                      safeHttpsUrl(postThumbnail)
+                                      || safeHttpsUrl(insideImages[0])
+                                      || safeHttpsUrl(variantsList[0]?.image_url)
+                                      || safeHttpsUrl(postVideoThumbnail);
+                                    return cardImg ? (
+                                      <img
+                                        src={cardImg}
+                                        alt={postTitle || 'Card preview'}
+                                        className="sa-card-media w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="text-2xl font-bold text-slate-600">
+                                        {(postTitle || 'P').slice(0, 1).toUpperCase()}
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
+                                <div className="p-3 space-y-1.5">
+                                  <div className="text-xs font-bold text-slate-100 line-clamp-2">
+                                    {postTitle || 'Your Post Title'}
+                                  </div>
+                                  <div className="text-xs font-semibold text-emerald-400">
+                                    {Number(postPrice) > 0 ? `৳${postPrice}` : 'Free'}
+                                  </div>
+                                  <div className="inline-flex px-2.5 py-1 rounded-md bg-emerald-600/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                    View Details
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Full Post Preview */}
+                            <div className="lg:col-span-8 space-y-1.5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Full Post Preview
+                              </div>
+                              <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3 max-h-[380px] overflow-y-auto text-slate-100">
+                                <h4 className="text-base font-bold text-white">
+                                  {postTitle || 'Your Post Title'}
+                                </h4>
+                                {safeHttpsUrl(postVideoUrl) && (
+                                  <div className="space-y-1.5">
+                                    {isDirectVideoUrl(postVideoUrl) ? (
+                                      <video
+                                        controls
+                                        playsInline
+                                        preload="metadata"
+                                        poster={safeHttpsUrl(postVideoThumbnail) || safeHttpsUrl(postThumbnail) || undefined}
+                                        src={safeHttpsUrl(postVideoUrl)}
+                                        style={{ borderRadius: `${clampVideoRadius(postVideoRadius)}px` }}
+                                        className="w-full max-h-56 bg-black block"
+                                      />
+                                    ) : getVideoEmbedUrl(postVideoUrl) ? (
+                                      <div
+                                        className="relative w-full aspect-video overflow-hidden bg-black"
+                                        style={{ borderRadius: `${clampVideoRadius(postVideoRadius) || 12}px` }}
+                                      >
+                                        <iframe
+                                          src={getVideoEmbedUrl(postVideoUrl)}
+                                          title="Video preview"
+                                          className="absolute inset-0 w-full h-full border-0"
+                                          loading="lazy"
+                                          allowFullScreen
+                                          referrerPolicy="strict-origin-when-cross-origin"
+                                        />
+                                      </div>
+                                    ) : null}
+                                    <label className="flex items-center gap-2 text-[10px] text-slate-400">
+                                      <span>Video Corners:</span>
+                                      <input
+                                        type="range"
+                                        min={0}
+                                        max={40}
+                                        step={1}
+                                        value={clampVideoRadius(postVideoRadius)}
+                                        onChange={(e) => setPostVideoRadius(clampVideoRadius(e.target.value))}
+                                        className="w-36 accent-cyan-500 cursor-pointer"
+                                      />
+                                      <span className="font-mono text-cyan-300">{clampVideoRadius(postVideoRadius)}px</span>
+                                    </label>
+                                  </div>
+                                )}
+                                {postContent.trim() ? (
+                                  <div
+                                    className="text-sm leading-relaxed space-y-2 [&_img]:max-w-full [&_img]:rounded-lg [&_video]:max-w-full [&_details]:border [&_details]:border-slate-700 [&_details]:rounded-lg [&_details]:p-2.5 [&_summary]:cursor-pointer [&_summary]:font-bold [&_a]:text-cyan-400 [&_a]:underline"
+                                    dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(postContent) }}
+                                  />
+                                ) : (
+                                  <p className="text-xs text-slate-500 italic">
+                                    Start writing or insert an image, video, or animated highlight to preview it here.
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
               {/* MODE 2: POST BY AI (UNIFIED COMMAND BAR + IMAGE URL + BLOCKS & PREVIEW) */}
               {editorMode === 'ai' && (
@@ -4094,6 +4618,9 @@ ${effectiveContent}`
                         Full {DESIGNER_CREDIT_FULL} credits · Single block {DESIGNER_CREDIT_BLOCK} credits · Saves as Draft first
                       </span>
                     </div>
+                    <p className="text-[11px] text-cyan-300/90">
+                      Upload images/videos in Media Helper first to get permanent links (or paste external YouTube/social video links). Add an optional poster thumbnail on EdTech sites.
+                    </p>
                     <textarea
                       value={designerPrompt}
                       onChange={(e) => setDesignerPrompt(e.target.value)}
@@ -4323,6 +4850,12 @@ ${effectiveContent}`
               {editorMode === 'code' && (
                 <div className="space-y-3">
                   {unifiedMediaHelper('cyan')}
+                  <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-lg px-3.5 py-2.5 text-[11px] text-cyan-100 leading-relaxed">
+                    Preparing HTML/CSS with another AI or by hand? Upload your images and videos here first to get permanent links (or use external YouTube/social video links). Add an optional thumbnail if you want a poster image.
+                  </div>
+                  <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg px-3.5 py-2.5 text-[11px] text-amber-100 leading-relaxed">
+                    Do not hardcode fake prices or payment links in your HTML — your <strong>Buy Now</strong> button, multi-variant / size selector, and checked <strong>Customer Order Fields</strong> auto-attach from the post settings below.
+                  </div>
                   <div className="bg-slate-800 p-3.5 rounded-lg border border-slate-700 space-y-1">
                     <div className="text-xs font-bold text-cyan-300 flex items-center gap-2">
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
@@ -4423,40 +4956,118 @@ ${effectiveContent}`
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                  <button
-                    type="button"
-                    onClick={() => setProductType('physical')}
-                    className={`p-4 rounded-xl border text-left transition-all ${productType === 'physical' ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
-                  >
-                    <h4 className="font-semibold text-slate-200 text-sm">Physical Product</h4>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProductType('gadget')}
-                    className={`p-4 rounded-xl border text-left transition-all ${productType === 'gadget' ? 'border-amber-500 bg-amber-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
-                  >
-                    <h4 className="font-semibold text-slate-200 text-sm">Gadget (Electronics)</h4>
-                    <p className="text-[11px] text-slate-500 mt-1">Authenticity declaration required</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProductType('just_form')}
-                    className={`p-4 rounded-xl border text-left transition-all ${productType === 'just_form' ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
-                  >
-                    <h4 className="font-semibold text-slate-200 text-sm">Just Form (100% COD)</h4>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setProductType('digital')}
-                    className={`p-4 rounded-xl border text-left transition-all ${productType === 'digital' ? 'border-fuchsia-500 bg-fuchsia-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
-                  >
-                    <h4 className="font-semibold text-slate-200 text-sm">Digital / Course</h4>
-                  </button>
+                <div className="space-y-3">
+                  <div className="text-xs font-bold text-slate-300">What are you selling?</div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {designerSiteKind === 'edtech' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setProductType('digital')}
+                          className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${productType === 'digital' ? 'border-fuchsia-500 bg-fuchsia-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
+                        >
+                          <h4 className="font-semibold text-slate-100 text-sm">Course / Digital</h4>
+                          <p className="text-[11px] text-fuchsia-300/90 mt-1">Remember to pick/link the matching course in Settings above.</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProductType(productCategoryTag === 'gadget' ? 'gadget' : (paymentMode === 'full_cod' ? 'just_form' : 'physical'))}
+                          className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${productType !== 'digital' ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
+                        >
+                          <h4 className="font-semibold text-slate-200 text-sm">Physical Product</h4>
+                          <p className="text-[11px] text-slate-400 mt-1">Printed books, kits, gadgets, or shipped merchandise.</p>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setProductType(productCategoryTag === 'gadget' ? 'gadget' : (paymentMode === 'full_cod' ? 'just_form' : 'physical'))}
+                          className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${productType !== 'digital' ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
+                        >
+                          <h4 className="font-semibold text-slate-200 text-sm">Physical Product</h4>
+                          <p className="text-[11px] text-slate-400 mt-1">Apparel, gadgets, beauty, books, or any shipped item.</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProductType('digital')}
+                          className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${productType === 'digital' ? 'border-fuchsia-500 bg-fuchsia-500/10' : 'border-slate-800 bg-slate-950 hover:border-slate-700'}`}
+                        >
+                          <h4 className="font-semibold text-slate-200 text-sm">Digital / Course</h4>
+                          <p className="text-[11px] text-slate-400 mt-1">Instant digital delivery or course enrollment.</p>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                {/* Gadget authenticity — mandatory declaration + warning note */}
-                {productType === 'gadget' && (
+                {productType !== 'digital' && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Payment Mode <span className="text-rose-400">*</span>
+                      </label>
+                      <select
+                        value={paymentMode}
+                        onChange={(e) => {
+                          const pm = e.target.value as 'full_advance' | 'partial_advance' | 'full_cod';
+                          setPaymentMode(pm);
+                          if (productCategoryTag !== 'gadget') {
+                            setProductType(pm === 'full_cod' ? 'just_form' : 'physical');
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500"
+                      >
+                        <option value="full_advance">Full Advance</option>
+                        <option value="partial_advance">Partial Advance (Advance + COD)</option>
+                        <option value="full_cod">Full COD</option>
+                      </select>
+                      {paymentMode === 'partial_advance' && (
+                        <div className="mt-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">Advance Amount (৳)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            value={advanceAmount}
+                            onChange={(e) => setAdvanceAmount(Math.max(0, Number(e.target.value) || 0))}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Product Category <span className="text-rose-400">*</span>
+                      </label>
+                      <select
+                        value={productCategoryTag}
+                        onChange={(e) => {
+                          const cat = e.target.value;
+                          setProductCategoryTag(cat);
+                          if (cat === 'gadget') {
+                            setProductType('gadget');
+                          } else {
+                            setProductType(paymentMode === 'full_cod' ? 'just_form' : 'physical');
+                          }
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-sm focus:ring-2 focus:ring-cyan-500"
+                      >
+                        <option value="general">General</option>
+                        <option value="fashion">Fashion &amp; Apparel</option>
+                        <option value="gadget">Gadget (Electronics)</option>
+                        <option value="beauty">Beauty &amp; Care</option>
+                        <option value="books">Books &amp; Stationery</option>
+                        <option value="other">Other</option>
+                      </select>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Category is kept separate from Payment Mode.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Gadget authenticity — mandatory declaration + warning note when Gadget category is selected */}
+                {productType !== 'digital' && productCategoryTag === 'gadget' && (
                   <div className="border-t border-slate-800 pt-6 space-y-4">
                     <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
                       <p className="text-xs font-bold text-amber-300">⚠️ Gadget Authenticity Declaration</p>
@@ -4729,9 +5340,24 @@ ${effectiveContent}`
                       </div>
                     </div>
 
-                    {/* BD Delivery Zones */}
-                    <div className="space-y-2 border-t border-slate-800 pt-4">
-                      <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">BD Delivery Zones (৳)</h4>
+                    {/* BD + International Custom Delivery Zones */}
+                    <div className="space-y-3 border-t border-slate-800 pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Delivery Zones — BD &amp; Custom (৳)</h4>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const existing = Array.isArray(deliveryZones.custom_zones) ? deliveryZones.custom_zones : [];
+                            setDeliveryZones({
+                              ...deliveryZones,
+                              custom_zones: [...existing, { label: '', fee: 0 }],
+                            });
+                          }}
+                          className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                        >
+                          + Add Zone
+                        </button>
+                      </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
                           <label className="block text-[11px] text-slate-400 mb-1">Inside Dhaka</label>
@@ -4764,236 +5390,357 @@ ${effectiveContent}`
                           />
                         </div>
                       </div>
-                    </div>
-
-                    {/* Variants Builder */}
-                    <div className="space-y-3 border-t border-slate-800 pt-4">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Color / Design Variants</h4>
-                          <p className="text-[11px] text-slate-400">Leave variant price or size price override blank to use the base post price.</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setVariantsList((prev) => [
-                            ...prev,
-                            {
-                              id: `variant-${prev.length + 1}`,
-                              label: '',
-                              image_url: '',
-                              sizes: [{ size: 'M' }, { size: 'L' }, { size: 'XL' }],
-                            },
-                          ])}
-                          className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold cursor-pointer"
-                        >
-                          + Add Variant
-                        </button>
-                      </div>
-
-                      {variantsList.map((variant, vi) => (
-                        <div key={vi} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                            <div className="md:col-span-3">
-                              <label className="block text-[11px] text-slate-400 mb-1">Color / Label</label>
+                      {Array.isArray(deliveryZones.custom_zones) && deliveryZones.custom_zones.length > 0 && (
+                        <div className="space-y-2 pt-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Custom / International Zones</div>
+                          {deliveryZones.custom_zones.map((cz, zi) => (
+                            <div key={zi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2 rounded-xl border border-slate-800">
                               <input
                                 type="text"
-                                placeholder="e.g. Navy Blue"
-                                value={variant.label}
+                                placeholder="Zone / Country name (e.g. UK, USA, Chattogram Express)"
+                                value={cz.label}
                                 onChange={(e) => {
-                                  const next = [...variantsList];
-                                  next[vi] = {
-                                    ...next[vi],
-                                    label: e.target.value,
-                                    id: next[vi].id && !next[vi].id.startsWith('variant-')
-                                      ? next[vi].id
-                                      : e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `variant-${vi + 1}`,
-                                  };
-                                  setVariantsList(next);
+                                  const next = [...(deliveryZones.custom_zones || [])];
+                                  next[zi] = { ...next[zi], label: e.target.value };
+                                  setDeliveryZones({ ...deliveryZones, custom_zones: next });
                                 }}
-                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                                className="sm:col-span-7 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
                               />
-                            </div>
-                            <div className="md:col-span-5">
-                              <label className="block text-[11px] text-slate-400 mb-1">Image URL (https:// R2)</label>
-                              <div className="flex gap-2">
-                                <input
-                                  type="url"
-                                  placeholder="https://..."
-                                  value={variant.image_url}
-                                  onChange={(e) => {
-                                    const next = [...variantsList];
-                                    next[vi] = { ...next[vi], image_url: e.target.value };
-                                    setVariantsList(next);
-                                  }}
-                                  className="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
-                                />
-                                {ncIsSiteConfigured(siteSettings as any) && (
-                                  <label className="px-2.5 py-2 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold cursor-pointer shrink-0">
-                                    {uploadingVariantIdx === vi ? '...' : 'Upload'}
-                                    <input
-                                      type="file"
-                                      accept="image/*"
-                                      className="hidden"
-                                      onChange={async (e) => {
-                                        const file = e.target.files?.[0];
-                                        if (!file) return;
-                                        setUploadingVariantIdx(vi);
-                                        try {
-                                          const up = await ncUploadFile(siteSettings as any, file);
-                                          if (up.ok && up.data?.url) {
-                                            const next = [...variantsList];
-                                            next[vi] = { ...next[vi], image_url: up.data.url };
-                                            setVariantsList(next);
-                                          } else {
-                                            showNotice(up.data?.message || 'Variant image upload failed.');
-                                          }
-                                        } finally {
-                                          setUploadingVariantIdx(null);
-                                          e.target.value = '';
-                                        }
-                                      }}
-                                    />
-                                  </label>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setCroppingVariantIdx((prev) => (prev === vi ? null : vi))}
-                                  className={`px-2.5 py-2 rounded-lg border text-[11px] font-semibold cursor-pointer shrink-0 ${
-                                    croppingVariantIdx === vi
-                                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                      : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                                  }`}
-                                  title="Crop / Round Corners / Circle Crop variant image"
-                                >
-                                  {croppingVariantIdx === vi ? 'Close Crop' : 'Crop'}
-                                </button>
-                              </div>
-                            </div>
-                            <div className="md:col-span-2">
-                              <label className="block text-[11px] text-slate-400 mb-1">Price override</label>
                               <input
                                 type="number"
                                 min="0"
-                                placeholder={String(postPrice || 0)}
-                                value={variant.price ?? ''}
+                                placeholder="Fee"
+                                value={cz.fee}
                                 onChange={(e) => {
-                                  const next = [...variantsList];
-                                  next[vi] = { ...next[vi], price: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
-                                  setVariantsList(next);
+                                  const next = [...(deliveryZones.custom_zones || [])];
+                                  next[zi] = { ...next[zi], fee: Math.max(0, Number(e.target.value) || 0) };
+                                  setDeliveryZones({ ...deliveryZones, custom_zones: next });
                                 }}
-                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                                className="sm:col-span-3 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
                               />
-                            </div>
-                            <div className="md:col-span-2 flex justify-end gap-1.5">
-                              {variant.image_url && safeHttpsUrl(variant.image_url) && (
-                                <img src={variant.image_url} alt={variant.label} className="w-9 h-9 rounded-lg object-cover border border-slate-700" />
-                              )}
                               <button
                                 type="button"
-                                onClick={() => setVariantsList((prev) => prev.filter((_, i) => i !== vi))}
-                                className="px-2.5 py-2 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold cursor-pointer"
+                                onClick={() => {
+                                  const next = (deliveryZones.custom_zones || []).filter((_, i) => i !== zi);
+                                  setDeliveryZones({ ...deliveryZones, custom_zones: next });
+                                }}
+                                className="sm:col-span-2 text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer text-right pr-1"
                               >
                                 Remove
                               </button>
                             </div>
-                          </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
-                          {croppingVariantIdx === vi && (
-                            <div className="pt-2 border-t border-slate-800/80">
-                              <ShapeShifterUploader
-                                site={siteSettings as any}
-                                folder="variants"
-                                onUploaded={({ url }: any) => {
-                                  if (!url || String(url).startsWith('data:')) {
-                                    showNotice('Shape preview updated. Configure R2 to upload cropped variant PNGs.');
-                                    return;
-                                  }
-                                  setVariantsList((prev) => prev.map((item, idx) => (idx === vi ? { ...item, image_url: url } : item)));
-                                  setCroppingVariantIdx(null);
-                                  showNotice('Cropped variant image uploaded to storage.');
-                                }}
-                              />
-                            </div>
-                          )}
+                    {/* Variants Builder — Clean Collapsible Product / Variant Cards */}
+                    <div className="space-y-3 border-t border-slate-800 pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider">Products &amp; Variants</h4>
+                          <p className="text-[11px] text-slate-400">
+                            Buyers can pick multiple items &amp; sizes with <span className="font-mono text-emerald-300">− [ 1 ] +</span> steppers and see a live total before checkout.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx = variantsList.length;
+                            setVariantsList((prev) => [
+                              ...prev,
+                              {
+                                id: `variant-${prev.length + 1}`,
+                                label: '',
+                                image_url: '',
+                                sizes: [{ size: 'S' }, { size: 'M' }, { size: 'L' }, { size: 'XL' }],
+                              },
+                            ]);
+                            setExpandedVariantIdx(nextIdx);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          + Add Product / Variant
+                        </button>
+                      </div>
 
-                          {/* Sizes editor */}
-                          <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[11px] font-semibold text-slate-400">Sizes &amp; optional per-size price/stock</span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const next = [...variantsList];
-                                  next[vi] = { ...next[vi], sizes: [...(next[vi].sizes || []), { size: '' }] };
-                                  setVariantsList(next);
-                                }}
-                                className="text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
-                              >
-                                + Add Size
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {(variant.sizes || []).map((sz, si) => (
-                                <div key={si} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
-                                  <input
-                                    type="text"
-                                    placeholder="Size (XL)"
-                                    value={sz.size}
-                                    onChange={(e) => {
-                                      const next = [...variantsList];
-                                      const nextSizes = [...next[vi].sizes];
-                                      nextSizes[si] = { ...nextSizes[si], size: e.target.value };
-                                      next[vi] = { ...next[vi], sizes: nextSizes };
-                                      setVariantsList(next);
-                                    }}
-                                    className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
-                                  />
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    placeholder="Price"
-                                    value={sz.price_override ?? ''}
-                                    onChange={(e) => {
-                                      const next = [...variantsList];
-                                      const nextSizes = [...next[vi].sizes];
-                                      nextSizes[si] = { ...nextSizes[si], price_override: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
-                                      next[vi] = { ...next[vi], sizes: nextSizes };
-                                      setVariantsList(next);
-                                    }}
-                                    className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
-                                  />
-                                  <input
-                                    type="number"
-                                    min="-1"
-                                    placeholder="Stk"
-                                    value={sz.stock ?? ''}
-                                    onChange={(e) => {
-                                      const next = [...variantsList];
-                                      const nextSizes = [...next[vi].sizes];
-                                      nextSizes[si] = { ...nextSizes[si], stock: e.target.value === '' ? undefined : Math.trunc(Number(e.target.value)) };
-                                      next[vi] = { ...next[vi], sizes: nextSizes };
-                                      setVariantsList(next);
-                                    }}
-                                    className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
-                                  />
+                      {variantsList.length === 0 ? (
+                        <div className="py-5 px-4 rounded-xl border border-dashed border-slate-800 bg-slate-950/60 text-center text-[11px] text-slate-400">
+                          No variants added yet. Click <strong className="text-slate-200">+ Add Product / Variant</strong> to add colors, designs, sizes, and per-item stock.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {variantsList.map((variant, vi) => {
+                            const isOpen = expandedVariantIdx === vi;
+                            const sizesList = Array.isArray(variant.sizes) ? variant.sizes : [];
+                            const sizesLabel = sizesList.map((s) => s.size).filter(Boolean).join(', ') || 'No sizes';
+                            const knownStocks = sizesList.map((s) => s.stock).filter((st): st is number => typeof st === 'number' && Number.isFinite(st));
+                            const totalStockLabel = knownStocks.length > 0
+                              ? `Stock: ${knownStocks.reduce((sum, n) => sum + Math.max(0, n), 0)}`
+                              : 'Stock: Open';
+                            const displayPrice = variant.price !== undefined && Number.isFinite(Number(variant.price))
+                              ? `৳${variant.price}`
+                              : (Number(postPrice) > 0 ? `৳${postPrice} (base)` : 'Base price');
+                            return (
+                              <div key={vi} className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden">
+                                {/* Collapsible Variant Card Header */}
+                                <div className="px-3.5 py-2.5 flex items-center gap-3 hover:bg-slate-900/60 transition-colors">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedVariantIdx((prev) => (prev === vi ? null : vi))}
+                                    className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+                                  >
+                                    {variant.image_url && safeHttpsUrl(variant.image_url) ? (
+                                      <img src={variant.image_url} alt={variant.label || `Variant ${vi + 1}`} className="w-10 h-10 rounded-lg object-cover border border-slate-700 shrink-0" />
+                                    ) : (
+                                      <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 shrink-0">
+                                        <Box className="w-4 h-4" />
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-bold text-slate-100 truncate">
+                                        {variant.label.trim() || `Variant #${vi + 1}`}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-400">
+                                        <span className="text-emerald-400 font-semibold">{displayPrice}</span>
+                                        <span>· {totalStockLabel}</span>
+                                        <span className="truncate">· Sizes: {sizesLabel}</span>
+                                      </div>
+                                    </div>
+                                    <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const next = [...variantsList];
-                                      next[vi] = { ...next[vi], sizes: next[vi].sizes.filter((_, idx) => idx !== si) };
-                                      setVariantsList(next);
+                                      setVariantsList((prev) => prev.filter((_, i) => i !== vi));
+                                      setExpandedVariantIdx((prev) => (prev === vi ? null : (prev !== null && prev > vi ? prev - 1 : prev)));
+                                      if (croppingVariantIdx === vi) setCroppingVariantIdx(null);
                                     }}
-                                    className="text-rose-400 hover:text-rose-300 text-xs px-1 cursor-pointer"
-                                    title="Remove size"
+                                    className="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-[11px] font-semibold cursor-pointer shrink-0"
+                                    title="Remove variant"
                                   >
-                                    ×
+                                    Remove
                                   </button>
                                 </div>
-                              ))}
-                            </div>
-                          </div>
+
+                                {/* Expanded Variant Editor */}
+                                {isOpen && (
+                                  <div className="px-3.5 pb-3.5 pt-2.5 border-t border-slate-800/80 space-y-3">
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                                      <div className="sm:col-span-5">
+                                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Name</label>
+                                        <input
+                                          type="text"
+                                          placeholder="e.g. Navy Blue Cotton Panjabi"
+                                          value={variant.label}
+                                          onChange={(e) => {
+                                            const next = [...variantsList];
+                                            next[vi] = {
+                                              ...next[vi],
+                                              label: e.target.value,
+                                              id: next[vi].id && !next[vi].id.startsWith('variant-')
+                                                ? next[vi].id
+                                                : e.target.value.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || `variant-${vi + 1}`,
+                                            };
+                                            setVariantsList(next);
+                                          }}
+                                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-3">
+                                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Price (blank = base)</label>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          placeholder={String(postPrice || 0)}
+                                          value={variant.price ?? ''}
+                                          onChange={(e) => {
+                                            const next = [...variantsList];
+                                            next[vi] = { ...next[vi], price: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
+                                            setVariantsList(next);
+                                          }}
+                                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-4">
+                                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Sizes (e.g. S, M, L, XL)</label>
+                                        <input
+                                          type="text"
+                                          placeholder="S, M, L, XL"
+                                          value={sizesList.map((s) => s.size).filter(Boolean).join(', ')}
+                                          onChange={(e) => {
+                                            const labels = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                                            const next = [...variantsList];
+                                            const existingByLabel = new Map(sizesList.map((s) => [s.size.toLowerCase(), s]));
+                                            next[vi] = {
+                                              ...next[vi],
+                                              sizes: labels.map((lbl) => existingByLabel.get(lbl.toLowerCase()) || { size: lbl }),
+                                            };
+                                            setVariantsList(next);
+                                          }}
+                                          className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    {/* Variant Image + Upload + Crop toggle */}
+                                    <div className="space-y-2">
+                                      <label className="block text-[11px] font-medium text-slate-300">Variant Image</label>
+                                      <div className="flex flex-wrap gap-2">
+                                        <input
+                                          type="url"
+                                          placeholder="https://... (or click Upload)"
+                                          value={variant.image_url}
+                                          onChange={(e) => {
+                                            const next = [...variantsList];
+                                            next[vi] = { ...next[vi], image_url: e.target.value };
+                                            setVariantsList(next);
+                                          }}
+                                          className="flex-1 min-w-[180px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono"
+                                        />
+                                        {ncIsSiteConfigured(siteSettings as any) && (
+                                          <label className="px-3 py-2 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-[11px] font-semibold cursor-pointer shrink-0">
+                                            {uploadingVariantIdx === vi ? 'Uploading...' : 'Upload'}
+                                            <input
+                                              type="file"
+                                              accept="image/jpeg,image/png,image/webp"
+                                              className="hidden"
+                                              onChange={async (e) => {
+                                                const file = e.target.files?.[0];
+                                                if (!file) return;
+                                                setUploadingVariantIdx(vi);
+                                                try {
+                                                  const up = await ncUploadFile(siteSettings as any, file);
+                                                  if (up.ok && up.data?.url) {
+                                                    const next = [...variantsList];
+                                                    next[vi] = { ...next[vi], image_url: up.data.url };
+                                                    setVariantsList(next);
+                                                  } else {
+                                                    showNotice(up.data?.message || 'Variant image upload failed.');
+                                                  }
+                                                } finally {
+                                                  setUploadingVariantIdx(null);
+                                                  e.target.value = '';
+                                                }
+                                              }}
+                                            />
+                                          </label>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => setCroppingVariantIdx((prev) => (prev === vi ? null : vi))}
+                                          className={`px-3 py-2 rounded-lg border text-[11px] font-semibold cursor-pointer shrink-0 ${
+                                            croppingVariantIdx === vi
+                                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                              : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                          }`}
+                                        >
+                                          {croppingVariantIdx === vi ? 'Close Crop' : 'Crop'}
+                                        </button>
+                                      </div>
+                                      {croppingVariantIdx === vi && (
+                                        <div className="pt-2">
+                                          <ShapeShifterUploader
+                                            site={siteSettings as any}
+                                            folder="variants"
+                                            initialImageUrl={safeHttpsUrl(variant.image_url)}
+                                            onUploaded={({ url }: any) => {
+                                              if (!url || String(url).startsWith('data:')) {
+                                                showNotice('Shape preview updated. Configure storage to save cropped variant PNGs.');
+                                                return;
+                                              }
+                                              setVariantsList((prev) => prev.map((item, idx) => (idx === vi ? { ...item, image_url: url } : item)));
+                                              setCroppingVariantIdx(null);
+                                              showNotice('Cropped variant image saved.');
+                                            }}
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Per-size Stock & Optional Price Override */}
+                                    <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                                      <div className="flex items-center justify-between">
+                                        <span className="text-[11px] font-medium text-slate-400">Stock &amp; price per size (optional)</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const next = [...variantsList];
+                                            next[vi] = { ...next[vi], sizes: [...sizesList, { size: '' }] };
+                                            setVariantsList(next);
+                                          }}
+                                          className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                                        >
+                                          + Add Size Row
+                                        </button>
+                                      </div>
+                                      <div className="flex flex-wrap gap-2">
+                                        {sizesList.map((sz, si) => (
+                                          <div key={si} className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-800">
+                                            <input
+                                              type="text"
+                                              placeholder="Size"
+                                              value={sz.size}
+                                              onChange={(e) => {
+                                                const next = [...variantsList];
+                                                const nextSizes = [...next[vi].sizes];
+                                                nextSizes[si] = { ...nextSizes[si], size: e.target.value };
+                                                next[vi] = { ...next[vi], sizes: nextSizes };
+                                                setVariantsList(next);
+                                              }}
+                                              className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                            />
+                                            <input
+                                              type="number"
+                                              min="0"
+                                              placeholder="Price"
+                                              value={sz.price_override ?? ''}
+                                              onChange={(e) => {
+                                                const next = [...variantsList];
+                                                const nextSizes = [...next[vi].sizes];
+                                                nextSizes[si] = { ...nextSizes[si], price_override: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) };
+                                                next[vi] = { ...next[vi], sizes: nextSizes };
+                                                setVariantsList(next);
+                                              }}
+                                              className="w-16 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                            />
+                                            <input
+                                              type="number"
+                                              min="-1"
+                                              placeholder="Stock"
+                                              value={sz.stock ?? ''}
+                                              onChange={(e) => {
+                                                const next = [...variantsList];
+                                                const nextSizes = [...next[vi].sizes];
+                                                nextSizes[si] = { ...nextSizes[si], stock: e.target.value === '' ? undefined : Math.trunc(Number(e.target.value)) };
+                                                next[vi] = { ...next[vi], sizes: nextSizes };
+                                                setVariantsList(next);
+                                              }}
+                                              className="w-14 px-1.5 py-1 rounded bg-slate-950 border border-slate-700 text-[11px] text-slate-100"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const next = [...variantsList];
+                                                next[vi] = { ...next[vi], sizes: next[vi].sizes.filter((_, idx) => idx !== si) };
+                                                setVariantsList(next);
+                                              }}
+                                              className="text-rose-400 hover:text-rose-300 text-xs px-1 cursor-pointer"
+                                              title="Remove size"
+                                            >
+                                              ×
+                                            </button>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
-                      ))}
+                      )}
                     </div>
 
                     {/* Accordions */}
@@ -5069,6 +5816,9 @@ ${effectiveContent}`
                           + Add Field
                         </button>
                       </div>
+                      <p className="text-[11px] text-emerald-300/90 bg-emerald-500/10 border border-emerald-500/25 rounded-lg px-3 py-2">
+                        When a buyer clicks Buy Now, they fill in the selected fields below before the payment button appears.
+                      </p>
                       <div className="space-y-2">
                         {customerFieldsList.map((cf, fi) => (
                           <div key={fi} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">

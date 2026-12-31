@@ -1276,6 +1276,7 @@ function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = nu
     noticeBold: settings.notice_bold === true,
     noticeFontStyle: settings.notice_font_style || 'sans',
     postStyle: settings.post_style || 'seamless',
+    edtechCarousel: settings.edtech_carousel === true,
     primaryColor: settings.primary_color,
     bgColor: settings.bg_color,
     bgMode: settings.page_bg_mode || 'solid',

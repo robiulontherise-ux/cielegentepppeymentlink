@@ -1161,6 +1161,7 @@ export function normalizeSiteSettings(row = {}) {
     notice_bold: flag(source.notice_bold ?? source.noticeBold, false),
     notice_font_style: fontStyleValue(source.notice_font_style ?? source.noticeFontStyle, 'sans'),
     post_style: postStyleValue(source.post_style ?? source.postStyle, 'seamless'),
+    edtech_carousel: flag(source.edtech_carousel ?? source.edtechCarousel, false),
     primary_color: hexColor(source.primary_color ?? source.primaryColor, '#10b981'),
     bg_color: hexColor(source.bg_color ?? source.bgColor, '#050505'),
     page_bg_mode: pageBgMode,
@@ -1241,6 +1242,7 @@ export function publicSiteSettings(row = {}) {
     notice_bold: settings.notice_bold,
     notice_font_style: settings.notice_font_style,
     post_style: settings.post_style,
+    edtech_carousel: settings.edtech_carousel === true,
     primary_color: settings.primary_color,
     bg_color: settings.bg_color,
     page_bg_mode: settings.page_bg_mode,
@@ -1303,6 +1305,9 @@ export function normalizePostRow(row = {}) {
     video_url: safeUrl(row.video_url ?? digital.video_url),
     video_thumbnail: safeUrl(row.video_thumbnail ?? digital.video_thumbnail),
     video_radius: int(row.video_radius ?? digital.video_radius, 0, 40),
+    card_animation: ['none', 'fade-up', 'slide-left', 'slide-right', 'hover-lift', 'zoom-soft', 'glow-border'].includes(lower(row.card_animation ?? digital.card_animation, 24))
+      ? lower(row.card_animation ?? digital.card_animation, 24)
+      : 'none',
     digital_settings: sanitizeConfig(digital) || {},
     // Prompt 6 Designer structured blocks ride along on the post row (and in
     // digital_settings for older readers). Sanitized by designerCore before

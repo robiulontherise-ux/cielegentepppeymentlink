@@ -3,8 +3,10 @@ import {
   AlertCircle,
   Archive,
   BookOpen,
+  CalendarClock,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Copy,
   ExternalLink,
   FileText,
@@ -12,6 +14,7 @@ import {
   GraduationCap,
   HardDrive,
   Image as ImageIcon,
+  Info,
   Link2,
   Loader2,
   Pencil,
@@ -24,24 +27,31 @@ import {
 } from 'lucide-react';
 import { SiteSettings } from '../types';
 import {
+  NcEdtechQuota,
   NcSiteRef,
   ncDeleteCourse,
+  ncDeleteEdtechMedia,
+  ncDeleteExam,
   ncFetchCourseMediaUrl,
+  ncGetEdtechQuota,
   ncImportCourseContent,
   ncIsSiteConfigured,
   ncListCourses,
+  ncListExams,
   ncSaveCourse,
+  ncSaveExam,
   ncStreamDirectUpload,
   ncUploadEdtechMedia,
   ncUploadToDirectUrl,
 } from '../lib/nocodeAdmin';
+import { safeHttpsUrl } from '../lib/mediaUtils';
 import { showConfirm } from '../../components/my-site/siteBridge';
 
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
 const THUMB_MAX_BYTES = 3 * 1024 * 1024; // 3 MB
 const NOTES_MAX_BYTES = 25 * 1024 * 1024; // 25 MB
-const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm']);
-const ALLOWED_THUMB_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm', 'video/x-m4v']);
+const ALLOWED_THUMB_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const ALLOWED_NOTES_EXT = new Set(['pdf', 'txt', 'md', 'doc', 'docx']);
 
 interface EdTechLesson {
@@ -51,6 +61,7 @@ interface EdTechLesson {
   type: 'video' | 'live';
   duration_mins: number;
   video_uid?: string;
+  video_signed?: boolean;
   video_r2_key?: string;
   video_url?: string;
   thumb_url?: string;
@@ -72,9 +83,19 @@ interface EdTechSubject {
   lessons: EdTechLesson[];
 }
 
+interface EdTechLiveClass {
+  id: string;
+  subject_id?: string;
+  title: string;
+  schedule_at: string;
+  join_url: string;
+  replay_url?: string;
+}
+
 interface EdTechCourse {
   course_id: string;
   title: string;
+  description?: string;
   state?: 'active' | 'hidden' | 'archived' | string;
   status?: 'active' | 'hidden' | 'archived' | string;
   class_name?: string;
@@ -82,9 +103,58 @@ interface EdTechCourse {
   subjects?: EdTechSubject[];
   thumb_url?: string;
   video_uid?: string;
+  video_signed?: boolean;
   video_url?: string;
+  live_classes?: EdTechLiveClass[];
+  live_class?: {
+    title?: string;
+    schedule_at?: string;
+    join_url?: string;
+    replay_url?: string;
+    placeholder?: string;
+  };
   updated_at?: string;
   created_at?: string;
+}
+
+interface ExamQuestionItem {
+  id: string;
+  text: string;
+  options: [string, string, string, string];
+  correct_index: number;
+  marks: number;
+  negative?: number;
+  explanation?: string;
+}
+
+interface CourseExamGroup {
+  id: string;
+  title: string;
+  subject_id?: string;
+  subject_name?: string;
+  chapter?: string;
+  class_name?: string;
+  mode: 'mcq' | 'offline';
+  duration_mins: number;
+  grace_mins?: number;
+  negative_mark?: number;
+  pass_marks?: number;
+  status?: 'draft' | 'published';
+  questions: ExamQuestionItem[];
+  pdf_url?: string;
+  updated_at?: string;
+}
+
+type CourseBuilderTab = 'videos' | 'live' | 'exams' | 'info';
+
+function createEmptyQuestion(index: number): ExamQuestionItem {
+  return {
+    id: `q-${index + 1}`,
+    text: '',
+    options: ['', '', '', ''],
+    correct_index: 0,
+    marks: 1,
+  };
 }
 
 interface EdTechCoursesPanelProps {
@@ -129,6 +199,9 @@ function resolveLiveBaseUrl(siteSettings?: SiteSettings | null): string {
 }
 
 function mapUploadError(status: number, message?: string, code?: string): string {
+  if (code === 'r2_quota_exhausted') {
+    return message || 'Your private storage quota is full. Upgrade your EdTech storage plan in Billing (10 GB / 50 GB / 100 GB) to upload more files.';
+  }
   if (code === 'quota_exhausted' || status === 402) {
     return message || 'Your Adaptive Streaming watch-minute quota is exhausted. Top up your plan in Service Billing or switch to Low-Cost Direct Video.';
   }
@@ -232,6 +305,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [newCourseClass, setNewCourseClass] = useState('');
   const [creatingCourse, setCreatingCourse] = useState(false);
 
+  // Active tab inside the selected course builder
+  const [courseTab, setCourseTab] = useState<CourseBuilderTab>('videos');
+
   // Upload / Lesson editor state
   const [uploadMode, setUploadMode] = useState<'private' | 'streaming'>('private');
   const [editingLesson, setEditingLesson] = useState<{ subjectId: string; lessonId: string } | null>(null);
@@ -241,6 +317,46 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [lessonIdTouched, setLessonIdTouched] = useState(false);
   const [durationMins, setDurationMins] = useState('');
   const [maxDurationMins, setMaxDurationMins] = useState('60');
+  const [lessonVideoUrl, setLessonVideoUrl] = useState('');
+
+  // Live Classes tab state (subject-wise array, backwards-compatible with legacy live_class)
+  const [liveClasses, setLiveClasses] = useState<EdTechLiveClass[]>([]);
+  const [editingLiveId, setEditingLiveId] = useState<string | null>(null);
+  const [liveSubjectId, setLiveSubjectId] = useState('');
+  const [liveTitle, setLiveTitle] = useState('');
+  const [liveScheduleAt, setLiveScheduleAt] = useState('');
+  const [liveJoinUrl, setLiveJoinUrl] = useState('');
+  const [liveReplayUrl, setLiveReplayUrl] = useState('');
+  const [savingLive, setSavingLive] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
+
+  // Course Info tab state
+  const [infoTitle, setInfoTitle] = useState('');
+  const [infoDescription, setInfoDescription] = useState('');
+  const [infoThumbUrl, setInfoThumbUrl] = useState('');
+  const [savingInfo, setSavingInfo] = useState(false);
+  const [infoError, setInfoError] = useState<string | null>(null);
+  const [infoSuccess, setInfoSuccess] = useState<string | null>(null);
+
+  // Exams & Quizzes tab state
+  const [exams, setExams] = useState<CourseExamGroup[]>([]);
+  const [loadingExams, setLoadingExams] = useState(false);
+  const [examsError, setExamsError] = useState<string | null>(null);
+  const [examsSuccess, setExamsSuccess] = useState<string | null>(null);
+  const [savingExam, setSavingExam] = useState(false);
+  const [deletingExamId, setDeletingExamId] = useState<string | null>(null);
+  const [editingExamId, setEditingExamId] = useState<string | null>(null);
+  const [examTitle, setExamTitle] = useState('');
+  const [examSubject, setExamSubject] = useState('');
+  const [examChapter, setExamChapter] = useState('');
+  const [examMode, setExamMode] = useState<'mcq' | 'offline'>('mcq');
+  const [examDurationMins, setExamDurationMins] = useState('30');
+  const [examNegativeMark, setExamNegativeMark] = useState('0');
+  const [examPassMarks, setExamPassMarks] = useState('0');
+  const [examStatus, setExamStatus] = useState<'published' | 'draft'>('published');
+  const [examPdfUrl, setExamPdfUrl] = useState('');
+  const [examQuestions, setExamQuestions] = useState<ExamQuestionItem[]>([createEmptyQuestion(0)]);
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
@@ -282,6 +398,20 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     return () => URL.revokeObjectURL(url);
   }, [thumbFile]);
 
+  const [quota, setQuota] = useState<NcEdtechQuota | null>(null);
+
+  const loadQuota = useCallback(async () => {
+    if (!siteConfigured) return;
+    try {
+      const res = await ncGetEdtechQuota(siteRef);
+      if (res.ok && res.data?.quota) {
+        setQuota(res.data.quota);
+      }
+    } catch {
+      // Keep UI functional even if quota endpoint is temporarily unreachable.
+    }
+  }, [siteConfigured, siteRef]);
+
   const loadCourses = useCallback(async (keepSelectedId?: string) => {
     if (!siteConfigured) return;
     setLoadingCourses(true);
@@ -308,12 +438,107 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   useEffect(() => {
     void loadCourses();
-  }, [loadCourses]);
+    void loadQuota();
+  }, [loadCourses, loadQuota]);
 
   const selectedCourse = useMemo(
     () => courses.find((c) => c.course_id === selectedCourseId) || null,
     [courses, selectedCourseId],
   );
+
+  // Sync Live Class & Course Info forms whenever the selected course changes
+  useEffect(() => {
+    if (!selectedCourse) {
+      setLiveClasses([]);
+      setEditingLiveId(null);
+      setLiveSubjectId('');
+      setLiveTitle('');
+      setLiveScheduleAt('');
+      setLiveJoinUrl('');
+      setLiveReplayUrl('');
+      setInfoTitle('');
+      setInfoDescription('');
+      setInfoThumbUrl('');
+      setExams([]);
+      return;
+    }
+    const hydrated: EdTechLiveClass[] = Array.isArray(selectedCourse.live_classes) && selectedCourse.live_classes.length > 0
+      ? selectedCourse.live_classes.map((entry, idx) => ({
+          id: String(entry.id || `live-${idx + 1}`),
+          subject_id: entry.subject_id || '',
+          title: entry.title || '',
+          schedule_at: entry.schedule_at || '',
+          join_url: entry.join_url || '',
+          replay_url: entry.replay_url || '',
+        }))
+      : ((selectedCourse.live_class?.title || selectedCourse.live_class?.schedule_at || selectedCourse.live_class?.join_url || selectedCourse.live_class?.replay_url)
+          ? [{
+              id: 'live-1',
+              subject_id: '',
+              title: selectedCourse.live_class.title || 'Live Class',
+              schedule_at: selectedCourse.live_class.schedule_at || '',
+              join_url: selectedCourse.live_class.join_url || '',
+              replay_url: selectedCourse.live_class.replay_url || '',
+            }]
+          : []);
+    setLiveClasses(hydrated);
+    setEditingLiveId(null);
+    setLiveSubjectId('');
+    setLiveTitle('');
+    setLiveScheduleAt('');
+    setLiveJoinUrl('');
+    setLiveReplayUrl('');
+    setInfoTitle(selectedCourse.title || '');
+    setInfoDescription(selectedCourse.description || '');
+    setInfoThumbUrl(selectedCourse.thumb_url || '');
+    setLiveError(null);
+    setLiveSuccess(null);
+    setInfoError(null);
+    setInfoSuccess(null);
+  }, [selectedCourse]);
+
+  const loadExams = useCallback(async (courseId: string) => {
+    if (!siteConfigured || !courseId) {
+      setExams([]);
+      return;
+    }
+    setLoadingExams(true);
+    setExamsError(null);
+    try {
+      const res = await ncListExams(siteRef, courseId);
+      if (!res.ok) {
+        setExamsError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      setExams(Array.isArray(res.data?.groups) ? (res.data.groups as CourseExamGroup[]) : []);
+    } catch (err: any) {
+      setExamsError(err?.message || 'Failed to load exams.');
+    } finally {
+      setLoadingExams(false);
+    }
+  }, [siteConfigured, siteRef]);
+
+  useEffect(() => {
+    if (selectedCourseId && courseTab === 'exams') {
+      void loadExams(selectedCourseId);
+    }
+  }, [selectedCourseId, courseTab, loadExams]);
+
+  const resetExamForm = () => {
+    setEditingExamId(null);
+    setExamTitle('');
+    setExamSubject('');
+    setExamChapter('');
+    setExamMode('mcq');
+    setExamDurationMins('30');
+    setExamNegativeMark('0');
+    setExamPassMarks('0');
+    setExamStatus('published');
+    setExamPdfUrl('');
+    setExamQuestions([createEmptyQuestion(0)]);
+    setExamsError(null);
+    setExamsSuccess(null);
+  };
 
   const selectedSubjects = useMemo<EdTechSubject[]>(
     () => (Array.isArray(selectedCourse?.subjects) ? selectedCourse!.subjects! : []),
@@ -331,6 +556,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setLessonId('');
     setLessonIdTouched(false);
     setDurationMins('');
+    setLessonVideoUrl('');
     setVideoFile(null);
     setThumbFile(null);
     setNotesFile(null);
@@ -350,7 +576,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     const course = courses.find((c) => c.course_id === courseId);
     const firstSubj = course?.subjects?.[0]?.name;
     setSubjectName(firstSubj || 'Main Lessons');
+    setCourseTab('videos');
     resetLessonForm();
+    resetExamForm();
     setPanelSuccess(null);
   };
 
@@ -392,12 +620,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       });
       setSelectedCourseId(created.course_id);
       setSubjectName(created.subjects?.[0]?.name || 'Main Lessons');
+      setCourseTab('videos');
       setNewCourseId('');
       setNewCourseTitle('');
       setNewCourseClass('');
       setShowNewCourse(false);
       resetLessonForm();
-      const msg = `Course "${title}" created independently! Pick course_id "${created.course_id}" from the Linked Course dropdown in any post.`;
+      resetExamForm();
+      const msg = `Course "${title}" created! Add videos, live class schedule, or exams using the 4 tabs on the right.`;
       setPanelSuccess(msg);
       onNotice?.(msg);
     } catch (err: any) {
@@ -535,6 +765,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         setPanelError(mapUploadError(res.status, res.data?.message));
         return;
       }
+      if ((res.data as any)?.quota) setQuota((res.data as any).quota as NcEdtechQuota);
       setCourses((prev) => prev.filter((c) => c.course_id !== course.course_id));
       if (selectedCourseId === course.course_id) {
         setSelectedCourseId('');
@@ -556,7 +787,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       return;
     }
     if (uploadMode === 'private') {
-      if (!ALLOWED_VIDEO_MIME.has(String(file.type || '').toLowerCase())) {
+      const mime = String(file.type || '').split(';')[0].trim().toLowerCase();
+      const ext = String(file.name || '').split('.').pop()?.toLowerCase() || '';
+      const validVideo = ALLOWED_VIDEO_MIME.has(mime)
+        || ((!mime || mime === 'application/octet-stream') && (ext === 'mp4' || ext === 'webm' || ext === 'm4v'));
+      if (!validVideo) {
         setFormError('Only MP4 and WebM videos are supported for Social Agent Private Cloud Storage.');
         if (videoInputRef.current) videoInputRef.current.value = '';
         setVideoFile(null);
@@ -669,11 +904,18 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           ? lessonPatch.duration_mins
           : (existingLesson?.duration_mins || existingInDest?.duration_mins || 0),
       video_uid: lessonPatch.video_uid !== undefined ? lessonPatch.video_uid : (existingLesson?.video_uid || existingInDest?.video_uid || ''),
+      video_signed:
+        lessonPatch.video_signed !== undefined
+          ? lessonPatch.video_signed
+          : (existingLesson?.video_signed ?? existingInDest?.video_signed ?? false),
       video_r2_key:
         lessonPatch.video_r2_key !== undefined
           ? lessonPatch.video_r2_key
           : (existingLesson?.video_r2_key || existingInDest?.video_r2_key || ''),
-      video_url: existingLesson?.video_url || existingInDest?.video_url || '',
+      video_url:
+        lessonPatch.video_url !== undefined
+          ? lessonPatch.video_url
+          : (existingLesson?.video_url || existingInDest?.video_url || ''),
       thumb_url: existingLesson?.thumb_url || existingInDest?.thumb_url || '',
       thumb_r2_key:
         lessonPatch.thumb_r2_key !== undefined
@@ -739,12 +981,18 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     );
     const parsedDuration = Math.max(0, Math.floor(Number(durationMins) || 0));
 
-    if (!editingLesson && uploadMode === 'private' && !videoFile && !thumbFile && !notesFile) {
-      setFormError('Please select a video (MP4/WebM), thumbnail, or private PDF/notes file to upload.');
+    const cleanVideoUrl = lessonVideoUrl.trim();
+    if (cleanVideoUrl && !safeHttpsUrl(cleanVideoUrl)) {
+      setFormError('External video link must be a valid https:// URL (YouTube, Vimeo, or direct MP4/WebM).');
       return;
     }
-    if (!editingLesson && uploadMode === 'streaming' && !videoFile && !notesFile) {
-      setFormError('Please select a video file (or private PDF/notes) to upload.');
+
+    if (!editingLesson && uploadMode === 'private' && !videoFile && !thumbFile && !notesFile && !cleanVideoUrl) {
+      setFormError('Please upload a video (MP4/WebM), paste an external https:// video link, or attach a thumbnail/notes file.');
+      return;
+    }
+    if (!editingLesson && uploadMode === 'streaming' && !videoFile && !notesFile && !cleanVideoUrl) {
+      setFormError('Please select a video file, paste an external https:// video link, or attach private PDF/notes.');
       return;
     }
 
@@ -757,6 +1005,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       let nextNotesKey: string | undefined;
       let nextNotesName: string | undefined;
       let nextVideoUid: string | undefined;
+      let nextVideoSigned: boolean | undefined;
 
       if (uploadMode === 'private' && (videoFile || thumbFile || notesFile)) {
         setUploadStage('Uploading to Social Agent Private Cloud Storage...');
@@ -771,8 +1020,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           },
           (pct) => setUploadProgress(pct),
         );
+        if (uploadRes.data?.quota) setQuota(uploadRes.data.quota);
         if (!uploadRes.ok) {
-          setFormError(mapUploadError(uploadRes.status, uploadRes.data?.message));
+          setFormError(mapUploadError(uploadRes.status, uploadRes.data?.message, uploadRes.data?.code || uploadRes.data?.error));
           return;
         }
         if (uploadRes.data?.video_r2_key) nextVideoR2Key = uploadRes.data.video_r2_key;
@@ -796,6 +1046,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             name: title,
             max_duration_seconds: maxSeconds,
           });
+          if (initRes.data?.quota) setQuota(initRes.data.quota);
           if (!initRes.ok) {
             setFormError(mapUploadError(initRes.status, initRes.data?.message, initRes.data?.code));
             return;
@@ -817,6 +1068,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             return;
           }
           nextVideoUid = initRes.data.uid;
+          nextVideoSigned = initRes.data.signed_playback === true;
         }
         if (notesFile) {
           setUploadStage('Uploading private PDF / notes...');
@@ -829,8 +1081,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             },
             (pct) => setUploadProgress(pct),
           );
+          if (notesRes.data?.quota) setQuota(notesRes.data.quota);
           if (!notesRes.ok) {
-            setFormError(mapUploadError(notesRes.status, notesRes.data?.message));
+            setFormError(mapUploadError(notesRes.status, notesRes.data?.message, notesRes.data?.code || notesRes.data?.error));
             return;
           }
           if (notesRes.data?.notes_key || notesRes.data?.notes_r2_key) {
@@ -854,6 +1107,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
           ...(nextNotesKey !== undefined ? { notes_key: nextNotesKey } : {}),
           ...(nextNotesName !== undefined ? { notes_name: nextNotesName } : {}),
           ...(nextVideoUid !== undefined ? { video_uid: nextVideoUid } : {}),
+          ...(nextVideoSigned !== undefined ? { video_signed: nextVideoSigned } : {}),
+          ...(cleanVideoUrl || editingLesson ? { video_url: cleanVideoUrl ? safeHttpsUrl(cleanVideoUrl) : '' } : {}),
         },
         editingLesson,
       );
@@ -879,6 +1134,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setLessonId(lesson.id);
     setLessonIdTouched(true);
     setDurationMins(lesson.duration_mins ? String(lesson.duration_mins) : '');
+    setLessonVideoUrl(lesson.video_url || '');
     setUploadMode(lesson.video_uid && !lesson.video_r2_key ? 'streaming' : 'private');
     setVideoFile(null);
     setThumbFile(null);
@@ -890,6 +1146,280 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     if (videoInputRef.current) videoInputRef.current.value = '';
     if (thumbInputRef.current) thumbInputRef.current.value = '';
     if (notesInputRef.current) notesInputRef.current.value = '';
+  };
+
+  const resetLiveForm = () => {
+    setEditingLiveId(null);
+    setLiveSubjectId('');
+    setLiveTitle('');
+    setLiveScheduleAt('');
+    setLiveJoinUrl('');
+    setLiveReplayUrl('');
+  };
+
+  const persistLiveClasses = async (nextList: EdTechLiveClass[], successMsg: string) => {
+    if (!selectedCourse) return;
+    setSavingLive(true);
+    setLiveError(null);
+    setLiveSuccess(null);
+    try {
+      const res = await ncSaveCourse(siteRef, selectedCourse.course_id, {
+        title: selectedCourse.title || selectedCourse.course_id,
+        live_classes: nextList,
+      });
+      if (!res.ok) {
+        setLiveError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      const updated = res.data?.course as EdTechCourse;
+      if (updated) {
+        setCourses((prev) => prev.map((c) => (c.course_id === updated.course_id ? updated : c)));
+      }
+      setLiveClasses(nextList);
+      resetLiveForm();
+      setLiveSuccess(successMsg);
+      onNotice?.(successMsg);
+    } catch (err: any) {
+      setLiveError(err?.message || 'Failed to save live class schedule.');
+    } finally {
+      setSavingLive(false);
+    }
+  };
+
+  const handleSaveLiveClass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourse) return;
+    setLiveError(null);
+    setLiveSuccess(null);
+    const title = liveTitle.trim();
+    const joinClean = liveJoinUrl.trim();
+    const replayClean = liveReplayUrl.trim();
+    if (!title) {
+      setLiveError('Please enter a live class title.');
+      return;
+    }
+    if (joinClean && !safeHttpsUrl(joinClean)) {
+      setLiveError('Live class join URL must start with https://');
+      return;
+    }
+    if (replayClean && !safeHttpsUrl(replayClean)) {
+      setLiveError('Replay URL must start with https://');
+      return;
+    }
+    const entryId = editingLiveId || `live-${Date.now().toString(36).slice(-5)}`;
+    const record: EdTechLiveClass = {
+      id: entryId,
+      subject_id: liveSubjectId,
+      title,
+      schedule_at: liveScheduleAt.trim(),
+      join_url: joinClean ? safeHttpsUrl(joinClean) : '',
+      replay_url: replayClean ? safeHttpsUrl(replayClean) : '',
+    };
+    const nextList = editingLiveId
+      ? liveClasses.map((item) => (item.id === editingLiveId ? record : item))
+      : [...liveClasses, record];
+    await persistLiveClasses(
+      nextList,
+      editingLiveId ? `Updated live class "${title}".` : `Added live class "${title}".`,
+    );
+  };
+
+  const handleEditLiveClass = (entry: EdTechLiveClass) => {
+    setEditingLiveId(entry.id);
+    setLiveSubjectId(entry.subject_id || '');
+    setLiveTitle(entry.title || '');
+    setLiveScheduleAt(entry.schedule_at || '');
+    setLiveJoinUrl(entry.join_url || '');
+    setLiveReplayUrl(entry.replay_url || '');
+    setLiveError(null);
+    setLiveSuccess(null);
+  };
+
+  const handleDeleteLiveClass = async (entry: EdTechLiveClass) => {
+    const confirmed = await showConfirm({
+      title: 'Delete Live Class?',
+      message: `Remove "${entry.title || 'this live session'}" from this course?`,
+      confirmText: 'Delete',
+    });
+    if (!confirmed) return;
+    const nextList = liveClasses.filter((item) => item.id !== entry.id);
+    await persistLiveClasses(nextList, `Deleted live class "${entry.title || 'session'}".`);
+  };
+
+  const handleSaveCourseInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourse) return;
+    setInfoError(null);
+    setInfoSuccess(null);
+    const title = infoTitle.trim();
+    if (!title) {
+      setInfoError('Course title is required.');
+      return;
+    }
+    const thumbClean = infoThumbUrl.trim();
+    if (thumbClean && !safeHttpsUrl(thumbClean)) {
+      setInfoError('Thumbnail URL must start with https://');
+      return;
+    }
+    setSavingInfo(true);
+    try {
+      const res = await ncSaveCourse(siteRef, selectedCourse.course_id, {
+        title,
+        description: infoDescription.trim(),
+        thumb_url: thumbClean ? safeHttpsUrl(thumbClean) : '',
+      });
+      if (!res.ok) {
+        setInfoError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      const updated = res.data?.course as EdTechCourse;
+      if (updated) {
+        setCourses((prev) => prev.map((c) => (c.course_id === updated.course_id ? updated : c)));
+      }
+      const msg = `Updated course info for "${title}".`;
+      setInfoSuccess(msg);
+      onNotice?.(msg);
+    } catch (err: any) {
+      setInfoError(err?.message || 'Failed to save course info.');
+    } finally {
+      setSavingInfo(false);
+    }
+  };
+
+  const handleEditExam = (group: CourseExamGroup) => {
+    setEditingExamId(group.id);
+    setExamTitle(group.title || '');
+    setExamSubject(group.subject_name || '');
+    setExamChapter(group.chapter || '');
+    setExamMode(group.mode === 'offline' ? 'offline' : 'mcq');
+    setExamDurationMins(String(group.duration_mins || 30));
+    setExamNegativeMark(String(group.negative_mark || 0));
+    setExamPassMarks(String(group.pass_marks ?? 0));
+    setExamStatus(group.status === 'draft' ? 'draft' : 'published');
+    setExamPdfUrl(group.pdf_url || '');
+    setExamQuestions(
+      Array.isArray(group.questions) && group.questions.length > 0
+        ? group.questions.map((q, i) => ({
+            id: q.id || `q-${i + 1}`,
+            text: q.text || '',
+            options: [
+              q.options?.[0] || '',
+              q.options?.[1] || '',
+              q.options?.[2] || '',
+              q.options?.[3] || '',
+            ],
+            correct_index: Number.isFinite(Number(q.correct_index)) ? Number(q.correct_index) : 0,
+            marks: Number(q.marks) || 1,
+          }))
+        : [createEmptyQuestion(0)],
+    );
+    setExamsError(null);
+    setExamsSuccess(null);
+  };
+
+  const handleDeleteExam = async (group: CourseExamGroup) => {
+    if (!selectedCourse) return;
+    const confirmed = await showConfirm({
+      title: 'Delete Exam?',
+      message: `Permanently remove "${group.title}" from this course?`,
+      confirmText: 'Delete Exam',
+    });
+    if (!confirmed) return;
+    setDeletingExamId(group.id);
+    setExamsError(null);
+    setExamsSuccess(null);
+    try {
+      const res = await ncDeleteExam(siteRef, selectedCourse.course_id, group.id);
+      if (!res.ok) {
+        setExamsError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      if (Array.isArray(res.data?.groups)) {
+        setExams(res.data.groups as CourseExamGroup[]);
+      } else {
+        setExams((prev) => prev.filter((item) => item.id !== group.id));
+      }
+      if (editingExamId === group.id) resetExamForm();
+      const msg = `Deleted exam "${group.title}".`;
+      setExamsSuccess(msg);
+      onNotice?.(msg);
+    } catch (err: any) {
+      setExamsError(err?.message || 'Failed to delete exam.');
+    } finally {
+      setDeletingExamId(null);
+    }
+  };
+
+  const handleSaveExam = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCourse) return;
+    setExamsError(null);
+    setExamsSuccess(null);
+    const title = examTitle.trim();
+    if (!title) {
+      setExamsError('Please enter an exam or quiz title.');
+      return;
+    }
+    const cleanPdf = examPdfUrl.trim();
+    if (examMode === 'offline' && cleanPdf && !safeHttpsUrl(cleanPdf)) {
+      setExamsError('Exam PDF URL must start with https://');
+      return;
+    }
+    const examId = editingExamId || slugifyId(title, `exam-${Date.now().toString(36).slice(-5)}`);
+    const durationMinsVal = Math.min(Math.max(Math.floor(Number(examDurationMins) || 30), 1), 1440);
+    const negMarkVal = Math.max(0, Number(examNegativeMark) || 0);
+    const passMarksVal = Math.min(Math.max(0, Math.round((Number(examPassMarks) || 0) * 100) / 100), 10000);
+    const cleanQuestions = examMode === 'mcq'
+      ? examQuestions
+          .filter((q) => q.text.trim().length > 0)
+          .map((q, idx) => ({
+            id: q.id || `q-${idx + 1}`,
+            text: q.text.trim(),
+            options: q.options.map((o) => o.trim()),
+            correct_index: Math.min(Math.max(Number(q.correct_index) || 0, 0), 3),
+            marks: Math.max(0.25, Number(q.marks) || 1),
+            negative: negMarkVal,
+          }))
+      : [];
+
+    if (examMode === 'mcq' && cleanQuestions.length === 0) {
+      setExamsError('Add at least one MCQ question with text before saving.');
+      return;
+    }
+
+    setSavingExam(true);
+    try {
+      const res = await ncSaveExam(siteRef, selectedCourse.course_id, {
+        id: examId,
+        title,
+        subject_name: examSubject.trim(),
+        chapter: examChapter.trim(),
+        mode: examMode,
+        duration_mins: durationMinsVal,
+        negative_mark: negMarkVal,
+        pass_marks: passMarksVal,
+        status: examStatus,
+        questions: cleanQuestions,
+        pdf_url: examMode === 'offline' && cleanPdf ? safeHttpsUrl(cleanPdf) : '',
+      });
+      if (!res.ok) {
+        setExamsError(mapUploadError(res.status, res.data?.message));
+        return;
+      }
+      if (Array.isArray(res.data?.groups)) {
+        setExams(res.data.groups as CourseExamGroup[]);
+      } else {
+        await loadExams(selectedCourse.course_id);
+      }
+      const msg = `${editingExamId ? 'Updated' : 'Created'} exam "${title}" (${examStatus}).`;
+      resetExamForm();
+      setExamsSuccess(msg);
+      onNotice?.(msg);
+    } catch (err: any) {
+      setExamsError(err?.message || 'Failed to save exam.');
+    } finally {
+      setSavingExam(false);
+    }
   };
 
   const handleRemoveLesson = async (subject: EdTechSubject, lesson: EdTechLesson) => {
@@ -922,6 +1452,18 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       }
       const updated = res.data?.course as EdTechCourse;
       setCourses((prev) => prev.map((c) => (c.course_id === updated.course_id ? updated : c)));
+      // Best-effort cleanup of R2 media keys belonging solely to this removed lesson.
+      const mediaKeys = [lesson.video_r2_key, lesson.thumb_r2_key, lesson.notes_key].filter(Boolean) as string[];
+      if (mediaKeys.length > 0) {
+        for (const mediaKey of mediaKeys) {
+          const stillUsedInSameCourse = nextSubjects.some((s) =>
+            s.lessons.some((l) => l.video_r2_key === mediaKey || l.thumb_r2_key === mediaKey || l.notes_key === mediaKey),
+          );
+          if (stillUsedInSameCourse) continue;
+          const delRes = await ncDeleteEdtechMedia(siteRef, mediaKey);
+          if (delRes.ok && delRes.data?.quota) setQuota(delRes.data.quota);
+        }
+      }
       if (editingLesson?.lessonId === lesson.id) resetLessonForm();
       setPanelSuccess(`Removed lesson "${lesson.title}".`);
     } catch (err: any) {
@@ -1270,6 +1812,45 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                 </div>
               </div>
 
+              {/* 4 Unmistakable Course Builder Tabs */}
+              <div
+                role="tablist"
+                aria-label="Course Sections"
+                className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2"
+              >
+                {[
+                  { id: 'videos' as CourseBuilderTab, label: 'Videos & Lessons', count: totalLessonsCount, icon: Film, activeCls: 'bg-emerald-600 text-white border-emerald-500' },
+                  { id: 'live' as CourseBuilderTab, label: 'Live Classes', count: selectedCourse.live_class?.join_url || selectedCourse.live_class?.title ? 1 : 0, icon: CalendarClock, activeCls: 'bg-sky-600 text-white border-sky-500' },
+                  { id: 'exams' as CourseBuilderTab, label: 'Exams & Quizzes', count: exams.length, icon: ClipboardCheck, activeCls: 'bg-violet-600 text-white border-violet-500' },
+                  { id: 'info' as CourseBuilderTab, label: 'Course Info', count: null, icon: Info, activeCls: 'bg-indigo-600 text-white border-indigo-500' },
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const active = courseTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setCourseTab(tab.id)}
+                      className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                        active
+                          ? `${tab.activeCls} shadow-sm`
+                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{tab.label}</span>
+                      {tab.count !== null && tab.count > 0 && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${active ? 'bg-black/25 text-white' : 'bg-slate-800 text-slate-300'}`}>
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
               {showImportPanel && (
                 <div className="bg-slate-900 border border-indigo-500/40 rounded-2xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1383,6 +1964,42 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       <span>Link Content</span>
                     </button>
                   </div>
+                </div>
+              )}
+
+              {courseTab === 'videos' && (
+              <>
+              {/* R2 Private Storage Quota Readout */}
+              {quota && (
+                <div className={`rounded-2xl border p-3.5 sm:px-4 space-y-2 ${
+                  quota.r2_exhausted
+                    ? 'bg-rose-500/10 border-rose-500/40'
+                    : quota.r2_percent >= 80
+                      ? 'bg-amber-500/10 border-amber-500/40'
+                      : 'bg-slate-900 border-slate-800'
+                }`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                      <HardDrive className={`w-3.5 h-3.5 ${quota.r2_exhausted ? 'text-rose-400' : quota.r2_percent >= 80 ? 'text-amber-400' : 'text-emerald-400'}`} />
+                      <span>Private Storage Used: <strong className="text-white font-mono">{quota.r2_gb_used.toFixed(2)} GB / {quota.r2_gb_total.toFixed(2)} GB</strong></span>
+                    </span>
+                    <span className={`text-[11px] font-medium ${quota.r2_exhausted ? 'text-rose-300' : quota.r2_percent >= 80 ? 'text-amber-300' : 'text-slate-400'}`}>
+                      {quota.r2_percent}% used · {quota.video_left} / {quota.video_total} stream mins left
+                    </span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${quota.r2_exhausted ? 'bg-rose-500' : quota.r2_percent >= 80 ? 'bg-amber-400' : 'bg-emerald-500'}`}
+                      style={{ width: `${Math.min(Math.max(quota.r2_percent, 0), 100)}%` }}
+                    />
+                  </div>
+                  {(quota.r2_exhausted || quota.r2_percent >= 80) && (
+                    <p className={`text-[11px] ${quota.r2_exhausted ? 'text-rose-200' : 'text-amber-200'}`}>
+                      {quota.r2_exhausted
+                        ? 'Storage limit reached. Upgrade your EdTech storage plan in Billing (10 GB / 50 GB / 100 GB) to keep uploading private videos, PDFs, or thumbnails.'
+                        : 'You are above 80% of your private storage limit. Consider upgrading in Billing (10 GB / 50 GB / 100 GB) before running out of space.'}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1617,6 +2234,24 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                   )}
                 </div>
 
+                {/* External Video Link (alternative or supplement to uploaded file) */}
+                <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>External Video Link (optional — YouTube, Vimeo, or direct MP4/WebM)</span>
+                  </label>
+                  <input
+                    type="url"
+                    value={lessonVideoUrl}
+                    onChange={(e) => setLessonVideoUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... or https://.../lesson.mp4"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Paste a link instead of uploading a file, or leave blank when uploading above.
+                  </p>
+                </div>
+
                 {/* Private Per-Lesson PDF / Notes Attachment */}
                 <div className="p-3.5 rounded-xl bg-slate-950 border border-dashed border-violet-500/40 space-y-2">
                   <div className="flex items-center justify-between gap-2">
@@ -1789,6 +2424,11 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                           Streaming
                                         </span>
                                       )}
+                                      {lesson.video_url && (
+                                        <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">
+                                          External Link
+                                        </span>
+                                      )}
                                       {hasThumb && (
                                         <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold">
                                           Thumbnail
@@ -1804,7 +2444,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                           Linked from {lesson.source_course_id}
                                         </span>
                                       )}
-                                      {!hasPrivateVideo && !hasStreamVideo && !lesson.notes_key && (
+                                      {!hasPrivateVideo && !hasStreamVideo && !lesson.video_url && !lesson.notes_key && (
                                         <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
                                           No Video Yet
                                         </span>
@@ -1851,6 +2491,599 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                   </div>
                 )}
               </div>
+              </>
+              )}
+
+              {/* LIVE CLASSES TAB */}
+              {courseTab === 'live' && (
+                <div className="space-y-4">
+                  <form onSubmit={handleSaveLiveClass} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                          <CalendarClock className="w-4 h-4 text-sky-400" />
+                          <span>{editingLiveId ? 'Edit Live Class Session' : 'Add Subject-Wise Live Class'}</span>
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Schedule multiple live sessions per subject. Enrolled students see a live countdown inside {studentPath} and can join only when it starts.
+                        </p>
+                      </div>
+                      {editingLiveId && (
+                        <button
+                          type="button"
+                          onClick={resetLiveForm}
+                          className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Cancel edit</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject (optional)</label>
+                        <select
+                          value={liveSubjectId}
+                          onChange={(e) => setLiveSubjectId(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        >
+                          <option value="">General / All Subjects</option>
+                          {selectedSubjects.map((s) => (
+                            <option key={s.id} value={s.id}>{s.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Session Title *</label>
+                        <input
+                          type="text"
+                          required
+                          value={liveTitle}
+                          onChange={(e) => setLiveTitle(e.target.value)}
+                          placeholder="Week 3 Live Q&A & Problem Solving"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Date &amp; Time</label>
+                        <input
+                          type="datetime-local"
+                          value={liveScheduleAt}
+                          onChange={(e) => setLiveScheduleAt(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Live Join URL (https:// Zoom / Meet / YouTube Live)</label>
+                        <input
+                          type="url"
+                          value={liveJoinUrl}
+                          onChange={(e) => setLiveJoinUrl(e.target.value)}
+                          placeholder="https://meet.google.com/..."
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Replay Video URL (optional, after class ends)</label>
+                        <input
+                          type="url"
+                          value={liveReplayUrl}
+                          onChange={(e) => setLiveReplayUrl(e.target.value)}
+                          placeholder="https://youtu.be/... or direct MP4 URL"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-sky-500"
+                        />
+                      </div>
+                    </div>
+
+                    {liveError && (
+                      <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                        <span>{liveError}</span>
+                      </div>
+                    )}
+                    {liveSuccess && (
+                      <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                        <span>{liveSuccess}</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={savingLive}
+                        className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingLive && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{editingLiveId ? 'Update Live Class' : '+ Add Live Class'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <h4 className="text-sm font-bold text-white">Scheduled Live Classes ({liveClasses.length})</h4>
+                    {liveClasses.length === 0 ? (
+                      <div className="py-6 text-center rounded-xl border border-dashed border-slate-700 bg-slate-950/50 text-xs text-slate-400">
+                        No live classes scheduled for this course yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {liveClasses.map((entry) => {
+                          const subjName = entry.subject_id
+                            ? (selectedSubjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_id)
+                            : 'General';
+                          return (
+                            <div key={entry.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="text-xs font-bold text-white truncate">{entry.title}</div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">{subjName}</span>
+                                  <span>{entry.schedule_at ? entry.schedule_at.replace('T', ' ') : 'Unscheduled'}</span>
+                                  {entry.replay_url && <span className="text-emerald-300">· Replay ready</span>}
+                                  {entry.join_url && <span className="text-sky-300">· Join link set</span>}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditLiveClass(entry)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingLive}
+                                  onClick={() => void handleDeleteLiveClass(entry)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* EXAMS & QUIZZES TAB */}
+              {courseTab === 'exams' && (
+                <div className="space-y-4">
+                  <form onSubmit={handleSaveExam} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                          <ClipboardCheck className="w-4 h-4 text-violet-400" />
+                          <span>{editingExamId ? `Edit Exam: ${editingExamId}` : 'Create Exam or Quiz'}</span>
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Supports auto-graded MCQ and Offline PDF exams with pass marks and Draft/Published visibility. Students see published results at /account/results. (Manual grading UI for offline written scripts is not yet included on this tab.)
+                        </p>
+                      </div>
+                      {editingExamId && (
+                        <button
+                          type="button"
+                          onClick={resetExamForm}
+                          className="text-xs text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Cancel edit</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Exam Title *</label>
+                        <input
+                          type="text"
+                          required
+                          value={examTitle}
+                          onChange={(e) => setExamTitle(e.target.value)}
+                          placeholder="Chapter 1 Weekly MCQ Quiz"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Subject</label>
+                        <input
+                          type="text"
+                          value={examSubject}
+                          onChange={(e) => setExamSubject(e.target.value)}
+                          placeholder="Physics"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Chapter</label>
+                        <input
+                          type="text"
+                          value={examChapter}
+                          onChange={(e) => setExamChapter(e.target.value)}
+                          placeholder="Vectors"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Mode</label>
+                        <select
+                          value={examMode}
+                          onChange={(e) => setExamMode(e.target.value === 'offline' ? 'offline' : 'mcq')}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        >
+                          <option value="mcq">Online MCQ (auto-graded)</option>
+                          <option value="offline">Offline PDF / Written</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Duration (mins)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={1440}
+                          value={examDurationMins}
+                          onChange={(e) => setExamDurationMins(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Negative Mark</label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.25"
+                          value={examNegativeMark}
+                          onChange={(e) => setExamNegativeMark(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Pass Marks (0 = off)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={10000}
+                          step="0.5"
+                          value={examPassMarks}
+                          onChange={(e) => setExamPassMarks(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Visibility</label>
+                        <select
+                          value={examStatus}
+                          onChange={(e) => setExamStatus(e.target.value === 'draft' ? 'draft' : 'published')}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        >
+                          <option value="published">Published (students see)</option>
+                          <option value="draft">Draft (hidden from students)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {examMode === 'offline' ? (
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Question Paper PDF URL (https://)</label>
+                        <input
+                          type="url"
+                          value={examPdfUrl}
+                          onChange={(e) => setExamPdfUrl(e.target.value)}
+                          placeholder="https://.../question-paper.pdf"
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        />
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-200">MCQ Questions ({examQuestions.length})</span>
+                          <button
+                            type="button"
+                            onClick={() => setExamQuestions((prev) => [...prev, createEmptyQuestion(prev.length)])}
+                            className="px-2.5 py-1 rounded-lg bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Question</span>
+                          </button>
+                        </div>
+                        <div className="space-y-3">
+                          {examQuestions.map((q, qIdx) => (
+                            <div key={q.id || qIdx} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-[11px] font-mono text-violet-300 pt-1">Q{qIdx + 1}</span>
+                                <input
+                                  type="text"
+                                  value={q.text}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setExamQuestions((prev) => prev.map((item, i) => (i === qIdx ? { ...item, text: val } : item)));
+                                  }}
+                                  placeholder="Enter question text..."
+                                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                                />
+                                <input
+                                  type="number"
+                                  min={0.25}
+                                  step="0.25"
+                                  value={q.marks}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 1;
+                                    setExamQuestions((prev) => prev.map((item, i) => (i === qIdx ? { ...item, marks: val } : item)));
+                                  }}
+                                  title="Marks"
+                                  className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs text-center"
+                                />
+                                {examQuestions.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExamQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
+                                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-300 hover:bg-red-500/10 cursor-pointer"
+                                    title="Remove question"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid sm:grid-cols-2 gap-2">
+                                {q.options.map((opt, oIdx) => (
+                                  <label
+                                    key={oIdx}
+                                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+                                      q.correct_index === oIdx
+                                        ? 'bg-emerald-500/10 border-emerald-500/40'
+                                        : 'bg-slate-900 border-slate-800'
+                                    }`}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`exam-q-${qIdx}-correct`}
+                                      checked={q.correct_index === oIdx}
+                                      onChange={() =>
+                                        setExamQuestions((prev) =>
+                                          prev.map((item, i) => (i === qIdx ? { ...item, correct_index: oIdx } : item)),
+                                        )
+                                      }
+                                      className="accent-emerald-500"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={opt}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setExamQuestions((prev) =>
+                                          prev.map((item, i) => {
+                                            if (i !== qIdx) return item;
+                                            const nextOpts: [string, string, string, string] = [...item.options] as [string, string, string, string];
+                                            nextOpts[oIdx] = val;
+                                            return { ...item, options: nextOpts };
+                                          }),
+                                        );
+                                      }}
+                                      placeholder={`Option ${String.fromCharCode(65 + oIdx)}`}
+                                      className="flex-1 bg-transparent text-white text-xs focus:outline-none"
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {examsError && (
+                      <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                        <span>{examsError}</span>
+                      </div>
+                    )}
+                    {examsSuccess && (
+                      <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                        <span>{examsSuccess}</span>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={savingExam}
+                        className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {savingExam && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{editingExamId ? 'Update Exam' : 'Save Exam'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-bold text-white">Saved Exams ({exams.length})</h4>
+                      <button
+                        type="button"
+                        onClick={() => void loadExams(selectedCourse.course_id)}
+                        disabled={loadingExams}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${loadingExams ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+
+                    {loadingExams && exams.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-violet-400" />
+                        <span>Loading exams...</span>
+                      </div>
+                    ) : exams.length === 0 ? (
+                      <div className="py-6 text-center rounded-xl border border-dashed border-slate-700 bg-slate-950/50 text-xs text-slate-400">
+                        No exams created for this course yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {exams.map((group) => (
+                          <div
+                            key={group.id}
+                            className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-xs font-bold text-white truncate flex items-center gap-2">
+                                <span>{group.title}</span>
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                  group.status === 'draft'
+                                    ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300'
+                                    : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                                }`}>
+                                  {group.status === 'draft' ? 'Draft' : 'Published'}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold uppercase">
+                                  {group.mode}
+                                </span>
+                                <span>{group.duration_mins} mins</span>
+                                {Number(group.pass_marks) > 0 && <span>· Pass: {group.pass_marks}</span>}
+                                {group.mode === 'mcq' && <span>· {group.questions?.length || 0} questions</span>}
+                                {group.subject_name && <span>· {group.subject_name}</span>}
+                                {group.chapter && <span>· {group.chapter}</span>}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleEditExam(group)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingExamId === group.id}
+                                onClick={() => void handleDeleteExam(group)}
+                                className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                {deletingExamId === group.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                                <span>Delete</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* COURSE INFO TAB */}
+              {courseTab === 'info' && (
+                <form onSubmit={handleSaveCourseInfo} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Info className="w-4 h-4 text-indigo-400" />
+                        <span>Course Info</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Update title, description, cover thumbnail URL, and visibility for this course.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Course Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={infoTitle}
+                      onChange={(e) => setInfoTitle(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Description</label>
+                    <textarea
+                      rows={4}
+                      value={infoDescription}
+                      onChange={(e) => setInfoDescription(e.target.value)}
+                      placeholder="Short overview shown to students..."
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-300 mb-1">Course Thumbnail URL (https://)</label>
+                    <input
+                      type="url"
+                      value={infoThumbUrl}
+                      onChange={(e) => setInfoThumbUrl(e.target.value)}
+                      placeholder="https://.../course-cover.jpg"
+                      className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-indigo-500"
+                    />
+                    {safeHttpsUrl(infoThumbUrl) && (
+                      <img
+                        src={safeHttpsUrl(infoThumbUrl)}
+                        alt="Course thumbnail preview"
+                        className="mt-2 h-24 w-40 rounded-lg object-cover border border-slate-700 bg-slate-950"
+                      />
+                    )}
+                  </div>
+
+                  {infoError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                      <span>{infoError}</span>
+                    </div>
+                  )}
+                  {infoSuccess && (
+                    <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                      <span>{infoSuccess}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={archivingCourseId === selectedCourse.course_id}
+                      onClick={() => void handleToggleArchiveCourse(selectedCourse)}
+                      className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                        (selectedCourse.state === 'archived' || selectedCourse.status === 'archived')
+                          ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/30 text-emerald-300'
+                          : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/30 text-amber-300'
+                      }`}
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      <span>
+                        {(selectedCourse.state === 'archived' || selectedCourse.status === 'archived')
+                          ? 'Show Course (Restore Active)'
+                          : 'Archive Course'}
+                      </span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingInfo}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      {savingInfo && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Save Course Info</span>
+                    </button>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </div>

@@ -135,6 +135,8 @@ export interface NcPostPayload {
   price?: number;
   thumb_url?: string;
   product_type?: string;
+  product_category_tag?: string;
+  payment_mode?: 'full_advance' | 'partial_advance' | 'full_cod';
   // Inventory (3 ON/OFF controls) — separate from the courier settings.
   stock?: number;
   stock_auto_decrement?: boolean;
@@ -159,6 +161,7 @@ export interface NcPostPayload {
   video_url?: string;
   video_thumbnail?: string;
   video_radius?: number;
+  card_animation?: string;
   // Phase 3 multi-variant product gallery, BD delivery zones & custom order fields.
   advance_amount?: number;
   slider_interval_ms?: number;
@@ -169,7 +172,12 @@ export interface NcPostPayload {
   trust_points?: string[];
   order_instructions?: string;
   order_video_url?: string;
-  delivery_zones?: { inside_dhaka: number; sub_dhaka: number; outside_dhaka: number };
+  delivery_zones?: {
+    inside_dhaka: number;
+    sub_dhaka: number;
+    outside_dhaka: number;
+    custom_zones?: Array<{ key?: string; label: string; fee: number }>;
+  };
   variants?: Array<{
     id: string;
     label: string;
@@ -329,8 +337,7 @@ export function ncUploadFile(site: NcSiteRef | null, file: File) {
 
 /**
  * Uploads a public post promo video (MP4/WebM <= 25 MB) to nc-sites/{brand}/videos/
- * via the existing /api/nc/v1/admin/upload endpoint. Requires either a paired
- * thumbnail File or a valid https:// thumbnail_url.
+ * via the existing /api/nc/v1/admin/upload endpoint. Thumbnail is optional.
  */
 export function ncUploadPromoVideo(
   site: NcSiteRef | null,
@@ -389,6 +396,29 @@ export function ncImportCourseContent(
   return ncRequest<{ ok: boolean; course?: any; imported_count?: number; message?: string }>(
     `/api/nc/v1/admin/courses/${encodeURIComponent(targetCourseId)}/import`,
     { method: 'POST', site, body: payload },
+  );
+}
+
+// ---------- EdTech Exams & Quizzes (wired to /api/nc/v1/admin/exams) ----------
+
+export function ncListExams(site: NcSiteRef | null, courseId: string) {
+  return ncRequest<{ ok: boolean; course_id?: string; groups?: any[]; updated_at?: string; message?: string }>(
+    `/api/nc/v1/admin/exams?course_id=${encodeURIComponent(courseId)}`,
+    { method: 'GET', site },
+  );
+}
+
+export function ncSaveExam(site: NcSiteRef | null, courseId: string, exam: Record<string, any>) {
+  return ncRequest<{ ok: boolean; course_id?: string; exam?: any; groups?: any[]; message?: string }>(
+    '/api/nc/v1/admin/exams',
+    { method: 'POST', site, body: { course_id: courseId, exam } },
+  );
+}
+
+export function ncDeleteExam(site: NcSiteRef | null, courseId: string, examId: string) {
+  return ncRequest<{ ok: boolean; course_id?: string; deleted?: string; groups?: any[]; message?: string }>(
+    `/api/nc/v1/admin/exams?course_id=${encodeURIComponent(courseId)}&exam_id=${encodeURIComponent(examId)}`,
+    { method: 'DELETE', site },
   );
 }
 
@@ -490,8 +520,31 @@ export function ncSendToCourier(
 
 // ---------- EdTech private media & Adaptive Streaming uploads ----------
 
+export interface NcEdtechQuota {
+  video_total: number;
+  video_used: number;
+  video_left: number;
+  video_percent: number;
+  video_exhausted: boolean;
+  live_total: number;
+  live_used: number;
+  live_left: number;
+  live_percent: number;
+  live_exhausted: boolean;
+  r2_bytes_total: number;
+  r2_bytes_used: number;
+  r2_bytes_left: number;
+  r2_gb_used: number;
+  r2_gb_total: number;
+  r2_gb_left: number;
+  r2_percent: number;
+  r2_exhausted: boolean;
+}
+
 export interface NcEdtechMediaUploadResult {
   ok?: boolean;
+  error?: string;
+  code?: string;
   client_id?: string;
   brand_unique_code?: string;
   course_id?: string;
@@ -501,21 +554,25 @@ export interface NcEdtechMediaUploadResult {
   notes_key?: string;
   notes_r2_key?: string;
   notes_name?: string;
+  bytes_uploaded?: number;
   video_playback_url?: string;
   thumb_playback_url?: string;
   notes_download_url?: string;
   message?: string;
+  quota?: NcEdtechQuota;
 }
 
 export interface NcStreamDirectUploadResult {
   ok?: boolean;
   configured?: boolean;
+  signed_playback?: boolean;
+  require_signed_urls?: boolean;
   state?: string;
   code?: string;
   upload_url?: string;
   uid?: string;
   message?: string;
-  quota?: Record<string, any>;
+  quota?: NcEdtechQuota;
 }
 
 function parseXhrJson(text: string): any {
@@ -595,6 +652,26 @@ export function ncStreamDirectUpload(
     site,
     body: payload,
   });
+}
+
+export function ncGetEdtechQuota(site: NcSiteRef | null) {
+  return ncRequest<{ ok?: boolean; quota?: NcEdtechQuota; integrations?: Record<string, any>; message?: string }>(
+    '/api/nc/v1/admin/edtech/quota',
+    { method: 'GET', site },
+  );
+}
+
+export function ncDeleteEdtechMedia(
+  site: NcSiteRef | null,
+  key: string,
+  skipCourseId?: string,
+) {
+  const params = new URLSearchParams({ key });
+  if (skipCourseId) params.set('skip_course_id', skipCourseId);
+  return ncRequest<{ ok?: boolean; deleted?: boolean; skipped?: boolean; freed_bytes?: number; quota?: NcEdtechQuota; message?: string }>(
+    `/api/nc/v1/admin/edtech/media?${params.toString()}`,
+    { method: 'DELETE', site },
+  );
 }
 
 export function ncUploadToDirectUrl(
@@ -682,7 +759,12 @@ export default {
   ncSaveCourse,
   ncDeleteCourse,
   ncImportCourseContent,
+  ncListExams,
+  ncSaveExam,
+  ncDeleteExam,
   ncUploadEdtechMedia,
+  ncDeleteEdtechMedia,
+  ncGetEdtechQuota,
   ncStreamDirectUpload,
   ncUploadToDirectUrl,
   ncFetchCourseMediaUrl,

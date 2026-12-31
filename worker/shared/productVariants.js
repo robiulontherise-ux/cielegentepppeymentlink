@@ -78,6 +78,34 @@ export function normalizeVariantStockStatus(value) {
   return VARIANT_STOCK_STATUSES.includes(raw) ? raw : 'in_stock';
 }
 
+const BUILTIN_ZONE_KEYS = new Set(['inside_dhaka', 'sub_dhaka', 'outside_dhaka', 'free']);
+const MAX_CUSTOM_ZONES = 20;
+
+export function normalizeCustomDeliveryZones(input) {
+  if (!Array.isArray(input)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of input.slice(0, MAX_CUSTOM_ZONES)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const label = cleanVariantText(entry.label ?? entry.name, 60);
+    if (!label) continue;
+    const rawKey = String(entry.key ?? label)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 40);
+    if (!rawKey || BUILTIN_ZONE_KEYS.has(rawKey) || seen.has(rawKey)) continue;
+    seen.add(rawKey);
+    out.push({
+      key: rawKey,
+      label,
+      fee: roundVariantMoney(entry.fee ?? entry.charge ?? entry.amount ?? 0),
+    });
+  }
+  return out;
+}
+
 export function normalizeVariantDeliveryZones(input, fallback = DEFAULT_VARIANT_DELIVERY_ZONES) {
   const src = input && typeof input === 'object' ? input : {};
   const fb = fallback && typeof fallback === 'object' ? fallback : DEFAULT_VARIANT_DELIVERY_ZONES;
@@ -90,10 +118,14 @@ export function normalizeVariantDeliveryZones(input, fallback = DEFAULT_VARIANT_
     const num = Number(raw);
     return Number.isFinite(num) && num >= 0 ? roundVariantMoney(num) : DEFAULT_VARIANT_DELIVERY_ZONES[key];
   };
+  const customZones = normalizeCustomDeliveryZones(
+    src.custom_zones !== undefined ? src.custom_zones : fb.custom_zones,
+  );
   return {
     inside_dhaka: pick('inside_dhaka'),
     sub_dhaka: pick('sub_dhaka'),
     outside_dhaka: pick('outside_dhaka'),
+    ...(customZones.length > 0 ? { custom_zones: customZones } : {}),
   };
 }
 

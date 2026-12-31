@@ -312,13 +312,19 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
   const deliveryFees = paylink.delivery_fees && typeof paylink.delivery_fees === 'object'
     ? paylink.delivery_fees
     : DEFAULT_DELIVERY_FEES;
-  const showZonePicker = paylink.product_type !== 'digital' && (items.length > 0 || (Array.isArray(paylink.variants) && paylink.variants.length > 0));
+  const customZonesList = Array.isArray(deliveryFees.custom_zones) ? deliveryFees.custom_zones : [];
+  const customZoneOptions = customZonesList
+    .filter((z) => z && z.key && z.label)
+    .map((z) => `<option value="${escapeHtml(z.key)}"${prefillZone === z.key ? ' selected' : ''}>${escapeHtml(z.label)} (${money(paylink.currency, z.fee ?? 0)})</option>`)
+    .join('');
+  const showZonePicker = paylink.product_type !== 'digital' && (items.length > 0 || (Array.isArray(paylink.variants) && paylink.variants.length > 0) || customZonesList.length > 0);
   const zoneHtml = showZonePicker
     ? `<label for="sa-step1-zone">Delivery zone</label>
        <select id="sa-step1-zone" name="delivery_zone">
          <option value="inside_dhaka"${prefillZone === 'inside_dhaka' ? ' selected' : ''}>Inside Dhaka (${money(paylink.currency, deliveryFees.inside_dhaka ?? 70)})</option>
          <option value="sub_dhaka"${prefillZone === 'sub_dhaka' ? ' selected' : ''}>Sub-Dhaka (${money(paylink.currency, deliveryFees.sub_dhaka ?? 100)})</option>
          <option value="outside_dhaka"${prefillZone === 'outside_dhaka' ? ' selected' : ''}>Outside Dhaka (${money(paylink.currency, deliveryFees.outside_dhaka ?? 120)})</option>
+         ${customZoneOptions}
        </select>`
     : '';
   const data = {

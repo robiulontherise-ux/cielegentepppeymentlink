@@ -145,7 +145,7 @@ test('clampVideoRadius and safeHttpsUrl clamp 0..40 and block unsafe URLs / CSS 
   assert.equal(isDirectVideoUrl('https://youtu.be/dQw4w9WgXcQ'), false);
 });
 
-test('promo video upload enforces mandatory thumbnail and normalizes post video metadata', async () => {
+test('promo video upload allows optional thumbnail and normalizes post video metadata', async () => {
   const kv = makeKv({
     [`nc:pool:site:${BRAND}`]: JSON.stringify({
       brand_unique_code: BRAND,
@@ -164,15 +164,17 @@ test('promo video upload enforces mandatory thumbnail and normalizes post video 
     SITE_ASSETS: makeR2(),
   };
 
-  // Reject promo video upload without thumbnail
-  const badForm = new FormData();
-  badForm.append('file', new File([new Uint8Array([1, 2, 3])], 'promo.mp4', { type: 'video/mp4' }));
-  const badRes = await handleAdminUpload(new Request('https://nc-middle.example/api/nc/v1/admin/upload', {
+  // Allow promo video upload without paired thumbnail (thumbnail is optional)
+  const noThumbForm = new FormData();
+  noThumbForm.append('file', new File([new Uint8Array([1, 2, 3])], 'promo.mp4', { type: 'video/mp4' }));
+  const noThumbRes = await handleAdminUpload(new Request('https://nc-middle.example/api/nc/v1/admin/upload', {
     method: 'POST',
     headers: { authorization: `Bearer ${authJwt()}`, 'x-brand-code': BRAND },
-    body: badForm,
+    body: noThumbForm,
   }), env);
-  assert.equal(badRes.status, 400);
+  assert.equal(noThumbRes.status, 201);
+  const noThumbBody = await noThumbRes.json();
+  assert.equal(noThumbBody.thumbnail_url, '');
 
   // Post save preserves video_url, video_thumbnail, and clamps video_radius to 0..40
   const postRes = await handleAdminCreatePost(new Request('https://nc-middle.example/api/nc/v1/admin/posts', {

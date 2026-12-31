@@ -14,11 +14,22 @@ export const TEACHER_SPEAKER_MAX = 20;
 export const ROOM_PING_WINDOW_MS = 60 * 1000; // two 30s pings keep a participant active
 export const TEACHER_JOIN_TTL_MINUTES = 120;
 
+export const DEFAULT_R2_FREE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safe default before a paid storage plan
+export const R2_MAX_TRACKED_BYTES = 1000 * 1024 * 1024 * 1024; // 1 TB safety clamp
+
+export const R2_STORAGE_PLAN_BYTES = Object.freeze({
+  edtech_r2_storage_10gb: 10 * 1024 * 1024 * 1024,
+  edtech_r2_storage_50gb: 50 * 1024 * 1024 * 1024,
+  edtech_r2_storage_100gb: 100 * 1024 * 1024 * 1024,
+});
+
 export const DEFAULT_EDTECH_QUOTA = Object.freeze({
   video_total: 60,
   video_used: 0,
   live_total: 60,
   live_used: 0,
+  r2_bytes_total: DEFAULT_R2_FREE_BYTES,
+  r2_bytes_used: 0,
 });
 
 export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
@@ -60,13 +71,42 @@ function normalizeId(value, fallback) {
   return id && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) ? id : fallback;
 }
 
+export function bytesToGb(bytes) {
+  const value = Math.max(0, Number(bytes) || 0);
+  return Math.round((value / (1024 * 1024 * 1024)) * 100) / 100;
+}
+
+// Reads active, non-expired `edtech_r2_storage_*` entitlements from a client's
+// `SOCIAL_AGENT_WEBSITE_SERVICE_KV` services record (`client:{client_id}:services`).
+// Returns 0 when no paid R2 storage plan is active so callers can fall back to the default cap.
+export function resolveR2PlanBytesFromServices(servicesState, now = Date.now()) {
+  const services = servicesState && typeof servicesState.services === 'object' ? servicesState.services : {};
+  let maxBytes = 0;
+  for (const [serviceId, planBytes] of Object.entries(R2_STORAGE_PLAN_BYTES)) {
+    const entry = services[serviceId];
+    if (!entry || typeof entry !== 'object') continue;
+    if (String(entry.status || '').toLowerCase() !== 'active') continue;
+    if (entry.expires_at) {
+      const expiresMs = Date.parse(entry.expires_at);
+      if (Number.isFinite(expiresMs) && expiresMs <= now) continue;
+    }
+    if (planBytes > maxBytes) maxBytes = planBytes;
+  }
+  return maxBytes;
+}
+
 export function normalizeEdtechQuota(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
+  const hasExplicitR2Total = source.r2_bytes_total !== undefined && source.r2_bytes_total !== null;
   return {
     video_total: int(source.video_total, DEFAULT_EDTECH_QUOTA.video_total, 1000000),
     video_used: int(source.video_used, 0, 1000000),
     live_total: int(source.live_total, DEFAULT_EDTECH_QUOTA.live_total, 1000000),
     live_used: int(source.live_used, 0, 1000000),
+    r2_bytes_total: hasExplicitR2Total
+      ? int(source.r2_bytes_total, DEFAULT_R2_FREE_BYTES, R2_MAX_TRACKED_BYTES)
+      : DEFAULT_R2_FREE_BYTES,
+    r2_bytes_used: int(source.r2_bytes_used, 0, R2_MAX_TRACKED_BYTES),
   };
 }
 
@@ -74,6 +114,7 @@ export function quotaView(quota, packages) {
   const safe = normalizeEdtechQuota(quota);
   const videoLeft = Math.max(safe.video_total - safe.video_used, 0);
   const liveLeft = Math.max(safe.live_total - safe.live_used, 0);
+  const r2BytesLeft = Math.max(safe.r2_bytes_total - safe.r2_bytes_used, 0);
   return {
     ...safe,
     video_left: videoLeft,
@@ -82,17 +123,42 @@ export function quotaView(quota, packages) {
     live_percent: safe.live_total > 0 ? Math.min(Math.round((safe.live_used / safe.live_total) * 100), 100) : 100,
     video_exhausted: videoLeft <= 0,
     live_exhausted: liveLeft <= 0,
+    r2_bytes_left: r2BytesLeft,
+    r2_gb_used: bytesToGb(safe.r2_bytes_used),
+    r2_gb_total: bytesToGb(safe.r2_bytes_total),
+    r2_gb_left: bytesToGb(r2BytesLeft),
+    r2_percent: safe.r2_bytes_total > 0 ? Math.min(Math.round((safe.r2_bytes_used / safe.r2_bytes_total) * 100), 100) : 100,
+    r2_exhausted: r2BytesLeft <= 0,
     packages: normalizeTopupPackages(packages),
   };
 }
 
-// usage: { video_minutes, live_minutes }.
-export function addQuotaUsage(quota, { video_minutes = 0, live_minutes = 0 } = {}) {
+// usage: { video_minutes, live_minutes, r2_bytes }.
+export function addQuotaUsage(quota, { video_minutes = 0, live_minutes = 0, r2_bytes = 0 } = {}) {
   const safe = normalizeEdtechQuota(quota);
   return {
     ...safe,
     video_used: safe.video_used + int(video_minutes, 0, 1000000),
     live_used: safe.live_used + int(live_minutes, 0, 1000000),
+    r2_bytes_used: Math.min(safe.r2_bytes_used + int(r2_bytes, 0, R2_MAX_TRACKED_BYTES), R2_MAX_TRACKED_BYTES),
+  };
+}
+
+export function addR2Bytes(quota, bytes = 0) {
+  const safe = normalizeEdtechQuota(quota);
+  const delta = int(bytes, 0, R2_MAX_TRACKED_BYTES);
+  return {
+    ...safe,
+    r2_bytes_used: Math.min(safe.r2_bytes_used + delta, R2_MAX_TRACKED_BYTES),
+  };
+}
+
+export function subtractR2Bytes(quota, bytes = 0) {
+  const safe = normalizeEdtechQuota(quota);
+  const delta = int(bytes, 0, R2_MAX_TRACKED_BYTES);
+  return {
+    ...safe,
+    r2_bytes_used: Math.max(safe.r2_bytes_used - delta, 0),
   };
 }
 
@@ -145,6 +211,7 @@ export function normalizeLesson(entry, index = 0, subjectId = '') {
     type,
     duration_mins: int(entry.duration_mins, 0, 10000),
     video_uid: text(entry.video_uid, 120),
+    video_signed: entry.video_signed === true,
     video_r2_key: text(entry.video_r2_key, 300),
     video_url: safeUrl(entry.video_url),
     thumb_url: safeUrl(entry.thumb_url),
@@ -380,8 +447,95 @@ export function importCurriculumFromCourse(targetCourse, sourceCourse, options =
   };
 }
 
+export const STREAM_SIGNING_DEFAULT_TTL_SECONDS = 3600; // 1 hour playback token
+
+export function parseStreamSigningJwk(raw) {
+  if (!raw) return null;
+  let obj = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  if (obj.kty !== 'RSA' || !obj.n || !obj.e || !obj.d) return null;
+  return obj;
+}
+
+export function isStreamSigningConfigured(env = {}) {
+  const keyId = text(env?.STREAM_SIGNING_KEY_ID, 128);
+  const jwk = parseStreamSigningJwk(env?.STREAM_SIGNING_JWK);
+  return Boolean(keyId && jwk);
+}
+
+function base64UrlEncodeBytes(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+// Mints a short-lived RS256 Cloudflare Stream playback JWT using Web Crypto (`crypto.subtle`).
+// Zero external dependencies; never logs or exposes the signing JWK.
+export async function mintStreamPlaybackToken({
+  uid,
+  keyId,
+  jwk,
+  jwkJson,
+  ttlSeconds = STREAM_SIGNING_DEFAULT_TTL_SECONDS,
+  nowSec = Math.floor(Date.now() / 1000),
+} = {}) {
+  const safeUid = text(uid, 120);
+  const safeKeyId = text(keyId, 128);
+  const parsedJwk = parseStreamSigningJwk(jwk || jwkJson);
+  if (!safeUid) return { ok: false, error: 'missing_uid' };
+  if (!safeKeyId || !parsedJwk) return { ok: false, error: 'signing_not_configured' };
+
+  const ttl = Math.min(Math.max(int(ttlSeconds, STREAM_SIGNING_DEFAULT_TTL_SECONDS, 7200), 60), 7200);
+  const now = int(nowSec, Math.floor(Date.now() / 1000), 4102444800);
+  const exp = now + ttl;
+  const nbf = Math.max(now - 30, 0);
+
+  const headerB64 = base64UrlEncode(JSON.stringify({ alg: 'RS256', kid: safeKeyId, typ: 'JWT' }));
+  const payloadB64 = base64UrlEncode(JSON.stringify({
+    sub: safeUid,
+    kid: safeKeyId,
+    exp,
+    nbf,
+  }));
+  const signingInput = `${headerB64}.${payloadB64}`;
+
+  try {
+    const key = await crypto.subtle.importKey(
+      'jwk',
+      parsedJwk,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign'],
+    );
+    const sigBuffer = await crypto.subtle.sign(
+      { name: 'RSASSA-PKCS1-v1_5' },
+      key,
+      new TextEncoder().encode(signingInput),
+    );
+    const sigB64 = base64UrlEncodeBytes(new Uint8Array(sigBuffer));
+    return { ok: true, token: `${signingInput}.${sigB64}`, expires_at: exp };
+  } catch {
+    return { ok: false, error: 'signing_failed' };
+  }
+}
+
 // Cloudflare Stream direct creator upload: POST /accounts/{id}/stream/direct_upload
-export function buildStreamDirectUploadRequest({ accountId, token, maxDurationSeconds = 3600, name = '' }) {
+export function buildStreamDirectUploadRequest({
+  accountId,
+  token,
+  maxDurationSeconds = 3600,
+  name = '',
+  requireSignedURLs = false,
+}) {
   if (!accountId || !token) return { ok: false, error: 'stream_not_configured' };
   return {
     ok: true,
@@ -390,7 +544,7 @@ export function buildStreamDirectUploadRequest({ accountId, token, maxDurationSe
     body: {
       maxDurationSeconds: Math.min(Math.max(int(maxDurationSeconds, 3600, 86400), 60), 86400),
       meta: { name: text(name, 120) || 'Course video' },
-      requireSignedURLs: false,
+      requireSignedURLs: Boolean(requireSignedURLs),
     },
   };
 }
@@ -680,8 +834,10 @@ export function integrationState(env = {}) {
   return {
     stream: {
       configured: Boolean(streamAccount && streamToken),
+      signed_playback: isStreamSigningConfigured(env),
       state: streamAccount && streamToken ? 'ready' : 'clean_setup',
       required_env: ['STREAM_ACCOUNT_ID', 'STREAM_API_TOKEN'],
+      signing_env: ['STREAM_SIGNING_KEY_ID', 'STREAM_SIGNING_JWK'],
     },
     realtimekit: {
       configured: Boolean(rtkAccount && rtkApp && rtkToken),
