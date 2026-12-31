@@ -23,7 +23,7 @@ import {
   usdToBdt,
 } from '../lib/pricingCatalog.js';
 
-export default function EdTechMediaPricing({ variant = 'landing', onSelectEstimate }) {
+export default function EdTechMediaPricing({ variant = 'landing', streamEnabled = false, onSelectEstimate }) {
   const [storageMins, setStorageMins] = useState(1000);
   const [students, setStudents] = useState(50);
   const [watchMinsPerStudent, setWatchMinsPerStudent] = useState(120);
@@ -113,19 +113,37 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
       </div>
 
       {/* Option B: Adaptive Streaming (Watch-minute based) */}
-      <div className="mt-5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-        <Video size={14} className="text-indigo-400" />
-        <span>Option B — Adaptive Streaming (Watch-minute based) &amp; Live Class</span>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
+        <span className="flex items-center gap-2">
+          <Video size={14} className="text-indigo-400" />
+          <span>
+            {streamEnabled
+              ? 'Option B — Adaptive Streaming (Watch-minute based) & Live Class'
+              : 'Option B — Adaptive Streaming (Coming Soon) & Live Class'}
+          </span>
+        </span>
+        {!streamEnabled && (
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold normal-case tracking-normal text-amber-200">
+            Adaptive Streaming Coming Soon · Use Option A (Direct Upload)
+          </span>
+        )}
       </div>
 
       {/* Controls Grid */}
       <div className="mt-3 grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-4 lg:col-span-7">
           {/* Recorded Storage Packs */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-              <Video size={16} className="text-indigo-400" />
-              <span>১. রেকর্ডেড ক্লাস স্টোরেজ (Upload &amp; Encoding ফ্রি)</span>
+          <div className={`rounded-xl border border-slate-800 bg-slate-900/70 p-4 ${!streamEnabled ? 'opacity-60' : ''}`}>
+            <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold text-white">
+              <span className="flex items-center gap-2">
+                <Video size={16} className="text-indigo-400" />
+                <span>
+                  {streamEnabled
+                    ? '১. রেকর্ডেড ক্লাস স্টোরেজ (Upload & Encoding ফ্রি)'
+                    : '১. Adaptive Streaming (Coming Soon)'}
+                </span>
+              </span>
+              {!streamEnabled && <span className="text-[11px] font-normal text-amber-200">Disabled</span>}
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {EDTECH_STORAGE_PACKS.map((pack) => {
@@ -134,11 +152,14 @@ export default function EdTechMediaPricing({ variant = 'landing', onSelectEstima
                   <button
                     key={pack.id}
                     type="button"
+                    disabled={!streamEnabled}
                     onClick={() => setStorageMins(pack.mins)}
                     className={`rounded-lg border px-2.5 py-2 text-left transition ${
-                      active
-                        ? 'border-indigo-400 bg-indigo-500/20 text-white'
-                        : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'
+                      !streamEnabled
+                        ? 'border-slate-800 bg-slate-950/40 text-slate-500 cursor-not-allowed'
+                        : active
+                          ? 'border-indigo-400 bg-indigo-500/20 text-white'
+                          : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'
                     }`}
                   >
                     <div className="text-xs font-bold">{pack.label}</div>

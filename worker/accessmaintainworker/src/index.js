@@ -117,6 +117,9 @@ import {
 } from './store.js';
 import {
   buildTeacherJoinClaims,
+  EDTECH_STREAM_FLAG_KV_KEY,
+  readEdtechStreamEnabled,
+  saveEdtechStreamEnabled,
   signTeacherJoinToken,
   teacherJoinUrl,
   TEACHER_JOIN_ROLES,
@@ -1901,8 +1904,18 @@ async function handleInfluencerCouponEdit(request, env) {
 async function handleBillingSettingsGet(request, env) {
   const auth = await requireAnyPermission(request, env, ['pricing.edit', 'pricing.visibility', 'influencers.manage']);
   if (auth.error) return auth.error;
-  const { settings, source } = await readBillingSettings(env);
-  return jsonResponse({ ok: true, kv_key: BILLING_SETTINGS_KV_KEY, source, billing_settings: settings });
+  const [{ settings, source }, edtechStreamEnabled] = await Promise.all([
+    readBillingSettings(env),
+    readEdtechStreamEnabled(env),
+  ]);
+  return jsonResponse({
+    ok: true,
+    kv_key: BILLING_SETTINGS_KV_KEY,
+    edtech_stream_kv_key: EDTECH_STREAM_FLAG_KV_KEY,
+    source,
+    billing_settings: { ...settings, edtech_stream_enabled: edtechStreamEnabled },
+    edtech_stream_enabled: edtechStreamEnabled,
+  });
 }
 
 async function handleBillingSettingsUpdate(request, env) {
@@ -1910,14 +1923,34 @@ async function handleBillingSettingsUpdate(request, env) {
   if (auth.error) return auth.error;
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
-  if (!Object.prototype.hasOwnProperty.call(body, 'show_coupon_box')) {
-    return jsonError(400, 'missing_show_coupon_box', 'show_coupon_box (true/false) is required.');
+  const hasCoupon = Object.prototype.hasOwnProperty.call(body, 'show_coupon_box');
+  const hasStream = Object.prototype.hasOwnProperty.call(body, 'edtech_stream_enabled');
+  if (!hasCoupon && !hasStream) {
+    return jsonError(400, 'missing_setting', 'Provide show_coupon_box or edtech_stream_enabled (true/false).');
   }
-  const saved = await saveBillingSettings(env, { show_coupon_box: body.show_coupon_box });
-  if (!saved.ok) {
-    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The billing settings could not be saved.');
+  let billingSettings = (await readBillingSettings(env)).settings;
+  if (hasCoupon) {
+    const saved = await saveBillingSettings(env, { show_coupon_box: body.show_coupon_box });
+    if (!saved.ok) {
+      return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The billing settings could not be saved.');
+    }
+    billingSettings = saved.settings;
   }
-  return jsonResponse({ ok: true, kv_key: BILLING_SETTINGS_KV_KEY, billing_settings: saved.settings });
+  let edtechStreamEnabled = await readEdtechStreamEnabled(env);
+  if (hasStream) {
+    const savedFlag = await saveEdtechStreamEnabled(env, body.edtech_stream_enabled);
+    if (!savedFlag.ok) {
+      return jsonError(503, savedFlag.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The Adaptive Streaming flag could not be saved.');
+    }
+    edtechStreamEnabled = savedFlag.enabled;
+  }
+  return jsonResponse({
+    ok: true,
+    kv_key: BILLING_SETTINGS_KV_KEY,
+    edtech_stream_kv_key: EDTECH_STREAM_FLAG_KV_KEY,
+    billing_settings: { ...billingSettings, edtech_stream_enabled: edtechStreamEnabled },
+    edtech_stream_enabled: edtechStreamEnabled,
+  });
 }
 
 // ---------- sub-admins (exact button permissions) ----------

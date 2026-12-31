@@ -285,7 +285,7 @@ export async function readAllowedSocialChannels(env, clientId, now = Date.now())
         if (!extra || typeof extra !== 'object') continue;
         if (extra.status !== 'on' && extra.active !== true) continue;
         const expires = Date.parse(extra.expires_at || '');
-        if (Number.isFinite(expires) && expires <= now) continue;
+        if (!Number.isFinite(expires) || expires <= now) continue;
         const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
         return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
       }

@@ -227,6 +227,8 @@ export default function ServiceBillingTab({
 
   // Global coupon box (`platform:billing-settings`). OFF = input is never rendered.
   const [showCouponBox, setShowCouponBox] = useState(false);
+  // Global Adaptive Streaming flag (`feature:edtech_stream_enabled`, default false).
+  const [edtechStreamEnabled, setEdtechStreamEnabled] = useState(false);
   const [couponCode, setCouponCode] = useState('');
   const [couponInfo, setCouponInfo] = useState('');
 
@@ -267,6 +269,7 @@ export default function ServiceBillingTab({
         if (!alive) return;
         const data = result?.data || {};
         setShowCouponBox(data.show_coupon_box === true);
+        setEdtechStreamEnabled(data.edtech_stream_enabled === true);
         if (data.currency) setServerCurrency(String(data.currency).toUpperCase());
         if (data.source) setBillingSource(String(data.source));
         if (Array.isArray(data.services)) {
@@ -1020,6 +1023,7 @@ export default function ServiceBillingTab({
 
           <EdTechMediaPricing
             variant="billing"
+            streamEnabled={edtechStreamEnabled}
             onSelectEstimate={(estimate) => {
               setEdTechEstimate(estimate);
               showToast(

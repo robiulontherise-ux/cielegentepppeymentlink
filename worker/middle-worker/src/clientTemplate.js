@@ -1675,6 +1675,11 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.invoice-card{border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:14px;margin-bottom:12px;background:var(--card)}'
     + '.quota-bar{height:10px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin:6px 0}'
     + '.quota-bar span{display:block;height:100%;background:var(--primary);width:0}'
+    + '.lp-wrap{margin:6px 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
+    + '.lp-bar{flex:1;min-width:120px;height:6px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}'
+    + '.lp-bar span{display:block;height:100%;background:#10b981;width:0;transition:width .25s ease}'
+    + '.lp-meta{font-size:.74rem;opacity:.75}'
+    + '.lp-done{display:inline-flex;align-items:center;gap:3px;font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.18);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}'
     + '.cur-item{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;margin-bottom:10px;background:rgba(255,255,255,.03)}'
     + '.cur-item[draggable="true"]{cursor:grab}'
     + '.cur-lesson{border:1px dashed rgba(255,255,255,.18);border-radius:8px;padding:8px;margin-top:8px}'
@@ -2888,14 +2893,23 @@ function renderLockedPage(design, loginHref, siteType, message, userInfo, hostna
   });
 }
 
-function renderCourseVideo(course) {
+function renderCourseVideo(course, progressMap) {
+  const pm = progressMap && typeof progressMap === 'object' ? progressMap : {};
+  const row = pm['course-video'] || null;
+  const pct = row ? Math.min(100, Math.max(0, Number(row.percent) || 0)) : 0;
+  const done = Boolean(row && row.completed === true);
+  const progressBar = '<div class="lp-wrap" data-progress-for="course-video">'
+    + '<div class="lp-bar"><span style="width:' + pct + '%" data-progress-fill></span></div>'
+    + '<span class="lp-meta" data-progress-text>' + pct + '% watched</span>'
+    + '<span class="lp-done" data-progress-done' + (done ? '' : ' hidden') + '>Completed &#10003;</span>'
+    + '</div>';
   const streamRef = course.video_playback_token || course.video_uid;
   if (streamRef) {
-    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
+    return progressBar + '<iframe class="course-video" data-stream-lesson="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Course video"></iframe>';
   }
   if (course.video_url) {
-    return '<video class="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
+    return progressBar + '<video class="course-video" data-video-lesson="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(course.video_url)) + '"></video>';
   }
   return '<div class="empty">Video will be added by the teacher.</div>';
 }
@@ -2965,27 +2979,35 @@ function renderCourseAdminPanel(course) {
 }
 
 function lessonVideoHtml(lesson) {
+  const lid = escHtml(String((lesson && lesson.id) || '').toLowerCase());
+  const durSecs = Math.max(0, Math.floor((Number(lesson && lesson.duration_mins) || 0) * 60));
   const streamRef = lesson.video_playback_token || lesson.video_uid;
   if (streamRef) {
-    return '<iframe class="course-video" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
+    return '<iframe class="course-video" data-stream-lesson="' + lid + '" data-duration-secs="' + durSecs + '" src="https://iframe.videodelivery.net/' + encodeURIComponent(streamRef)
       + '" allow="autoplay; fullscreen; encrypted-media" title="Lesson video"></iframe>';
   }
   if (lesson.video_url) {
-    return '<video class="course-video" controls playsinline preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
+    return '<video class="course-video" data-video-lesson="' + lid + '" data-duration-secs="' + durSecs + '" controls playsinline preload="metadata" src="' + escHtml(safeUrl(lesson.video_url)) + '"></video>';
   }
   return '';
 }
 
 // Class -> Subject -> Serial Lessons (student view, items-per-page from the course).
-function renderCurriculum(course) {
+function renderCurriculum(course, progressMap) {
   const subjects = Array.isArray(course.subjects) ? course.subjects : [];
   if (!subjects.length) return '';
+  const pm = progressMap && typeof progressMap === 'object' ? progressMap : {};
   const display = course.display || {};
   const perPage = Math.max(Number(display.lessons_per_page) || 10, 1);
   const courseIdEnc = encodeURIComponent(course.course_id || '');
   return '<div class="panel"><h2>' + escHtml(course.class_name || 'Course curriculum') + '</h2>'
     + subjects.map((subject) => '<div class="cur-item"><h3>#' + Number(subject.serial || 0) + ' · ' + escHtml(subject.name) + '</h3>'
       + (Array.isArray(subject.lessons) ? subject.lessons : []).slice(0, perPage).map((lesson) => {
+        const lidKey = String((lesson && lesson.id) || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+        const pRow = lidKey && pm[lidKey] ? pm[lidKey] : null;
+        const pct = pRow ? Math.min(100, Math.max(0, Number(pRow.percent) || 0)) : 0;
+        const done = Boolean(pRow && pRow.completed === true);
+        const hasVideo = Boolean(lesson.video_playback_token || lesson.video_uid || lesson.video_url);
         const privateNotesHref = lesson.notes_key
           ? '/account/api/course/' + courseIdEnc + '/media?key=' + encodeURIComponent(lesson.notes_key)
           : '';
@@ -2994,9 +3016,18 @@ function renderCurriculum(course) {
             + (lesson.notes_name ? ' (' + escHtml(lesson.notes_name) + ')' : '') + '</a>'
             + '<a class="btn-ghost" href="' + escHtml(privateNotesHref + '&download=1') + '">Download PDF</a></p>'
           : (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '');
+        const progressHtml = hasVideo && lidKey
+          ? '<div class="lp-wrap" data-progress-for="' + escHtml(lidKey) + '">'
+            + '<div class="lp-bar"><span style="width:' + pct + '%" data-progress-fill></span></div>'
+            + '<span class="lp-meta" data-progress-text>' + pct + '% watched</span>'
+            + '<span class="lp-done" data-progress-done' + (done ? '' : ' hidden') + '>Completed &#10003;</span>'
+            + '</div>'
+          : '';
         return '<div class="cur-lesson"><p class="row"><span class="pill">#' + Number(lesson.serial || 0) + '</span>'
           + '<strong>' + escHtml(lesson.title) + '</strong>'
-          + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>') + '</p>'
+          + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>')
+          + (done ? '<span class="lp-done" data-title-done="' + escHtml(lidKey) + '">Completed &#10003;</span>' : '') + '</p>'
+          + progressHtml
           + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
           + lessonVideoHtml(lesson)
           + notesHtml
@@ -3070,16 +3101,20 @@ function renderCoursePage(options) {
       ? '<span class="pill">Invite already used</span>'
       : '<button class="btn-primary" type="button" id="tgBtn">Get Telegram Invite (1-time)</button><div class="hint" id="tgMsg"></div>');
 
+  const progressMap = options.progress && typeof options.progress === 'object' ? options.progress : {};
+  const progressSummary = options.progressSummary && typeof options.progressSummary === 'object' ? options.progressSummary : {};
+  const doneCount = Number(progressSummary.completed_count || 0);
   const body = '<section class="hero"><h1>' + escHtml(course.title || ('Course ' + (course.course_id || ''))) + '</h1>'
-    + '<p>' + (admin ? 'Admin preview — students only see this after an active access entry.' : 'Your course access is active.') + '</p></section>'
+    + '<p>' + (admin ? 'Admin preview — students only see this after an active access entry.' : 'Your course access is active.')
+    + (doneCount > 0 ? ' · <span class="lp-done">' + doneCount + ' completed &#10003;</span>' : '') + '</p></section>'
     + renderAccountNav(options.siteType, '/account/access')
-    + renderCurriculum(course)
-    + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course) + '</div>'
+    + renderCurriculum(course, progressMap)
+    + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course, progressMap) + '</div>'
     + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
     + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Private Telegram</h2><p class="row">' + telegramHtml + '</p></div>'
     + (admin ? renderCourseAdminPanel(course) : '')
-    + buildCourseScript(course);
+    + buildCourseScript(course, progressMap);
 
   return renderLayout({
     title: withSiteTitle(course.title || ('Course ' + (course.course_id || '')), design, options.hostname || ''),
@@ -3097,9 +3132,10 @@ function renderCoursePage(options) {
 // Inline browser JS for the course page: 1-time Telegram claim + admin connect forms.
 // Every call goes through this Worker's /admin/api/* or /account/api/* proxy, so the
 // WORKER_API_KEY and the session JWT never reach the browser script.
-function buildCourseScript(course) {
+function buildCourseScript(course, progressMap) {
   const courseId = course && course.course_id ? course.course_id : '';
   const safeId = String(courseId).replace(/[^a-z0-9_-]/gi, '');
+  const progressJson = JSON.stringify(progressMap && typeof progressMap === 'object' ? progressMap : {}).replace(/</g, '\\u003c');
   const curriculumJson = JSON.stringify({
     class_name: (course && course.class_name) || '',
     subject: (course && course.subject) || '',
@@ -3108,9 +3144,17 @@ function buildCourseScript(course) {
   }).replace(/</g, '\\u003c');
   return '<script>(function(){'
     + 'var COURSE_ID = ' + JSON.stringify(safeId) + ';'
+    + 'var PROGRESS_MAP = ' + progressJson + ';'
     + 'var CURRICULUM = ' + curriculumJson + ';'
     + 'function say(id, text){var el=document.getElementById(id);if(el)el.textContent=text;}'
-    + 'function postJson(path, payload){return fetch(path,{method:"POST",headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'function postJson(path, payload, keepalive){return fetch(path,{method:"POST",keepalive:Boolean(keepalive),headers:{"content-type":"application/json","x-requested-with":"nc-course"},credentials:"same-origin",body:JSON.stringify(payload||{})}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});});}'
+    + 'function paintProgress(lessonId, p){if(!lessonId||!p)return;PROGRESS_MAP[lessonId]=p;var wrap=document.querySelector("[data-progress-for=\\""+lessonId+"\\"]");if(!wrap)return;var pct=Math.min(100,Math.max(0,Number(p.percent)||0));var fill=wrap.querySelector("[data-progress-fill]");var txt=wrap.querySelector("[data-progress-text]");var done=wrap.querySelector("[data-progress-done]");if(fill)fill.style.width=pct+"%";if(txt)txt.textContent=pct+"% watched";if(done)done.hidden=p.completed!==true;}'
+    + 'function sendProgress(lessonId, watchedSec, durationSec, posSec, ended, keepalive){if(!lessonId)return;postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/progress",{lesson_id:lessonId,watched_seconds:Math.floor(watchedSec||0),duration_seconds:Math.floor(durationSec||0),position_seconds:Math.floor(posSec||0),ended:ended===true},keepalive).then(function(r){if(r.ok&&r.data&&r.data.progress)paintProgress(lessonId,r.data.progress);}).catch(function(){});}'
+    + 'document.querySelectorAll("video[data-video-lesson]").forEach(function(vid){var lid=vid.getAttribute("data-video-lesson")||"";if(!lid)return;var lastSent=0;var bestWatched=Number((PROGRESS_MAP[lid]||{}).watched_seconds)||0;var durFallback=Number(vid.getAttribute("data-duration-secs"))||0;function ping(force,ended){var now=Date.now();if(!force&&now-lastSent<20000)return;var dur=(isFinite(vid.duration)&&vid.duration>0)?vid.duration:durFallback;var cur=Math.max(0,vid.currentTime||0);if(cur>bestWatched)bestWatched=Math.min(bestWatched+35,cur);lastSent=now;sendProgress(lid,bestWatched,dur,cur,ended,ended);}vid.addEventListener("timeupdate",function(){if(!vid.paused)ping(false,false);});vid.addEventListener("pause",function(){ping(true,false);});vid.addEventListener("ended",function(){var dur=(isFinite(vid.duration)&&vid.duration>0)?vid.duration:durFallback;if(dur>0)bestWatched=dur;ping(true,true);});});'
+    + 'var streamFrames=document.querySelectorAll("iframe[data-stream-lesson]");'
+    + 'if(streamFrames.length){var activeStreamId=streamFrames[0].getAttribute("data-stream-lesson")||"";var streamDur=Number(streamFrames[0].getAttribute("data-duration-secs"))||0;var streamWatched=Number((PROGRESS_MAP[activeStreamId]||{}).watched_seconds)||0;streamFrames.forEach(function(fr){fr.addEventListener("mouseenter",function(){activeStreamId=fr.getAttribute("data-stream-lesson")||activeStreamId;streamDur=Number(fr.getAttribute("data-duration-secs"))||0;streamWatched=Number((PROGRESS_MAP[activeStreamId]||{}).watched_seconds)||0;});});setInterval(function(){if(document.hidden||!activeStreamId)return;streamWatched+=25;sendProgress(activeStreamId,streamWatched,streamDur,streamWatched,false,false);},25000);}'
+    + 'var activeLiveId="";var liveBeatTimer=null;'
+    + 'function pingLive(liveId,evt,keepalive){if(!liveId)return;postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-attendance",{live_class_id:liveId,event:evt},keepalive).catch(function(){});}'
     + 'function parseScheduleTs(raw){var s=String(raw||"").trim();if(!s)return NaN;var norm=/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$/.test(s)?s:s.replace(" ","T");var t=Date.parse(norm);return isFinite(t)?t:NaN;}'
     + 'function fmtLocalTime(raw){var ts=parseScheduleTs(raw);if(!isFinite(ts))return String(raw||"");try{return new Date(ts).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});}catch(e){return String(raw||"");}}'
     + 'document.querySelectorAll("[data-live-local-time]").forEach(function(el){var raw=el.getAttribute("data-live-local-time")||"";if(raw)el.textContent=fmtLocalTime(raw);});'
@@ -3118,7 +3162,8 @@ function buildCourseScript(course) {
     + 'function updateLiveCountdowns(){var cards=document.querySelectorAll("[data-live-card]");var now=Date.now();cards.forEach(function(card){var raw=card.getAttribute("data-schedule")||"";var ts=parseScheduleTs(raw);var cd=card.querySelector("[data-live-countdown]");var wt=card.querySelector("[data-live-wait]");var jb=card.querySelector("[data-join-live-btn]");if(!isFinite(ts)){if(cd)cd.hidden=true;if(wt)wt.hidden=true;return;}var diff=ts-now;if(diff>0){if(cd){cd.hidden=false;cd.textContent="Starts in "+fmtCountdown(diff);}if(wt)wt.hidden=false;if(jb)jb.hidden=true;}else{if(cd){cd.hidden=false;cd.textContent="Live now";}if(wt)wt.hidden=true;if(jb)jb.hidden=false;}});}'
     + 'updateLiveCountdowns();setInterval(updateLiveCountdowns,1000);'
     + 'var joinBtns=document.querySelectorAll("[data-join-live-btn]");'
-    + 'joinBtns.forEach(function(btn){btn.addEventListener("click",function(){var lid=btn.getAttribute("data-live-id")||"";btn.textContent="Opening live class...";btn.disabled=true;var qs=lid?"?live_id="+encodeURIComponent(lid):"";window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join"+qs;});});'
+    + 'joinBtns.forEach(function(btn){btn.addEventListener("click",function(){var lid=btn.getAttribute("data-live-id")||"live-1";activeLiveId=lid;pingLive(lid,"join",true);if(!liveBeatTimer){liveBeatTimer=setInterval(function(){if(!document.hidden&&activeLiveId)pingLive(activeLiveId,"heartbeat",false);},45000);}btn.textContent="Opening live class...";btn.disabled=true;var qs=lid?"?live_id="+encodeURIComponent(lid):"";window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join"+qs;});});'
+    + 'window.addEventListener("pagehide",function(){if(activeLiveId)pingLive(activeLiveId,"leave",true);});'
     + 'var tg=document.getElementById("tgBtn");'
     + 'if(tg){tg.addEventListener("click",function(){say("tgMsg","Loading invite...");'
     + 'postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/telegram",{}).then(function(r){'
@@ -3204,7 +3249,7 @@ function buildCourseScript(course) {
     + 'else if(act==="live"){createLiveRoom(s,l);}'
     + '}'
     + 'function msg(s,l,text){var node=document.querySelector("[data-msg=\\""+s+"-"+l+"\\"]");if(node)node.textContent=text;}'
-    + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add STREAM_ACCOUNT_ID and STREAM_API_TOKEN.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;CURRICULUM.subjects[s].lessons[l].video_signed=r.data.signed_playback===true;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
+    + 'function streamUpload(s,l){msg(s,l,"Creating Stream upload...");postJson("/admin/api/stream/direct-upload",{course_id:COURSE_ID,name:CURRICULUM.subjects[s].lessons[l].title}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Adaptive Streaming is currently unavailable. Please use Direct Upload or try again later.");return;}if(!r.data.upload_url){msg(s,l,"No upload URL returned.");return;}var input=document.createElement("input");input.type="file";input.accept="video/*";input.onchange=function(){var file=input.files[0];if(!file)return;msg(s,l,"Uploading video...");fetch(r.data.upload_url,{method:"POST",body:file}).then(function(){CURRICULUM.subjects[s].lessons[l].video_uid=r.data.uid;CURRICULUM.subjects[s].lessons[l].video_signed=r.data.signed_playback===true;renderCurriculumEditor();msg(s,l,"Video uploaded. Save curriculum.");}).catch(function(){msg(s,l,"Video upload failed.");});};input.click();});}'
     + 'function createLiveRoom(s,l){msg(s,l,"Creating live room...");postJson("/admin/api/live/room",{course_id:COURSE_ID,title:CURRICULUM.subjects[s].lessons[l].title,duration_mins:CURRICULUM.subjects[s].lessons[l].duration_mins||60}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Live room unavailable.");return;}if(!r.data.configured){msg(s,l,r.data.message||"Add RealtimeKit env vars.");return;}var lesson=CURRICULUM.subjects[s].lessons[l];lesson.type="live";lesson.live=lesson.live||{};lesson.live.join_url=r.data.join_url||"";lesson.live.room_id=r.data.meeting_id||"";renderCurriculumEditor();msg(s,l,"Live room ready. Save curriculum.");});}'
     + 'function uploadAsset(input){var s=Number(input.getAttribute("data-s"));var l=Number(input.getAttribute("data-l"));var kind=input.getAttribute("data-upload");var file=input.files[0];if(!file)return;msg(s,l,"Uploading "+kind+"...");var lesson=CURRICULUM.subjects[s].lessons[l];var body=new FormData();if(kind==="notes"){body.append("notes",file);body.append("course_id",COURSE_ID);body.append("lesson_id",lesson.id||"");fetch("/admin/api/edtech/media-upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.notes_key=r.data.notes_key||r.data.notes_r2_key||"";lesson.notes_name=r.data.notes_name||file.name||"notes.pdf";lesson.notes_url="";renderCurriculumEditor();msg(s,l,"Private PDF/notes uploaded. Save curriculum.");});return;}body.append("file",file);body.append("course_id",COURSE_ID);body.append("kind",kind);fetch("/admin/api/upload",{method:"POST",headers:{"x-requested-with":"nc-course"},credentials:"same-origin",body:body}).then(function(res){return res.json().catch(function(){return {};}).then(function(data){return {ok:res.ok,data:data||{}};});}).then(function(r){if(!r.ok){msg(s,l,r.data.message||"Upload failed.");return;}lesson.thumb_url=r.data.url;renderCurriculumEditor();msg(s,l,"Uploaded. Save curriculum.");});}'
     + 'function saveOrder(kind,subjectId){var payload=kind==="subjects"?{subjects:CURRICULUM.subjects.map(function(s){return s.id;})}:{subject_id:subjectId,lessons:(CURRICULUM.subjects.filter(function(s){return s.id===subjectId;})[0].lessons||[]).map(function(l){return l.id;})};postJson("/admin/api/courses/"+encodeURIComponent(COURSE_ID)+"/reorder",payload).then(function(r){say("curriculumMsg",r.ok?"Order saved.":(r.data.message||"Order save failed."));});}'
@@ -3741,6 +3786,8 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         origin: url.origin,
         course: accessData.course || {},
         admin: accessData.admin === true,
+        progress: accessData.progress || {},
+        progressSummary: accessData.progress_summary || {},
         stateView: {
           state: accessData.state || 'active',
           archived: accessData.archived === true,

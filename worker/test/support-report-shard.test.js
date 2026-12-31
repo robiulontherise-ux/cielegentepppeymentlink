@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 
 import {
   DEFAULT_PAUSE_THRESHOLD,
-  DEFAULT_SHARD_LIMIT,
+  DEFAULT_SHARD_MAX_BYTES,
   brandPauseState,
   commitReport,
   emptyReportState,
@@ -15,6 +15,7 @@ import {
   normalizeReportState,
   pauseBrand,
   planReport,
+  resolveReport,
   shardNameFor,
   unpauseBrand,
 } from '../support-report-worker/src/report-core.js';
@@ -33,24 +34,72 @@ function submit(state, invoiceId, now = Date.now(), extra = {}) {
   return { plan, committed: commitReport(state, plan, { now, ...extra }) };
 }
 
-test('report shard rolls report-shard-1 -> report-shard-2 after 500 reports', () => {
+test('500+ small reports stay in report-shard-1 until SQLite databaseSize reaches 8 GB', () => {
+  assert.equal(DEFAULT_SHARD_MAX_BYTES, 8 * 1024 * 1024 * 1024);
   let state = emptyReportState();
   let last = null;
-  for (let index = 1; index <= DEFAULT_SHARD_LIMIT + 1; index += 1) {
-    const { committed } = submit(state, `PL-2026-${index}`);
+  for (let index = 1; index <= 520; index += 1) {
+    const { committed } = submit(state, `PL-2026-${index}`, Date.now(), {
+      shardBytes: index * 1024,
+    });
     assert.equal(committed.ok, true);
     state = committed.state;
     last = committed;
   }
-  // The 501st report is the first row of shard 2; shard 1 keeps exactly 500 rows.
-  assert.equal(last.report.shard, shardNameFor(2));
-  assert.equal(state.shards.length, 2);
+  assert.equal(last.report.shard, shardNameFor(1));
+  assert.equal(state.shards.length, 1);
   assert.equal(state.shards[0].name, shardNameFor(1));
-  assert.equal(state.shards[0].count, DEFAULT_SHARD_LIMIT);
-  assert.equal(state.active_shard, shardNameFor(2));
-  assert.equal(state.shards[1].count, 1);
-  // Old shard stays readable: the summary of report #1 still points at shard 1.
-  assert.equal(listReports(state, { limit: 500 }).at(-1).shard, shardNameFor(1));
+  assert.equal(state.shards[0].count, 520);
+  assert.equal(state.shards[0].size_bytes, 520 * 1024);
+  assert.equal(state.active_shard, shardNameFor(1));
+
+  // Crossing the 8 GB threshold rolls to report-shard-2 while keeping shard 1 readable.
+  const rollover = submit(state, 'PL-2026-521', Date.now(), {
+    shardBytes: DEFAULT_SHARD_MAX_BYTES,
+  });
+  assert.equal(rollover.committed.ok, true);
+  assert.equal(rollover.committed.report.shard, shardNameFor(1));
+  assert.equal(rollover.committed.active_shard, shardNameFor(2));
+  assert.equal(rollover.committed.state.shards.length, 2);
+  assert.equal(rollover.committed.state.shards[0].size_bytes, DEFAULT_SHARD_MAX_BYTES);
+  assert.equal(rollover.committed.state.shards[1].name, shardNameFor(2));
+  assert.equal(rollover.committed.state.shards[1].count, 0);
+  assert.equal(rollover.committed.state.shards[1].size_bytes, 0);
+
+  const afterRollover = submit(rollover.committed.state, 'PL-2026-522', Date.now(), {
+    shardBytes: 2048,
+  });
+  assert.equal(afterRollover.committed.report.shard, shardNameFor(2));
+  assert.equal(afterRollover.committed.state.shards[1].count, 1);
+  assert.equal(afterRollover.committed.state.shards[1].size_bytes, 2048);
+  assert.equal(listReports(afterRollover.committed.state, { limit: 500 }).length, 500);
+  assert.equal(
+    afterRollover.committed.state.reports[afterRollover.committed.state.invoice_index['PL-2026-1']].shard,
+    shardNameFor(1),
+  );
+});
+
+test('legacy shard entries without size_bytes remain backwards-compatible', () => {
+  const legacy = normalizeReportState({
+    version: 1,
+    shards: [{ name: 'report-shard-1', count: 500 }, { name: 'report-shard-2', count: 12 }],
+    active_shard: 'report-shard-2',
+    invoice_index: {},
+    reports: {},
+    brands: {},
+  });
+  assert.equal(legacy.shards[0].size_bytes, 0);
+  assert.equal(legacy.shards[1].size_bytes, 0);
+  assert.equal(legacy.active_shard, 'report-shard-2');
+
+  const next = submit(legacy, 'PL-2026-LEG1', Date.now(), {
+    shardMaxBytes: 4096,
+    shardBytes: 4096,
+  });
+  assert.equal(next.committed.report.shard, 'report-shard-2');
+  assert.equal(next.committed.active_shard, 'report-shard-3');
+  assert.equal(next.committed.state.shards.length, 3);
+  assert.equal(next.committed.state.shards[1].count, 13);
 });
 
 test('1 invoice_id = max 1 report count (a repeat never adds a brand count)', () => {
@@ -138,4 +187,31 @@ test('invoice id + brand pause KV mirror are validated', () => {
   assert.equal(mirror.payment_paused, false, 'only a strict true pauses a brand');
   assert.equal(mirror.distinct_reported_invoices, 4);
   assert.equal(mirror.brand_unique_code, BRAND);
+});
+
+test('resolveReport toggles open -> resolved -> open idempotently', () => {
+  const now = Date.parse('2026-12-30T10:00:00.000Z');
+  const first = submit(emptyReportState(), 'PL-2026-RES1', now);
+  const reportId = first.committed.report.report_id;
+  assert.equal(first.committed.report.status, 'open');
+
+  const resolved = resolveReport(first.committed.state, reportId, {
+    now: now + 5000,
+    byEmail: 'admin@example.com',
+    resolved: true,
+  });
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.already, false);
+  assert.equal(resolved.report.status, 'resolved');
+  assert.equal(resolved.report.resolved_by, 'admin@example.com');
+  assert.equal(resolved.report.resolved_at, new Date(now + 5000).toISOString());
+
+  const repeat = resolveReport(resolved.state, reportId, { resolved: true });
+  assert.equal(repeat.already, true);
+
+  const reopened = resolveReport(resolved.state, reportId, { resolved: false });
+  assert.equal(reopened.ok, true);
+  assert.equal(reopened.report.status, 'open');
+  assert.equal(reopened.report.resolved_at, '');
+  assert.equal(reopened.report.resolved_by, '');
 });

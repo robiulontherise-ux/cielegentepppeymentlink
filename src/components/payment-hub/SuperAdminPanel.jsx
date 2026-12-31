@@ -29,6 +29,7 @@ import {
   paymentReportProofUrl,
   reconcileBaileysShards,
   replyEmailInboxMessage,
+  resolvePaymentReport,
   sendInfluencerPayoutMessage,
   setEmailInboxRead,
   setSupportPresence,
@@ -36,6 +37,7 @@ import {
   updateBaileysSettings,
   updateBillingSettings,
   updateCouponQuota,
+  updateEdtechStreamFlag,
   updateInfluencerCouponTerms,
   updateMfsProviders,
   updatePayMethodConfig,
@@ -138,14 +140,15 @@ export default function SuperAdminPanel() {
   const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
   const [quota, setQuota] = useState({ code: '', max_uses: '' });
   const [subAdminForm, setSubAdminForm] = useState({ email: '', permissions: [], status: 'active' });
-  // Global coupon box ON/OFF (`platform:billing-settings`) + per-coupon term edits.
-  const [billingSettings, setBillingSettings] = useState({ show_coupon_box: true });
+  // Global coupon box ON/OFF (`platform:billing-settings`) + Adaptive Streaming flag (`feature:edtech_stream_enabled`).
+  const [billingSettings, setBillingSettings] = useState({ show_coupon_box: true, edtech_stream_enabled: false });
   const [couponEdits, setCouponEdits] = useState({});
   // Editable Bangla QR guide (`platform:pay-methods` -> `bangla_qr_guide_text`).
   const [banglaGuide, setBanglaGuide] = useState('');
   // Payment reports (support-report-worker) + per-brand pause state.
   const [reports, setReports] = useState([]);
   const [reportBrands, setReportBrands] = useState({});
+  const [reportBrandFilter, setReportBrandFilter] = useState('');
   const [reportsLoading, setReportsLoading] = useState(false);
   // Influencer payout threads (single InfluencerChatObject).
   const [payoutThreads, setPayoutThreads] = useState([]);
@@ -153,6 +156,8 @@ export default function SuperAdminPanel() {
   const [payoutReply, setPayoutReply] = useState({});
   // Live support queue (SupportCallHubObject): presence + Waiting / Connected calls.
   const [queue, setQueue] = useState(null);
+  // Most recently picked-up call so the admin always sees a direct clickable room link.
+  const [pickedCall, setPickedCall] = useState(null);
   // Rizon Payment Mail — read-only list from `rizon-email-worker` (separate Worker).
   const [rizonMails, setRizonMails] = useState([]);
   const [rizonMailStats, setRizonMailStats] = useState(null);
@@ -212,14 +217,16 @@ export default function SuperAdminPanel() {
     setBanglaGuide(String(result.data.bangla_qr_guide_text || ''));
   }, []);
 
-  const loadReports = useCallback(async () => {
+  const loadReports = useCallback(async (brandOverride) => {
+    const query = typeof brandOverride === 'string' ? brandOverride : reportBrandFilter;
+    const cleanBrand = String(query || '').trim();
     setReportsLoading(true);
-    const result = await fetchPaymentReports();
+    const result = await fetchPaymentReports(cleanBrand);
     setReportsLoading(false);
     if (!result.ok) return;
     setReports(Array.isArray(result.data.reports) ? result.data.reports : []);
     setReportBrands(result.data.brands && typeof result.data.brands === 'object' ? result.data.brands : {});
-  }, []);
+  }, [reportBrandFilter]);
 
   const loadPayoutThreads = useCallback(async () => {
     const result = await fetchInfluencerPayoutThreads();
@@ -236,7 +243,7 @@ export default function SuperAdminPanel() {
   const loadBillingSettings = useCallback(async () => {
     const result = await fetchBillingSettings();
     if (!result.ok) return;
-    setBillingSettings(result.data.billing_settings || { show_coupon_box: true });
+    setBillingSettings(result.data.billing_settings || { show_coupon_box: true, edtech_stream_enabled: false });
   }, []);
 
   const loadSubAdmins = useCallback(async () => {
@@ -543,8 +550,21 @@ export default function SuperAdminPanel() {
       showToast(result.data.message || result.data.error || 'Could not update the coupon box.', 'error');
       return;
     }
-    setBillingSettings(result.data.billing_settings || { show_coupon_box: next });
+    setBillingSettings((current) => ({ ...current, ...(result.data.billing_settings || { show_coupon_box: next }) }));
     showToast(next ? 'Coupon box ON — clients can enter coupons.' : 'Coupon box OFF — no coupon input anywhere.', 'success');
+  }
+  // Global Adaptive Streaming ON/OFF -> `feature:edtech_stream_enabled` (default OFF).
+  async function toggleEdtechStream(next) {
+    setBusy('edtech-stream');
+    const result = await updateEdtechStreamFlag(next);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || result.data.error || 'Could not update Adaptive Streaming flag.', 'error');
+      return;
+    }
+    const enabled = result.data?.edtech_stream_enabled === true || result.data?.billing_settings?.edtech_stream_enabled === true;
+    setBillingSettings((current) => ({ ...current, edtech_stream_enabled: enabled }));
+    showToast(enabled ? 'Adaptive Streaming (EdTech Video) turned ON.' : 'Adaptive Streaming set to Coming Soon / OFF.', 'success');
   }
   // Editable Bangla QR guide -> `platform:pay-methods.bangla_qr_guide_text`.
   // Rizon / RedotPay guides are hardcoded in the Worker and never editable here.
@@ -576,6 +596,28 @@ export default function SuperAdminPanel() {
         : `Brand ${brand} unpaused${added ? ` · ${Math.round(added / 60000)} minute(s) added back to the expiry` : ''}.`,
       'success',
     );
+  }
+
+  async function toggleReportResolved(reportId, resolved) {
+    setBusy(`resolve-${reportId}`);
+    const result = await resolvePaymentReport(reportId, resolved);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data.message || 'Could not update the report status.', 'error');
+      return;
+    }
+    const updated = result.data.report;
+    setReports((current) => current.map((entry) => (
+      entry.report_id === reportId
+        ? {
+          ...entry,
+          status: updated?.status || (resolved ? 'resolved' : 'open'),
+          resolved_at: updated?.resolved_at || '',
+          resolved_by: updated?.resolved_by || '',
+        }
+        : entry
+    )));
+    showToast(resolved ? 'Report marked resolved.' : 'Report reopened.', 'success');
   }
 
   async function sendPayoutReply(influencerId) {
@@ -696,12 +738,13 @@ export default function SuperAdminPanel() {
       showToast(result.data.message || 'Could not pick up this call.', 'error');
       return;
     }
-    showToast(`You are now on invoice ${result.data.call?.invoice_id || ''}.`, 'success');
+    const call = result.data.call || null;
+    if (call?.join_url) {
+      setPickedCall(call);
+    }
+    showToast(`Picked up invoice ${call?.invoice_id || ''}. Click Open Audio Room to join.`, 'success');
     const refreshed = await fetchSupportCallQueue();
     if (refreshed.ok) setQueue(refreshed.data);
-    if (result.data.call?.join_url) {
-      window.open(result.data.call.join_url, '_blank', 'noopener,noreferrer');
-    }
   }
 
   async function openInboxMessage(messageKey) {
@@ -823,6 +866,26 @@ export default function SuperAdminPanel() {
 
       {tab === 'pricing' && (
         <div className="mt-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4">
+            <div>
+              <p className="text-sm font-bold text-cyan-100">Adaptive Streaming (EdTech Video)</p>
+              <p className="text-xs text-cyan-200/75">
+                KV key <span className="font-mono">feature:edtech_stream_enabled</span> · Default OFF (Coming Soon). Direct R2 multi-GB uploads stay 100% active.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void toggleEdtechStream(!(billingSettings.edtech_stream_enabled === true))}
+              disabled={!can('pricing.edit') || busy === 'edtech-stream'}
+              className={`rounded-lg px-4 py-2 text-sm font-bold disabled:opacity-40 ${
+                billingSettings.edtech_stream_enabled === true
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-amber-500/50 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              {billingSettings.edtech_stream_enabled === true ? 'ON — Adaptive Streaming Active' : 'Coming Soon / OFF'}
+            </button>
+          </div>
           <p className="text-sm text-slate-400">
             PDF prices (BDT / month). Saving recomputes the HMAC `pricing_signature`. “Show OFF” hides a service from the
             client catalogue and blocks checkout.
@@ -1386,9 +1449,42 @@ export default function SuperAdminPanel() {
                 প্রুফ ফাইল প্রাইভেট স্টোরেজ (<span className="font-mono">socialagent-dispute-proofs</span>) থেকে শুধু এই auth-gated লিংকে খোলে।
               </p>
             </div>
-            <button type="button" onClick={() => void loadReports()} className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
-              <RefreshCw className="h-3.5 w-3.5" /> {reportsLoading ? 'Loading…' : 'Reload reports'}
-            </button>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void loadReports(reportBrandFilter);
+              }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <input
+                type="text"
+                value={reportBrandFilter}
+                onChange={(event) => setReportBrandFilter(event.target.value)}
+                placeholder="Filter by brand code…"
+                className="w-44 rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white"
+              >
+                Filter
+              </button>
+              {reportBrandFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportBrandFilter('');
+                    void loadReports('');
+                  }}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300"
+                >
+                  Clear
+                </button>
+              )}
+              <button type="button" onClick={() => void loadReports()} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300">
+                <RefreshCw className="h-3.5 w-3.5" /> {reportsLoading ? 'Loading…' : 'Reload reports'}
+              </button>
+            </form>
           </div>
 
           <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
@@ -1429,13 +1525,41 @@ export default function SuperAdminPanel() {
               </div>
             )}
 
+            {pickedCall?.join_url && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2">
+                <p className="text-xs font-semibold text-emerald-100">
+                  Ready for invoice <span className="font-mono">{pickedCall.invoice_id}</span>
+                </p>
+                <a
+                  href={pickedCall.join_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white"
+                >
+                  Open Audio Room
+                </a>
+              </div>
+            )}
+
             {(queue?.connected || []).length > 0 && (
-              <div className="mt-3 space-y-1">
+              <div className="mt-3 space-y-2">
                 <p className="text-xs font-bold text-cyan-200">Connected now</p>
                 {(queue.connected || []).map((call) => (
-                  <p key={call.call_id} className="text-[11px] text-cyan-100">
-                    <span className="font-mono">{call.invoice_id}</span> ↔ {call.admin_email || 'admin'} (since {call.connected_at})
-                  </p>
+                  <div key={call.call_id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2">
+                    <p className="text-[11px] text-cyan-100">
+                      <span className="font-mono">{call.invoice_id}</span> ↔ {call.admin_email || 'admin'} (since {call.connected_at})
+                    </p>
+                    {call.join_url && (
+                      <a
+                        href={call.join_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-lg bg-cyan-700 px-3 py-1 text-[11px] font-bold text-white"
+                      >
+                        Open Audio Room
+                      </a>
+                    )}
+                  </div>
                 ))}
               </div>
             )}
@@ -1469,6 +1593,7 @@ export default function SuperAdminPanel() {
               const brand = report.brand_unique_code;
               const state = reportBrands[brand] || {};
               const paused = state.payment_paused === true;
+              const resolved = report.status === 'resolved';
               return (
                 <article key={report.report_id} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1479,6 +1604,9 @@ export default function SuperAdminPanel() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${resolved ? 'bg-emerald-700 text-white' : 'bg-amber-700/80 text-white'}`}>
+                        {resolved ? 'RESOLVED' : 'OPEN'}
+                      </span>
                       <span className={`rounded-full px-3 py-1 text-[11px] font-bold ${paused ? 'bg-rose-600 text-white' : 'bg-slate-700 text-slate-200'}`}>
                         {paused ? 'PAYMENT PAUSED' : 'active'}
                       </span>
@@ -1494,6 +1622,14 @@ export default function SuperAdminPanel() {
                       )}
                       <button
                         type="button"
+                        onClick={() => void toggleReportResolved(report.report_id, !resolved)}
+                        disabled={!can('support_calls.manage') || busy === `resolve-${report.report_id}`}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 ${resolved ? 'bg-slate-700' : 'bg-sky-600'}`}
+                      >
+                        {busy === `resolve-${report.report_id}` ? 'Saving…' : (resolved ? 'Reopen' : 'Mark Resolved')}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void toggleBrandPause(brand, !paused)}
                         disabled={!can('support_calls.manage') || busy === `pause-${brand}`}
                         className={`rounded-lg px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40 ${paused ? 'bg-emerald-600' : 'bg-rose-600'}`}
@@ -1505,6 +1641,7 @@ export default function SuperAdminPanel() {
                   <p className="mt-1 text-[11px] text-slate-500">
                     distinct reported invoices: {Number(state.distinct_reported_invoices) || 0} · expiry extension:{' '}
                     {Math.round((Number(state.expiry_extension_ms) || 0) / 60000)} min
+                    {resolved && report.resolved_at ? ` · resolved ${report.resolved_at}` : ''}
                   </p>
                 </article>
               );

@@ -99,6 +99,11 @@ export const updateBillingSettings = (showCouponBox) => accessRequest('/billing-
   method: 'PUT',
   body: { show_coupon_box: showCouponBox },
 });
+// Global Adaptive Streaming ON/OFF (`feature:edtech_stream_enabled`, default false).
+export const updateEdtechStreamFlag = (enabled) => accessRequest('/billing-settings', {
+  method: 'PUT',
+  body: { edtech_stream_enabled: Boolean(enabled) },
+});
 export const fetchSubAdmins = () => accessRequest('/subadmins');
 export const upsertSubAdmin = (payload) => accessRequest('/subadmins', { method: 'POST', body: payload });
 
@@ -167,6 +172,10 @@ export const fetchPaymentReports = (brand = '', limit = 100) => supportRequest(
 );
 export const pauseBrandPayments = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/pause`, { method: 'POST' });
 export const unpauseBrandPayments = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/unpause`, { method: 'POST' });
+export const resolvePaymentReport = (reportId, resolved = true) => supportRequest(
+  `/admin/reports/${encodeURIComponent(reportId)}/resolve`,
+  { method: 'POST', body: { resolved: Boolean(resolved) } },
+);
 export const fetchBrandPauseState = (brand) => supportRequest(`/admin/brands/${encodeURIComponent(brand)}/pause-state`);
 // Auth-gated private R2 read: the Worker streams the proof only for an approved role.
 export const paymentReportProofUrl = (reportId) => `${SUPPORT_BASE}/admin/reports/${encodeURIComponent(reportId)}/proof`;
@@ -371,6 +380,7 @@ export default {
   fetchPaymentReports,
   pauseBrandPayments,
   unpauseBrandPayments,
+  resolvePaymentReport,
   fetchBrandPauseState,
   paymentReportProofUrl,
   fetchSupportCallQueue,

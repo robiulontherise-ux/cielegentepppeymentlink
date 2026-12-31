@@ -17,8 +17,10 @@ import {
   createCall,
   endCall,
   normalizeHubState,
+  queuePositionFor,
   queueView,
   setAdminPresence,
+  supportAvailabilityStatus,
 } from './call-core.js';
 
 const STATE_KEY = 'hub_state';
@@ -58,16 +60,44 @@ export class SupportCallHubObject extends DurableObject {
     }
   }
 
+  callPayload(callId, state) {
+    const call = state.calls[callId];
+    if (!call) return null;
+    const view = queueView(state);
+    const position = queuePositionFor(state, callId);
+    const availabilityStatus = supportAvailabilityStatus(view.counts);
+    return {
+      type: 'call',
+      call,
+      status: call.status,
+      queue_position: position,
+      availability_status: availabilityStatus,
+      counts: view.counts,
+    };
+  }
+
   broadcastQueue(state) {
     const view = queueView(state);
-    this.broadcast('admin', { type: 'queue', ...view });
+    const availabilityStatus = supportAvailabilityStatus(view.counts);
+    this.broadcast('admin', { type: 'queue', ...view, availability_status: availabilityStatus });
+    // Push updated FIFO serial positions to every waiting caller WebSocket.
+    view.waiting.forEach((waitingCall, index) => {
+      this.broadcast(`call:${waitingCall.call_id}`, {
+        type: 'call',
+        call: waitingCall,
+        status: waitingCall.status,
+        queue_position: index + 1,
+        availability_status: availabilityStatus,
+        counts: view.counts,
+      });
+    });
     return view;
   }
 
   broadcastCall(callId, state) {
-    const call = state.calls[callId];
-    if (!call) return;
-    this.broadcast(`call:${callId}`, { type: 'call', call, status: call.status });
+    const payload = this.callPayload(callId, state);
+    if (!payload) return;
+    this.broadcast(`call:${callId}`, payload);
   }
 
   // ---------- WebSocket entry ----------
@@ -94,8 +124,8 @@ export class SupportCallHubObject extends DurableObject {
 
     const callId = String(url.searchParams.get('call_id') || '').trim().slice(0, 80);
     this.ctx.acceptWebSocket(server, ['customer', `call:${callId}`]);
-    const call = state.calls[callId];
-    if (call) server.send(JSON.stringify({ type: 'call', call, status: call.status }));
+    const initialPayload = this.callPayload(callId, state);
+    if (initialPayload) server.send(JSON.stringify(initialPayload));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -148,6 +178,7 @@ export class SupportCallHubObject extends DurableObject {
     return {
       ok: true,
       available: view.counts.admins_online + view.counts.admins_busy > 0,
+      status: supportAvailabilityStatus(view.counts),
       counts: view.counts,
     };
   }
@@ -164,9 +195,16 @@ export class SupportCallHubObject extends DurableObject {
     const result = createCall(await this.load(), { invoiceId, brandUniqueCode, customerName, meetingId, joinUrl });
     if (!result.ok) return result;
     if (!result.already) await this.save(result.state);
-    this.broadcastQueue(result.state);
+    const view = this.broadcastQueue(result.state);
     this.broadcastCall(result.call.call_id, result.state);
-    return { ok: true, already: result.already, call: result.call };
+    return {
+      ok: true,
+      already: result.already,
+      call: result.call,
+      queue_position: queuePositionFor(result.state, result.call.call_id),
+      availability_status: supportAvailabilityStatus(view.counts),
+      counts: view.counts,
+    };
   }
 
   async answer({ callId = '', adminEmail = '' } = {}) {
@@ -189,8 +227,17 @@ export class SupportCallHubObject extends DurableObject {
 
   async callStatus({ callId = '' } = {}) {
     const state = await this.load();
-    const call = state.calls[String(callId || '').trim().slice(0, 80)];
-    return call ? { ok: true, call } : { ok: false, error: 'call_not_found' };
+    const id = String(callId || '').trim().slice(0, 80);
+    const call = state.calls[id];
+    if (!call) return { ok: false, error: 'call_not_found' };
+    const view = queueView(state);
+    return {
+      ok: true,
+      call,
+      queue_position: queuePositionFor(state, id),
+      availability_status: supportAvailabilityStatus(view.counts),
+      counts: view.counts,
+    };
   }
 }
 

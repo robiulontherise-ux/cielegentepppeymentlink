@@ -7,6 +7,7 @@
 //   POST /api/support/internal/report-status          HMAC, support-call-worker only
 //   GET  /api/support/admin/reports                   `invoices.view` or `support_calls.manage`
 //   GET  /api/support/admin/reports/:id/proof         auth-gated private R2 read (401/403 without a role)
+//   POST /api/support/admin/reports/:id/resolve       `support_calls.manage`
 //   POST /api/support/admin/brands/:brand/pause       `support_calls.manage`
 //   POST /api/support/admin/brands/:brand/unpause     `support_calls.manage`
 //   GET  /api/support/admin/brands/:brand/pause-state `invoices.view` or `support_calls.manage`
@@ -569,6 +570,32 @@ async function handleAdminPauseState(request, env, brandParam) {
   return jsonResponse({ ok: true, brand: state?.brand || null });
 }
 
+async function handleAdminResolve(request, env, reportIdParam) {
+  const auth = await authorizeAdmin(request, env, SUPPORT_PERMISSION);
+  if (auth.error) return auth.error;
+  const reportId = text(decodeURIComponent(String(reportIdParam || '')), 80);
+  if (!reportId) return jsonError(400, 'invalid_report_id', 'Enter a valid report id.');
+  let resolved = true;
+  if (request.headers.get('content-type')?.includes('application/json')) {
+    const body = await readJsonBody(request);
+    if (body.ok && typeof body.value.resolved === 'boolean') resolved = body.value.resolved;
+  }
+  const stub = indexStub(env);
+  if (typeof stub.resolve !== 'function') {
+    return jsonError(503, 'resolve_not_supported', 'Report resolve is not supported.');
+  }
+  const result = await stub.resolve({ reportId, byEmail: auth.email, resolved });
+  if (!result?.ok) {
+    const status = result?.error === 'report_not_found' ? 404 : 503;
+    return jsonError(status, result?.error || 'resolve_failed', 'Could not update the report status.');
+  }
+  return jsonResponse({
+    ok: true,
+    already: result.already === true,
+    report: result.report,
+  });
+}
+
 async function handleAdminStats(request, env) {
   const auth = await authorizeAdmin(request, env, SUPPORT_PERMISSION);
   if (auth.error) return auth.error;
@@ -634,6 +661,9 @@ export async function handleRequest(request, env = {}) {
   } else if (method === 'GET' && path.startsWith('/api/support/admin/reports/') && path.endsWith('/proof')) {
     const reportId = path.slice('/api/support/admin/reports/'.length, -'/proof'.length);
     response = await handleAdminProof(request, env, reportId);
+  } else if (method === 'POST' && path.startsWith('/api/support/admin/reports/') && path.endsWith('/resolve')) {
+    const reportId = path.slice('/api/support/admin/reports/'.length, -'/resolve'.length);
+    response = await handleAdminResolve(request, env, reportId);
   } else if (method === 'POST' && path.startsWith('/api/support/admin/brands/') && path.endsWith('/pause')) {
     const brand = path.slice('/api/support/admin/brands/'.length, -'/pause'.length);
     response = await handleAdminPause(request, env, brand, true);

@@ -16,8 +16,10 @@ import {
   emptyHubState,
   endCall,
   hasSupportAdmin,
+  queuePositionFor,
   queueView,
   setAdminPresence,
+  supportAvailabilityStatus,
   supportCallConfigured,
   withCallRetry,
 } from '../support-call-worker/src/call-core.js';
@@ -279,4 +281,25 @@ test('support_calls.manage is a real RBAC key (Super Admin can grant it)', () =>
     hasPermission({ email: 'sub@example.com', role: 'sub_admin', status: 'active', permissions: [] }, 'support_calls.manage'),
     false,
   );
+});
+
+test('queuePositionFor tracks FIFO serial position and supportAvailabilityStatus separates busy vs offline', () => {
+  const now = Date.now();
+  assert.equal(supportAvailabilityStatus({ admins_online: 0, admins_busy: 0 }), 'offline');
+  assert.equal(supportAvailabilityStatus({ admins_online: 0, admins_busy: 1 }), 'busy');
+  assert.equal(supportAvailabilityStatus({ admins_online: 1, admins_busy: 2 }), 'online');
+
+  let state = setAdminPresence(emptyHubState(), { email: 'agent@example.com', status: 'busy', now }).state;
+  const first = createCall(state, { invoiceId: 'PL-2026-Q1', brandUniqueCode: 'brand-a', now });
+  state = first.state;
+  const second = createCall(state, { invoiceId: 'PL-2026-Q2', brandUniqueCode: 'brand-a', now: now + 1000 });
+  state = second.state;
+
+  assert.equal(queuePositionFor(state, first.call.call_id, now + 1000), 1);
+  assert.equal(queuePositionFor(state, second.call.call_id, now + 1000), 2);
+
+  // Answering the first call moves the second caller from #2 -> #1.
+  const answered = answerCall(state, { callId: first.call.call_id, adminEmail: 'agent@example.com', now: now + 2000 });
+  assert.equal(queuePositionFor(answered.state, first.call.call_id, now + 2000), 0);
+  assert.equal(queuePositionFor(answered.state, second.call.call_id, now + 2000), 1);
 });

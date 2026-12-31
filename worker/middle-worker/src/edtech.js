@@ -85,11 +85,10 @@ export function resolveR2PlanBytesFromServices(servicesState, now = Date.now()) 
   for (const [serviceId, planBytes] of Object.entries(R2_STORAGE_PLAN_BYTES)) {
     const entry = services[serviceId];
     if (!entry || typeof entry !== 'object') continue;
-    if (String(entry.status || '').toLowerCase() !== 'active') continue;
-    if (entry.expires_at) {
-      const expiresMs = Date.parse(entry.expires_at);
-      if (Number.isFinite(expiresMs) && expiresMs <= now) continue;
-    }
+    const status = String(entry.status || '').toLowerCase();
+    if (status !== 'on' && status !== 'active' && entry.active !== true) continue;
+    const expiresMs = Date.parse(entry.expires_at || '');
+    if (!Number.isFinite(expiresMs) || expiresMs <= now) continue;
     if (planBytes > maxBytes) maxBytes = planBytes;
   }
   return maxBytes;
@@ -840,18 +839,73 @@ export function isR2DirectUploadConfigured(env = {}) {
   return r2DirectUploadMissingEnv(env).length === 0;
 }
 
-export function integrationState(env = {}) {
+// Global platform feature flag for Adaptive Streaming (Cloudflare Stream).
+// Defaults strictly to false (OFF) until the owner enables it in the Admin panel.
+export const EDTECH_STREAM_FLAG_KV_KEY = 'feature:edtech_stream_enabled';
+
+export function parseEdtechStreamFlag(raw) {
+  if (raw === true) return true;
+  if (raw === false || raw === null || raw === undefined) return false;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed || trimmed === 'false' || trimmed === '0' || trimmed === 'off') return false;
+    if (trimmed === 'true' || trimmed === '1' || trimmed === 'on') return true;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed === true || parsed?.enabled === true;
+    } catch {
+      return false;
+    }
+  }
+  if (typeof raw === 'object') return raw.enabled === true;
+  return false;
+}
+
+export async function readEdtechStreamEnabled(env = {}) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  try {
+    const raw = await kv?.get(EDTECH_STREAM_FLAG_KV_KEY);
+    return parseEdtechStreamFlag(raw);
+  } catch {
+    return false;
+  }
+}
+
+export async function saveEdtechStreamEnabled(env = {}, enabled = false, now = new Date()) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.put !== 'function') {
+    return { ok: false, error: 'kv_not_configured', enabled: false };
+  }
+  const next = enabled === true || enabled === 'true';
+  try {
+    await kv.put(
+      EDTECH_STREAM_FLAG_KV_KEY,
+      JSON.stringify({ enabled: next, updated_at: new Date(now).toISOString() }),
+    );
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error).slice(0, 160), enabled: false };
+  }
+  return { ok: true, error: '', enabled: next };
+}
+
+export function integrationState(env = {}, options = {}) {
   const streamAccount = text(env.STREAM_ACCOUNT_ID, 64);
   const streamToken = text(env.STREAM_API_TOKEN, 200);
   const rtkAccount = text(env.REALTIMEKIT_ACCOUNT_ID || env.STREAM_ACCOUNT_ID, 64);
   const rtkApp = text(env.REALTIMEKIT_APP_ID, 64);
   const rtkToken = text(env.REALTIMEKIT_API_TOKEN, 200);
   const r2Missing = r2DirectUploadMissingEnv(env);
+  const hasExplicitFlag = typeof options?.streamEnabled === 'boolean';
+  const streamFeatureEnabled = hasExplicitFlag ? options.streamEnabled : false;
+  const streamReady = Boolean(streamAccount && streamToken);
   return {
     stream: {
-      configured: Boolean(streamAccount && streamToken),
+      configured: streamReady,
+      feature_enabled: streamFeatureEnabled,
       signed_playback: isStreamSigningConfigured(env),
-      state: streamAccount && streamToken ? 'ready' : 'clean_setup',
+      state: hasExplicitFlag && !streamFeatureEnabled
+        ? 'coming_soon'
+        : (streamReady ? 'ready' : 'clean_setup'),
       required_env: ['STREAM_ACCOUNT_ID', 'STREAM_API_TOKEN'],
       signing_env: ['STREAM_SIGNING_KEY_ID', 'STREAM_SIGNING_JWK'],
     },
@@ -940,6 +994,317 @@ export async function withCallRetry(fn, {
   return { ok: false, attempts: max, errors, busy: true };
 }
 
+// ---------- Enrollment, Live Class Attendance & Video Progress ----------
+
+export const LIVE_HEARTBEAT_MAX_DELTA_SECONDS = 90;
+export const LIVE_HEARTBEAT_MIN_GAP_MS = 5 * 1000;
+export const LIVE_ACTIVE_WINDOW_MS = 2 * 60 * 1000;
+export const LIVE_MAX_SESSIONS = 2000;
+
+export const PROGRESS_MIN_GAP_MS = 5 * 1000;
+export const PROGRESS_MAX_DELTA_SECONDS = 60;
+export const PROGRESS_MAX_DURATION_SECONDS = 86400;
+export const PROGRESS_COMPLETION_PERCENT = 90;
+export const ENROLLMENT_MAX_LIST = 5000;
+
+export function normalizeStudentId(raw) {
+  return String(raw || '').trim().toLowerCase().slice(0, 160);
+}
+
+export function normalizeLiveClassId(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  return cleaned ? cleaned.slice(0, 64) : 'live-1';
+}
+
+export function normalizeLessonId(raw) {
+  const cleaned = String(raw || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+  return cleaned ? cleaned.slice(0, 80) : '';
+}
+
+export function emptyLiveAttendance(courseId = '', liveClassId = 'live-1') {
+  return {
+    course_id: String(courseId || ''),
+    live_class_id: normalizeLiveClassId(liveClassId),
+    sessions: {},
+    total_participant_seconds: 0,
+    upfront_billed_minutes: 0,
+    billed_minutes: 0,
+    updated_at: '',
+  };
+}
+
+export function applyLiveAttendanceEvent(rawDoc, {
+  courseId = '',
+  liveClassId = 'live-1',
+  studentId = '',
+  event = 'heartbeat',
+  nowMs = Date.now(),
+} = {}) {
+  const sid = normalizeStudentId(studentId);
+  if (!sid) return { ok: false, error: 'missing_student_id' };
+  const lid = normalizeLiveClassId(liveClassId);
+  const act = ['join', 'heartbeat', 'leave', 'end'].includes(String(event || '').toLowerCase())
+    ? String(event).toLowerCase()
+    : 'heartbeat';
+  const base = rawDoc && typeof rawDoc === 'object' ? rawDoc : emptyLiveAttendance(courseId, lid);
+  const sessions = base.sessions && typeof base.sessions === 'object' ? { ...base.sessions } : {};
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const prev = sessions[sid] && typeof sessions[sid] === 'object' ? sessions[sid] : null;
+  let totalSec = Math.max(0, Math.floor(Number(base.total_participant_seconds) || 0));
+  const upfrontBilled = Math.max(0, Math.floor(Number(base.upfront_billed_minutes) || 0));
+  const prevBilled = Math.max(0, Math.floor(Number(base.billed_minutes) || 0));
+  let deltaSec = 0;
+  let rateLimited = false;
+
+  if (act === 'join') {
+    if (!prev && Object.keys(sessions).length >= LIVE_MAX_SESSIONS) {
+      return { ok: false, error: 'session_limit_reached' };
+    }
+    sessions[sid] = {
+      first_joined_at: prev ? (Number(prev.first_joined_at) || now) : now,
+      last_ping_at: now,
+      watched_seconds: prev ? Math.max(0, Math.floor(Number(prev.watched_seconds) || 0)) : 0,
+      active: true,
+    };
+  } else if (act === 'heartbeat') {
+    if (!prev) {
+      if (Object.keys(sessions).length >= LIVE_MAX_SESSIONS) {
+        return { ok: false, error: 'session_limit_reached' };
+      }
+      sessions[sid] = {
+        first_joined_at: now,
+        last_ping_at: now,
+        watched_seconds: 0,
+        active: true,
+      };
+    } else {
+      const lastPing = Number(prev.last_ping_at) || now;
+      const gapMs = Math.max(0, now - lastPing);
+      if (prev.active && gapMs < LIVE_HEARTBEAT_MIN_GAP_MS) {
+        rateLimited = true;
+      } else {
+        deltaSec = prev.active
+          ? Math.min(Math.floor(gapMs / 1000), LIVE_HEARTBEAT_MAX_DELTA_SECONDS)
+          : 0;
+        const nextWatched = Math.max(0, Math.floor(Number(prev.watched_seconds) || 0)) + deltaSec;
+        totalSec += deltaSec;
+        sessions[sid] = {
+          ...prev,
+          last_ping_at: now,
+          watched_seconds: nextWatched,
+          active: true,
+        };
+      }
+    }
+  } else {
+    // leave / end
+    if (prev) {
+      const lastPing = Number(prev.last_ping_at) || now;
+      const gapMs = Math.max(0, now - lastPing);
+      deltaSec = prev.active
+        ? Math.min(Math.floor(gapMs / 1000), LIVE_HEARTBEAT_MAX_DELTA_SECONDS)
+        : 0;
+      const nextWatched = Math.max(0, Math.floor(Number(prev.watched_seconds) || 0)) + deltaSec;
+      totalSec += deltaSec;
+      sessions[sid] = {
+        ...prev,
+        last_ping_at: now,
+        left_at: now,
+        watched_seconds: nextWatched,
+        active: false,
+      };
+    }
+  }
+
+  const totalMins = Math.floor(totalSec / 60);
+  const coveredMins = upfrontBilled + prevBilled;
+  const billableMinutesDelta = Math.max(0, totalMins - coveredMins);
+  const nextBilled = prevBilled + billableMinutesDelta;
+
+  const state = {
+    course_id: String(courseId || base.course_id || ''),
+    live_class_id: lid,
+    sessions,
+    total_participant_seconds: totalSec,
+    upfront_billed_minutes: upfrontBilled,
+    billed_minutes: nextBilled,
+    updated_at: new Date(now).toISOString(),
+  };
+
+  return {
+    ok: true,
+    state,
+    delta_seconds: deltaSec,
+    rate_limited: rateLimited,
+    billable_minutes_delta: billableMinutesDelta,
+    summary: liveAttendanceSummary(state, now),
+  };
+}
+
+export function liveAttendanceSummary(rawDoc, nowMs = Date.now()) {
+  const doc = rawDoc && typeof rawDoc === 'object' ? rawDoc : emptyLiveAttendance();
+  const sessions = doc.sessions && typeof doc.sessions === 'object' ? doc.sessions : {};
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const entries = Object.values(sessions).filter((item) => item && typeof item === 'object');
+  const uniqueJoined = entries.length;
+  const currentlyActive = entries.filter((item) => {
+    if (item.active !== true) return false;
+    const lastPing = Number(item.last_ping_at) || 0;
+    return lastPing > 0 && (now - lastPing) <= LIVE_ACTIVE_WINDOW_MS;
+  }).length;
+  const totalSec = Math.max(0, Math.floor(Number(doc.total_participant_seconds) || 0));
+  return {
+    live_class_id: normalizeLiveClassId(doc.live_class_id || 'live-1'),
+    unique_joined: uniqueJoined,
+    currently_active: currentlyActive,
+    total_participant_seconds: totalSec,
+    total_participant_minutes: Math.round((totalSec / 60) * 10) / 10,
+    upfront_billed_minutes: Math.max(0, Math.floor(Number(doc.upfront_billed_minutes) || 0)),
+    billed_minutes: Math.max(0, Math.floor(Number(doc.billed_minutes) || 0)),
+  };
+}
+
+export function emptyStudentCourseProgress(studentId = '', courseId = '') {
+  return {
+    student_id: normalizeStudentId(studentId),
+    course_id: String(courseId || ''),
+    lessons: {},
+    total_watched_seconds: 0,
+    completed_count: 0,
+    updated_at: '',
+  };
+}
+
+export function applyLessonProgressUpdate(rawDoc, {
+  studentId = '',
+  courseId = '',
+  lessonId = '',
+  watchedSeconds = 0,
+  durationSeconds = 0,
+  positionSeconds = 0,
+  ended = false,
+  nowMs = Date.now(),
+} = {}) {
+  const sid = normalizeStudentId(studentId);
+  const lid = normalizeLessonId(lessonId);
+  if (!lid) return { ok: false, error: 'invalid_lesson_id' };
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const base = rawDoc && typeof rawDoc === 'object' ? rawDoc : emptyStudentCourseProgress(sid, courseId);
+  const lessons = base.lessons && typeof base.lessons === 'object' ? { ...base.lessons } : {};
+  const prev = lessons[lid] && typeof lessons[lid] === 'object'
+    ? lessons[lid]
+    : {
+        watched_seconds: 0,
+        duration_seconds: 0,
+        percent: 0,
+        completed: false,
+        last_position_seconds: 0,
+        last_ping_at: 0,
+        updated_at: '',
+      };
+
+  const incomingDuration = Number.isFinite(Number(durationSeconds))
+    ? Math.min(Math.max(Math.floor(Number(durationSeconds)), 0), PROGRESS_MAX_DURATION_SECONDS)
+    : 0;
+  const duration = Math.max(Math.max(0, Math.floor(Number(prev.duration_seconds) || 0)), incomingDuration);
+
+  const prevPing = Number(prev.last_ping_at) || 0;
+  const prevWatched = Math.max(0, Math.floor(Number(prev.watched_seconds) || 0));
+  const isEnded = ended === true;
+
+  if (prevPing > 0 && (now - prevPing) < PROGRESS_MIN_GAP_MS && !isEnded) {
+    return {
+      ok: true,
+      rate_limited: true,
+      state: {
+        ...base,
+        student_id: sid || base.student_id || '',
+        course_id: String(courseId || base.course_id || ''),
+        lessons,
+      },
+      lesson: prev,
+    };
+  }
+
+  const elapsedSec = prevPing > 0 ? Math.max(0, Math.floor((now - prevPing) / 1000)) : 0;
+  const maxDelta = prevPing > 0
+    ? Math.min(elapsedSec * 2 + 15, PROGRESS_MAX_DELTA_SECONDS)
+    : PROGRESS_MAX_DELTA_SECONDS;
+
+  const rawWatched = Number.isFinite(Number(watchedSeconds))
+    ? Math.max(0, Math.floor(Number(watchedSeconds)))
+    : prevWatched;
+  let nextWatched = Math.max(prevWatched, Math.min(rawWatched, prevWatched + maxDelta));
+  if (duration > 0) {
+    nextWatched = Math.min(nextWatched, duration);
+  }
+
+  const rawPos = Number.isFinite(Number(positionSeconds))
+    ? Math.max(0, Math.floor(Number(positionSeconds)))
+    : nextWatched;
+  const nextPos = duration > 0 ? Math.min(rawPos, duration) : rawPos;
+
+  const percent = duration > 0 ? Math.min(100, Math.round((nextWatched / duration) * 100)) : 0;
+  const completed = prev.completed === true
+    || percent >= PROGRESS_COMPLETION_PERCENT
+    || (isEnded && duration > 0 && percent >= 80);
+
+  const updatedAt = new Date(now).toISOString();
+  const lessonEntry = {
+    watched_seconds: nextWatched,
+    duration_seconds: duration,
+    percent,
+    completed,
+    last_position_seconds: nextPos,
+    last_ping_at: now,
+    updated_at: updatedAt,
+  };
+  lessons[lid] = lessonEntry;
+
+  let totalWatchedSeconds = 0;
+  let completedCount = 0;
+  for (const row of Object.values(lessons)) {
+    if (!row || typeof row !== 'object') continue;
+    totalWatchedSeconds += Math.max(0, Math.floor(Number(row.watched_seconds) || 0));
+    if (row.completed === true) completedCount += 1;
+  }
+
+  const state = {
+    student_id: sid || base.student_id || '',
+    course_id: String(courseId || base.course_id || ''),
+    lessons,
+    total_watched_seconds: totalWatchedSeconds,
+    completed_count: completedCount,
+    updated_at: updatedAt,
+  };
+
+  return {
+    ok: true,
+    rate_limited: false,
+    delta_seconds: nextWatched - prevWatched,
+    state,
+    lesson: lessonEntry,
+  };
+}
+
+export function buildCourseAnalyticsSummary(rawAnalytics, enrolledStudents = 0) {
+  const doc = rawAnalytics && typeof rawAnalytics === 'object' ? rawAnalytics : {};
+  const students = doc.students && typeof doc.students === 'object' ? doc.students : {};
+  let totalWatchedSeconds = 0;
+  let totalCompletions = 0;
+  for (const entry of Object.values(students)) {
+    if (!entry || typeof entry !== 'object') continue;
+    totalWatchedSeconds += Math.max(0, Math.floor(Number(entry.watched_seconds) || 0));
+    totalCompletions += Math.max(0, Math.floor(Number(entry.completed_lessons) || 0));
+  }
+  return {
+    enrolled_students: Math.max(0, Math.floor(Number(enrolledStudents) || 0)),
+    total_watched_seconds: totalWatchedSeconds,
+    total_watched_minutes: Math.round((totalWatchedSeconds / 60) * 10) / 10,
+    total_completions: totalCompletions,
+  };
+}
+
 export default {
   CALL_RETRY_POLICY,
   EDTECH_MEDIA_PRESET,
@@ -949,5 +1314,6 @@ export default {
   isRetryableCallError,
   withCallRetry,
 };
+
 
 

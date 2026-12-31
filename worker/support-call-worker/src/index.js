@@ -26,6 +26,7 @@ import {
   SUPPORT_MEDIA_PRESET,
   SUPPORT_MESSAGES,
   buildSupportRoomRequest,
+  supportAvailabilityStatus,
   supportCallConfigured,
   withCallRetry,
 } from './call-core.js';
@@ -236,12 +237,25 @@ async function handleVerify(request, env) {
   if (!invoiceId) return jsonError(400, 'invalid_invoice_id', 'Enter a valid invoice id.');
   const status = await reportStatusFor(env, invoiceId);
   if (!status.ok) return jsonError(503, status.error, 'The report service is unavailable.');
+  let availability = null;
+  if (status.reported === true && env?.SUPPORT_CALL_HUB && typeof env.SUPPORT_CALL_HUB.idFromName === 'function') {
+    try {
+      availability = await hubStub(env).adminAvailable();
+    } catch {
+      availability = null;
+    }
+  }
+  const availabilityStatus = availability
+    ? (availability.status || supportAvailabilityStatus(availability.counts))
+    : '';
   return jsonResponse({
     ok: true,
     eligible: status.reported === true,
     invoice_id: invoiceId,
     report_id: status.report?.report_id || '',
     brand_unique_code: status.report?.brand_unique_code || '',
+    availability_status: availabilityStatus,
+    counts: availability?.counts || null,
     message: status.reported === true ? '' : SUPPORT_MESSAGES.report_required,
   });
 }
@@ -268,10 +282,12 @@ async function handleJoin(request, env) {
   const availability = await hub.adminAvailable();
   if (!availability?.available) {
     return jsonError(409, 'support_admin_offline', SUPPORT_MESSAGES.no_admin_online, {
+      availability_status: 'offline',
       counts: availability?.counts || null,
       retry: { attempts: 0, delay_ms: 0 },
     });
   }
+  const preJoinStatus = availability?.status || supportAvailabilityStatus(availability?.counts);
 
   // 3. Fail-closed when the separate SUPPORT_REALTIMEKIT_* secrets are missing.
   if (!supportCallConfigured(env)) {
@@ -303,18 +319,29 @@ async function handleJoin(request, env) {
     return jsonError(503, registered?.error || 'call_register_failed', 'The call could not be queued.');
   }
 
+  const queuePosition = Number(registered.queue_position) || 0;
+  const availabilityStatus = registered.availability_status || preJoinStatus || 'online';
+  const waitingMessage = queuePosition > 0
+    ? (availabilityStatus === 'busy'
+      ? `সব সাপোর্ট অ্যাডমিন এখন ব্যস্ত। আপনার সিরিয়াল: ${queuePosition} নম্বরে — একটু অপেক্ষা করুন।`
+      : `আপনার সিরিয়াল: ${queuePosition} নম্বরে — একটু অপেক্ষা করুন।`)
+    : 'Connecting...';
+
   return jsonResponse({
     ok: true,
     call_id: registered.call.call_id,
     invoice_id: invoiceId,
     brand_unique_code: brandUniqueCode,
     status: registered.call.status,
+    queue_position: queuePosition,
+    availability_status: availabilityStatus,
+    counts: registered.counts || availability?.counts || null,
     meeting_id: registered.call.meeting_id,
     join_url: retried.value.join_url,
     audio_only: true,
     media: SUPPORT_MEDIA_PRESET,
     retry: { attempts: retried.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
-    message: 'Connecting...',
+    message: waitingMessage,
   }, 201);
 }
 
@@ -323,7 +350,13 @@ async function handleCallStatus(request, env, url) {
   if (!callId) return jsonError(400, 'missing_call_id', 'call_id is required.');
   const result = await hubStub(env).callStatus({ callId });
   if (!result?.ok) return jsonError(404, 'call_not_found', 'This call does not exist.');
-  return jsonResponse({ ok: true, call: result.call });
+  return jsonResponse({
+    ok: true,
+    call: result.call,
+    queue_position: Number(result.queue_position) || 0,
+    availability_status: result.availability_status || '',
+    counts: result.counts || null,
+  });
 }
 
 // ---------- admin: live presence + queue ----------

@@ -849,6 +849,92 @@ export default function GatewaySettings({
     if (!brandId || !prov || !num) return null;
     return liveNumbers[`${brandId}|${prov}|${num}`] || null;
   };
+  const renderLocalPgwLogo = (providerId, compact = false) => {
+    const id = String(providerId || "").toLowerCase();
+    const boxCls = compact
+      ? "inline-flex h-10 items-center justify-center rounded-xl bg-white px-3 shadow-sm ring-1 ring-slate-200/80 shrink-0"
+      : "inline-flex h-11 min-w-[126px] max-w-full items-center justify-center rounded-xl bg-white px-3.5 shadow-sm ring-1 ring-slate-200/80";
+    if (id === "sslcommerz") {
+      return (
+        <span className={boxCls} aria-label="SSLCommerz">
+          <svg viewBox="0 0 156 32" className={compact ? "h-5 w-auto" : "h-6 w-auto"} role="img" aria-hidden="true">
+            <rect x="2" y="4" width="24" height="24" rx="6" fill="#0B4F9C" />
+            <path d="M14 9.2l6.2 2.4v4.6c0 4.2-2.7 7.1-6.2 8.4-3.5-1.3-6.2-4.2-6.2-8.4v-4.6L14 9.2z" fill="#38BDF8" fillOpacity="0.28" stroke="#FFFFFF" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M11.3 16.2l1.8 1.8 3.7-3.8" fill="none" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            <text x="33" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="900" letterSpacing="-0.4" fill="#0B4F9C">SSL</text>
+            <text x="64" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="700" letterSpacing="-0.3" fill="#0284C7">Commerz</text>
+          </svg>
+        </span>
+      );
+    }
+    if (id === "shurjopay") {
+      return (
+        <span className={boxCls} aria-label="ShurjoPay">
+          <svg viewBox="0 0 148 32" className={compact ? "h-5 w-auto" : "h-6 w-auto"} role="img" aria-hidden="true">
+            <rect x="2" y="4" width="24" height="24" rx="6" fill="#065F46" />
+            <circle cx="14" cy="17.5" r="5" fill="#F59E0B" />
+            <path d="M14 8.8v2.1M7.8 11.4l1.5 1.5M20.2 11.4l-1.5 1.5M6.8 17.5h2M19.2 17.5h2" stroke="#FCD34D" strokeWidth="1.5" strokeLinecap="round" />
+            <path d="M6.5 21.6c2.2-1.4 4.7-2 7.5-2s5.3.6 7.5 2v2.4H6.5z" fill="#10B981" />
+            <text x="33" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="700" letterSpacing="-0.4" fill="#064E3B">shurjo</text>
+            <text x="82" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="900" letterSpacing="-0.3" fill="#059669">Pay</text>
+          </svg>
+        </span>
+      );
+    }
+    if (id === "aamarpay") {
+      return (
+        <span className={boxCls} aria-label="AamarPay">
+          <svg viewBox="0 0 144 32" className={compact ? "h-5 w-auto" : "h-6 w-auto"} role="img" aria-hidden="true">
+            <rect x="2" y="4" width="24" height="24" rx="6" fill="#0284C7" />
+            <path d="M8.5 19.5c2.2-5.6 5.2-8.2 7.6-8.2 1.8 0 2.5 1.2 2.5 2.7 0 2.2-1.4 4.4-3.7 4.4h-2" fill="none" stroke="#FFFFFF" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="19.2" cy="19.5" r="2.1" fill="#F97316" />
+            <text x="33" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="800" letterSpacing="-0.4" fill="#0369A1">aamar</text>
+            <text x="83" y="21.5" fontFamily="system-ui, -apple-system, sans-serif" fontSize="15.5" fontWeight="900" letterSpacing="-0.3" fill="#EA580C">Pay</text>
+          </svg>
+        </span>
+      );
+    }
+    return null;
+  };
+  const localPgwGuides = {
+    sslcommerz: {
+      whereToFind: "Log in to your SSLCommerz Merchant Panel → My Stores → API Credentials (Sandbox creds come from developer.sslcommerz.com registration email).",
+      fields: [
+        { key: "store_id", hint: "Issued per store by SSLCommerz (ends with 'live' in production or 'test' in sandbox)." },
+        { key: "store_passwd", hint: "Generated API password from My Stores — never share publicly." },
+      ],
+      portalLabel: "SSLCommerz Merchant Panel",
+      portalUrl: "https://merchant.sslcommerz.com",
+      borderAccent: "border-blue-500/35",
+      badgeAccent: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+      focusAccent: "focus:border-blue-400",
+    },
+    shurjopay: {
+      whereToFind: "Check your ShurjoPay onboarding email or Merchant Portal → Settings → API Credentials for Username, Password & Order Prefix.",
+      fields: [
+        { key: "username", hint: "Merchant API username (use 'sp_sandbox' for test mode)." },
+        { key: "password", hint: "API password provided alongside your merchant account." },
+        { key: "prefix", hint: "Short 3–6 letter order prefix assigned to your merchant (e.g. NOK)." },
+      ],
+      portalLabel: "ShurjoPay Merchant Portal",
+      portalUrl: "https://shurjopay.com.bd",
+      borderAccent: "border-emerald-500/35",
+      badgeAccent: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+      focusAccent: "focus:border-emerald-400",
+    },
+    aamarpay: {
+      whereToFind: "Open your AamarPay Merchant Panel → Store Integration / API Settings to copy your Store ID and Signature Key.",
+      fields: [
+        { key: "store_id", hint: "Assigned Store ID (use 'aamarpaytest' when testing in Sandbox)." },
+        { key: "signature_key", hint: "Secret HMAC signature key from your AamarPay onboarding email or panel." },
+      ],
+      portalLabel: "AamarPay Merchant Panel",
+      portalUrl: "https://aamarpay.com",
+      borderAccent: "border-sky-500/35",
+      badgeAccent: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      focusAccent: "focus:border-sky-400",
+    },
+  };
   const merchantProviders = [
     {
       id: "bkash",
@@ -856,7 +942,8 @@ export default function GatewaySettings({
       badge: "Tokenized API Gateway",
       logoUrl: "/assets/mfs/bkash.png",
       short: "bK",
-      accent: "bg-pink-500/15 text-pink-300 border-pink-500/30"
+      accent: "bg-pink-500/15 text-pink-300 border-pink-500/30",
+      hoverBorder: "hover:border-pink-500/50"
     },
     {
       id: "nagad",
@@ -864,7 +951,8 @@ export default function GatewaySettings({
       badge: "Direct Official PGW",
       logoUrl: "/assets/mfs/nagad.png",
       short: "NG",
-      accent: "bg-orange-500/15 text-orange-300 border-orange-500/30"
+      accent: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+      hoverBorder: "hover:border-orange-500/50"
     },
     {
       id: "sslcommerz",
@@ -872,7 +960,8 @@ export default function GatewaySettings({
       badge: "Cards · MFS · NetBanking",
       logoUrl: "",
       short: "SSL",
-      accent: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30"
+      accent: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+      hoverBorder: "hover:border-blue-400/60"
     },
     {
       id: "shurjopay",
@@ -880,7 +969,8 @@ export default function GatewaySettings({
       badge: "BD Cards & MFS PGW",
       logoUrl: "",
       short: "SP",
-      accent: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      accent: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+      hoverBorder: "hover:border-emerald-400/60"
     },
     {
       id: "aamarpay",
@@ -888,14 +978,13 @@ export default function GatewaySettings({
       badge: "BD Cards & MFS PGW",
       logoUrl: "",
       short: "AP",
-      accent: "bg-sky-500/15 text-sky-300 border-sky-500/30"
+      accent: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+      hoverBorder: "hover:border-sky-400/60"
     }
   ];
   const internationalProviders = [
     { id: "stripe", name: "Stripe", logoUrl: "/assets/international/stripe.png", badge: "Cards & Wallets", capability: "Official Checkout Sessions API + HMAC-SHA256 webhook", gateway: true, comingSoon: false, disabled: false, note: "Accept global card and wallet payments via official Stripe Checkout Sessions. Webhooks are verified server-side before marking any order paid." },
-    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Official Orders v2 API (OAuth2 + Capture)", gateway: true, comingSoon: false, disabled: false, note: "Accept PayPal payments via official Orders v2 API. Payments are captured and verified server-side before fulfillment." },
-    { id: "payoneer", name: "Payoneer", logoUrl: "/assets/international/payoneer.png", badge: "Global Payouts & Checkout", capability: "International checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for Payoneer integration." },
-    { id: "cryptomus", name: "Cryptomus", logoUrl: "/assets/international/cryptomus.png", badge: "Crypto Gateway", capability: "Crypto invoice checkout", gateway: false, comingSoon: true, disabled: true, note: "Coming soon for crypto invoice checkout." }
+    { id: "paypal", name: "PayPal", logoUrl: "/assets/international/paypal.png", badge: "Online Payments", capability: "Official Orders v2 API (OAuth2 + Capture)", gateway: true, comingSoon: false, disabled: false, note: "Accept PayPal payments via official Orders v2 API. Payments are captured and verified server-side before fulfillment." }
   ];
   const internationalFieldConfig = {
     stripe: [
@@ -1277,10 +1366,15 @@ export default function GatewaySettings({
                     <h3 className="text-lg font-bold text-white">Local Gateways</h3>
                   </div>
                   
-                  <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                     {merchantProviders.map((provider) => {
                       const summary = merchantSummary?.[provider.id];
                       const isConfigured = Boolean(summary?.configured);
+                      const statusPill = isConfigured
+                        ? (summary.sandbox
+                          ? { label: "Sandbox", cls: "bg-amber-500/15 border-amber-500/35 text-amber-300" }
+                          : { label: "Configured · Live", cls: "bg-emerald-500/15 border-emerald-500/35 text-emerald-300" })
+                        : { label: "Not Configured", cls: "bg-slate-800/90 border-slate-700/80 text-slate-400" };
                       return <button
     key={provider.id}
     type="button"
@@ -1290,27 +1384,30 @@ export default function GatewaySettings({
         loadMerchantConfigForBrand(selectedBrandId, provider.id);
       }
     }}
-    className={`flex flex-col items-center justify-center p-5 bg-[#0f1523] border ${isConfigured ? "border-emerald-500/40" : "border-slate-800/80"} rounded-xl hover:border-purple-500/50 hover:bg-slate-900/60 transition-all gap-3 min-h-[156px] relative group`}
+    className={`flex flex-col items-center justify-between p-4 sm:p-5 bg-[#0f1523] border ${isConfigured ? "border-emerald-500/45" : "border-slate-800/90"} rounded-xl ${provider.hoverBorder || "hover:border-purple-500/50"} hover:bg-slate-900/70 transition-all gap-3 min-h-[168px] relative group text-center`}
   >
-                        {isConfigured && (
-                          <span className={`absolute top-2.5 right-2.5 text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${summary.sandbox ? "bg-amber-500/15 border-amber-500/30 text-amber-300" : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"}`}>
-                            {summary.sandbox ? "Sandbox" : "Live"}
+                        <div className="w-full flex items-center justify-between gap-2">
+                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${provider.accent}`}>
+                            PGW
                           </span>
-                        )}
-                        <div className="h-10 flex items-center justify-center w-full">
+                          <span className={`text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${statusPill.cls}`}>
+                            {statusPill.label}
+                          </span>
+                        </div>
+                        <div className="h-11 flex items-center justify-center w-full my-0.5">
                           {provider.logoUrl ? (
-                            <img src={provider.logoUrl} alt={provider.name} className="h-full max-w-[100px] object-contain" />
+                            <img src={provider.logoUrl} alt={provider.name} className="h-10 max-w-[104px] object-contain" />
                           ) : (
-                            <span className={`inline-flex h-10 min-w-[56px] items-center justify-center rounded-lg border px-3 text-sm font-black tracking-wide ${provider.accent}`}>
-                              {provider.short}
-                            </span>
+                            renderLocalPgwLogo(provider.id)
                           )}
                         </div>
-                        <div className="text-center">
-                          <span className="font-bold text-slate-100 text-[15px] block">{provider.name}</span>
-                          <span className="text-[11px] text-slate-400 block mt-0.5">{provider.badge}</span>
+                        <div className="text-center w-full">
+                          <span className="font-bold text-slate-100 text-[15px] block leading-tight">{provider.name}</span>
+                          <span className="text-[11px] text-slate-400 block mt-1">{provider.badge}</span>
                           {isConfigured && summary?.identifier && (
-                            <span className="text-[10px] font-mono text-emerald-300 block mt-1">{summary.identifier}</span>
+                            <span className="text-[10px] font-mono text-emerald-300 block mt-1 truncate" title={summary.identifier}>
+                              {summary.identifier}
+                            </span>
                           )}
                         </div>
                       </button>;
@@ -1326,7 +1423,7 @@ export default function GatewaySettings({
                       {tGuide('Stripe ও PayPal এখন লাইভ', 'Stripe & PayPal are now live')}
                     </span>
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-2xl">
                     {internationalProviders.map((provider) => {
                       const summary = merchantSummary?.[provider.id];
                       const isConfigured = Boolean(summary?.configured);
@@ -1537,25 +1634,39 @@ export default function GatewaySettings({
                 ✕
               </button>
               
-              <div className="flex items-center gap-3 mb-6">
-                {currentProviderMeta?.logoUrl ? (
-                  <img
-                    src={currentProviderMeta.logoUrl}
-                    alt={currentProviderMeta.name}
-                    className="h-8 object-contain"
-                  />
-                ) : (
-                  <span className={`inline-flex h-10 min-w-[52px] items-center justify-center rounded-lg border px-2.5 text-sm font-black ${currentProviderMeta?.accent || "bg-slate-800 text-slate-200 border-slate-700"}`}>
-                    {currentProviderMeta?.short || "PGW"}
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pr-8">
+                <div className="flex items-center gap-3">
+                  {currentProviderMeta?.logoUrl ? (
+                    <img
+                      src={currentProviderMeta.logoUrl}
+                      alt={currentProviderMeta.name}
+                      className="h-9 object-contain"
+                    />
+                  ) : (
+                    renderLocalPgwLogo(selectedMerchantProvider, true) || (
+                      <span className={`inline-flex h-10 min-w-[52px] items-center justify-center rounded-lg border px-2.5 text-sm font-black ${currentProviderMeta?.accent || "bg-slate-800 text-slate-200 border-slate-700"}`}>
+                        {currentProviderMeta?.short || "PGW"}
+                      </span>
+                    )
+                  )}
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-bold text-white">
+                      {MERCHANT_LABELS[selectedMerchantProvider] || selectedMerchantProvider} Gateway Setup
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Write-only encrypted credentials stored per brand. Secrets are never sent back to the browser.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-md border ${alreadySaved ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300" : "bg-slate-800 border-slate-700 text-slate-400"}`}>
+                    {alreadySaved ? "Configured" : "Not Configured"}
                   </span>
-                )}
-                <div>
-                  <h3 className="text-xl font-bold text-white">
-                    {MERCHANT_LABELS[selectedMerchantProvider] || selectedMerchantProvider} Gateway Setup
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    Write-only encrypted credentials stored per brand. Secrets are never sent back to the browser.
-                  </p>
+                  {isNewLocalPgw && (
+                    <span className={`text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-md border ${merchantSandbox ? "bg-amber-500/15 border-amber-500/35 text-amber-300" : "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"}`}>
+                      {merchantSandbox ? "Sandbox" : "Live"}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1598,25 +1709,34 @@ export default function GatewaySettings({
                     <button
                       type="button"
                       onClick={() => setMerchantActive(!merchantActive)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantActive ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400"}`}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantActive ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30" : "bg-slate-800 text-slate-400 border border-slate-700"}`}
                     >
                       {merchantActive ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
                     </button>
                   </div>
 
                   {isNewLocalPgw && (
-                    <div className="flex items-center justify-between p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+                    <div className="flex flex-wrap items-center justify-between gap-2 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
                       <div>
                         <div className="text-sm font-semibold text-white">Environment Mode</div>
                         <div className="text-xs text-slate-400">{merchantSandbox ? "Sandbox / Test API" : "Live Production API"}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setMerchantSandbox(!merchantSandbox)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${merchantSandbox ? "bg-amber-500/20 text-amber-300 border border-amber-500/30" : "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"}`}
-                      >
-                        {merchantSandbox ? "SANDBOX" : "LIVE"}
-                      </button>
+                      <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5" role="group" aria-label="Environment mode">
+                        <button
+                          type="button"
+                          onClick={() => setMerchantSandbox(false)}
+                          className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${!merchantSandbox ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm" : "text-slate-400 hover:text-slate-200 border border-transparent"}`}
+                        >
+                          Live
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMerchantSandbox(true)}
+                          className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${merchantSandbox ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm" : "text-slate-400 hover:text-slate-200 border border-transparent"}`}
+                        >
+                          Sandbox
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1706,105 +1826,146 @@ export default function GatewaySettings({
                       </div>
                     </div>
                   </div> : selectedMerchantProvider === "sslcommerz" ? <div className="pt-4 border-t border-slate-800 space-y-4">
-                    <h4 className="text-indigo-300 font-medium flex items-center gap-1.5">
-                      <span>🔑</span> SSLCommerz Merchant Credentials
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-blue-300 font-semibold flex items-center gap-2">
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-500/15 border border-blue-500/30 text-xs">🔑</span>
+                        SSLCommerz Merchant Credentials
+                      </h4>
+                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${localPgwGuides.sslcommerz.badgeAccent}`}>Write-only · Encrypted</span>
+                    </div>
+                    <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 px-3.5 py-2.5 text-[11px] text-blue-100/90 leading-relaxed">
+                      <span className="font-bold text-blue-300">Where to find these:</span> {localPgwGuides.sslcommerz.whereToFind}
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
+      autoComplete="off"
       value={sslStoreId}
       onChange={(e) => setSslStoreId(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. yourstorelive"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-blue-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.sslcommerz.fields[0].hint}</p>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store Password {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Store Password {alreadySaved ? "" : "*"}</label>
                         <input
       type="password"
       autoComplete="new-password"
       value={sslStorePasswd}
       onChange={(e) => setSslStorePasswd(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-blue-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.sslcommerz.fields[1].hint}</p>
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      Endpoint: {merchantSandbox ? "https://sandbox.sslcommerz.com/gwprocess/v4/api.php" : "https://securepay.sslcommerz.com/gwprocess/v4/api.php"} · Server-side validation runs before marking any order paid.
-                    </p>
+                    <div className="rounded-lg bg-slate-900/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono break-all">
+                        Endpoint: {merchantSandbox ? "https://sandbox.sslcommerz.com/gwprocess/v4/api.php" : "https://securepay.sslcommerz.com/gwprocess/v4/api.php"}
+                      </span>
+                      <span className="text-emerald-300/90 font-medium">Server-side validation enabled</span>
+                    </div>
                   </div> : selectedMerchantProvider === "shurjopay" ? <div className="pt-4 border-t border-slate-800 space-y-4">
-                    <h4 className="text-emerald-300 font-medium flex items-center gap-1.5">
-                      <span>🔑</span> ShurjoPay Merchant Credentials
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-emerald-300 font-semibold flex items-center gap-2">
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/15 border border-emerald-500/30 text-xs">🔑</span>
+                        ShurjoPay Merchant Credentials
+                      </h4>
+                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${localPgwGuides.shurjopay.badgeAccent}`}>Write-only · Encrypted</span>
+                    </div>
+                    <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-2.5 text-[11px] text-emerald-100/90 leading-relaxed">
+                      <span className="font-bold text-emerald-300">Where to find these:</span> {localPgwGuides.shurjopay.whereToFind}
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Username {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Username {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
+      autoComplete="off"
       value={spUsername}
       onChange={(e) => setSpUsername(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "sp_sandbox"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.shurjopay.fields[0].hint}</p>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Password {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Password {alreadySaved ? "" : "*"}</label>
                         <input
       type="password"
       autoComplete="new-password"
       value={spPassword}
       onChange={(e) => setSpPassword(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.shurjopay.fields[1].hint}</p>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Order Prefix {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Order Prefix {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
+      autoComplete="off"
       value={spPrefix}
       onChange={(e) => setSpPrefix(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. NOK"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.shurjopay.fields[2].hint}</p>
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      Endpoint: {merchantSandbox ? "https://sandbox.shurjopayment.com" : "https://engine.shurjopayment.com"} · Token + /api/verification run server-side.
-                    </p>
+                    <div className="rounded-lg bg-slate-900/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono break-all">
+                        Endpoint: {merchantSandbox ? "https://sandbox.shurjopayment.com" : "https://engine.shurjopayment.com"}
+                      </span>
+                      <span className="text-emerald-300/90 font-medium">Token + /api/verification run server-side</span>
+                    </div>
                   </div> : <div className="pt-4 border-t border-slate-800 space-y-4">
-                    <h4 className="text-sky-300 font-medium flex items-center gap-1.5">
-                      <span>🔑</span> AamarPay Merchant Credentials
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sky-300 font-semibold flex items-center gap-2">
+                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-sky-500/15 border border-sky-500/30 text-xs">🔑</span>
+                        AamarPay Merchant Credentials
+                      </h4>
+                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded border ${localPgwGuides.aamarpay.badgeAccent}`}>Write-only · Encrypted</span>
+                    </div>
+                    <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 px-3.5 py-2.5 text-[11px] text-sky-100/90 leading-relaxed">
+                      <span className="font-bold text-sky-300">Where to find these:</span> {localPgwGuides.aamarpay.whereToFind}
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Store ID {alreadySaved ? "" : "*"}</label>
                         <input
       type="text"
+      autoComplete="off"
       value={apStoreId}
       onChange={(e) => setApStoreId(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "e.g. aamarpaytest"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-sky-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.aamarpay.fields[0].hint}</p>
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">Signature Key {alreadySaved ? "" : "*"}</label>
+                        <label className="block text-xs font-semibold text-slate-200 mb-1">Signature Key {alreadySaved ? "" : "*"}</label>
                         <input
       type="password"
       autoComplete="new-password"
       value={apSignatureKey}
       onChange={(e) => setApSignatureKey(e.target.value)}
       placeholder={alreadySaved ? "Saved (leave blank to keep)" : "••••••••••••••••"}
-      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500 font-mono"
+      className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-sky-400 font-mono"
     />
+                        <p className="mt-1 text-[10px] text-slate-400">{localPgwGuides.aamarpay.fields[1].hint}</p>
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400">
-                      Endpoint: {merchantSandbox ? "https://sandbox.aamarpay.com/jsonpost.php" : "https://secure.aamarpay.com/jsonpost.php"} · Transaction check API runs server-side before fulfillment.
-                    </p>
+                    <div className="rounded-lg bg-slate-900/70 border border-slate-800 px-3 py-2 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono break-all">
+                        Endpoint: {merchantSandbox ? "https://sandbox.aamarpay.com/jsonpost.php" : "https://secure.aamarpay.com/jsonpost.php"}
+                      </span>
+                      <span className="text-emerald-300/90 font-medium">Server-side transaction check enabled</span>
+                    </div>
                   </div>}
 
                 <div className="pt-4 border-t border-slate-800">

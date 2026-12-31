@@ -16,8 +16,8 @@ routes = [
 SUPPORT_HOST = "socialagent.site"
 # Dashboard + the embedded checkout page may both POST a report.
 ALLOWED_ORIGINS = "https://socialagent.site,https://www.socialagent.site,https://checkout.socialagent.site"
-# Sharding: report-shard-1 .. report-shard-N, a new shard every 500 reports.
-REPORT_SHARD_LIMIT = "500"
+# Sharding: report-shard-1 .. report-shard-N, a new shard when SQLite databaseSize reaches ~8 GB.
+REPORT_SHARD_MAX_BYTES = "8589934592"
 # 3 distinct valid invoices -> brand payment_paused = true.
 PAUSE_REPORT_THRESHOLD = "3"
 # Proof upload cap (jpg/png/webp/pdf only, magic-byte checked).

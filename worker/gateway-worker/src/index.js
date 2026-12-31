@@ -431,6 +431,16 @@ async function handleCapiPing(request, env, record, ctx, url) {
   const brandKey = String(record?.brandUniqueCode || record?.record?.brand_unique_code || record?.record?.brand_id || record?.brand_unique_code || record?.brand_id || url.hostname || '').trim();
   const clientId = String(record?.record?.client_id || record?.client_id || '').trim();
   const quotaBefore = await readCapiQuotaStatus(env, brandKey, { clientId }).catch(() => null);
+  if (quotaBefore && quotaBefore.service_expired) {
+    return json({
+      ok: false,
+      error: 'capi_subscription_expired',
+      message: 'Your CAPI subscription has expired. Renew in Service & Billing to continue.',
+    }, 402, {
+      'cache-control': 'no-store',
+      'x-gateway-capi-status': 'expired',
+    });
+  }
   if (quotaBefore && quotaBefore.exceeded) {
     return json({
       ok: false,

@@ -282,5 +282,5 @@ test('profile location says Worldwide (Global Edge) and social copy removes conf
   assert.doesNotMatch(socialUi, /ban বা logout/i);
   assert.doesNotMatch(socialUi, /badge:\s*'FREE'/);
   assert.match(socialUi, /extra_channel_required/);
-  assert.match(socialUi, /Upgrade in Service &amp; Billing/);
+  assert.match(socialUi, /Add Extra Channel \(৳200\)/);
 });

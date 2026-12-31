@@ -295,11 +295,26 @@ async function requireDashboardSession(request, env) {
 
 // ---------- GET /api/pricing ----------
 
+async function readEdtechStreamFlag(env) {
+  try {
+    const raw = await env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV?.get('feature:edtech_stream_enabled');
+    if (!raw) return false;
+    const trimmed = String(raw).trim().toLowerCase();
+    if (trimmed === 'true' || trimmed === '1' || trimmed === 'on') return true;
+    if (trimmed === 'false' || trimmed === '0' || trimmed === 'off') return false;
+    const parsed = JSON.parse(raw);
+    return parsed === true || parsed?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
 async function handlePricing(request, env) {
-  const [{ pricing, raw, source }, topup, billing] = await Promise.all([
+  const [{ pricing, raw, source }, topup, billing, edtechStreamEnabled] = await Promise.all([
     readPricing(env),
     readTopupPackages(env),
     readBillingSettings(env),
+    readEdtechStreamFlag(env),
   ]);
   const pricingSignature = await signPricing(pricing, env?.HMAC_SECRET);
   return jsonResponse({
@@ -313,6 +328,8 @@ async function handlePricing(request, env) {
     topup,
     // Global coupon-box ON/OFF (`platform:billing-settings`). OFF hides the coupon input.
     show_coupon_box: billing.settings.show_coupon_box,
+    // Global Adaptive Streaming ON/OFF (`feature:edtech_stream_enabled`, default false).
+    edtech_stream_enabled: edtechStreamEnabled,
     pricing_signature: pricingSignature,
     signed: Boolean(pricingSignature),
   });

@@ -114,7 +114,7 @@ export function activeServiceIds(services, now = Date.now()) {
   for (const [serviceId, entry] of Object.entries(source)) {
     if (!entry || typeof entry !== 'object' || entry.status !== 'on') continue;
     const expires = Date.parse(entry.expires_at || '');
-    if (Number.isFinite(expires) && expires <= now) continue;
+    if (!Number.isFinite(expires) || expires <= now) continue;
     out.push(serviceId);
   }
   return out;

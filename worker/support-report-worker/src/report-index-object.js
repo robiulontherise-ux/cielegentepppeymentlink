@@ -12,7 +12,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   DEFAULT_PAUSE_THRESHOLD,
-  DEFAULT_SHARD_LIMIT,
+  DEFAULT_SHARD_MAX_BYTES,
   brandPauseState,
   commitReport,
   findReport,
@@ -22,6 +22,7 @@ import {
   pauseBrand,
   planReport,
   reportByInvoice,
+  resolveReport,
   unpauseBrand,
 } from './report-core.js';
 import { writeBrandPause } from '../../shared/brandPause.js';
@@ -52,7 +53,7 @@ export class ReportIndexObject extends DurableObject {
 
   shardLimits() {
     return {
-      shardLimit: int(this.env?.REPORT_SHARD_LIMIT, DEFAULT_SHARD_LIMIT),
+      shardMaxBytes: int(this.env?.REPORT_SHARD_MAX_BYTES, DEFAULT_SHARD_MAX_BYTES),
       pauseThreshold: int(this.env?.PAUSE_REPORT_THRESHOLD, DEFAULT_PAUSE_THRESHOLD),
     };
   }
@@ -104,7 +105,10 @@ export class ReportIndexObject extends DurableObject {
     });
     if (!stored || stored.ok !== true) return { ok: false, error: 'shard_write_failed' };
 
-    const committed = commitReport(state, plan, limits);
+    const committed = commitReport(state, plan, {
+      ...limits,
+      shardBytes: Number(stored?.database_size_bytes) || 0,
+    });
     if (!committed.ok) return committed;
     await this.saveState(committed.state);
     const brand = await this.mirrorPause(committed.report.brand_unique_code);
@@ -159,6 +163,28 @@ export class ReportIndexObject extends DurableObject {
 
   async pauseState({ brandUniqueCode = '' } = {}) {
     return { ok: true, brand: brandPauseState(await this.loadState(), brandUniqueCode) };
+  }
+
+  async resolve({ reportId = '', byEmail = '', resolved = true } = {}) {
+    const result = resolveReport(await this.loadState(), reportId, { byEmail, resolved });
+    if (!result.ok) return result;
+    if (!result.already) {
+      await this.saveState(result.state);
+      try {
+        const shard = this.shardStub(result.report.shard);
+        if (shard && typeof shard.setStatus === 'function') {
+          await shard.setStatus({
+            reportId: result.report.report_id,
+            status: result.report.status,
+            resolvedAt: result.report.resolved_at,
+            resolvedBy: result.report.resolved_by,
+          });
+        }
+      } catch {
+        // index summary is canonical; keep resolve idempotent even if shard mirror hiccups
+      }
+    }
+    return { ok: true, already: result.already, report: result.report };
   }
 
   async stats() {

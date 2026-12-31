@@ -61,17 +61,20 @@ async function signTestJwt(payload, secret) {
   return `${header}.${body}.${base64Url(sig)}`;
 }
 
-test('GatewaySettings unlocks Stripe and PayPal while keeping Payoneer and Cryptomus as disabled Coming Soon', () => {
+test('GatewaySettings unlocks Stripe and PayPal, removes Payoneer and Cryptomus, and upgrades BD PGW cards', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/components/payment-hub/GatewaySettings.jsx'), 'utf8');
   for (const provider of ['stripe', 'paypal']) {
     assert.match(src, new RegExp(`id:\\s*"${provider}"[^\\n]*comingSoon:\\s*false[^\\n]*disabled:\\s*false`));
   }
-  for (const provider of ['payoneer', 'cryptomus']) {
-    assert.match(src, new RegExp(`id:\\s*"${provider}"[^\\n]*comingSoon:\\s*true[^\\n]*disabled:\\s*true`));
-  }
-  assert.match(src, /aria-disabled=\{!isUnlocked\}/);
-  assert.match(src, /Coming Soon/);
+  assert.doesNotMatch(src, /payoneer|cryptomus/i);
   assert.match(src, /selectedInternationalProvider && \["stripe", "paypal"\]\.includes\(selectedInternationalProvider\)/);
+  for (const provider of ['sslcommerz', 'shurjopay', 'aamarpay']) {
+    assert.match(src, new RegExp(`id === "${provider}"`));
+    assert.match(src, new RegExp(`localPgwGuides\\.${provider}`));
+  }
+  assert.match(src, /renderLocalPgwLogo/);
+  assert.match(src, /Not Configured/);
+  assert.match(src, /aria-label="Environment mode"/);
   // Local Personal MFS yearly cap and Business Bangla QR disclaimer stay intact
   assert.match(src, /merchant_api_active:\s*/);
   assert.match(src, /বাধ্যতামূলক সতর্কবার্তা/);

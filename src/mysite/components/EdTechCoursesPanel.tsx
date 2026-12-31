@@ -117,6 +117,20 @@ interface EdTechCourse {
     replay_url?: string;
     placeholder?: string;
   };
+  live_attendance?: Record<string, {
+    live_class_id: string;
+    unique_joined: number;
+    currently_active: number;
+    total_participant_seconds: number;
+    total_participant_minutes: number;
+  }>;
+  enrolled_students?: number;
+  analytics?: {
+    enrolled_students: number;
+    total_watched_seconds: number;
+    total_watched_minutes: number;
+    total_completions: number;
+  };
   updated_at?: string;
   created_at?: string;
 }
@@ -209,6 +223,9 @@ function mapUploadError(status: number, message?: string, code?: string): string
   }
   if (code === 'quota_exhausted' || status === 402) {
     return message || 'Your Adaptive Streaming watch-minute quota is exhausted. Top up your plan in Service Billing or switch to Low-Cost Direct Video.';
+  }
+  if (code === 'stream_feature_disabled') {
+    return message || 'Adaptive Streaming is coming soon. Please use Standard / Direct Upload.';
   }
   if (status === 401 || status === 403) {
     return message || 'Authentication required or access denied. Please refresh your session or sign in again.';
@@ -415,6 +432,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
   const [quota, setQuota] = useState<NcEdtechQuota | null>(null);
   const [r2DirectConfigured, setR2DirectConfigured] = useState(false);
+  const [streamEnabled, setStreamEnabled] = useState(false);
 
   const loadQuota = useCallback(async () => {
     if (!siteConfigured) return;
@@ -426,6 +444,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       const r2Info = (res.data as any)?.integrations?.r2;
       if (r2Info && typeof r2Info === 'object') {
         setR2DirectConfigured(r2Info.direct_upload_configured === true);
+      }
+      const flag = (res.data as any)?.edtech_stream_enabled === true
+        || (res.data as any)?.integrations?.stream?.feature_enabled === true;
+      setStreamEnabled(flag);
+      if (!flag) {
+        setUploadMode((prev) => (prev === 'streaming' ? 'private' : prev));
       }
     } catch {
       // Keep UI functional even if quota endpoint is temporarily unreachable.
@@ -1884,9 +1908,12 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       </button>
                     </div>
                     <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-medium">
                           {lessonCount} {lessonCount === 1 ? 'lesson' : 'lessons'}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/25 text-cyan-200 font-semibold">
+                          Students: {Number(course.enrolled_students ?? course.analytics?.enrolled_students ?? 0)}
                         </span>
                         <span
                           className={`px-1.5 py-0.5 rounded font-semibold uppercase tracking-wide ${
@@ -1935,12 +1962,15 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
               {/* Selected Course Student Link Card */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-bold text-white truncate">
                       {selectedCourse.title || selectedCourse.course_id}
                     </h3>
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
                       {totalLessonsCount} {totalLessonsCount === 1 ? 'lesson' : 'lessons'}
+                    </span>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-200">
+                      Students: {Number(selectedCourse.enrolled_students ?? selectedCourse.analytics?.enrolled_students ?? 0)}
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -2325,37 +2355,55 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       <p className="text-[11px] text-slate-400 mt-1">
                         {r2DirectConfigured
                           ? 'Direct-to-R2 presigned upload enabled · Multi-GB MP4/WebM gated by storage quota · Zero student limit'
-                          : 'Worker-proxy limit: 100 MB (needs R2 S3 secrets for direct multi-GB uploads) · Use Option B for multi-GB videos'}
+                          : (streamEnabled
+                            ? 'Worker-proxy limit: 100 MB (needs R2 S3 secrets for direct multi-GB uploads) · Use Option B for multi-GB videos'
+                            : 'Private cloud video upload gated by storage quota · Zero student limit')}
                       </p>
                     </button>
 
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={uploadMode === 'streaming'}
+                      disabled={!streamEnabled}
+                      aria-disabled={!streamEnabled}
+                      aria-selected={streamEnabled && uploadMode === 'streaming'}
                       onClick={() => {
+                        if (!streamEnabled) return;
                         setUploadMode('streaming');
                         setFormError(null);
                         setFormWarning(null);
                       }}
-                      className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                        uploadMode === 'streaming'
-                          ? 'bg-cyan-600/15 border-cyan-500/60 text-white'
-                          : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                      className={`p-3 rounded-xl border text-left transition-all ${
+                        !streamEnabled
+                          ? 'bg-slate-950/40 border-slate-800/80 text-slate-500 cursor-not-allowed opacity-70'
+                          : (uploadMode === 'streaming'
+                            ? 'bg-cyan-600/15 border-cyan-500/60 text-white cursor-pointer'
+                            : 'bg-slate-950/60 border-slate-800 text-slate-300 hover:border-slate-700 cursor-pointer')
                       }`}
                     >
-                      <div className="flex items-center gap-2 text-xs font-bold">
-                        <Video className={`w-4 h-4 ${uploadMode === 'streaming' ? 'text-cyan-400' : 'text-slate-400'}`} />
-                        <span>Option B — Adaptive Streaming (Recommended for multi-GB)</span>
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                        <span className="flex items-center gap-2">
+                          <Video className={`w-4 h-4 ${streamEnabled && uploadMode === 'streaming' ? 'text-cyan-400' : 'text-slate-500'}`} />
+                          <span>{streamEnabled ? 'Option B — Adaptive Streaming (Recommended for multi-GB)' : 'Adaptive Streaming (Coming Soon)'}</span>
+                        </span>
+                        {!streamEnabled && (
+                          <span className="rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                            OFF
+                          </span>
+                        )}
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">
-                        Fast direct HD / multi-GB upload with adaptive playback · Uses watch-minute quota
+                        {streamEnabled
+                          ? 'Fast direct HD / multi-GB upload with adaptive playback · Uses watch-minute quota'
+                          : 'Coming soon — please use Option A (Low-Cost Direct Video) for course uploads.'}
                       </p>
                     </button>
                   </div>
                   {uploadMode === 'private' && !r2DirectConfigured && (
                     <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
-                      Standard upload supports up to 100 MB per video. For larger HD or multi-GB course videos, choose <strong>Option B — Adaptive Streaming</strong>.
+                      {streamEnabled
+                        ? <>Standard upload supports up to 100 MB per video. For larger HD or multi-GB course videos, choose <strong>Option B — Adaptive Streaming</strong>.</>
+                        : <>Standard upload supports up to 100 MB per video. Adaptive Streaming is coming soon.</>}
                     </div>
                   )}
                 </div>
@@ -2562,11 +2610,31 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
 
               {/* Existing Lessons List */}
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold text-white flex items-center gap-2">
                     <Film className="w-4 h-4 text-slate-400" />
                     <span>Uploaded Lessons &amp; Videos ({totalLessonsCount})</span>
                   </h4>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Enrolled Students</div>
+                    <div className="text-base font-extrabold text-cyan-300 font-mono mt-0.5">
+                      {Number(selectedCourse.analytics?.enrolled_students ?? selectedCourse.enrolled_students ?? 0)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Watched Mins</div>
+                    <div className="text-base font-extrabold text-emerald-300 font-mono mt-0.5">
+                      {Number(selectedCourse.analytics?.total_watched_minutes ?? 0).toFixed(1)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Completions</div>
+                    <div className="text-base font-extrabold text-violet-300 font-mono mt-0.5">
+                      {Number(selectedCourse.analytics?.total_completions ?? 0)}
+                    </div>
+                  </div>
                 </div>
 
                 {totalLessonsCount === 0 ? (
@@ -2856,15 +2924,31 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           const subjName = entry.subject_id
                             ? (selectedSubjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_id)
                             : 'General';
+                          const normLiveId = String(entry.id || 'live-1').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'live-1';
+                          const att = selectedCourse.live_attendance?.[normLiveId] || selectedCourse.live_attendance?.[entry.id] || null;
+                          const uniqueJoined = Number(att?.unique_joined || 0);
+                          const activeNow = Number(att?.currently_active || 0);
+                          const totalMins = Number(att?.total_participant_minutes || 0);
                           return (
                             <div key={entry.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                              <div className="min-w-0 space-y-0.5">
+                              <div className="min-w-0 space-y-1">
                                 <div className="text-xs font-bold text-white truncate">{entry.title}</div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                                   <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">{subjName}</span>
                                   <span>{formatLocalSchedule(entry.schedule_at)}</span>
                                   {entry.replay_url && <span className="text-emerald-300">· Replay ready</span>}
                                   {entry.join_url && <span className="text-sky-300">· Join link set</span>}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-200 border border-slate-700/80">
+                                    Joined: {uniqueJoined}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded border ${activeNow > 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800/60 text-slate-400 border-slate-700/60'}`}>
+                                    Active: {activeNow}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-200 border border-indigo-500/30">
+                                    Participant mins: {totalMins.toFixed(1)}
+                                  </span>
                                 </div>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">

@@ -31,6 +31,9 @@ export const SERVICE_IDS = Object.freeze([
   'ai_ad_guard',
   'digital_social_base',
   'nocode_website',
+  'edtech_r2_storage_10gb',
+  'edtech_r2_storage_50gb',
+  'edtech_r2_storage_100gb',
 ]);
 
 export const DEFAULT_SERVICES = Object.freeze([
@@ -48,6 +51,9 @@ export const DEFAULT_SERVICES = Object.freeze([
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, available: true, visible: true, category: 'ecommerce', serial: 12 },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, available: true, visible: true, category: 'edtech', serial: 13 },
   { id: 'nocode_website', name: 'No-Code Website', price: 500, available: true, visible: true, category: 'ecommerce', serial: 14 },
+  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, available: true, visible: true, category: 'edtech', days: 30, serial: 15 },
+  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, available: true, visible: true, category: 'edtech', days: 30, serial: 16 },
+  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, available: true, visible: true, category: 'edtech', days: 30, serial: 17 },
 ]);
 
 export const DEFAULT_COMBOS = Object.freeze([

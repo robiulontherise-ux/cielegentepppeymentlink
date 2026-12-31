@@ -302,6 +302,7 @@ test('80% EdTech video & live quota Telegram alerts fire once per threshold and 
     const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
 
     // Seed quota at 45/60 video & 45/60 live (75% — below threshold)
+    await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put('feature:edtech_stream_enabled', JSON.stringify({ enabled: true }));
     await env.BRAND_KV.put(`edtech_quota:${BRAND}`, JSON.stringify({
       video_total: 60,
       video_used: 45,

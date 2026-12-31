@@ -242,6 +242,7 @@ test('Stream direct-upload and course playback honor signing secret presence and
         [`access:${BRAND}:${STUDENT_EMAIL}:physics`]: { status: 'active', email: STUDENT_EMAIL, course_id: 'physics' },
       },
     });
+    await envUnsigned.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put('feature:edtech_stream_enabled', JSON.stringify({ enabled: true }));
     assert.equal(integrationState(envUnsigned).stream.signed_playback, false);
     const unsignedUploadRes = await handleAdminStreamDirectUpload(new Request('https://nc.example/api/nc/v1/admin/stream/direct-upload', {
       method: 'POST',
@@ -279,6 +280,7 @@ test('Stream direct-upload and course playback honor signing secret presence and
         [`access:${BRAND}:${STUDENT_EMAIL}:physics`]: { status: 'active', email: STUDENT_EMAIL, course_id: 'physics' },
       },
     });
+    await envSigned.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put('feature:edtech_stream_enabled', JSON.stringify({ enabled: true }));
     assert.equal(integrationState(envSigned).stream.signed_playback, true);
     const signedUploadRes = await handleAdminStreamDirectUpload(new Request('https://nc.example/api/nc/v1/admin/stream/direct-upload', {
       method: 'POST',
@@ -334,11 +336,21 @@ test('R2 storage quota helpers: defaults, active plan resolution, increment/decr
   assert.equal(
     resolveR2PlanBytesFromServices({
       services: {
-        edtech_r2_storage_10gb: { status: 'active' },
-        edtech_r2_storage_50gb: { status: 'active' },
+        edtech_r2_storage_10gb: { status: 'on', expires_at: '2027-01-31T00:00:00.000Z' },
+        edtech_r2_storage_50gb: { status: 'active', expires_at: '2027-01-31T00:00:00.000Z' },
       },
     }, now),
     50 * 1024 * 1024 * 1024,
+  );
+  // Missing expires_at must be treated as expired (0 bytes).
+  assert.equal(
+    resolveR2PlanBytesFromServices({
+      services: {
+        edtech_r2_storage_10gb: { status: 'on' },
+        edtech_r2_storage_50gb: { status: 'active' },
+      },
+    }, now),
+    0,
   );
 });
 
@@ -409,9 +421,14 @@ test('R2 upload tracks bytes, rejects over-quota with HTTP 402, deletes free byt
   assert.equal(delBody.freed_bytes, 600);
   assert.equal(delBody.quota.r2_bytes_used, 0);
 
-  // Quota endpoint honors active edtech_r2_storage_10gb plan from SOCIAL_AGENT_WEBSITE_SERVICE_KV.
+  // Quota endpoint honors active unexpired edtech_r2_storage_10gb plan from SOCIAL_AGENT_WEBSITE_SERVICE_KV.
   await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put('client:client-r2-1:services', JSON.stringify({
-    services: { edtech_r2_storage_10gb: { status: 'active' } },
+    services: {
+      edtech_r2_storage_10gb: {
+        status: 'on',
+        expires_at: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+      },
+    },
   }));
   const quotaRes = await handleAdminEdtechQuota(new Request('https://nc.example/api/nc/v1/admin/edtech/quota', {
     method: 'GET',

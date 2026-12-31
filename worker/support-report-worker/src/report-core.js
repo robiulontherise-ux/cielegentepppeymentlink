@@ -5,13 +5,14 @@
 //   invoice_index : invoice_id -> report_id   (1 invoice = max 1 report)
 //   reports       : report_id  -> summary (which shard holds the body)
 //   brands        : brand      -> distinct reported invoices + pause state
-//   shards        : [{ name, count }] + active_shard (rolls at `shard_limit`, default 500)
+//   shards        : [{ name, count, size_bytes }] + active_shard (rolls at `shard_max_bytes`, default 8 GB)
 //
 // The full report body (description + R2 proof key) lives in a sharded
 // `ReportShardObject` (`report-shard-1`, `report-shard-2`, ...). A shard is never
 // deleted; it only stops receiving new rows after the rollover.
 
 export const REPORT_SHARD_PREFIX = 'report-shard-';
+export const DEFAULT_SHARD_MAX_BYTES = 8 * 1024 * 1024 * 1024;
 export const DEFAULT_SHARD_LIMIT = 500;
 export const DEFAULT_PAUSE_THRESHOLD = 3;
 export const MAX_REPORTS_PER_BRAND_LIST = 5000;
@@ -44,7 +45,7 @@ export function newReportId(now = Date.now()) {
 export function emptyReportState() {
   return {
     version: 1,
-    shards: [{ name: shardNameFor(1), count: 0 }],
+    shards: [{ name: shardNameFor(1), count: 0, size_bytes: 0 }],
     active_shard: shardNameFor(1),
     invoice_index: {},
     reports: {},
@@ -90,6 +91,7 @@ export function normalizeReportState(raw) {
     .map((entry, index) => ({
       name: text(entry?.name, 64) || shardNameFor(index + 1),
       count: int(entry?.count, 0),
+      size_bytes: int(entry?.size_bytes, 0),
     }))
     .filter((entry) => entry.name.startsWith(REPORT_SHARD_PREFIX));
   const reports = {};
@@ -104,6 +106,9 @@ export function normalizeReportState(raw) {
       shard: text(entry?.shard, 64) || base.active_shard,
       created_at: text(entry?.created_at, 40),
       description_length: int(entry?.description_length, 0),
+      status: entry?.status === 'resolved' ? 'resolved' : 'open',
+      resolved_at: text(entry?.resolved_at, 40),
+      resolved_by: text(entry?.resolved_by, 200),
       proof: entry?.proof && typeof entry.proof === 'object'
         ? {
           key: text(entry.proof.key, 400),
@@ -154,7 +159,7 @@ export function planReport(state, {
   description = '',
   proof = null,
   now = Date.now(),
-  shardLimit = DEFAULT_SHARD_LIMIT,
+  shardMaxBytes = DEFAULT_SHARD_MAX_BYTES,
   pauseThreshold = DEFAULT_PAUSE_THRESHOLD,
 } = {}) {
   const normalized = normalizeReportState(state);
@@ -182,6 +187,9 @@ export function planReport(state, {
     shard,
     created_at: new Date(now).toISOString(),
     description_length: text(description, 4000).length,
+    status: 'open',
+    resolved_at: '',
+    resolved_by: '',
     proof: proof
       ? {
         key: text(proof.key, 400),
@@ -196,7 +204,7 @@ export function planReport(state, {
     duplicate: false,
     report,
     shard,
-    shard_limit: Math.max(int(shardLimit, DEFAULT_SHARD_LIMIT), 1),
+    shard_max_bytes: Math.max(int(shardMaxBytes, DEFAULT_SHARD_MAX_BYTES), 1),
     pause_threshold: Math.max(int(pauseThreshold, DEFAULT_PAUSE_THRESHOLD), 1),
     brand: normalizeBrandState(normalized.brands[brand], brand),
     state: normalized,
@@ -205,7 +213,12 @@ export function planReport(state, {
 
 // Applies a planned report to the index state: invoice index, brand counters,
 // auto-pause at `pauseThreshold` distinct invoices, and the shard rollover.
-export function commitReport(state, plan, { now = Date.now(), shardLimit = DEFAULT_SHARD_LIMIT, pauseThreshold = DEFAULT_PAUSE_THRESHOLD } = {}) {
+export function commitReport(state, plan, {
+  now = Date.now(),
+  shardMaxBytes,
+  shardBytes = 0,
+  pauseThreshold = DEFAULT_PAUSE_THRESHOLD,
+} = {}) {
   const normalized = normalizeReportState(state);
   if (!plan || plan.ok !== true) return { ok: false, error: plan?.error || 'invalid_plan', state: normalized };
   if (plan.duplicate === true) {
@@ -240,15 +253,23 @@ export function commitReport(state, plan, { now = Date.now(), shardLimit = DEFAU
   brand.updated_at = new Date(now).toISOString();
   normalized.brands[brandCode] = brand;
 
-  // Shard row counter + automatic rollover (report-shard-1 -> report-shard-2 -> ...).
-  const limit = Math.max(int(shardLimit, DEFAULT_SHARD_LIMIT), 1);
+  // Shard row counter + size-based rollover (report-shard-1 -> report-shard-2 -> ...).
+  // Rolls when the shard's SQLite `databaseSize` reaches `shardMaxBytes` (default 8 GB).
+  const maxBytes = Math.max(int(shardMaxBytes ?? plan.shard_max_bytes, DEFAULT_SHARD_MAX_BYTES), 1);
+  const measuredBytes = int(shardBytes, 0);
   const shardIndex = normalized.shards.findIndex((entry) => entry.name === report.shard);
   if (shardIndex >= 0) {
-    normalized.shards[shardIndex] = { ...normalized.shards[shardIndex], count: normalized.shards[shardIndex].count + 1 };
-    if (normalized.shards[shardIndex].count >= limit) {
+    const current = normalized.shards[shardIndex];
+    const nextSizeBytes = measuredBytes > 0 ? measuredBytes : int(current.size_bytes, 0);
+    normalized.shards[shardIndex] = {
+      ...current,
+      count: current.count + 1,
+      size_bytes: nextSizeBytes,
+    };
+    if (nextSizeBytes >= maxBytes) {
       const nextName = shardNameFor(normalized.shards.length + 1);
       if (!normalized.shards.some((entry) => entry.name === nextName)) {
-        normalized.shards.push({ name: nextName, count: 0 });
+        normalized.shards.push({ name: nextName, count: 0, size_bytes: 0 });
       }
       normalized.active_shard = nextName;
     }
@@ -299,6 +320,25 @@ export function unpauseBrand(state, brandUniqueCode, { now = Date.now(), byEmail
   return { ok: true, already: false, brand, state: normalized, added_ms: added };
 }
 
+export function resolveReport(state, reportId, { now = Date.now(), byEmail = '', resolved = true } = {}) {
+  const normalized = normalizeReportState(state);
+  const id = text(reportId, 80);
+  const existing = normalized.reports[id];
+  if (!existing) return { ok: false, error: 'report_not_found', state: normalized };
+  const targetStatus = resolved === false ? 'open' : 'resolved';
+  if (existing.status === targetStatus) {
+    return { ok: true, already: true, report: existing, state: normalized };
+  }
+  const updated = {
+    ...existing,
+    status: targetStatus,
+    resolved_at: targetStatus === 'resolved' ? new Date(now).toISOString() : '',
+    resolved_by: targetStatus === 'resolved' ? text(byEmail, 200) : '',
+  };
+  normalized.reports[id] = updated;
+  return { ok: true, already: false, report: updated, state: normalized };
+}
+
 export function listReports(state, { brandUniqueCode = '', limit = 100 } = {}) {
   const normalized = normalizeReportState(state);
   const brand = text(brandUniqueCode, 64);
@@ -324,6 +364,7 @@ export function reportByInvoice(state, invoiceId) {
 
 export default {
   REPORT_SHARD_PREFIX,
+  DEFAULT_SHARD_MAX_BYTES,
   DEFAULT_SHARD_LIMIT,
   DEFAULT_PAUSE_THRESHOLD,
   normalizeInvoiceId,
@@ -337,6 +378,7 @@ export default {
   commitReport,
   pauseBrand,
   unpauseBrand,
+  resolveReport,
   listReports,
   findReport,
   reportByInvoice,

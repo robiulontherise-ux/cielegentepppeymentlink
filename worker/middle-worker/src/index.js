@@ -30,8 +30,11 @@ import { generateWebAgentProxySecret } from '../../shared/webAgentKey.js';
 import {
   addQuotaUsage,
   addR2Bytes,
+  applyLessonProgressUpdate,
+  applyLiveAttendanceEvent,
   applyRecordingToCourse,
   applyRoomEvent,
+  buildCourseAnalyticsSummary,
   buildRealtimeKitRoomRequest,
   buildStreamDirectUploadRequest,
   buildTeacherJoinClaims,
@@ -40,19 +43,27 @@ import {
   courseReferencesMediaKey,
   creditQuota,
   EDTECH_MEDIA_PRESET,
+  emptyLiveAttendance,
   emptyRoomState,
+  emptyStudentCourseProgress,
+  ENROLLMENT_MAX_LIST,
   importCurriculumFromCourse,
   integrationState,
   isStreamSigningConfigured,
   LINE_BUSY_MESSAGE,
   listenerQueuePosition,
+  liveAttendanceSummary,
   mintStreamPlaybackToken,
   normalizeCurriculum,
   normalizeEdtechQuota,
+  normalizeLessonId,
+  normalizeLiveClassId,
+  normalizeStudentId,
   normalizeTeacherJoinRole,
   normalizeTopupPackages,
   quotaView,
   r2DirectUploadMissingEnv,
+  readEdtechStreamEnabled,
   recordingIsReady,
   recordingSignatureText,
   reorderCurriculum,
@@ -1347,7 +1358,121 @@ const edtechKeys = {
   quota: (brand) => `edtech_quota:${brand}`,
   quotaAlert: (brand, kind, total) => `edtech_quota_alert:${brand}:${kind}:${total}`,
   topup: (brand, invoiceNo) => `edtech_topup:${brand}:${invoiceNo}`,
+  enrollments: (brand, courseId) => `course_enrollments:${brand}:${courseId}`,
+  liveAttendance: (brand, courseId, liveClassId) => `live_attendance:${brand}:${courseId}:${normalizeLiveClassId(liveClassId)}`,
+  studentProgress: (brand, courseId, studentId) => `course_progress:${brand}:${courseId}:${normalizeStudentId(studentId)}`,
+  courseAnalytics: (brand, courseId) => `course_analytics:${brand}:${courseId}`,
 };
+
+async function recordCourseEnrollment(env, brandCode, courseId, rawStudentId) {
+  const sid = normalizeStudentId(rawStudentId);
+  const cid = normalizeCourseId(courseId);
+  if (!sid || !cid) return 0;
+  try {
+    const key = edtechKeys.enrollments(brandCode, cid);
+    const existing = await readBrandKv(env, key, null);
+    const list = Array.isArray(existing?.students) ? existing.students.filter(Boolean) : [];
+    const set = new Set(list.map((s) => normalizeStudentId(s)).filter(Boolean));
+    if (set.has(sid)) return set.size;
+    if (set.size < ENROLLMENT_MAX_LIST) set.add(sid);
+    await writeBrandKv(env, key, {
+      course_id: cid,
+      students: [...set],
+      updated_at: new Date().toISOString(),
+    });
+    return set.size;
+  } catch {
+    return 0;
+  }
+}
+
+async function removeCourseEnrollment(env, brandCode, courseId, rawStudentId) {
+  const sid = normalizeStudentId(rawStudentId);
+  const cid = normalizeCourseId(courseId);
+  if (!sid || !cid) return;
+  try {
+    const key = edtechKeys.enrollments(brandCode, cid);
+    const existing = await readBrandKv(env, key, null);
+    if (!existing || !Array.isArray(existing.students)) return;
+    const next = existing.students.filter((s) => normalizeStudentId(s) !== sid);
+    if (next.length !== existing.students.length) {
+      await writeBrandKv(env, key, {
+        course_id: cid,
+        students: next,
+        updated_at: new Date().toISOString(),
+      });
+    }
+  } catch {
+    // Non-fatal enrollment index cleanup.
+  }
+}
+
+async function readCourseEnrolledCount(env, brandCode, courseId) {
+  const cid = normalizeCourseId(courseId);
+  if (!cid) return 0;
+  const set = new Set();
+  try {
+    const stored = await readBrandKv(env, edtechKeys.enrollments(brandCode, cid), null);
+    if (Array.isArray(stored?.students)) {
+      for (const s of stored.students) {
+        const norm = normalizeStudentId(s);
+        if (norm) set.add(norm);
+      }
+    }
+  } catch {
+    // Ignore KV read error.
+  }
+  const kv = brandKv(env);
+  if (kv && typeof kv.list === 'function') {
+    try {
+      const prefix = `access:${brandCode}:`;
+      const suffix = `:${cid}`;
+      const listed = await kv.list({ prefix, limit: 500 });
+      const keys = Array.isArray(listed?.keys) ? listed.keys : [];
+      const matching = keys
+        .map((k) => String(k?.name || ''))
+        .filter((name) => name.endsWith(suffix));
+      const grantDocs = await Promise.all(matching.map((name) => readBrandKv(env, name, null)));
+      for (let i = 0; i < matching.length; i += 1) {
+        const doc = grantDocs[i];
+        if (!doc || doc.status !== 'active') continue;
+        const rawEmail = matching[i].slice(prefix.length, matching[i].length - suffix.length);
+        const norm = normalizeStudentId(doc.email || rawEmail);
+        if (norm) set.add(norm);
+      }
+    } catch {
+      // Ignore list errors when KV binding does not support listing.
+    }
+  }
+  return set.size;
+}
+
+async function readCourseLiveAttendanceMap(env, brandCode, course) {
+  const map = {};
+  if (!course || !course.course_id) return map;
+  const ids = new Set();
+  if (Array.isArray(course.live_classes)) {
+    for (const entry of course.live_classes) {
+      if (entry && entry.id) ids.add(normalizeLiveClassId(entry.id));
+    }
+  }
+  if (ids.size === 0 && (course.live_class?.title || course.live_class?.join_url || course.live_class?.schedule_at)) {
+    ids.add('live-1');
+  }
+  const list = [...ids];
+  const docs = await Promise.all(
+    list.map((lid) => readBrandKv(env, edtechKeys.liveAttendance(brandCode, course.course_id, lid), null)),
+  );
+  for (let i = 0; i < list.length; i += 1) {
+    const lid = list[i];
+    if (docs[i]) {
+      map[lid] = liveAttendanceSummary(docs[i]);
+    } else {
+      map[lid] = liveAttendanceSummary(emptyLiveAttendance(course.course_id, lid));
+    }
+  }
+  return map;
+}
 
 async function readEdtechQuota(env, brandCode, site = null) {
   const raw = await readBrandKv(env, edtechKeys.quota(brandCode), null);
@@ -1480,13 +1605,17 @@ function findTopupPackage(packages, kind, packageId) {
 export async function handleAdminEdtechQuota(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
-  const quota = await readEdtechQuota(env, check.brandCode, check.site);
-  const packages = await readEdtechTopupPackages(env);
+  const [quota, packages, streamEnabled] = await Promise.all([
+    readEdtechQuota(env, check.brandCode, check.site),
+    readEdtechTopupPackages(env),
+    readEdtechStreamEnabled(env),
+  ]);
   return json({
     ok: true,
     brand_unique_code: check.brandCode,
+    edtech_stream_enabled: streamEnabled,
     quota: quotaView(quota, packages),
-    integrations: integrationState(env),
+    integrations: integrationState(env, { streamEnabled }),
   }, 200, request, env);
 }
 
@@ -1571,6 +1700,15 @@ export async function handleAdminEdtechTopup(request, env) {
 export async function handleAdminStreamDirectUpload(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
+  const streamEnabled = await readEdtechStreamEnabled(env);
+  if (!streamEnabled) {
+    return json({
+      ok: false,
+      error: 'stream_feature_disabled',
+      code: 'stream_feature_disabled',
+      message: 'Adaptive Streaming is coming soon. Please use Standard / Direct Upload.',
+    }, 403, request, env);
+  }
   const body = await readJson(request);
   const quota = await readEdtechQuota(env, check.brandCode);
   const packages = await readEdtechTopupPackages(env);
@@ -1711,23 +1849,46 @@ export async function handleAdminLiveRoom(request, env) {
   }
 
   const result = created.value;
-  const used = await writeEdtechQuota(
-    env,
-    check.brandCode,
-    addQuotaUsage(quota, { live_minutes: durationMins }),
-  );
-  await maybeSendEdtechQuotaAlert(env, {
-    brandCode: check.brandCode,
-    site: check.site,
-    kind: 'live',
-    quota: used,
-    packages,
-  }).catch(() => {});
+  const deferBilling = body.defer_billing === true || body.billing_mode === 'actual';
+  const upfrontMins = deferBilling ? 0 : durationMins;
+  const used = upfrontMins > 0
+    ? await writeEdtechQuota(
+        env,
+        check.brandCode,
+        addQuotaUsage(quota, { live_minutes: upfrontMins }),
+      )
+    : quota;
+  const roomCourseId = normalizeCourseId(body.course_id || '');
+  const roomLiveId = normalizeLiveClassId(body.live_class_id || result.id || result.meeting_id || 'live-1');
+  if (roomCourseId && upfrontMins > 0) {
+    const attKey = edtechKeys.liveAttendance(check.brandCode, roomCourseId, roomLiveId);
+    const existingAtt = await readBrandKv(env, attKey, null);
+    const baseAtt = existingAtt && typeof existingAtt === 'object'
+      ? existingAtt
+      : emptyLiveAttendance(roomCourseId, roomLiveId);
+    await writeBrandKv(env, attKey, {
+      ...baseAtt,
+      upfront_billed_minutes: Math.max(0, Math.floor(Number(baseAtt.upfront_billed_minutes) || 0)) + upfrontMins,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  if (upfrontMins > 0) {
+    await maybeSendEdtechQuotaAlert(env, {
+      brandCode: check.brandCode,
+      site: check.site,
+      kind: 'live',
+      quota: used,
+      packages,
+    }).catch(() => {});
+  }
   return json({
     ok: true,
     configured: true,
     meeting_id: result.id || result.meeting_id || '',
     join_url: result.join_link || result.link || result.url || '',
+    live_class_id: roomLiveId,
+    billing_mode: deferBilling ? 'actual' : 'upfront_capped',
+    upfront_billed_minutes: upfrontMins,
     quota: quotaView(used, packages),
     media: EDTECH_MEDIA_PRESET,
     retry: { attempts: created.attempts, delay_ms: CALL_RETRY_POLICY.delay_ms },
@@ -4539,8 +4700,21 @@ export async function handleAdminListCourses(request, env) {
   if (check.error) return check.error;
   const ids = await readBrandKv(env, courseKeys.index(check.brandCode), []);
   const list = Array.isArray(ids) ? ids : [];
-  const records = await Promise.all(list.map((courseId) => readBrandKv(env, courseKeys.course(check.brandCode, courseId), null)));
-  return json({ ok: true, courses: records.filter(Boolean) }, 200, request, env);
+  const records = (await Promise.all(list.map((courseId) => readBrandKv(env, courseKeys.course(check.brandCode, courseId), null)))).filter(Boolean);
+  const enriched = await Promise.all(records.map(async (course) => {
+    const [enrolledCount, analyticsDoc, liveAttendance] = await Promise.all([
+      readCourseEnrolledCount(env, check.brandCode, course.course_id),
+      readBrandKv(env, edtechKeys.courseAnalytics(check.brandCode, course.course_id), null),
+      readCourseLiveAttendanceMap(env, check.brandCode, course),
+    ]);
+    return {
+      ...course,
+      enrolled_students: enrolledCount,
+      analytics: buildCourseAnalyticsSummary(analyticsDoc, enrolledCount),
+      live_attendance: liveAttendance,
+    };
+  }));
+  return json({ ok: true, courses: enriched }, 200, request, env);
 }
 
 // POST /api/nc/v1/admin/courses -> create or patch the course access page record.
@@ -4660,6 +4834,11 @@ export async function handleAdminGrantAccess(request, env) {
     granted_at: new Date().toISOString(),
   };
   await writeBrandKv(env, accessKeys.grant(check.brandCode, email, courseId), record);
+  if (status === 'active') {
+    await recordCourseEnrollment(env, check.brandCode, courseId, email);
+  } else {
+    await removeCourseEnrollment(env, check.brandCode, courseId, email);
+  }
   return json({ ok: true, access: record }, 200, request, env);
 }
 
@@ -4803,10 +4982,28 @@ export async function handleAccountCourse(request, env, courseIdParam) {
     };
   };
 
+  // Helper to attach the signed-in student's per-lesson watch-time progress.
+  const studentId = normalizeStudentId(auth.email || auth.telegramChatId || '');
+  const loadStudentProgressView = async () => {
+    if (!studentId) return { progress: {}, progress_summary: { total_watched_seconds: 0, completed_count: 0 } };
+    const doc = await readBrandKv(env, edtechKeys.studentProgress(brandCode, courseId, studentId), null);
+    const normalized = doc && typeof doc === 'object' ? doc : emptyStudentCourseProgress(studentId, courseId);
+    return {
+      progress: normalized.lessons && typeof normalized.lessons === 'object' ? normalized.lessons : {},
+      progress_summary: {
+        total_watched_seconds: Math.max(0, Math.floor(Number(normalized.total_watched_seconds) || 0)),
+        completed_count: Math.max(0, Math.floor(Number(normalized.completed_count) || 0)),
+      },
+    };
+  };
+
   // Site owner = admin view: always allowed, never needs an access_list row.
   if (site.owner_email === auth.email) {
-    const hydrated = await attachStreamPlaybackTokens(buildCoursePayload(true));
-    return json({ ok: true, admin: true, course: hydrated, access: { course_id: courseId, status: 'owner' }, ...stateView }, 200, request, env);
+    const [hydrated, progressView] = await Promise.all([
+      attachStreamPlaybackTokens(buildCoursePayload(true)),
+      loadStudentProgressView(),
+    ]);
+    return json({ ok: true, admin: true, course: hydrated, access: { course_id: courseId, status: 'owner' }, ...stateView, ...progressView }, 200, request, env);
   }
 
   // Per-student revoke (hidden course) — the row stays, only this student is blocked.
@@ -4820,8 +5017,12 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   // Owner-granted KV access (manual payment) is checked before the DO access_list.
   const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
   if (kvGrant && kvGrant.status === 'active') {
-    const hydrated = await attachStreamPlaybackTokens(buildCoursePayload(false));
-    return json({ ok: true, admin: false, course: hydrated, access: kvGrant, source: 'kv_grant', ...stateView }, 200, request, env);
+    await recordCourseEnrollment(env, brandCode, courseId, studentId);
+    const [hydrated, progressView] = await Promise.all([
+      attachStreamPlaybackTokens(buildCoursePayload(false)),
+      loadStudentProgressView(),
+    ]);
+    return json({ ok: true, admin: false, course: hydrated, access: kvGrant, source: 'kv_grant', ...stateView, ...progressView }, 200, request, env);
   }
 
   const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
@@ -4840,8 +5041,12 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   if (!entry || entry.status !== 'active') {
     return json({ message: 'Locked — this course is not active for your account.', code: 'LOCKED' }, 403, request, env);
   }
-  const hydrated = await attachStreamPlaybackTokens(buildCoursePayload(false));
-  return json({ ok: true, admin: false, course: hydrated, access: entry, ...stateView }, 200, request, env);
+  await recordCourseEnrollment(env, brandCode, courseId, studentId);
+  const [hydrated, progressView] = await Promise.all([
+    attachStreamPlaybackTokens(buildCoursePayload(false)),
+    loadStudentProgressView(),
+  ]);
+  return json({ ok: true, admin: false, course: hydrated, access: entry, ...stateView, ...progressView }, 200, request, env);
 }
 
 // POST /api/nc/v1/account/course/:course_id/telegram -> one-time invite (member_limit: 1).
@@ -5273,10 +5478,130 @@ export async function handleAccountCourseLiveJoin(request, env, courseIdParam) {
     joinUrl = course.live_class?.join_url || (Array.isArray(course.live_classes) ? (course.live_classes.find((i) => i?.join_url)?.join_url || '') : '');
   }
   if (!joinUrl) return json({ message: 'Live class link is not published yet.' }, 404, request, env);
+  const resolvedLiveId = normalizeLiveClassId(liveId || 'live-1');
+  if (!access.admin) {
+    const studentId = normalizeStudentId(access.auth?.email || access.auth?.telegramChatId || '');
+    if (studentId) {
+      await recordCourseEnrollment(env, access.brandCode, courseId, studentId);
+      const attKey = edtechKeys.liveAttendance(access.brandCode, courseId, resolvedLiveId);
+      const existingAtt = await readBrandKv(env, attKey, null);
+      const joined = applyLiveAttendanceEvent(existingAtt, {
+        courseId,
+        liveClassId: resolvedLiveId,
+        studentId,
+        event: 'join',
+      });
+      if (joined.ok) await writeBrandKv(env, attKey, joined.state);
+    }
+  }
   return new Response(null, {
     status: 302,
     headers: { location: joinUrl, 'cache-control': 'no-store', referrerPolicy: 'no-referrer' },
   });
+}
+
+// POST /api/nc/v1/account/course/:course_id/live-attendance -> real attendance & bounded heartbeat minutes.
+export async function handleAccountCourseLiveAttendance(request, env, courseIdParam) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const body = await readJson(request);
+  const liveClassId = normalizeLiveClassId(body.live_class_id || 'live-1');
+  const event = String(body.event || 'heartbeat').trim().toLowerCase();
+  const studentId = normalizeStudentId(access.auth?.email || access.auth?.telegramChatId || '');
+  if (!studentId) return json({ message: 'Student identity required.' }, 400, request, env);
+  if (!access.admin) {
+    await recordCourseEnrollment(env, access.brandCode, courseId, studentId);
+  }
+  const attKey = edtechKeys.liveAttendance(access.brandCode, courseId, liveClassId);
+  const existingAtt = await readBrandKv(env, attKey, null);
+  const result = applyLiveAttendanceEvent(existingAtt, {
+    courseId,
+    liveClassId,
+    studentId,
+    event,
+    nowMs: Date.now(),
+  });
+  if (!result.ok) {
+    return json({ ok: false, error: result.error, message: 'Could not record attendance.' }, 400, request, env);
+  }
+  if (!result.rate_limited) {
+    await writeBrandKv(env, attKey, result.state);
+    if (result.billable_minutes_delta > 0) {
+      const quota = await readEdtechQuota(env, access.brandCode);
+      await writeEdtechQuota(env, access.brandCode, addQuotaUsage(quota, { live_minutes: result.billable_minutes_delta }));
+    }
+  }
+  return json({
+    ok: true,
+    course_id: courseId,
+    live_class_id: liveClassId,
+    rate_limited: result.rate_limited === true,
+    delta_seconds: result.delta_seconds || 0,
+    billable_minutes_delta: result.billable_minutes_delta || 0,
+    attendance: result.summary,
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/account/course/:course_id/progress -> monotonically clamped per-student video watch-time.
+export async function handleAccountCourseProgress(request, env, courseIdParam) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const body = await readJson(request);
+  const lessonId = normalizeLessonId(body.lesson_id || 'course-video');
+  if (!lessonId) return json({ message: 'Valid lesson_id is required.' }, 400, request, env);
+  const studentId = normalizeStudentId(access.auth?.email || access.auth?.telegramChatId || '');
+  if (!studentId) return json({ message: 'Student identity required.' }, 400, request, env);
+
+  const progressKey = edtechKeys.studentProgress(access.brandCode, courseId, studentId);
+  const existingDoc = await readBrandKv(env, progressKey, null);
+  const updated = applyLessonProgressUpdate(existingDoc, {
+    studentId,
+    courseId,
+    lessonId,
+    watchedSeconds: body.watched_seconds,
+    durationSeconds: body.duration_seconds,
+    positionSeconds: body.position_seconds,
+    ended: body.ended === true,
+    nowMs: Date.now(),
+  });
+  if (!updated.ok) {
+    return json({ ok: false, error: updated.error, message: 'Could not update progress.' }, 400, request, env);
+  }
+  if (!updated.rate_limited) {
+    await writeBrandKv(env, progressKey, updated.state);
+    if (!access.admin) {
+      await recordCourseEnrollment(env, access.brandCode, courseId, studentId);
+    }
+    const analyticsKey = edtechKeys.courseAnalytics(access.brandCode, courseId);
+    const analyticsDoc = await readBrandKv(env, analyticsKey, null);
+    const students = analyticsDoc?.students && typeof analyticsDoc.students === 'object'
+      ? { ...analyticsDoc.students }
+      : {};
+    students[studentId] = {
+      watched_seconds: updated.state.total_watched_seconds,
+      completed_lessons: updated.state.completed_count,
+    };
+    await writeBrandKv(env, analyticsKey, {
+      course_id: courseId,
+      students,
+      updated_at: updated.state.updated_at,
+    });
+  }
+  return json({
+    ok: true,
+    course_id: courseId,
+    lesson_id: lessonId,
+    rate_limited: updated.rate_limited === true,
+    progress: updated.lesson,
+    course_summary: {
+      total_watched_seconds: updated.state.total_watched_seconds,
+      completed_count: updated.state.completed_count,
+    },
+  }, 200, request, env);
 }
 
 // GET /api/nc/v1/account/courses -> the signed-in student's accessible courses for the
@@ -5958,6 +6283,14 @@ export default {
       const accountCourseLiveJoinMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/live-join$/);
       if (accountCourseLiveJoinMatch && method === 'GET') {
         return await handleAccountCourseLiveJoin(request, env, decodeURIComponent(accountCourseLiveJoinMatch[1]));
+      }
+      const accountCourseLiveAttendanceMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/live-attendance$/);
+      if (accountCourseLiveAttendanceMatch && method === 'POST') {
+        return await handleAccountCourseLiveAttendance(request, env, decodeURIComponent(accountCourseLiveAttendanceMatch[1]));
+      }
+      const accountCourseProgressMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/progress$/);
+      if (accountCourseProgressMatch && method === 'POST') {
+        return await handleAccountCourseProgress(request, env, decodeURIComponent(accountCourseProgressMatch[1]));
       }
       const accountCourseExamPdfMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/exam-pdf$/);
       if (accountCourseExamPdfMatch && method === 'GET') {

@@ -7,6 +7,7 @@ import {
   NOCODE_WEBSITE_FEATURES,
   SOCIAL_AGENT_PLANS,
   USD_TO_BDT,
+  bdtToUsd,
   formatBdt,
   formatUsd,
   usdToBdt,
@@ -84,7 +85,62 @@ export default function EmailLogin() {
   const [orderMode, setOrderMode] = useState('cod');
   const [extraChannels, setExtraChannels] = useState(0);
   const [enabled, setEnabled] = useState({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
-  const activeCatalog = serviceCatalog[category];
+  const [serverPricing, setServerPricing] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/billing/pricing', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !Array.isArray(data?.services)) return;
+        const map = {};
+        for (const svc of data.services) {
+          const id = String(svc?.id || '').trim().toLowerCase();
+          if (id) map[id] = svc;
+        }
+        setServerPricing(map);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const livePriceUsd = (serviceId, fallbackUsd) => {
+    const entry = serverPricing[serviceId];
+    if (!entry) return fallbackUsd;
+    if (entry.price_usd !== undefined && Number.isFinite(Number(entry.price_usd)) && Number(entry.price_usd) >= 0) {
+      return Number(entry.price_usd);
+    }
+    const raw = Number(entry.price_bdt ?? entry.price);
+    if (Number.isFinite(raw) && raw >= 0) {
+      return String(entry.currency || 'BDT').toUpperCase() === 'USD' ? raw : bdtToUsd(raw);
+    }
+    return fallbackUsd;
+  };
+
+  const extraChannelPriceUsd = livePriceUsd('extra_channel', EXTRA_CHANNEL_PRICE_USD);
+
+  const activeCatalog = useMemo(() => {
+    const raw = serviceCatalog[category];
+    const baseId = category === 'digital' ? 'digital_social_base' : 'social_bot_base';
+    const orderMap = { cod: 'order_mode_full_cod', link: 'order_mode_payment_link' };
+    const optionMap = {
+      socialCapi: 'social_capi',
+      nocodeWebsite: 'nocode_website',
+      sitePayment: 'site_payment',
+      cname: 'cname_edge_cache',
+      siteCapi: 'site_capi',
+      extraCapiEvents: 'extra_capi_events_100k',
+      extraCredits: 'extra_ai_credits_3k',
+    };
+    return {
+      ...raw,
+      base: { ...raw.base, priceUsd: livePriceUsd(baseId, raw.base.priceUsd) },
+      orderModes: raw.orderModes
+        ? raw.orderModes.map(([key, title, description, price]) => [key, title, description, livePriceUsd(orderMap[key], price)])
+        : null,
+      options: raw.options.map(([key, title, description, price]) => [key, title, description, livePriceUsd(optionMap[key], price)]),
+    };
+  }, [category, serverPricing]);
 
   useEffect(() => {
     let active = true;
@@ -160,12 +216,12 @@ export default function EmailLogin() {
     () =>
       activeCatalog.base.priceUsd +
       (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) +
-      extraChannels * EXTRA_CHANNEL_PRICE_USD +
+      extraChannels * extraChannelPriceUsd +
       activeCatalog.options.reduce(
         (sum, [key, , , priceUsd]) => sum + (enabled[key] ? priceUsd : 0),
         0,
       ),
-    [activeCatalog, enabled, extraChannels, orderMode],
+    [activeCatalog, enabled, extraChannels, extraChannelPriceUsd, orderMode],
   );
   const totalBdt = useMemo(() => usdToBdt(totalUsd), [totalUsd]);
 
@@ -467,7 +523,7 @@ export default function EmailLogin() {
             <div className="builder-section"><h3>Social Section</h3><div className="builder-row base-row"><span className="tick checked">✓</span><div><strong>{activeCatalog.base.title}</strong><small>{activeCatalog.base.description}</small></div><b>{money(activeCatalog.base.priceUsd)} <small>({formatUsd(activeCatalog.base.priceUsd)})</small></b></div>
               {activeCatalog.orderModes && <div className="choice-block"><div className="choice-title">Order Mode <small>যেকোনো ১টি select করুন</small></div><div className="choice-grid">{activeCatalog.orderModes.map(([key, title, description, price]) => <label className={`choice-card ${orderMode === key ? 'selected' : ''}`} key={key}><input type="radio" name="order-mode" checked={orderMode === key} onChange={() => setOrderMode(key)} /><span><strong>{title}</strong><small>{description}</small></span><b>{price ? `+ ${money(price)} (${formatUsd(price)})` : '+ ৳০ ($0.00)'}</b></label>)}</div></div>}
               {activeCatalog.options.slice(0, 1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
-              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description="FB, IG বা Telegram-এর অতিরিক্ত channel" price={EXTRA_CHANNEL_PRICE_USD} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
+              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description="FB, IG বা Telegram-এর অতিরিক্ত channel" price={extraChannelPriceUsd} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
               {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
             </div>
             <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} features={key === 'nocodeWebsite' ? NOCODE_WEBSITE_FEATURES : undefined} />)}</div>

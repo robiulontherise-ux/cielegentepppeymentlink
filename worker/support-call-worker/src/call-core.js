@@ -22,6 +22,7 @@ export const SUPPORT_MEDIA_PRESET = Object.freeze({
 
 export const SUPPORT_MESSAGES = Object.freeze({
   no_admin_online: 'এই মুহূর্তে কোনো সাপোর্ট অ্যাডমিন অনলাইনে নেই। আপনার রিপোর্ট জমা আছে — কিছুক্ষণ পর আবার চেষ্টা করুন।',
+  all_agents_busy: 'সব সাপোর্ট অ্যাডমিন এখন অন্য কলে ব্যস্ত আছেন। অনুগ্রহ করে একটু অপেক্ষা করুন।',
   line_busy: 'সব লাইন ব্যস্ত, কিছুক্ষণ পর চেষ্টা করুন।',
   report_required: 'এই ইনভয়েসের জন্য কোনো রিপোর্ট পাওয়া যায়নি। আগে রিপোর্ট জমা দিন, তারপর Live Audio Call করুন।',
   call_not_configured: 'Support call এখনো কনফিগার করা হয়নি।',
@@ -208,6 +209,22 @@ export function endCall(state, { callId = '', now = Date.now(), reason = 'ended'
   return { ok: true, already: false, call, state: normalized };
 }
 
+export function supportAvailabilityStatus(counts = {}) {
+  const online = Number(counts?.admins_online ?? counts?.online) || 0;
+  const busy = Number(counts?.admins_busy ?? counts?.busy) || 0;
+  if (online > 0) return 'online';
+  if (busy > 0) return 'busy';
+  return 'offline';
+}
+
+export function queuePositionFor(state, callId, now = Date.now()) {
+  const id = text(callId, 80);
+  if (!id) return 0;
+  const view = queueView(state, now);
+  const index = view.waiting.findIndex((call) => call.call_id === id);
+  return index >= 0 ? index + 1 : 0;
+}
+
 export function queueView(state, now = Date.now()) {
   const normalized = normalizeHubState(state);
   const calls = Object.values(normalized.calls);
@@ -317,6 +334,8 @@ export default {
   answerCall,
   endCall,
   queueView,
+  queuePositionFor,
+  supportAvailabilityStatus,
   isRetryableStatus,
   isRetryableError,
   withCallRetry,

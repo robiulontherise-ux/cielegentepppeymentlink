@@ -444,17 +444,51 @@ function activeExtraCapiPacks(servicesDoc, now = Date.now()) {
   if (!entry || typeof entry !== 'object') return 0;
   if (entry.status !== 'on' && entry.active !== true) return 0;
   const expires = Date.parse(entry.expires_at || '');
-  if (Number.isFinite(expires) && expires <= now) return 0;
+  if (!Number.isFinite(expires) || expires <= now) return 0;
   const qty = Math.floor(Number(entry.qty || entry.quantity || entry.packs || 1));
   return Number.isFinite(qty) && qty > 0 ? qty : 1;
 }
 
-export async function readCapiQuotaStatus(env, brandCode, { clientId = '', now = Date.now() } = {}) {
+export function readCapiServiceEntitlement(
+  servicesDoc,
+  serviceIds = ['social_capi', 'site_capi', 'capi'],
+  now = Date.now(),
+) {
+  if (!servicesDoc || typeof servicesDoc !== 'object') {
+    return { checked: false, allowed: true, expired: false, service_id: '' };
+  }
+  const map = servicesDoc.services && typeof servicesDoc.services === 'object' ? servicesDoc.services : servicesDoc;
+  let matchedAny = false;
+  let firstMatchedId = '';
+  for (const rawId of Array.isArray(serviceIds) ? serviceIds : []) {
+    const id = String(rawId || '').trim().toLowerCase();
+    const entry = id ? map[id] : null;
+    if (!entry || typeof entry !== 'object') continue;
+    matchedAny = true;
+    if (!firstMatchedId) firstMatchedId = id;
+    const isOn = String(entry.status || '').toLowerCase() === 'on' || entry.active === true;
+    const expires = Date.parse(entry.expires_at || '');
+    if (isOn && Number.isFinite(expires) && expires > now) {
+      return { checked: true, allowed: true, expired: false, service_id: id };
+    }
+  }
+  if (!matchedAny) {
+    return { checked: false, allowed: true, expired: false, service_id: '' };
+  }
+  return { checked: true, allowed: false, expired: true, service_id: firstMatchedId };
+}
+
+export async function readCapiQuotaStatus(
+  env,
+  brandCode,
+  { clientId = '', now = Date.now(), serviceIds = ['social_capi', 'site_capi', 'capi'] } = {},
+) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV;
   const month = capiMonthBucket(now);
   const key = capiUsageKey(brandCode, now);
   let used = 0;
   let extraPacks = 0;
+  let entitlement = { checked: false, allowed: true, expired: false, service_id: '' };
   if (kv && typeof kv.get === 'function') {
     try {
       const rawUsed = await kv.get(key);
@@ -472,6 +506,7 @@ export async function readCapiQuotaStatus(env, brandCode, { clientId = '', now =
         }
         const servicesDoc = rawServices ? (typeof rawServices === 'string' ? JSON.parse(rawServices) : rawServices) : null;
         extraPacks = activeExtraCapiPacks(servicesDoc, now);
+        entitlement = readCapiServiceEntitlement(servicesDoc, serviceIds, now);
       } catch {
         extraPacks = 0;
       }
@@ -487,6 +522,8 @@ export async function readCapiQuotaStatus(env, brandCode, { clientId = '', now =
     remaining: Math.max(0, limit - used),
     extra_packs: extraPacks,
     period_days: CAPI_PERIOD_DAYS,
+    service_active: entitlement.allowed,
+    service_expired: entitlement.expired,
     exceeded: used >= limit,
   };
 }
@@ -559,6 +596,9 @@ export async function dispatchPurchaseCapi(env, {
   try {
     const quotaKeyBrand = brandId || hostname || 'default';
     const quotaBefore = await readCapiQuotaStatus(env, quotaKeyBrand, { clientId, now });
+    if (quotaBefore.service_expired) {
+      return { ok: false, skipped: true, error: 'capi_subscription_expired', quota: quotaBefore };
+    }
     if (quotaBefore.exceeded) {
       return { ok: false, skipped: true, error: 'capi_quota_exceeded', quota: quotaBefore };
     }
@@ -578,6 +618,7 @@ export default {
   CAPI_PERIOD_DAYS,
   capiMonthBucket,
   capiUsageKey,
+  readCapiServiceEntitlement,
   readCapiQuotaStatus,
   consumeCapiQuota,
   normalizePingPayload,

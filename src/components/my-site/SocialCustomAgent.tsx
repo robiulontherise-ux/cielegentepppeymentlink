@@ -586,7 +586,7 @@ export default function SocialCustomAgent({
                   href={channelUpgrade.upgradeUrl}
                   className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
                 >
-                  Upgrade in Service &amp; Billing
+                  Add Extra Channel (৳200)
                 </a>
               </div>
             )}

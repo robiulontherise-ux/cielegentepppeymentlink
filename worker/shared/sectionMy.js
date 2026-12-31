@@ -134,7 +134,24 @@ async function dispatchTestWebhook(targetUrl, secret, brand) {
   }
 }
 
-async function readMergedServices(env, clientId) {
+export function applyServiceExpiry(services, now = Date.now()) {
+  const out = {};
+  const source = services && typeof services === 'object' ? services : {};
+  for (const [id, entry] of Object.entries(source)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const isOn = String(entry.status || '').toLowerCase() === 'on';
+    const expiresAt = String(entry.expires_at || '').trim();
+    const expiresMs = expiresAt ? Date.parse(expiresAt) : NaN;
+    if (isOn && (!Number.isFinite(expiresMs) || expiresMs <= now)) {
+      out[id] = { ...entry, status: 'off', expired: true };
+    } else {
+      out[id] = entry;
+    }
+  }
+  return out;
+}
+
+async function readMergedServices(env, clientId, now = Date.now()) {
   const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   const brandKv = env?.BRAND_KV;
   const rawKey = SERVICE_STATES_KEY(clientId);
@@ -155,7 +172,8 @@ async function readMergedServices(env, clientId) {
     readKvJson(serviceKv, sectionKey('my', clientId, 'services'), {}),
   ]);
   const overlay = normalizeServiceStates(overlayDoc || {});
-  return { services: { ...brandBilling, ...serviceBilling, ...overlay.services } };
+  const merged = applyServiceExpiry({ ...brandBilling, ...serviceBilling, ...overlay.services }, now);
+  return { services: merged };
 }
 
 async function readProfile(env, clientId, email) {

@@ -72,6 +72,19 @@ const PAGE_SCRIPT = `
     });
   }
 
+  function formatWaiting(pos, availabilityStatus) {
+    if (pos > 0) {
+      if (availabilityStatus === 'busy') {
+        return 'সব সাপোর্ট অ্যাডমিন এখন ব্যস্ত। আপনার সিরিয়াল: ' + pos + ' নম্বরে — একটু অপেক্ষা করুন।';
+      }
+      return 'আপনার সিরিয়াল: ' + pos + ' নম্বরে — একটু অপেক্ষা করুন।';
+    }
+    if (availabilityStatus === 'busy') {
+      return 'সব সাপোর্ট অ্যাডমিন এখন অন্য কলে ব্যস্ত। অনুগ্রহ করে একটু অপেক্ষা করুন।';
+    }
+    return 'কল কিউ-তে যোগ হয়েছে (Waiting)। অ্যাডমিন ধরলে এখানে জানানো হবে।';
+  }
+
   function watch(callId) {
     try {
       var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -80,6 +93,9 @@ const PAGE_SCRIPT = `
         var payload = {};
         try { payload = JSON.parse(event.data); } catch (e) { payload = {}; }
         if (payload.type === 'call') {
+          if (payload.status === 'waiting') {
+            say('ok', formatWaiting(Number(payload.queue_position) || 0, payload.availability_status || ''));
+          }
           if (payload.status === 'connected') say('ok', 'সাপোর্ট অ্যাডমিন কলটি ধরেছেন। এখন কথা বলতে পারেন।');
           if (payload.status === 'ended') say('info', 'কলটি শেষ হয়েছে।');
         }
@@ -100,7 +116,14 @@ const PAGE_SCRIPT = `
         return;
       }
       callBox.className = '';
-      say('info', 'রিপোর্ট পাওয়া গেছে। এখন Live Audio Call বাটনে ক্লিক করুন।');
+      var avail = result.data.availability_status || '';
+      if (avail === 'offline') {
+        say('error', 'রিপোর্ট পাওয়া গেছে, কিন্তু এই মুহূর্তে কোনো সাপোর্ট অ্যাডমিন অনলাইনে নেই। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+      } else if (avail === 'busy') {
+        say('info', 'রিপোর্ট পাওয়া গেছে। সব সাপোর্ট অ্যাডমিন এখন ব্যস্ত — কল বাটন চাপলে আপনি কিউ-তে যোগ হবেন।');
+      } else {
+        say('info', 'রিপোর্ট পাওয়া গেছে। এখন Live Audio Call বাটনে ক্লিক করুন।');
+      }
     }).catch(function () {
       verifyBtn.disabled = false;
       say('error', 'নেটওয়ার্ক সমস্যা। আবার চেষ্টা করুন।');
@@ -120,7 +143,7 @@ const PAGE_SCRIPT = `
         say('error', data.message || 'কল শুরু করা যায়নি।');
         return;
       }
-      say('ok', 'কল কিউ-তে যোগ হয়েছে (Waiting)। অ্যাডমিন ধরলে এখানে জানানো হবে।');
+      say('ok', formatWaiting(Number(result.data.queue_position) || 0, result.data.availability_status || ''));
       if (result.data.join_url) {
         joinLink.href = result.data.join_url;
         joinLink.className = 'call';
