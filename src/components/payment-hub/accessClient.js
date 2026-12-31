@@ -111,6 +111,7 @@ export const upsertSubAdmin = (payload) => accessRequest('/subadmins', { method:
 export const fetchAdminEdtechQuota = (brand) => accessRequest(
   `/admin/edtech/quota?brand=${encodeURIComponent(String(brand || '').trim())}`,
 );
+export const fetchAdminEdtechQuotaBrands = () => accessRequest('/admin/edtech/quota?list=1');
 export const adjustAdminEdtechQuota = (payload) => accessRequest('/admin/edtech/quota', {
   method: 'POST',
   body: payload,

@@ -8,6 +8,7 @@ import {
   destroyBaileysShard,
   fetchAccessMe,
   fetchAdminEdtechQuota,
+  fetchAdminEdtechQuotaBrands,
   fetchBaileysAdmin,
   fetchBillingSettings,
   fetchEmailInboxAttachment,
@@ -183,11 +184,19 @@ export default function SuperAdminPanel() {
   const [baileysForm, setBaileysForm] = useState({ enabled: false, clients_per_shard: 10, max_shards: 100 });
   const [baileysLoading, setBaileysLoading] = useState(false);
   // Super Admin: EdTech live/video quota & Telegram login diagnostics.
-  const [quotaBrand, setQuotaBrand] = useState('');
+  const [quotaBrand, setQuotaBrand] = useState(() => {
+    try {
+      return window.localStorage.getItem('sa_edtech_quota_brand') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [quotaBrands, setQuotaBrands] = useState([]);
   const [quotaData, setQuotaData] = useState(null);
   const [quotaExists, setQuotaExists] = useState(null);
   const [quotaMinutes, setQuotaMinutes] = useState('60');
   const [quotaBusy, setQuotaBusy] = useState('');
+  const [quotaFeedback, setQuotaFeedback] = useState(null);
   const [tgDebug, setTgDebug] = useState(null);
   const [tgWebhookInfo, setTgWebhookInfo] = useState(null);
   const [tgBusy, setTgBusy] = useState('');
@@ -842,48 +851,107 @@ export default function SuperAdminPanel() {
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 
-  async function loadEdtechQuota() {
-    const cleanBrand = quotaBrand.trim();
+  const saveLastQuotaBrand = useCallback((value) => {
+    try {
+      if (value) window.localStorage.setItem('sa_edtech_quota_brand', value);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const loadEdtechQuotaBrands = useCallback(async () => {
+    const result = await fetchAdminEdtechQuotaBrands();
+    if (result.ok && Array.isArray(result.data?.brands)) {
+      setQuotaBrands(result.data.brands);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'edtech_debug' && isSuper) {
+      void loadEdtechQuotaBrands();
+    }
+  }, [tab, isSuper, loadEdtechQuotaBrands]);
+
+  async function loadEdtechQuota(explicitBrand) {
+    const cleanBrand = String(explicitBrand ?? quotaBrand).trim();
     if (!cleanBrand) {
-      showToast('Enter a brand_unique_code first.', 'error');
+      const msg = 'Enter or select a brand_unique_code first.';
+      setQuotaFeedback({ type: 'error', text: msg });
+      showToast(msg, 'error');
       return;
     }
+    setQuotaBrand(cleanBrand);
+    saveLastQuotaBrand(cleanBrand);
     setQuotaBusy('load');
+    setQuotaFeedback(null);
     const result = await fetchAdminEdtechQuota(cleanBrand);
     setQuotaBusy('');
     if (!result.ok) {
-      showToast(result.data?.message || 'Could not load EdTech quota.', 'error');
+      const errMsg = result.data?.message || result.data?.error || 'Could not load EdTech quota.';
+      setQuotaFeedback({ type: 'error', text: `Load failed (HTTP ${result.status}): ${errMsg}` });
+      showToast(errMsg, 'error');
       return;
     }
-    setQuotaData(result.data?.quota || null);
+    const q = result.data?.quota || null;
+    setQuotaData(q);
     setQuotaExists(Boolean(result.data?.exists));
+    if (q) {
+      const trialText = q.live_trial_granted ? 'yes' : 'no';
+      setQuotaFeedback({
+        type: 'success',
+        text: `Loaded ${q.kv_key} (${q.kv_binding || 'BRAND_KV'}): Live ${q.live_used}/${q.live_total}m (${q.live_remaining}m remaining), Trial used: ${trialText}${result.data?.exists === false ? ' (no KV record yet)' : ''}.`,
+      });
+    }
   }
 
   async function applyEdtechQuotaAction(action) {
     const cleanBrand = quotaBrand.trim();
     if (!cleanBrand) {
-      showToast('Enter a brand_unique_code first.', 'error');
+      const msg = 'Enter or select a brand_unique_code first.';
+      setQuotaFeedback({ type: 'error', text: msg });
+      showToast(msg, 'error');
       return;
     }
+    saveLastQuotaBrand(cleanBrand);
     const payload = { brand_unique_code: cleanBrand, action };
     if (action === 'add_live' || action === 'add_video') {
       const minutes = Number(quotaMinutes);
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 100000) {
-        showToast('Enter a whole number of minutes (1–100000).', 'error');
+        const msg = 'Enter a whole number of minutes (1–100000).';
+        setQuotaFeedback({ type: 'error', text: msg });
+        showToast(msg, 'error');
         return;
       }
       payload.minutes = minutes;
     }
     setQuotaBusy(action);
+    setQuotaFeedback(null);
     const result = await adjustAdminEdtechQuota(payload);
     setQuotaBusy('');
     if (!result.ok) {
-      showToast(result.data?.message || 'Could not update EdTech quota.', 'error');
+      const errMsg = result.data?.message || result.data?.error || 'Could not update EdTech quota.';
+      setQuotaFeedback({ type: 'error', text: `Action "${action}" failed (HTTP ${result.status}): ${errMsg}` });
+      showToast(errMsg, 'error');
       return;
     }
-    setQuotaData(result.data?.quota || null);
+    const d = result.data || {};
+    const q = d.quota || {
+      brand: d.brand || cleanBrand,
+      kv_key: d.kv_key || `edtech_quota:${cleanBrand}`,
+      kv_binding: d.kv_binding || 'BRAND_KV',
+      live_total: d.live_total ?? 0,
+      live_used: d.live_used ?? 0,
+      live_remaining: d.live_remaining ?? 0,
+      live_trial_granted: Boolean(d.live_trial_granted),
+      live_trial_total: d.live_trial_total ?? 0,
+    };
+    setQuotaData(q);
     setQuotaExists(true);
-    showToast(`Updated ${cleanBrand} (${action}).`, 'success');
+    void loadEdtechQuotaBrands();
+    const trialText = q.live_trial_granted ? 'yes' : 'no';
+    const okMsg = `Saved ${q.kv_key} (${q.kv_binding || 'BRAND_KV'}) — Live ${q.live_used}/${q.live_total}m (${q.live_remaining}m remaining), Trial used: ${trialText}.`;
+    setQuotaFeedback({ type: 'success', text: okMsg });
+    showToast(okMsg, 'success');
   }
 
   async function loadTelegramDebug() {
@@ -2170,42 +2238,102 @@ export default function SuperAdminPanel() {
                 Reads and updates <span className="font-mono">edtech_quota:{'{brand}'}</span> safely (numeric fields only).
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                value={quotaBrand}
-                onChange={(event) => setQuotaBrand(event.target.value)}
-                placeholder="brand_unique_code"
-                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-              />
-              <button
-                type="button"
-                onClick={() => void loadEdtechQuota()}
-                disabled={quotaBusy === 'load'}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${quotaBusy === 'load' ? 'animate-spin' : ''}`} />
-                Load Quota
-              </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  list="sa-edtech-quota-brands"
+                  value={quotaBrand}
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    setQuotaBrand(nextVal);
+                    saveLastQuotaBrand(nextVal.trim());
+                  }}
+                  placeholder="Exact brand_unique_code (case-sensitive)"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                />
+                <datalist id="sa-edtech-quota-brands">
+                  {quotaBrands.map((code) => (
+                    <option key={code} value={code} />
+                  ))}
+                </datalist>
+                <button
+                  type="button"
+                  onClick={() => void loadEdtechQuota()}
+                  disabled={quotaBusy === 'load'}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${quotaBusy === 'load' ? 'animate-spin' : ''}`} />
+                  Load Quota
+                </button>
+              </div>
+              {quotaBrands.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span className="text-slate-400">KV brands:</span>
+                  {quotaBrands.slice(0, 12).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => void loadEdtechQuota(code)}
+                      className={`rounded border px-2 py-0.5 font-mono transition ${
+                        quotaBrand.trim() === code
+                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {code}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
+            {quotaFeedback && (
+              <div
+                className={`rounded-lg border px-3 py-2 text-xs font-medium ${
+                  quotaFeedback.type === 'success'
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                }`}
+              >
+                {quotaFeedback.text}
+              </div>
+            )}
+
             {quotaData && (
-              <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                  <p className="text-slate-400">Live Used / Total</p>
-                  <p className="mt-1 text-sm font-bold text-white">{quotaData.live_used} / {quotaData.live_total}m</p>
-                  <p className="text-[11px] text-cyan-300">{quotaData.live_remaining}m remaining</p>
+              <div className="rounded-lg border border-cyan-500/30 bg-slate-950 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div>
+                    <span className="text-slate-400">Brand: </span>
+                    <span className="font-mono font-bold text-white">{quotaData.brand || quotaBrand.trim()}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    KV Key: <span className="font-mono text-cyan-300">{quotaData.kv_key || `edtech_quota:${quotaBrand.trim()}`}</span>
+                    {' '}({quotaData.kv_binding || 'BRAND_KV'})
+                  </div>
                 </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-                  <p className="text-slate-400">Video Used / Total</p>
-                  <p className="mt-1 text-sm font-bold text-white">{quotaData.video_used} / {quotaData.video_total}m</p>
-                  <p className="text-[11px] text-cyan-300">{quotaData.video_remaining}m remaining</p>
-                </div>
-                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 col-span-2 sm:col-span-1">
-                  <p className="text-slate-400">Free Trial</p>
-                  <p className="mt-1 text-sm font-bold text-white">{quotaData.live_trial_granted ? 'Used / Granted' : 'Not Granted'}</p>
-                  <p className="text-[11px] text-slate-400">
-                    {quotaExists === false ? 'No KV record yet' : `Trial cap: ${quotaData.live_trial_total}m`}
-                  </p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Live Used / Total</p>
+                    <p className="mt-1 text-sm font-bold text-white">{quotaData.live_used} / {quotaData.live_total}m</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Remaining</p>
+                    <p className={`mt-1 text-sm font-bold ${quotaData.live_remaining > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {quotaData.live_remaining}m
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Trial Used</p>
+                    <p className="mt-1 text-sm font-bold text-white">{quotaData.live_trial_granted ? 'yes' : 'no'}</p>
+                    <p className="text-[11px] text-slate-400">
+                      {quotaExists === false ? 'No KV record yet' : `Cap: ${quotaData.live_trial_total}m`}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Video Used / Total</p>
+                    <p className="mt-1 text-sm font-bold text-white">{quotaData.video_used} / {quotaData.video_total}m</p>
+                    <p className="text-[11px] text-cyan-300">{quotaData.video_remaining}m left</p>
+                  </div>
                 </div>
               </div>
             )}

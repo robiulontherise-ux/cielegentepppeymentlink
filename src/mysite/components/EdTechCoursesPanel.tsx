@@ -1403,6 +1403,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       state?: string;
       message?: string;
       code?: string;
+      brand_unique_code?: string;
       missing_env?: string[];
       upstream_status?: number;
       upstream_code?: string | number;
@@ -1427,8 +1428,10 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       const tot = Number(data?.live_total ?? q?.live_total ?? 0);
       const rem = Number(data?.live_remaining ?? q?.live_remaining ?? q?.live_left ?? 0);
       const trialUsed = Boolean(data?.live_trial_granted ?? q?.live_trial_granted);
-      if (data?.message && /remaining/i.test(data.message)) return data.message;
-      return `Live class minutes are exhausted (${rem}/${tot} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`;
+      const safeBrand = String(data?.brand_unique_code || siteRef?.brand_unique_code || siteSettings?.brand_unique_code || '').trim();
+      const brandPart = safeBrand ? `brand: ${safeBrand}, ` : '';
+      if (data?.message && /remaining/i.test(data.message) && /brand:/i.test(data.message)) return data.message;
+      return `Live class minutes are exhausted (${brandPart}${rem}/${tot} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`;
     }
     if (data?.code === 'line_busy') {
       return data?.message || 'line_busy (HTTP 503): Live room service is temporarily busy. Please try again.';

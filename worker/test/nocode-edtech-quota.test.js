@@ -705,3 +705,87 @@ test('R2 course media restores inferred video/mp4 Content-Type when writeHttpMet
     assert.match(src, /upstreamHeaders\.origin = originHeader/);
   }
 });
+
+test('SuperAdmin Reset live_used to 0 + Add Live Minutes update the exact BRAND_KV key read by handleAdminLiveRoom and immediately unlock live room creation', async () => {
+  const { readFileSync } = await import('node:fs');
+  const accessSrc = readFileSync(new URL('../accessmaintainworker/src/index.js', import.meta.url), 'utf8');
+  const accessToml = readFileSync(new URL('../accessmaintainworker/wrangler.toml', import.meta.url), 'utf8');
+  const middleToml = readFileSync(new URL('../middle-worker/wrangler.toml', import.meta.url), 'utf8');
+  const panelSrc = readFileSync(new URL('../../src/components/payment-hub/SuperAdminPanel.jsx', import.meta.url), 'utf8');
+  const edtechPanelSrc = readFileSync(new URL('../../src/mysite/components/EdTechCoursesPanel.tsx', import.meta.url), 'utf8');
+
+  // Both workers MUST bind BRAND_KV to the exact same namespace ID.
+  assert.match(accessToml, /binding = "BRAND_KV"\s+id = "eb698fbd3df04952beb3b36fd34164b3"/);
+  assert.match(middleToml, /binding = "BRAND_KV"\s+id = "eb698fbd3df04952beb3b36fd34164b3"/);
+
+  // accessmaintainworker must NOT silently fall back to SOCIAL_AGENT_WEBSITE_SERVICE_KV for edtech_quota,
+  // must re-read KV after writing, must support ?list=1, and must return flat verified fields.
+  assert.match(accessSrc, /function edtechQuotaKv\(env\)\s*\{\s*return env\?\.BRAND_KV \|\| null;\s*\}/);
+  assert.match(accessSrc, /url\.searchParams\.get\('list'\) === '1'/);
+  assert.match(accessSrc, /const verifiedRaw = await kvGetJson\(kv, kvKey\);/);
+  assert.match(accessSrc, /kv_verify_failed/);
+  assert.match(accessSrc, /kv_binding: 'BRAND_KV'/);
+  assert.match(accessSrc, /kv_key: kvKey/);
+
+  // UI verification: localStorage remember, brand picker, readout card with KV Key, inline feedback, and brand in 402 error.
+  assert.match(panelSrc, /sa_edtech_quota_brand/);
+  assert.match(panelSrc, /sa-edtech-quota-brands/);
+  assert.match(panelSrc, /KV Key:/);
+  assert.match(panelSrc, /quotaFeedback/);
+  assert.match(edtechPanelSrc, /brand: \$\{safeBrand\}/);
+
+  // Live behavioral check on shared BRAND_KV: 60/60 exhausted -> 402 with brand -> reset_live_used + add_live -> 201!
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url).includes('/realtime/kit/')) {
+      return new Response(JSON.stringify({ success: true, result: { id: 'unlocked-room-1', join_link: 'https://live.example/unlocked' } }), { status: 200 });
+    }
+    return origFetch(url, init);
+  };
+  try {
+    const sharedBrandKv = makeKv({
+      [`edtech_quota:${BRAND}`]: {
+        video_total: 60,
+        video_used: 0,
+        live_total: 60,
+        live_used: 60,
+        live_trial_granted: true,
+        live_trial_total: 5,
+      },
+    });
+    const env = makeRichEnv({ BRAND_KV: sharedBrandKv });
+    const ownerJwt = signJwt({ sub: 'owner@example.com', brand_unique_code: BRAND, client_id: 'client-42' });
+
+    // 1. Exhausted before SuperAdmin fix -> 402 with exact brand code visible
+    const blocked = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 60, title: 'Blocked Class' }),
+    }), env);
+    assert.equal(blocked.status, 402);
+    const blockedJson = await blocked.json();
+    assert.equal(blockedJson.brand_unique_code, BRAND);
+    assert.match(blockedJson.message, new RegExp(`brand: ${BRAND}, 0/60 min remaining, trial used: yes`));
+
+    // 2. Apply the exact same mutations as SuperAdmin reset_live_used + add_live (120m) on edtech_quota:{BRAND}
+    const kvKey = `edtech_quota:${BRAND}`;
+    const afterReset = { ...normalizeEdtechQuota(JSON.parse(await sharedBrandKv.get(kvKey))), live_used: 0 };
+    await sharedBrandKv.put(kvKey, JSON.stringify(afterReset));
+    const afterAdd = creditQuota(normalizeEdtechQuota(JSON.parse(await sharedBrandKv.get(kvKey))), { kind: 'live', minutes: 120 });
+    await sharedBrandKv.put(kvKey, JSON.stringify(afterAdd));
+
+    // 3. Verify immediate re-read via handleAdminLiveRoom succeeds (201) with 0/180m used
+    const unlocked = await handleAdminLiveRoom(new Request('https://nc-middle.example/api/nc/v1/admin/live/room', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerJwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+      body: JSON.stringify({ duration_mins: 60, title: 'Unlocked Class' }),
+    }), env);
+    assert.equal(unlocked.status, 201);
+    const saved = JSON.parse(await sharedBrandKv.get(kvKey));
+    assert.equal(saved.live_used, 0);
+    assert.equal(saved.live_total, 180);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+

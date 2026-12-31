@@ -726,6 +726,7 @@ export function ncCreateLiveRoom(
     private_room?: boolean;
     state?: string;
     code?: string;
+    brand_unique_code?: string;
     missing_env?: string[];
     upstream_status?: number;
     upstream_code?: string | number;
@@ -747,7 +748,7 @@ export function ncCreateLiveRoom(
 }
 
 export function ncGetEdtechQuota(site: NcSiteRef | null) {
-  return ncRequest<{ ok?: boolean; quota?: NcEdtechQuota; integrations?: Record<string, any>; message?: string }>(
+  return ncRequest<{ ok?: boolean; brand_unique_code?: string; kv_key?: string; quota?: NcEdtechQuota; integrations?: Record<string, any>; message?: string }>(
     '/api/nc/v1/admin/edtech/quota',
     { method: 'GET', site },
   );

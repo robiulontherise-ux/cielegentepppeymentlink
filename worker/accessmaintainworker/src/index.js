@@ -1971,11 +1971,18 @@ async function handleBillingSettingsUpdate(request, env) {
 
 const EDTECH_BRAND_CODE_RE = /^[a-zA-Z0-9_-]{3,80}$/;
 
+// Strictly use BRAND_KV (id eb698fbd3df04952beb3b36fd34164b3) — NEVER silently fall back
+// to SOCIAL_AGENT_WEBSITE_SERVICE_KV, because middle-worker reads edtech_quota:{brand} only from BRAND_KV.
+function edtechQuotaKv(env) {
+  return env?.BRAND_KV || null;
+}
+
 function safeEdtechQuotaSummary(brand, rawQuota) {
   const view = quotaView(rawQuota);
   return {
     brand,
     kv_key: `edtech_quota:${brand}`,
+    kv_binding: 'BRAND_KV',
     video_total: view.video_total,
     video_used: view.video_used,
     video_remaining: view.video_left,
@@ -1988,24 +1995,55 @@ function safeEdtechQuotaSummary(brand, rawQuota) {
   };
 }
 
-async function handleAdminEdtechQuotaGet(request, env, url) {
+export async function handleAdminEdtechQuotaGet(request, env, url) {
   const auth = await requireSuperAdmin(request, env);
   if (auth.error) return auth.error;
+  const kv = edtechQuotaKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured on accessmaintainworker.');
+  if (url.searchParams.get('list') === '1') {
+    let brands = [];
+    if (typeof kv.list === 'function') {
+      try {
+        const listed = await kv.list({ prefix: 'edtech_quota:', limit: 200 });
+        brands = (listed?.keys || [])
+          .map((entry) => String(entry?.name || ''))
+          .filter((name) => name.startsWith('edtech_quota:'))
+          .map((name) => name.slice('edtech_quota:'.length))
+          .filter((code) => EDTECH_BRAND_CODE_RE.test(code))
+          .sort((a, b) => a.localeCompare(b));
+      } catch {
+        return jsonError(503, 'kv_list_failed', 'Could not list edtech_quota keys in BRAND_KV.');
+      }
+    }
+    return jsonResponse({
+      ok: true,
+      kv_binding: 'BRAND_KV',
+      brands,
+    });
+  }
   const brand = String(url.searchParams.get('brand') || '').trim();
   if (!EDTECH_BRAND_CODE_RE.test(brand)) {
     return jsonError(400, 'invalid_brand_code', 'Enter a valid brand_unique_code.');
   }
-  const kv = brandKvForMirror(env);
-  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured.');
-  const raw = await kvGetJson(kv, `edtech_quota:${brand}`);
+  const kvKey = `edtech_quota:${brand}`;
+  const raw = await kvGetJson(kv, kvKey);
+  const summary = safeEdtechQuotaSummary(brand, raw || {});
   return jsonResponse({
     ok: true,
     exists: Boolean(raw),
-    quota: safeEdtechQuotaSummary(brand, raw || {}),
+    brand,
+    kv_key: kvKey,
+    kv_binding: 'BRAND_KV',
+    live_total: summary.live_total,
+    live_used: summary.live_used,
+    live_remaining: summary.live_remaining,
+    live_trial_granted: summary.live_trial_granted,
+    live_trial_total: summary.live_trial_total,
+    quota: summary,
   });
 }
 
-async function handleAdminEdtechQuotaAdjust(request, env) {
+export async function handleAdminEdtechQuotaAdjust(request, env) {
   const auth = await requireSuperAdmin(request, env);
   if (auth.error) return auth.error;
   const body = await readJson(request);
@@ -2019,8 +2057,8 @@ async function handleAdminEdtechQuotaAdjust(request, env) {
   if (!allowedActions.includes(action)) {
     return jsonError(400, 'invalid_action', 'Action must be add_live, reset_live_used, reset_trial, or add_video.');
   }
-  const kv = brandKvForMirror(env);
-  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured.');
+  const kv = edtechQuotaKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'BRAND_KV is not configured on accessmaintainworker.');
   const kvKey = `edtech_quota:${brand}`;
   const current = normalizeEdtechQuota((await kvGetJson(kv, kvKey)) || {});
   let next = current;
@@ -2038,11 +2076,25 @@ async function handleAdminEdtechQuotaAdjust(request, env) {
   }
 
   const saved = await kvPutJson(kv, kvKey, next);
-  if (!saved) return jsonError(503, 'kv_write_failed', 'Could not update edtech_quota in KV.');
+  if (!saved) return jsonError(503, 'kv_write_failed', `Could not write ${kvKey} in BRAND_KV.`);
+  // Immediately re-read from BRAND_KV so the response confirms what was actually persisted.
+  const verifiedRaw = await kvGetJson(kv, kvKey);
+  if (!verifiedRaw) {
+    return jsonError(503, 'kv_verify_failed', `Wrote ${kvKey} to BRAND_KV, but immediate re-read returned empty.`);
+  }
+  const summary = safeEdtechQuotaSummary(brand, verifiedRaw);
   return jsonResponse({
     ok: true,
     action,
-    quota: safeEdtechQuotaSummary(brand, next),
+    brand,
+    kv_key: kvKey,
+    kv_binding: 'BRAND_KV',
+    live_total: summary.live_total,
+    live_used: summary.live_used,
+    live_remaining: summary.live_remaining,
+    live_trial_granted: summary.live_trial_granted,
+    live_trial_total: summary.live_trial_total,
+    quota: summary,
   });
 }
 

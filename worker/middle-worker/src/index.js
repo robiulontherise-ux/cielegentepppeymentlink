@@ -1621,6 +1621,7 @@ export async function handleAdminEdtechQuota(request, env) {
   return json({
     ok: true,
     brand_unique_code: check.brandCode,
+    kv_key: edtechKeys.quota(check.brandCode),
     edtech_stream_enabled: streamEnabled,
     quota: quotaView(quota, packages),
     integrations: integrationState(env, { streamEnabled }),
@@ -1800,7 +1801,8 @@ export async function handleAdminLiveRoom(request, env) {
     return json({
       ok: false,
       code: 'quota_exhausted',
-      message: `Live class minutes are exhausted (${view.live_left}/${view.live_total} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`,
+      brand_unique_code: check.brandCode,
+      message: `Live class minutes are exhausted (brand: ${check.brandCode}, ${view.live_left}/${view.live_total} min remaining, trial used: ${trialUsed ? 'yes' : 'no'}). Top up to start a new live class.`,
       live_total: view.live_total,
       live_used: view.live_used,
       live_remaining: view.live_left,
