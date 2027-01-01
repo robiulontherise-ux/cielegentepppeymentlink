@@ -165,27 +165,88 @@ function isDistinctWorkerUrl(candidateUrl, hostsToAvoid = []) {
   return !blocked.has(targetHost);
 }
 
+const WORKER_URL_KEYS = [
+  'client_worker_url',
+  'clientWorkerUrl',
+  'worker_url',
+  'workerUrl',
+  'target_url',
+  'targetUrl',
+  'service_url',
+  'serviceUrl',
+  'runtime_url',
+  'runtimeUrl',
+  'subdomain_url',
+  'subdomainUrl',
+];
+
+function deriveWorkersDevUrl(workerName, env) {
+  const cleanWorker = String(workerName || '').trim().toLowerCase();
+  if (!cleanWorker || !/^[a-z0-9-]+$/.test(cleanWorker)) return '';
+  let devSub = String(env?.CF_WORKERS_DEV_SUBDOMAIN || '').trim().toLowerCase();
+  if (!devSub) return '';
+  devSub = devSub.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (devSub.endsWith('.workers.dev')) devSub = devSub.slice(0, -'.workers.dev'.length);
+  devSub = devSub.replace(/\.+$/, '');
+  if (!devSub || !/^[a-z0-9-]+$/.test(devSub)) return '';
+  return `https://${cleanWorker}.${devSub}.workers.dev`;
+}
+
 function readClientWorkerUrl(record) {
   if (!record || typeof record !== 'object') return '';
-  for (const key of [
-    'client_worker_url',
-    'clientWorkerUrl',
-    'worker_url',
-    'workerUrl',
-    'target_url',
-    'targetUrl',
-    'service_url',
-    'serviceUrl',
-    'runtime_url',
-    'runtimeUrl',
-    'subdomain_url',
-    'subdomainUrl',
-  ]) {
+  for (const key of WORKER_URL_KEYS) {
     const candidate = normalizeOriginUrl(record[key]);
     if (candidate) return candidate;
   }
   // NEVER synthesize https://{subdomain} (causes 100:: self-loop / HTTP 522).
   return '';
+}
+
+function classifyClientWorkerUrl(record, hostVariants = [], subCandidates = []) {
+  if (!record || typeof record !== 'object') return { url: '', reason: 'empty' };
+  let sawNonEmpty = false;
+  let sawInvalid = false;
+  let lastRejectReason = 'empty';
+  const hostSet = new Set(hostVariants.flatMap((h) => hostLookupCandidates(h)));
+  const subSet = new Set(subCandidates.flatMap((s) => hostLookupCandidates(s)));
+
+  for (const key of WORKER_URL_KEYS) {
+    const raw = record[key];
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    sawNonEmpty = true;
+    const candidate = normalizeOriginUrl(raw);
+    if (!candidate) {
+      sawInvalid = true;
+      continue;
+    }
+    let targetHost = '';
+    try {
+      targetHost = normalizeHostname(new URL(candidate).hostname);
+    } catch {
+      sawInvalid = true;
+      continue;
+    }
+    if (!targetHost || isPrivateOrReservedHost(targetHost)) {
+      lastRejectReason = 'private_or_reserved';
+      continue;
+    }
+    if (targetHost === 'cname.socialagent.site') {
+      lastRejectReason = 'blocked_fallback_host';
+      continue;
+    }
+    if (hostSet.has(targetHost)) {
+      lastRejectReason = 'same_as_host';
+      continue;
+    }
+    if (subSet.has(targetHost)) {
+      lastRejectReason = 'same_as_subdomain';
+      continue;
+    }
+    return { url: candidate, reason: 'valid' };
+  }
+  if (!sawNonEmpty) return { url: '', reason: 'empty' };
+  if (sawInvalid && lastRejectReason === 'empty') return { url: '', reason: 'invalid_url' };
+  return { url: '', reason: lastRejectReason === 'empty' ? 'invalid_url' : lastRejectReason };
 }
 
 function readBrandCode(record) {
@@ -432,9 +493,13 @@ export async function readServiceHost(env, hostname) {
     const subdomain = expandSubdomainCandidates(merged.subdomain || fallback?.subdomain || '', env)[0] || '';
     const customDomain = normalizeHostname(merged.custom_domain || fallback?.custom_domain || '');
     const finalBlocked = [...hostVariants, subdomain, customDomain].filter(Boolean);
+    const derivedWorkerUrl = deriveWorkersDevUrl(merged.worker_name || fallback?.worker_name || '', env);
     const chosenWorkerUrl = hasDistinctBareWorkerUrl
       ? bareWorkerUrl
-      : (fallbackWorkerUrl || (isDistinctWorkerUrl(readClientWorkerUrl(merged), finalBlocked) ? readClientWorkerUrl(merged) : bareWorkerUrl));
+      : (fallbackWorkerUrl
+        || (isDistinctWorkerUrl(readClientWorkerUrl(merged), finalBlocked) ? readClientWorkerUrl(merged) : '')
+        || (derivedWorkerUrl && isDistinctWorkerUrl(derivedWorkerUrl, finalBlocked) ? derivedWorkerUrl : '')
+        || bareWorkerUrl);
     const originUrl = readOriginField(merged);
     const hasDistinctWorker = Boolean(chosenWorkerUrl && isDistinctWorkerUrl(chosenWorkerUrl, finalBlocked));
     const mode = explicitMode
@@ -483,11 +548,12 @@ export async function readServiceHost(env, hostname) {
 
 // Strictly read-only, secret-free diagnostic for SuperAdmin troubleshooting.
 // Never returns tokens, secrets, cookies, or full KV payloads.
-export async function diagnoseServiceHost(env, hostname) {
+export async function diagnoseServiceHost(env, hostname, options = {}) {
   const host = normalizeHostname(hostname);
   const serviceKv = env?.[SERVICE_KV_BINDING] || null;
   const brandKv = env?.[BRAND_KV_BINDING] || null;
   const poolKv = env?.NC_POOL_STATE_KV || null;
+  const shouldProbe = options?.probe === true;
   if (!host) {
     return {
       host: '',
@@ -496,6 +562,7 @@ export async function diagnoseServiceHost(env, hostname) {
       matched_brand_code: '',
       matched_subdomain: '',
       has_client_worker_url: false,
+      client_worker_url_skip_reason: 'empty',
       has_fallback_subdomain: false,
       target_ready: false,
       resolved_via: 'invalid_hostname',
@@ -522,6 +589,16 @@ export async function diagnoseServiceHost(env, hostname) {
   let primaryCustom = '';
   let mode = '';
   let status = '';
+  let matchedWorkerName = '';
+  let skipReason = 'empty';
+
+  const recordSkipReason = (rec, extraSubs = []) => {
+    const check = classifyClientWorkerUrl(rec, hostVariants, [...expandSubdomainCandidates(primarySub, env), ...extraSubs]);
+    if (check.reason === 'valid') return;
+    if (skipReason === 'empty' || check.reason !== 'empty') {
+      skipReason = check.reason;
+    }
+  };
 
   const inspectKey = async (storeLabel, store, key) => {
     if (!store || !key) return null;
@@ -534,6 +611,9 @@ export async function diagnoseServiceHost(env, hostname) {
     if (!status && rec.status) status = normalizeStatus(rec.status);
     if (!primarySub && rec.subdomain) primarySub = expandSubdomainCandidates(rec.subdomain, env)[0] || '';
     if (!primaryCustom && rec.custom_domain) primaryCustom = normalizeHostname(rec.custom_domain);
+    if (!matchedWorkerName && typeof rec.worker_name === 'string' && rec.worker_name.trim()) {
+      matchedWorkerName = rec.worker_name.trim();
+    }
     return rec;
   };
 
@@ -541,6 +621,7 @@ export async function diagnoseServiceHost(env, hostname) {
     const bare = await inspectKey('SERVICE_KV', serviceKv, variant);
     if (bare) {
       const bareSub = expandSubdomainCandidates(bare.subdomain || '', env);
+      recordSkipReason(bare, bareSub);
       const url = readClientWorkerUrl(bare);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, ...bareSub].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
@@ -550,6 +631,7 @@ export async function diagnoseServiceHost(env, hostname) {
     const prefixed = await inspectKey('SERVICE_KV', serviceKv, `host:${variant}`);
     if (prefixed) {
       const pSub = expandSubdomainCandidates(prefixed.subdomain || '', env);
+      recordSkipReason(prefixed, pSub);
       const url = readClientWorkerUrl(prefixed);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, ...pSub].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
@@ -559,6 +641,7 @@ export async function diagnoseServiceHost(env, hostname) {
     const internalHost = await inspectKey('SERVICE_KV', serviceKv, `section:site:hostname:${variant}`);
     if (internalHost) {
       const iSub = expandSubdomainCandidates(internalHost.subdomain || '', env);
+      recordSkipReason(internalHost, iSub);
       const url = readClientWorkerUrl(internalHost);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, ...iSub].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
@@ -568,6 +651,7 @@ export async function diagnoseServiceHost(env, hostname) {
     const internalSub = await inspectKey('SERVICE_KV', serviceKv, `section:site:subdomain:${variant}`);
     if (internalSub) {
       const sSub = expandSubdomainCandidates(internalSub.subdomain || '', env);
+      recordSkipReason(internalSub, sSub);
       const url = readClientWorkerUrl(internalSub);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, ...sSub].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
@@ -593,6 +677,7 @@ export async function diagnoseServiceHost(env, hostname) {
       if (!rec) continue;
       const recSubs = expandSubdomainCandidates(rec.subdomain || '', env);
       for (const s of recSubs) subQueue.add(s);
+      recordSkipReason(rec, recSubs);
       const url = readClientWorkerUrl(rec);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, ...recSubs].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
@@ -606,11 +691,22 @@ export async function diagnoseServiceHost(env, hostname) {
     for (const subKey of [subHost, `host:${subHost}`, `section:site:subdomain:${subHost}`]) {
       const rec = await inspectKey('SERVICE_KV', serviceKv, subKey);
       if (!rec) continue;
+      recordSkipReason(rec, [subHost]);
       const url = readClientWorkerUrl(rec);
       if (url && isDistinctWorkerUrl(url, [...hostVariants, subHost].filter(Boolean)) && !resolvedWorkerUrl) {
         resolvedWorkerUrl = url;
         resolvedVia = `subdomain:${subKey}`;
       }
+    }
+  }
+
+  let usedDerivedWorkersDev = false;
+  if (!resolvedWorkerUrl && matchedWorkerName) {
+    const derived = deriveWorkersDevUrl(matchedWorkerName, env);
+    if (derived && isDistinctWorkerUrl(derived, [...hostVariants, primarySub].filter(Boolean))) {
+      resolvedWorkerUrl = derived;
+      resolvedVia = `workers_dev_derived:${matchedWorkerName}`;
+      usedDerivedWorkersDev = true;
     }
   }
 
@@ -635,14 +731,16 @@ export async function diagnoseServiceHost(env, hostname) {
   const finalResolvedVia = resolvedWorkerUrl
     ? resolvedVia
     : (hasFallbackSubdomain ? `subdomain_route_fallback:${primarySub}` : 'none');
+  const finalSkipReason = resolvedWorkerUrl ? (usedDerivedWorkersDev ? skipReason : 'valid') : skipReason;
 
-  return {
+  const result = {
     host,
     hostname: host,
     found_keys: [...foundKeys].sort(),
     matched_brand_code: matchedBrandCode,
     matched_subdomain: primarySub,
     has_client_worker_url: Boolean(resolvedWorkerUrl),
+    client_worker_url_skip_reason: finalSkipReason,
     has_fallback_subdomain: hasFallbackSubdomain,
     target_ready: Boolean(resolvedWorkerUrl || hasFallbackSubdomain),
     resolved_via: finalResolvedVia,
@@ -656,6 +754,57 @@ export async function diagnoseServiceHost(env, hostname) {
     has_brand_kv_binding: Boolean(brandKv),
     has_pool_kv_binding: Boolean(poolKv),
   };
+
+  if (shouldProbe) {
+    const probeTarget = resolvedWorkerUrl || (hasFallbackSubdomain ? `https://${primarySub}` : '');
+    const probeKind = resolvedWorkerUrl
+      ? (usedDerivedWorkersDev ? 'workers_dev_derived' : 'client_worker_url')
+      : (hasFallbackSubdomain ? 'subdomain_fallback' : 'none');
+    result.upstream_target_kind = probeKind;
+    if (!probeTarget) {
+      result.upstream_status = null;
+      result.upstream_error_code = 'no_target';
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        const probeRes = await fetch(probeTarget, {
+          method: 'HEAD',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'x-forwarded-host': host,
+            'x-forwarded-proto': 'https',
+            'x-social-agent-gateway': '1',
+            'x-sa-gw-hop': '1',
+            ...(matchedBrandCode ? { 'x-brand-code': matchedBrandCode } : {}),
+          },
+        });
+        result.upstream_status = probeRes.status;
+        if (probeRes.status >= 200 && probeRes.status < 400) {
+          result.upstream_error_code = 'ok';
+        } else if (probeRes.status === 502 && probeKind === 'subdomain_fallback') {
+          result.upstream_error_code = 'loop_guard';
+        } else {
+          result.upstream_error_code = String(probeRes.status);
+        }
+      } catch (err) {
+        result.upstream_status = null;
+        const msg = String(err?.message || '');
+        if (err?.name === 'AbortError' || /abort|timeout/i.test(msg)) {
+          result.upstream_error_code = 'timeout';
+        } else if (/1042|same zone|worker.*fetch/i.test(msg)) {
+          result.upstream_error_code = '1042';
+        } else {
+          result.upstream_error_code = 'network_error';
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  return result;
 }
 
 // The origin server must be a different public host than the public hostname (and its

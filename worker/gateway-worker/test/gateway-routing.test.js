@@ -1267,3 +1267,71 @@ test('rsgedu.online exact live 10-key state (no client_worker_url) serves RSG SH
   assert.match(gwToml, new RegExp(`binding\\s*=\\s*"NC_POOL_STATE_KV"[\\s\\S]*?id\\s*=\\s*"${poolIdMatch[1]}"`));
   assert.match(accessToml, new RegExp(`binding\\s*=\\s*"NC_POOL_STATE_KV"[\\s\\S]*?id\\s*=\\s*"${poolIdMatch[1]}"`));
 });
+
+test('diagnoseServiceHost reports client_worker_url_skip_reason, derives *.workers.dev when configured, and supports safe probe=1', async () => {
+  // Case 1: client_worker_url points to the same subdomain -> reported as same_as_subdomain,
+  // and CF_WORKERS_DEV_SUBDOMAIN derives the real *.workers.dev URL to avoid same-zone 1042 fetch.
+  resetHostCache();
+  const { env } = makeEnv({
+    kvRecords: {
+      'rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        subdomain: 'rsg.socialagent.site',
+        worker_name: 'nc-2-000002',
+        client_worker_url: 'https://rsg.socialagent.site',
+      },
+    },
+  });
+  env.CF_WORKERS_DEV_SUBDOMAIN = 'socialagent-pool';
+  let fetcher = stubFetch(async () => new Response('<html><body>RSG SHOP DERIVED</body></html>', {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const res = await handleRequest(new Request('https://rsgedu.online/'), env, makeCtx());
+    assert.equal(res.status, 200);
+    assert.equal(new URL(fetcher.calls[0].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev');
+
+    const diag = await diagnoseServiceHost(env, 'rsgedu.online', { probe: true });
+    assert.equal(diag.has_client_worker_url, true);
+    assert.equal(diag.client_worker_url_skip_reason, 'same_as_subdomain');
+    assert.equal(diag.resolved_via, 'workers_dev_derived:nc-2-000002');
+    assert.equal(diag.client_worker_url_host, 'nc-2-000002.socialagent-pool.workers.dev');
+    assert.equal(diag.upstream_target_kind, 'workers_dev_derived');
+    assert.equal(diag.upstream_status, 200);
+    assert.equal(diag.upstream_error_code, 'ok');
+  } finally {
+    fetcher.restore();
+  }
+
+  // Case 2: No CF_WORKERS_DEV_SUBDOMAIN and subdomain fallback hits loop guard 502 on probe.
+  resetHostCache();
+  const { env: env2 } = makeEnv({
+    kvRecords: {
+      'rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        subdomain: 'rsg.socialagent.site',
+        client_worker_url: 'https://rsgedu.online',
+      },
+    },
+  });
+  fetcher = stubFetch(async () => new Response('', { status: 502 }));
+  try {
+    const diag2 = await diagnoseServiceHost(env2, 'rsgedu.online', { probe: true });
+    assert.equal(diag2.has_client_worker_url, false);
+    assert.equal(diag2.client_worker_url_skip_reason, 'same_as_host');
+    assert.equal(diag2.resolved_via, 'subdomain_route_fallback:rsg.socialagent.site');
+    assert.equal(diag2.upstream_target_kind, 'subdomain_fallback');
+    assert.equal(diag2.upstream_status, 502);
+    assert.equal(diag2.upstream_error_code, 'loop_guard');
+  } finally {
+    fetcher.restore();
+  }
+});
+

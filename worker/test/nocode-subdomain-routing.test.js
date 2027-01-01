@@ -980,7 +980,7 @@ test('upsertServiceHost mirrors No-Code client_worker_url across host:, www., se
   const accessSrc = fs.readFileSync(new URL('../accessmaintainworker/src/index.js', import.meta.url), 'utf8');
   assert.match(accessSrc, /path === '\/api\/access\/admin\/domain-diagnostic'/);
   assert.match(accessSrc, /export async function handleAdminDomainDiagnostic[\s\S]{0,200}await requireSuperAdmin\(request, env\)/);
-  assert.match(accessSrc, /diagnoseServiceHost\(env, hostname\)/);
+  assert.match(accessSrc, /diagnoseServiceHost\(env, hostname(?:, \{ probe \})?\)/);
 });
 
 test('handleRedeploySite preserves non-empty design_config fields, keeps plain_text bindings when env omits URLs, and leaves BRAND_KV posts intact', async () => {

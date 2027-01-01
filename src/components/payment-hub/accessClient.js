@@ -118,8 +118,8 @@ export const adjustAdminEdtechQuota = (payload) => accessRequest('/admin/edtech/
 });
 
 // Super Admin: read-only, secret-free custom domain routing diagnostic.
-export const fetchAdminDomainDiagnostic = (hostname) => accessRequest(
-  `/admin/domain-diagnostic?hostname=${encodeURIComponent(String(hostname || '').trim())}`,
+export const fetchAdminDomainDiagnostic = (hostname, { probe = false } = {}) => accessRequest(
+  `/admin/domain-diagnostic?hostname=${encodeURIComponent(String(hostname || '').trim())}${probe ? '&probe=1' : ''}`,
 );
 
 // Super Admin: Telegram login webhook diagnostics (authworker — booleans and safe metadata only).

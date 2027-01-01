@@ -164,9 +164,14 @@ test('create calls the Cloudflare API, preserves nocode routing, and stores host
     assert.equal(body.ok, true);
     assert.equal(body.hostname_id, 'ch_100');
     assert.equal(body.ssl_status, 'active');
-    assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /custom_hostnames$/);
-    assert.match(calls[0].init.headers.authorization, /Bearer cf-custom-hostname-token/);
+    const hostnameCalls = calls.filter((c) => /custom_hostnames$/.test(c.url));
+    const routeCalls = calls.filter((c) => /\/workers\/routes$/.test(c.url));
+    assert.equal(hostnameCalls.length, 1);
+    assert.match(hostnameCalls[0].init.headers.authorization, /Bearer cf-custom-hostname-token/);
+    assert.equal(routeCalls.length, 2);
+    const routeBodies = routeCalls.map((c) => JSON.parse(c.init.body));
+    assert.ok(routeBodies.some((r) => r.pattern === 'shop.example.com/*' && r.script === `nc-${BRAND}`));
+    assert.ok(routeBodies.some((r) => r.pattern === 'www.shop.example.com/*' && r.script === `nc-${BRAND}`));
     const record = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('shop.example.com'));
     assert.equal(record.brand_unique_code, BRAND);
     assert.equal(record.custom_hostname_id, 'ch_100');
@@ -872,10 +877,13 @@ test('409 duplicate custom hostname re-adopts existing hostname and syncs client
     assert.equal(body.hostname_id, 'ch_existing_rsg');
     assert.equal(body.status, 'active');
     assert.equal(body.ssl_status, 'active');
-    assert.equal(seenCalls.length, 2);
-    assert.equal(seenCalls[0].method, 'POST');
-    assert.equal(seenCalls[1].method, 'GET');
-    assert.match(seenCalls[1].url, /custom_hostnames\?hostname=rsgedu\.online/);
+    const chCalls = seenCalls.filter((c) => c.url.includes('/custom_hostnames'));
+    const rtCalls = seenCalls.filter((c) => c.url.includes('/workers/routes'));
+    assert.equal(chCalls.length, 2);
+    assert.equal(chCalls[0].method, 'POST');
+    assert.equal(chCalls[1].method, 'GET');
+    assert.match(chCalls[1].url, /custom_hostnames\?hostname=rsgedu\.online/);
+    assert.ok(rtCalls.length >= 2);
 
     for (const keyName of [
       'rsgedu.online',
@@ -904,3 +912,97 @@ test('409 duplicate custom hostname re-adopts existing hostname and syncs client
     globalThis.fetch = originalFetch;
   }
 });
+
+test('direct custom-domain Worker routes attach on create/verify/409, adopt duplicates, and delete cleanly on disconnect', async () => {
+  const serviceKv = makeKv();
+  const brandKv = makeKv();
+  const poolKv = makeKv({
+    [`nc:pool:site:${BRAND}`]: JSON.stringify({
+      brand_unique_code: BRAND,
+      owner_email: OWNER,
+      site_type: 'edtech',
+      worker_name: 'nc-rsg-000002',
+      zone_id: ZONE,
+      subdomain: 'rsg.socialagent.site',
+      client_worker_url: 'https://nc-rsg-000002.socialagent-pool.workers.dev',
+      status: 'on',
+      custom_domains: [],
+      domain_routes: {},
+    }),
+  });
+  const env = makeEnv({
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    BRAND_KV: brandKv,
+    NC_POOL_STATE_KV: poolKv,
+  });
+
+  const routeCalls = [];
+  const createdIds = { 'rsgedu.online/*': 'rt_apex_1', 'www.rsgedu.online/*': 'rt_www_1' };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = init.method || 'GET';
+    if (u.includes('/custom_hostnames')) {
+      if (method === 'DELETE') {
+        return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (method === 'POST') {
+        return new Response(JSON.stringify({
+          success: true,
+          result: { id: 'ch_rsg_direct', hostname: 'rsgedu.online', status: 'active', ssl: { status: 'active' } },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        result: [{ id: 'ch_rsg_direct', hostname: 'rsgedu.online', status: 'active', ssl: { status: 'active' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.includes('/workers/routes')) {
+      const parsedBody = init.body ? JSON.parse(init.body) : null;
+      routeCalls.push({ url: u, method, body: parsedBody });
+      if (method === 'POST') {
+        return new Response(JSON.stringify({
+          success: true,
+          result: { id: createdIds[parsedBody.pattern] || 'rt_other', pattern: parsedBody.pattern, script: parsedBody.script },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (method === 'DELETE') {
+        return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+    }
+    return new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+
+  try {
+    // 1. Create attaches rsgedu.online/* and www.rsgedu.online/* -> nc-rsg-000002.
+    const createRes = await handleCustomHostname(request({ action: 'create', hostname: 'rsgedu.online' }), env);
+    assert.equal(createRes.status, 201);
+    const createBody = await createRes.json();
+    assert.equal(createBody.direct_routes_attached, 2);
+    assert.equal(routeCalls.filter((c) => c.method === 'POST').length, 2);
+    const poolAfterCreate = JSON.parse(await poolKv.get(`nc:pool:site:${BRAND}`));
+    assert.equal(poolAfterCreate.domain_routes['rsgedu.online'].route_id, 'rt_apex_1');
+    assert.equal(poolAfterCreate.domain_routes['rsgedu.online'].script, 'nc-rsg-000002');
+    assert.equal(poolAfterCreate.domain_routes['www.rsgedu.online'].route_id, 'rt_www_1');
+    assert.equal(poolAfterCreate.domain_routes['www.rsgedu.online'].script, 'nc-rsg-000002');
+
+    // 2. Verify skips re-creating already attached identical routes.
+    const verifyRes = await handleCustomHostname(request({ action: 'verify', hostname: 'rsgedu.online', hostname_id: 'ch_rsg_direct' }), env);
+    assert.equal(verifyRes.status, 200);
+    assert.equal(routeCalls.filter((c) => c.method === 'POST').length, 2);
+
+    // 3. Delete cleans up both apex and www routes from Cloudflare and domain_routes.
+    const delRes = await handleCustomHostname(request({ action: 'delete', hostname: 'rsgedu.online' }), env);
+    assert.equal(delRes.status, 200);
+    const delBody = await delRes.json();
+    assert.deepEqual(delBody.routes_deleted.sort(), ['rsgedu.online', 'www.rsgedu.online']);
+    const deletes = routeCalls.filter((c) => c.method === 'DELETE');
+    assert.ok(deletes.some((c) => c.url.endsWith('/workers/routes/rt_apex_1')));
+    assert.ok(deletes.some((c) => c.url.endsWith('/workers/routes/rt_www_1')));
+    const poolAfterDel = JSON.parse(await poolKv.get(`nc:pool:site:${BRAND}`));
+    assert.deepEqual(poolAfterDel.domain_routes, {});
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

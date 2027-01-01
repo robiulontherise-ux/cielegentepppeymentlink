@@ -970,7 +970,7 @@ export default function SuperAdminPanel() {
     setTgDebug(result.data || null);
   }
 
-  async function runDomainDiagnostic() {
+  async function runDomainDiagnostic(probe = false) {
     const cleanHost = String(diagHost || '').trim();
     if (!cleanHost) {
       setDiagError('Enter a domain name first (e.g. rsgedu.online).');
@@ -979,7 +979,7 @@ export default function SuperAdminPanel() {
     setDiagBusy(true);
     setDiagError('');
     setDiagResult(null);
-    const result = await fetchAdminDomainDiagnostic(cleanHost);
+    const result = await fetchAdminDomainDiagnostic(cleanHost, { probe });
     setDiagBusy(false);
     if (!result.ok) {
       const msg = result.data?.message || result.data?.error || 'Could not inspect this domain.';
@@ -2532,12 +2532,20 @@ export default function SuperAdminPanel() {
               />
               <button
                 type="button"
-                onClick={() => void runDomainDiagnostic()}
+                onClick={() => void runDomainDiagnostic(false)}
                 disabled={diagBusy}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${diagBusy ? 'animate-spin' : ''}`} />
                 {diagBusy ? 'Checking…' : 'Diagnose Domain'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runDomainDiagnostic(true)}
+                disabled={diagBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 disabled:opacity-40"
+              >
+                Probe Target
               </button>
             </div>
             {diagError && (
@@ -2575,6 +2583,16 @@ export default function SuperAdminPanel() {
                 </div>
                 <p className="text-slate-300">
                   Resolved via: <span className="font-mono text-cyan-300">{diagResult.resolved_via || 'none'}</span>
+                  {diagResult.client_worker_url_skip_reason && (
+                    <>
+                      {' · '}Target check: <span className="font-mono text-amber-200">{diagResult.client_worker_url_skip_reason}</span>
+                    </>
+                  )}
+                  {diagResult.upstream_error_code && (
+                    <>
+                      {' · '}Probe: <span className="font-mono text-cyan-200">{diagResult.upstream_status ?? 'err'} ({diagResult.upstream_error_code})</span>
+                    </>
+                  )}
                 </p>
                 <p className="text-slate-300 break-words">
                   Found keys: <span className="font-mono text-slate-200">{Array.isArray(diagResult.found_keys) && diagResult.found_keys.length ? diagResult.found_keys.join(', ') : '(none)'}</span>

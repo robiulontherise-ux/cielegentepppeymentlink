@@ -980,6 +980,117 @@ async function deleteZoneRoute({ cfToken, zoneId, routeId }) {
   });
 }
 
+async function listZoneRoutes({ cfToken, zoneId }) {
+  if (!cfToken || !zoneId) return [];
+  const res = await cfRequest(cfToken, `/zones/${encodeURIComponent(zoneId)}/workers/routes`, {
+    method: 'GET',
+  });
+  return Array.isArray(res) ? res : [];
+}
+
+async function updateZoneRoute({ cfToken, zoneId, routeId, pattern, workerName }) {
+  return cfRequest(cfToken, `/zones/${encodeURIComponent(zoneId)}/workers/routes/${encodeURIComponent(routeId)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pattern, script: workerName }),
+  });
+}
+
+// Direct Custom Hostname Worker Routes: routes <apex>/* and www.<apex>/* straight
+// to the brand's Client Worker script (takes precedence over gatewayworker's */* route).
+// Zero extra hop, zero loop, zero Error 1042.
+async function ensureCustomDomainZoneRoutes({ env, site, hostname, workerName = '' }) {
+  const cleanHost = normalizeCustomHostname(hostname);
+  const hostApex = stripWwwHost(cleanHost);
+  const targetWorker = String(workerName || site?.worker_name || '').trim();
+  const zoneId = String(site?.zone_id || env?.CF_CUSTOM_HOSTNAME_ZONE_ID || env?.MAIN_ZONE_ID || '').trim();
+  const account = findAccountBySlot(env, site?.account_slot);
+  const cfToken = String(account?.apiToken || env?.CF_ACCOUNT_1_TOKEN || env?.CF_CUSTOM_HOSTNAME_TOKEN || '').trim();
+
+  const existingRoutes = site?.domain_routes && typeof site.domain_routes === 'object' ? { ...site.domain_routes } : {};
+  if (!hostApex || !hostApex.includes('.') || hostApex.endsWith('.socialagent.site') || !targetWorker || !zoneId || !cfToken || !ZONE_ID_RE.test(zoneId)) {
+    return { routes: existingRoutes, attached: [], skipped: true, errors: [] };
+  }
+
+  const patterns = [...new Set([`${hostApex}/*`, `www.${hostApex}/*`])];
+  const attached = [];
+  const errors = [];
+  let cachedZoneRoutes = null;
+
+  for (const pattern of patterns) {
+    const routeKey = pattern.replace(/\/\*$/, '');
+    const existingMeta = existingRoutes[routeKey];
+    if (existingMeta?.route_id && existingMeta?.zone_id === zoneId && existingMeta?.script === targetWorker) {
+      attached.push({ pattern, route_id: existingMeta.route_id, status: 'existing' });
+      continue;
+    }
+    try {
+      const created = await attachZoneRoute({ cfToken, zoneId, pattern, workerName: targetWorker });
+      const routeId = created?.id || null;
+      existingRoutes[routeKey] = {
+        zone_id: zoneId,
+        route_id: routeId,
+        route_type: 'route',
+        pattern,
+        script: targetWorker,
+      };
+      attached.push({ pattern, route_id: routeId, status: 'created' });
+    } catch (err) {
+      const errMsg = String(err?.message || '');
+      const isDuplicate = /already exists|duplicate|conflict|10020/i.test(errMsg);
+      if (isDuplicate) {
+        try {
+          if (cachedZoneRoutes === null) {
+            cachedZoneRoutes = await listZoneRoutes({ cfToken, zoneId });
+          }
+          const match = cachedZoneRoutes.find((r) => String(r?.pattern || '').trim().toLowerCase() === pattern.toLowerCase());
+          if (match?.id) {
+            if (match.script !== targetWorker) {
+              await updateZoneRoute({ cfToken, zoneId, routeId: match.id, pattern, workerName: targetWorker });
+            }
+            existingRoutes[routeKey] = {
+              zone_id: zoneId,
+              route_id: match.id,
+              route_type: 'route',
+              pattern,
+              script: targetWorker,
+            };
+            attached.push({ pattern, route_id: match.id, status: match.script === targetWorker ? 'adopted' : 'updated' });
+            continue;
+          }
+        } catch (lookupErr) {
+          errors.push(`${pattern}: ${String(lookupErr?.message || errMsg)}`);
+          continue;
+        }
+      }
+      errors.push(`${pattern}: ${errMsg}`);
+    }
+  }
+
+  return { routes: existingRoutes, attached, skipped: false, errors };
+}
+
+async function removeCustomDomainZoneRoutes({ env, site, hostname }) {
+  const cleanHost = normalizeCustomHostname(hostname);
+  const hostApex = stripWwwHost(cleanHost);
+  const nextRoutes = site?.domain_routes && typeof site.domain_routes === 'object' ? { ...site.domain_routes } : {};
+  const account = findAccountBySlot(env, site?.account_slot);
+  const cfToken = String(account?.apiToken || env?.CF_ACCOUNT_1_TOKEN || env?.CF_CUSTOM_HOSTNAME_TOKEN || '').trim();
+  const keysToRemove = [...new Set([cleanHost, hostApex, hostApex ? `www.${hostApex}` : ''].filter(Boolean))];
+  const deleted = [];
+
+  for (const key of keysToRemove) {
+    const meta = nextRoutes[key];
+    if (!meta) continue;
+    if (cfToken && meta.route_id && meta.zone_id) {
+      await deleteZoneRoute({ cfToken, zoneId: meta.zone_id, routeId: meta.route_id }).catch(() => {});
+      deleted.push(key);
+    }
+    delete nextRoutes[key];
+  }
+  return { routes: nextRoutes, deleted };
+}
+
 async function attachWorkerCustomDomain({ cfToken, accountId, zoneId, hostname, workerName }) {
   return cfRequest(cfToken, `/accounts/${encodeURIComponent(accountId)}/workers/domains`, {
     method: 'PUT',
@@ -1202,6 +1313,26 @@ async function redeploySite(env, site, design, status) {
       siteName: design?.siteName || '',
       customDomain: primaryCustom,
     }).catch(() => {});
+  }
+  if (customList.length > 0 && next.worker_name) {
+    let mergedRoutes = next.domain_routes && typeof next.domain_routes === 'object' ? { ...next.domain_routes } : {};
+    let routesChanged = false;
+    for (const customHost of customList) {
+      const routeRes = await ensureCustomDomainZoneRoutes({
+        env,
+        site: { ...next, domain_routes: mergedRoutes },
+        hostname: customHost,
+        workerName: next.worker_name,
+      }).catch(() => null);
+      if (routeRes && routeRes.attached.length > 0) {
+        mergedRoutes = routeRes.routes;
+        routesChanged = true;
+      }
+    }
+    if (routesChanged) {
+      next.domain_routes = mergedRoutes;
+      await writePool(env, poolKeys.site(site.brand_unique_code), next).catch(() => {});
+    }
   }
   if (resolvedWorkerUrl && customList.length > 0) {
     await Promise.all(customList.map((customHost) => upsertServiceHost(env, {
@@ -5100,16 +5231,21 @@ export async function handleCustomHostname(request, env) {
     if (existingRecord) {
       await removeServiceHost(env, hostname).catch(() => {});
     }
+    const routeCleanup = await removeCustomDomainZoneRoutes({ env, site: check.site, hostname }).catch(() => ({ routes: check.site.domain_routes || {}, deleted: [] }));
     const currentDomains = Array.isArray(check.site.custom_domains) ? check.site.custom_domains : [];
-    const hasRouteEntry = Boolean(check.site.domain_routes && Object.prototype.hasOwnProperty.call(check.site.domain_routes, hostname));
+    const hasRouteEntry = Boolean(
+      check.site.domain_routes && (
+        Object.prototype.hasOwnProperty.call(check.site.domain_routes, hostname)
+        || Object.prototype.hasOwnProperty.call(check.site.domain_routes, stripWwwHost(hostname))
+        || Object.prototype.hasOwnProperty.call(check.site.domain_routes, `www.${stripWwwHost(hostname)}`)
+      ),
+    );
     if (currentDomains.some((item) => normalizeCustomHostname(item) === hostname) || hasRouteEntry) {
       const nextDomains = currentDomains.filter((item) => normalizeCustomHostname(item) !== hostname);
-      const nextRoutes = { ...(check.site.domain_routes || {}) };
-      delete nextRoutes[hostname];
       await writePool(env, poolKeys.site(check.brandCode), {
         ...check.site,
         custom_domains: nextDomains,
-        domain_routes: nextRoutes,
+        domain_routes: routeCleanup.routes,
         updated_at: new Date().toISOString(),
       }).catch(() => {});
     }
@@ -5120,6 +5256,7 @@ export async function handleCustomHostname(request, env) {
       hostname_id: cfResult.hostname_id || hostnameId,
       cf_deleted: cfResult.deleted,
       cf_attempted: cfResult.attempted,
+      routes_deleted: routeCleanup.deleted,
     }, 200, request, env);
   }
 
@@ -5384,11 +5521,42 @@ export async function handleCustomHostname(request, env) {
       origin,
       ...routingHints,
     });
+    // Official zero-hop architecture for No-Code custom hostnames: attach direct
+    // Cloudflare Zone Routes (<apex>/* and www.<apex>/*) straight to the brand's
+    // Client Worker script so requests bypass gatewayworker (no 1042, no loop).
+    let directRoutes = { attached: [], errors: [], skipped: true };
+    if (hasNoCodeSite && (action === 'create' || action === 'verify' || adoptedExisting)) {
+      const targetWorkerName = String(routingHints.workerName || check.site?.worker_name || '').trim();
+      if (targetWorkerName) {
+        directRoutes = await ensureCustomDomainZoneRoutes({
+          env,
+          site: check.site,
+          hostname: resolvedHost,
+          workerName: targetWorkerName,
+        }).catch((err) => ({ attached: [], errors: [String(err?.message || 'route_error')], skipped: false, routes: check.site?.domain_routes || {} }));
+        if (directRoutes.routes && (directRoutes.attached.length > 0)) {
+          check.site = {
+            ...check.site,
+            domain_routes: directRoutes.routes,
+          };
+          await writePool(env, poolKeys.site(check.brandCode), {
+            ...check.site,
+            custom_domains: Array.isArray(check.site?.custom_domains) && check.site.custom_domains.includes(resolvedHost)
+              ? check.site.custom_domains
+              : [resolvedHost, ...(Array.isArray(check.site?.custom_domains) ? check.site.custom_domains : [])],
+            domain_routes: directRoutes.routes,
+            updated_at: new Date().toISOString(),
+          }).catch(() => {});
+        }
+      }
+    }
     await mirrorBrandAndPool(resolvedHost);
     return json({
       ok: true,
       configured: true,
       ...(adoptedExisting ? { adopted_existing: true } : {}),
+      direct_routes_attached: directRoutes.attached.length,
+      ...(directRoutes.errors.length ? { direct_route_warnings: directRoutes.errors.length } : {}),
       ...summary,
       origin,
       saved,

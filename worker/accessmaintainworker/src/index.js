@@ -2005,7 +2005,8 @@ export async function handleAdminDomainDiagnostic(request, env, url) {
   if (!hostname) {
     return jsonError(400, 'invalid_hostname', 'Provide a valid hostname query parameter.');
   }
-  const diagnostic = await diagnoseServiceHost(env, hostname);
+  const probe = url.searchParams.get('probe') === '1';
+  const diagnostic = await diagnoseServiceHost(env, hostname, { probe });
   return jsonResponse({
     ok: true,
     ...diagnostic,
