@@ -36,14 +36,26 @@ export const DEFAULT_DESIGN = Object.freeze({
   siteNameSize: 'normal',
   siteNameFontStyle: 'sans',
   noticeEnabled: false,
+  noticeMode: 'text',
   noticeText: '',
+  noticeLink: '',
+  noticeImageUrl: '',
+  noticeImageWidth: 120,
+  noticeImageHeight: 32,
   noticeDirection: 'left',
   noticeSpeed: 'normal',
   noticeBgColor: '#0f172a',
   noticeTextColor: '#f8fafc',
   noticeSize: 'normal',
+  noticeFontSize: 14,
   noticeBold: false,
+  noticeFontWeight: 500,
   noticeFontStyle: 'sans',
+  categoryDisplayMode: 'text',
+  categoryDesktopMax: 8,
+  categoryMobileMax: 3,
+  categoryShowNamesDesktop: true,
+  categoryShowNamesMobile: true,
   postStyle: 'seamless',
   edtechCarousel: false,
   footerNote: '',
@@ -96,7 +108,51 @@ const NOTICE_SPEED_SECONDS = Object.freeze({
   fast: '10s',
 });
 const CATEGORY_ID_RE = /^[a-z0-9_-]{1,40}$/;
+const NOTICE_MODE_VALUES = new Set(['text', 'image', 'both']);
+const NOTICE_WEIGHT_VALUES = new Set([400, 500, 600, 700, 800]);
+const CATEGORY_DISPLAY_MODES = new Set(['text', 'icon', 'image', 'icon_text', 'image_text']);
+const FEATURED_TEXT_SIZES = new Set(['small', 'normal', 'large']);
 const UNSAFE_CSS_RE = /(@import\b|@charset\b|@namespace\b|@document\b|javascript\s*:|vbscript\s*:|expression\s*\(|-moz-binding\s*:|behavior\s*:|progid\s*:|data\s*:\s*(?:text\/html|application\/))/i;
+
+function safeHttpsOnlyUrl(val) {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return parsed.toString().slice(0, 500);
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function clampInt(val, min, max, fallback) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const n = Math.trunc(Number(val));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function safeNoticeModeValue(val, fb = 'text') {
+  const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return NOTICE_MODE_VALUES.has(norm) ? norm : fb;
+}
+
+function safeNoticeWeightValue(val, fb = 500) {
+  const n = Math.trunc(Number(val));
+  return NOTICE_WEIGHT_VALUES.has(n) ? n : fb;
+}
+
+function safeCategoryDisplayModeValue(val, fb = 'text') {
+  const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return CATEGORY_DISPLAY_MODES.has(norm) ? norm : fb;
+}
+
+function safeFeaturedTextSizeValue(val, fb = 'normal') {
+  const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return FEATURED_TEXT_SIZES.has(norm) ? norm : fb;
+}
 
 function safeHref(val) {
   if (typeof val !== 'string') return '';
@@ -256,15 +312,87 @@ export function sanitizeCustomThemeCss(raw) {
 export function sanitizeCategories(input = []) {
   const list = Array.isArray(input) ? input : [];
   const seen = new Set();
-  const out = [];
-  for (const raw of list.slice(0, 50)) {
-    const id = String(raw?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  const rawClean = [];
+  const cleanId = (val) => String(val || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  const parseCatBool = (val, fb) => {
+    if (val === undefined || val === null || val === '') return fb;
+    if (val === false || val === 'false' || val === 0 || val === '0') return false;
+    if (val === true || val === 'true' || val === 1 || val === '1') return true;
+    return fb;
+  };
+  for (let i = 0; i < list.slice(0, 50).length; i += 1) {
+    const raw = list[i];
+    const id = cleanId(raw?.id || raw?.slug);
     const name = String(raw?.name || '').trim().slice(0, 60);
     if (!id || !name || !CATEGORY_ID_RE.test(id) || seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, name });
+    const slug = cleanId(raw?.slug || id) || id;
+    const rawParent = raw?.parent_id ? cleanId(raw.parent_id) : '';
+    const rawOrder = Number(raw?.order_index ?? raw?.order);
+    const orderIndex = Number.isFinite(rawOrder) && rawOrder >= 1 ? Math.trunc(rawOrder) : i + 1;
+    const description = String(raw?.description || '').trim().slice(0, 500);
+    const displayModeRaw = typeof raw?.display_mode === 'string' ? raw.display_mode.trim().toLowerCase() : '';
+    const displayMode = CATEGORY_DISPLAY_MODES.has(displayModeRaw) ? displayModeRaw : '';
+    const iconName = String(raw?.icon_name || '').trim().slice(0, 40);
+    const iconImage = safeAssetUrl(raw?.icon_image || '');
+    const customBadge = String(raw?.custom_badge || '').trim().slice(0, 24);
+    const featured = parseCatBool(raw?.featured, false);
+    const featuredOrder = clampInt(raw?.featured_order, 1, 999, 99);
+    const featuredImage = safeAssetUrl(raw?.featured_image || '');
+    const featuredShowName = parseCatBool(raw?.featured_show_name, true);
+    const rawFeatColor = typeof raw?.featured_text_color === 'string' ? raw.featured_text_color.trim() : '';
+    const featuredTextColor = rawFeatColor && HEX_COLOR_RE.test(rawFeatColor) ? rawFeatColor.toLowerCase() : '';
+    const featuredTextSize = safeFeaturedTextSizeValue(raw?.featured_text_size, 'normal');
+    const featuredTextBold = parseCatBool(raw?.featured_text_bold, false);
+    const item = {
+      id,
+      name,
+      slug,
+      order_index: orderIndex,
+      parent_id: rawParent && rawParent !== id ? rawParent : null,
+      description,
+      ...(displayMode ? { display_mode: displayMode } : {}),
+      ...(iconName ? { icon_name: iconName } : {}),
+      ...(iconImage ? { icon_image: iconImage } : {}),
+      ...(customBadge ? { custom_badge: customBadge } : {}),
+      featured,
+      featured_order: featuredOrder,
+      ...(featuredImage ? { featured_image: featuredImage } : {}),
+      featured_show_name: featuredShowName,
+      ...(featuredTextColor ? { featured_text_color: featuredTextColor } : {}),
+      featured_text_size: featuredTextSize,
+      featured_text_bold: featuredTextBold,
+    };
+    rawClean.push(item);
   }
-  return out;
+  const byId = new Map(rawClean.map((c) => [c.id, c]));
+  // Prevent orphan parents and multi-level cycles (promote invalid parents to root).
+  for (const cat of rawClean) {
+    if (cat.parent_id && (!byId.has(cat.parent_id) || cat.parent_id === cat.id)) {
+      cat.parent_id = null;
+    } else if (cat.parent_id) {
+      const parent = byId.get(cat.parent_id);
+      if (parent && parent.parent_id) {
+        cat.parent_id = parent.parent_id === cat.id ? null : parent.parent_id;
+      }
+    }
+  }
+  // Sort deterministically: roots by order_index, each root followed immediately by its children.
+  const roots = rawClean.filter((c) => !c.parent_id).sort((a, b) => a.order_index - b.order_index);
+  const childrenByParent = new Map();
+  for (const c of rawClean) {
+    if (!c.parent_id) continue;
+    const arr = childrenByParent.get(c.parent_id) || [];
+    arr.push(c);
+    childrenByParent.set(c.parent_id, arr);
+  }
+  const ordered = [];
+  for (const root of roots) {
+    ordered.push(root);
+    const kids = (childrenByParent.get(root.id) || []).sort((a, b) => a.order_index - b.order_index);
+    for (const kid of kids) ordered.push(kid);
+  }
+  return ordered;
 }
 
 export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
@@ -403,14 +531,53 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     siteNameSize: safeBrandNameSize(pickBranding('site_name_size', 'siteNameSize'), fallback.siteNameSize || 'normal'),
     siteNameFontStyle: safeFontStyle(pickBranding('site_name_font_style', 'siteNameFontStyle'), fallback.siteNameFontStyle || 'sans'),
     noticeEnabled: parseBool(pickBranding('notice_enabled', 'noticeEnabled'), fallback.noticeEnabled === true),
+    noticeMode: safeNoticeModeValue(pickBranding('notice_mode', 'noticeMode'), fallback.noticeMode || 'text'),
     noticeText: safeClearableText(pickBranding('notice_text', 'noticeText'), fallback.noticeText || '', 300),
+    noticeLink: safeHttpsOnlyUrl(pickBranding('notice_link', 'noticeLink') ?? fallback.noticeLink ?? ''),
+    noticeImageUrl: safeHttpsOnlyUrl(pickBranding('notice_image_url', 'noticeImageUrl') ?? fallback.noticeImageUrl ?? ''),
+    noticeImageWidth: clampInt(pickBranding('notice_image_width', 'noticeImageWidth'), 16, 1200, fallback.noticeImageWidth ?? 120),
+    noticeImageHeight: clampInt(pickBranding('notice_image_height', 'noticeImageHeight'), 16, 160, fallback.noticeImageHeight ?? 32),
     noticeDirection: safeNoticeDir(pickBranding('notice_direction', 'noticeDirection'), fallback.noticeDirection || 'left'),
     noticeSpeed: safeNoticeSpeed(pickBranding('notice_speed', 'noticeSpeed'), fallback.noticeSpeed || 'normal'),
     noticeBgColor: safeHex(pickBranding('notice_bg_color', 'noticeBgColor'), fallback.noticeBgColor || '#0f172a'),
     noticeTextColor: safeHex(pickBranding('notice_text_color', 'noticeTextColor'), fallback.noticeTextColor || '#f8fafc'),
     noticeSize: safeBrandNameSize(pickBranding('notice_size', 'noticeSize'), fallback.noticeSize || 'normal'),
+    noticeFontSize: clampInt(
+      pickBranding('notice_font_size', 'noticeFontSize'),
+      10,
+      28,
+      fallback.noticeFontSize ?? (fallback.noticeSize === 'small' ? 12 : (fallback.noticeSize === 'large' ? 17 : 14)),
+    ),
     noticeBold: parseBool(pickBranding('notice_bold', 'noticeBold'), fallback.noticeBold === true),
+    noticeFontWeight: safeNoticeWeightValue(
+      pickBranding('notice_font_weight', 'noticeFontWeight'),
+      parseBool(pickBranding('notice_bold', 'noticeBold'), fallback.noticeBold === true) ? 700 : (fallback.noticeFontWeight ?? 500),
+    ),
     noticeFontStyle: safeFontStyle(pickBranding('notice_font_style', 'noticeFontStyle'), fallback.noticeFontStyle || 'sans'),
+    categoryDisplayMode: safeCategoryDisplayModeValue(
+      pickBranding('category_display_mode', 'categoryDisplayMode'),
+      fallback.categoryDisplayMode || 'text',
+    ),
+    categoryDesktopMax: clampInt(
+      pickBranding('category_desktop_max', 'categoryDesktopMax'),
+      1,
+      10,
+      fallback.categoryDesktopMax ?? 8,
+    ),
+    categoryMobileMax: clampInt(
+      pickBranding('category_mobile_max', 'categoryMobileMax'),
+      0,
+      4,
+      fallback.categoryMobileMax ?? 3,
+    ),
+    categoryShowNamesDesktop: parseBool(
+      pickBranding('category_show_names_desktop', 'categoryShowNamesDesktop'),
+      fallback.categoryShowNamesDesktop !== false,
+    ),
+    categoryShowNamesMobile: parseBool(
+      pickBranding('category_show_names_mobile', 'categoryShowNamesMobile'),
+      fallback.categoryShowNamesMobile !== false,
+    ),
     postStyle: safePostStyle(pickBranding('post_style', 'postStyle'), fallback.postStyle || 'seamless'),
     edtechCarousel: parseBool(pickBranding('edtech_carousel', 'edtechCarousel'), fallback.edtechCarousel === true),
     footerNote: safeClearableText(input.footerNote, fallback.footerNote, 120),
@@ -912,14 +1079,26 @@ function getThemeDesign(env) {
     siteNameSize: safeBrandNameSize(d.siteNameSize ?? d.site_name_size),
     siteNameFontStyle: safeFontStyleLocal(d.siteNameFontStyle ?? d.site_name_font_style),
     noticeEnabled: parseBool(d.noticeEnabled ?? d.notice_enabled, false),
+    noticeMode: (['text', 'image', 'both'].includes(String(d.noticeMode ?? d.notice_mode ?? 'text').toLowerCase()) ? String(d.noticeMode ?? d.notice_mode).toLowerCase() : 'text'),
     noticeText: String(d.noticeText ?? d.notice_text ?? '').trim().slice(0, 300),
+    noticeLink: (function(u){ try { var p = new URL(String(u || '').trim()); return p.protocol === 'https:' ? p.toString().slice(0, 500) : ''; } catch(e) { return ''; } })(d.noticeLink ?? d.notice_link ?? ''),
+    noticeImageUrl: (function(u){ try { var p = new URL(String(u || '').trim()); return p.protocol === 'https:' ? p.toString().slice(0, 500) : ''; } catch(e) { return ''; } })(d.noticeImageUrl ?? d.notice_image_url ?? ''),
+    noticeImageWidth: Math.max(16, Math.min(1200, Math.trunc(Number(d.noticeImageWidth ?? d.notice_image_width) || 120))),
+    noticeImageHeight: Math.max(16, Math.min(160, Math.trunc(Number(d.noticeImageHeight ?? d.notice_image_height) || 32))),
     noticeDirection: safeNoticeDirLocal(d.noticeDirection ?? d.notice_direction),
     noticeSpeed: safeNoticeSpeedLocal(d.noticeSpeed ?? d.notice_speed),
     noticeBgColor: safeColor(d.noticeBgColor ?? d.notice_bg_color, '#0f172a'),
     noticeTextColor: safeColor(d.noticeTextColor ?? d.notice_text_color, '#f8fafc'),
     noticeSize: safeBrandNameSize(d.noticeSize ?? d.notice_size),
+    noticeFontSize: Math.max(10, Math.min(28, Math.trunc(Number(d.noticeFontSize ?? d.notice_font_size) || ((d.noticeSize ?? d.notice_size) === 'small' ? 12 : ((d.noticeSize ?? d.notice_size) === 'large' ? 17 : 14))))),
     noticeBold: parseBool(d.noticeBold ?? d.notice_bold, false),
+    noticeFontWeight: ([400, 500, 600, 700, 800].includes(Math.trunc(Number(d.noticeFontWeight ?? d.notice_font_weight))) ? Math.trunc(Number(d.noticeFontWeight ?? d.notice_font_weight)) : (parseBool(d.noticeBold ?? d.notice_bold, false) ? 700 : 500)),
     noticeFontStyle: safeFontStyleLocal(d.noticeFontStyle ?? d.notice_font_style),
+    categoryDisplayMode: (['text', 'icon', 'image', 'icon_text', 'image_text'].includes(String(d.categoryDisplayMode ?? d.category_display_mode ?? 'text').toLowerCase()) ? String(d.categoryDisplayMode ?? d.category_display_mode).toLowerCase() : 'text'),
+    categoryDesktopMax: Math.max(1, Math.min(10, Math.trunc(Number(d.categoryDesktopMax ?? d.category_desktop_max) || 8))),
+    categoryMobileMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && v !== '' && v !== undefined && v !== null ? Math.max(0, Math.min(4, n)) : 3; })(d.categoryMobileMax ?? d.category_mobile_max),
+    categoryShowNamesDesktop: parseBool(d.categoryShowNamesDesktop ?? d.category_show_names_desktop, true),
+    categoryShowNamesMobile: parseBool(d.categoryShowNamesMobile ?? d.category_show_names_mobile, true),
     postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     edtechCarousel: parseBool(d.edtechCarousel ?? d.edtech_carousel, false),
     footerNote: d.footerNote || '',
@@ -1571,12 +1750,118 @@ function renderLayout(options) {
     .map((item) => '<a class="social-link" href="' + escHtml(safeUrl(item.url)) + '" rel="noopener noreferrer">' + escHtml(item.label) + '</a>')
     .join('');
 
-  const catsHtml = design.categories.length
-    ? '<nav class="cats" aria-label="Categories">'
-      + '<a class="cat' + (activeCat ? '' : ' active') + '" href="/">All</a>'
-      + design.categories.map((cat) => '<a class="cat' + (activeCat === cat.id ? ' active' : '')
-        + '" href="/category/' + encodeURIComponent(cat.id) + '">' + escHtml(cat.name) + '</a>').join('')
+  const allCats = Array.isArray(design.categories) ? design.categories : [];
+  const rootCats = allCats.filter((c) => c && !c.parent_id).sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+  const subMap = {};
+  for (let ci = 0; ci < allCats.length; ci += 1) {
+    const sc = allCats[ci];
+    if (sc && sc.parent_id) {
+      if (!subMap[sc.parent_id]) subMap[sc.parent_id] = [];
+      subMap[sc.parent_id].push(sc);
+    }
+  }
+  const catDesktopMax = Math.max(1, Math.min(10, Math.trunc(Number(design.categoryDesktopMax) || 8)));
+  const catMobileMax = Math.max(0, Math.min(4, Number.isFinite(Number(design.categoryMobileMax)) ? Math.trunc(Number(design.categoryMobileMax)) : 3));
+  const catGlobalMode = String(design.categoryDisplayMode || 'text').toLowerCase();
+  const catShowDesktop = design.categoryShowNamesDesktop !== false;
+  const catShowMobile = design.categoryShowNamesMobile !== false;
+  const renderCatInner = (cat) => {
+    const mode = ['text', 'icon', 'image', 'icon_text', 'image_text'].includes(String(cat.display_mode || '').toLowerCase())
+      ? String(cat.display_mode).toLowerCase()
+      : catGlobalMode;
+    const imgUrl = safeHttpOrRelativeUrl(cat.icon_image || '');
+    const iconTxt = String(cat.icon_name || '').trim();
+    const hasImg = Boolean(imgUrl);
+    const hasIcon = Boolean(iconTxt) && !/^[A-Za-z]+Open$|^BookOpen$/.test(iconTxt);
+    let media = '';
+    let showText = true;
+    if (mode === 'image' && hasImg) {
+      media = '<img class="cat-img" src="' + escHtml(imgUrl) + '" alt="' + escHtml(cat.name) + '" />';
+      showText = false;
+    } else if (mode === 'image_text' && hasImg) {
+      media = '<img class="cat-img" src="' + escHtml(imgUrl) + '" alt="" />';
+      showText = true;
+    } else if (mode === 'icon' && hasIcon) {
+      media = '<span class="cat-ico" aria-hidden="true">' + escHtml(iconTxt) + '</span>';
+      showText = false;
+    } else if (mode === 'icon_text' && hasIcon) {
+      media = '<span class="cat-ico" aria-hidden="true">' + escHtml(iconTxt) + '</span>';
+      showText = true;
+    } else if (hasImg && (mode === 'icon' || mode === 'icon_text')) {
+      media = '<img class="cat-img" src="' + escHtml(imgUrl) + '" alt="" />';
+      showText = mode === 'icon_text';
+    }
+    const labelCls = 'cat-label' + (!catShowDesktop ? ' hide-dt' : '') + (!catShowMobile ? ' hide-mb' : '');
+    const labelHtml = (showText || (!media)) ? '<span class="' + labelCls + '">' + escHtml(cat.name) + '</span>' : '';
+    const badgeHtml = cat.custom_badge ? '<span class="cat-badge">' + escHtml(cat.custom_badge) + '</span>' : '';
+    return media + labelHtml + badgeHtml;
+  };
+  const catsHtml = rootCats.length
+    ? '<div class="cat-bar-shell' + (catMobileMax === 0 ? ' mob-zero' : '') + '" data-dt-max="' + catDesktopMax + '" data-mb-max="' + catMobileMax + '">'
+      + '<button type="button" class="cat-drawer-btn" id="ncCatDrawerBtn" aria-label="Open categories menu" aria-expanded="false" aria-controls="ncCatDrawer">&#9776;</button>'
+      + '<div class="cat-scroll-wrap">'
+      + (rootCats.length > catDesktopMax ? '<button type="button" class="cat-arrow cat-prev" id="ncCatPrev" aria-label="Scroll categories left">&#8249;</button>' : '')
+      + '<nav class="cats" id="ncCatNav" aria-label="Categories" style="--cat-dt-max:' + catDesktopMax + ';--cat-mb-max:' + catMobileMax + '">'
+      + rootCats.map((cat, idx) => {
+        const subs = (subMap[cat.id] || []).sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+        const isActive = activeCat === cat.id || subs.some((s) => s.id === activeCat);
+        const mobVisCls = idx >= catMobileMax ? ' cat-mob-overflow' : '';
+        const dtVisCls = idx >= catDesktopMax ? ' cat-dt-overflow' : '';
+        const dropHtml = subs.length
+          ? '<div class="cat-drop" role="menu">'
+            + subs.map((s) => '<a class="cat-drop-item' + (activeCat === s.id ? ' active' : '') + '" role="menuitem" href="/category/' + encodeURIComponent(s.id) + '">'
+              + renderCatInner(s) + '</a>').join('')
+            + '</div>'
+          : '';
+        return '<div class="cat-item' + (subs.length ? ' has-sub' : '') + mobVisCls + dtVisCls + '">'
+          + '<a class="cat' + (isActive ? ' active' : '') + '" href="/category/' + encodeURIComponent(cat.id) + '">'
+          + renderCatInner(cat) + (subs.length ? '<span class="cat-caret" aria-hidden="true">&#9662;</span>' : '')
+          + '</a>' + dropHtml + '</div>';
+      }).join('')
       + '</nav>'
+      + (rootCats.length > catDesktopMax ? '<button type="button" class="cat-arrow cat-next" id="ncCatNext" aria-label="Scroll categories right">&#8250;</button>' : '')
+      + '</div></div>'
+      + '<div class="cat-drawer-backdrop" id="ncCatDrawerBackdrop" hidden></div>'
+      + '<aside class="cat-drawer" id="ncCatDrawer" aria-label="All Categories" hidden>'
+      + '<div class="cat-drawer-head"><strong>Categories</strong><button type="button" id="ncCatDrawerClose" class="cat-drawer-close" aria-label="Close categories">&times;</button></div>'
+      + '<div class="cat-drawer-list">'
+      + rootCats.map((cat) => {
+        const subs = (subMap[cat.id] || []).sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+        if (!subs.length) {
+          return '<a class="cat-drawer-link' + (activeCat === cat.id ? ' active' : '') + '" href="/category/' + encodeURIComponent(cat.id) + '">' + renderCatInner(cat) + '</a>';
+        }
+        return '<details class="cat-drawer-group"' + (activeCat === cat.id || subs.some((s) => s.id === activeCat) ? ' open' : '') + '>'
+          + '<summary class="cat-drawer-summary"><a href="/category/' + encodeURIComponent(cat.id) + '">' + renderCatInner(cat) + '</a><span class="cat-caret" aria-hidden="true">&#9662;</span></summary>'
+          + '<div class="cat-drawer-subs">'
+          + subs.map((s) => '<a class="cat-drawer-sub' + (activeCat === s.id ? ' active' : '') + '" href="/category/' + encodeURIComponent(s.id) + '">' + renderCatInner(s) + '</a>').join('')
+          + '</div></details>';
+      }).join('')
+      + '</div></aside>'
+    : '';
+  const catBarScript = rootCats.length
+    ? '<script>(function(){'
+      + 'var nav=document.getElementById("ncCatNav"),prev=document.getElementById("ncCatPrev"),next=document.getElementById("ncCatNext");'
+      + 'if(nav&&prev)prev.addEventListener("click",function(){nav.scrollBy({left:-260,behavior:"smooth"});});'
+      + 'if(nav&&next)next.addEventListener("click",function(){nav.scrollBy({left:260,behavior:"smooth"});});'
+      + 'var btn=document.getElementById("ncCatDrawerBtn"),dr=document.getElementById("ncCatDrawer"),bd=document.getElementById("ncCatDrawerBackdrop"),cl=document.getElementById("ncCatDrawerClose");'
+      + 'function setDr(open){if(!dr||!bd||!btn)return;dr.hidden=!open;bd.hidden=!open;btn.setAttribute("aria-expanded",open?"true":"false");document.body.style.overflow=open?"hidden":"";}'
+      + 'if(btn)btn.addEventListener("click",function(){setDr(dr.hidden);});'
+      + 'if(cl)cl.addEventListener("click",function(){setDr(false);});'
+      + 'if(bd)bd.addEventListener("click",function(){setDr(false);});'
+      + 'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&dr&&!dr.hidden)setDr(false);});'
+      + 'var items=document.querySelectorAll(".cat-item.has-sub");'
+      + 'function placeDrop(it){var d=it.querySelector(".cat-drop");if(!d)return;var r=it.getBoundingClientRect();var left=Math.max(8,Math.min(r.left,window.innerWidth-Math.max(196,d.offsetWidth||196)-8));d.style.left=left+"px";d.style.top=(r.bottom+4)+"px";}'
+      + 'function closeDrops(except){items.forEach(function(o){if(o!==except)o.classList.remove("open");});}'
+      + 'items.forEach(function(it){'
+      + 'it.addEventListener("mouseenter",function(){if(window.innerWidth>640){placeDrop(it);}});'
+      + 'it.addEventListener("focusin",function(){if(window.innerWidth>640){placeDrop(it);}});'
+      + 'var a=it.querySelector(".cat");if(!a)return;'
+      + 'a.addEventListener("click",function(){if(window.innerWidth>640){closeDrops(it);placeDrop(it);}});'
+      + '});'
+      + 'if(nav)nav.addEventListener("scroll",function(){closeDrops();},{passive:true});'
+      + 'window.addEventListener("resize",function(){closeDrops();});'
+      + 'document.addEventListener("click",function(e){if(!e.target||!e.target.closest||!e.target.closest(".cat-item.has-sub"))closeDrops();});'
+      + '})();</script>'
     : '';
 
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
@@ -1622,10 +1907,42 @@ function renderLayout(options) {
     + 'main{flex:1 0 auto;padding:32px 0}'
     + '.hero{margin-bottom:26px;animation:nc-fade-up .45s cubic-bezier(.22,.61,.36,1) both}'
     + '.hero h1{margin:0 0 8px;font-size:clamp(1.6rem,3vw,2.4rem)}.hero p{margin:0;opacity:.75}'
-    + '.cats{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}'
-    + '.cat{padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.85;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
-    + '.cat:hover{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
+    + '.cat-bar-shell{display:flex;align-items:center;gap:8px;margin-bottom:20px;position:relative;z-index:25}'
+    + '.cat-scroll-wrap{display:flex;align-items:center;gap:6px;flex:1;min-width:0;position:relative}'
+    + '.cats{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex:1;min-width:0;padding:4px 0}'
+    + '.cats::-webkit-scrollbar{display:none}'
+    + '.cat-item{position:relative;flex:0 0 auto;scroll-snap-align:start}'
+    + '.cat{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.88;white-space:nowrap;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
+    + '.cat:hover,.cat-item:hover>.cat{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
+    + '.cat-img{width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0}'
+    + '.cat-ico{font-size:1rem;line-height:1;flex-shrink:0}'
+    + '.cat-badge{font-size:.62rem;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,.2);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}'
+    + '.cat-caret{font-size:.7rem;opacity:.65;margin-left:2px}'
+    + '.cat-drop{display:none;position:fixed;left:0;top:0;min-width:190px;padding:6px;border-radius:10px;background:var(--card);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 32px rgba(0,0,0,.4);z-index:80;flex-direction:column;gap:2px}'
+    + '.cat-item.has-sub:hover .cat-drop,.cat-item.has-sub:focus-within .cat-drop,.cat-item.has-sub.open .cat-drop{display:flex}'
+    + '.cat-drop-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;font-size:.86rem;color:var(--text);text-decoration:none;white-space:nowrap}'
+    + '.cat-drop-item:hover,.cat-drop-item.active{background:rgba(255,255,255,.08);color:var(--primary)}'
+    + '.cat-arrow{width:28px;height:28px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:var(--card);color:var(--text);font-size:1.1rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}'
+    + '.cat-arrow:hover{border-color:var(--primary);color:var(--primary)}'
+    + '.cat-drawer-btn{display:none;width:36px;height:36px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:var(--text);font-size:1.15rem;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}'
+    + '.cat-drawer-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9990}'
+    + '.cat-drawer-backdrop[hidden]{display:none}'
+    + '.cat-drawer{position:fixed;top:0;left:0;bottom:0;width:min(300px,84vw);background:var(--card);border-right:1px solid rgba(255,255,255,.14);z-index:9991;display:flex;flex-direction:column;padding:16px;overflow-y:auto;box-shadow:12px 0 36px rgba(0,0,0,.45)}'
+    + '.cat-drawer[hidden]{display:none}'
+    + '.cat-drawer-head{display:flex;align-items:center;justify-content:space-between;padding-bottom:12px;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,.12)}'
+    + '.cat-drawer-close{background:transparent;border:0;color:var(--text);font-size:1.5rem;line-height:1;cursor:pointer;padding:2px 6px}'
+    + '.cat-drawer-list{display:flex;flex-direction:column;gap:4px}'
+    + '.cat-drawer-link,.cat-drawer-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:8px;font-size:.92rem;color:var(--text);text-decoration:none;cursor:pointer;list-style:none}'
+    + '.cat-drawer-summary::-webkit-details-marker{display:none}'
+    + '.cat-drawer-summary a{display:flex;align-items:center;gap:6px;flex:1;color:inherit;text-decoration:none}'
+    + '.cat-drawer-link:hover,.cat-drawer-summary:hover,.cat-drawer-link.active{background:rgba(255,255,255,.08);color:var(--primary)}'
+    + '.cat-drawer-subs{display:flex;flex-direction:column;gap:2px;padding:2px 0 6px 18px}'
+    + '.cat-drawer-sub{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:7px;font-size:.86rem;color:var(--text);opacity:.88;text-decoration:none}'
+    + '.cat-drawer-sub:hover,.cat-drawer-sub.active{background:rgba(255,255,255,.08);color:var(--primary);opacity:1}'
+    + '.hide-dt{display:none}'
+    + '@media (min-width:641px){.hide-mb{display:inline}.cat-mob-overflow{display:block}}'
+    + '@media (max-width:640px){.hide-dt{display:inline}.hide-mb{display:none}.cat-drawer-btn{display:inline-flex}.cat-arrow,.cat-drop{display:none!important}.cat-mob-overflow{display:none}.cat-bar-shell.mob-zero .cat-scroll-wrap{display:none}}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
@@ -1921,17 +2238,33 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '<header><div class="wrap nav' + navPosClass + '">' + brandHtml
     + '<nav class="row">' + orderHtml + authHeaderAction + '</nav></div></header>'
     + ((() => {
+      if (!design.noticeEnabled) return '';
+      const mode = ['text', 'image', 'both'].includes(String(design.noticeMode || 'text').toLowerCase()) ? String(design.noticeMode).toLowerCase() : 'text';
       const nt = String(design.noticeText || '').trim();
-      if (!design.noticeEnabled || !nt) return '';
+      const rawImg = String(design.noticeImageUrl || '').trim();
+      let safeImg = '';
+      try { const p = new URL(rawImg); if (p.protocol === 'https:') safeImg = p.toString(); } catch (e) {}
+      const rawLink = String(design.noticeLink || '').trim();
+      let safeLnk = '';
+      try { const p = new URL(rawLink); if (p.protocol === 'https:') safeLnk = p.toString(); } catch (e) {}
+      const showText = (mode === 'text' || mode === 'both') && Boolean(nt);
+      const showImg = (mode === 'image' || mode === 'both') && Boolean(safeImg);
+      if (!showText && !showImg) return '';
       const dir = design.noticeDirection === 'right' ? 'right' : 'left';
       const dur = design.noticeSpeed === 'slow' ? '28s' : (design.noticeSpeed === 'fast' ? '10s' : '18s');
       const nBg = HEX_COLOR_RE.test(design.noticeBgColor || '') ? design.noticeBgColor : '#0f172a';
       const nColor = HEX_COLOR_RE.test(design.noticeTextColor || '') ? design.noticeTextColor : '#f8fafc';
-      const nSize = design.noticeSize === 'small' ? '0.8rem' : (design.noticeSize === 'large' ? '1.02rem' : '0.9rem');
-      const nWeight = design.noticeBold ? '700' : '500';
+      const nSizePx = Math.max(10, Math.min(28, Math.trunc(Number(design.noticeFontSize) || (design.noticeSize === 'small' ? 12 : (design.noticeSize === 'large' ? 17 : 14)))));
+      const nWeight = [400, 500, 600, 700, 800].includes(Math.trunc(Number(design.noticeFontWeight))) ? Math.trunc(Number(design.noticeFontWeight)) : (design.noticeBold ? 700 : 500);
       const nFont = fontStackFor(design.noticeFontStyle);
-      const item = '<span class="notice-item">' + escHtml(nt) + '</span>';
-      return '<div class="notice-bar" role="region" aria-label="Announcement" style="background:' + nBg + ';color:' + nColor + ';font-size:' + nSize + ';font-weight:' + nWeight + ';font-family:' + escHtml(nFont) + ';--notice-dur:' + dur + '">'
+      const imgW = Math.max(16, Math.min(1200, Math.trunc(Number(design.noticeImageWidth) || 120)));
+      const imgH = Math.max(16, Math.min(160, Math.trunc(Number(design.noticeImageHeight) || 32)));
+      const imgHtml = showImg ? '<img class="notice-img" src="' + escHtml(safeImg) + '" alt="' + escHtml(nt || 'Announcement') + '" style="max-width:' + imgW + 'px;height:' + imgH + 'px;object-fit:contain;vertical-align:middle" />' : '';
+      const txtHtml = showText ? '<span>' + escHtml(nt) + '</span>' : '';
+      const inner = imgHtml + (showImg && showText ? ' ' : '') + txtHtml;
+      const itemContent = safeLnk ? '<a href="' + escHtml(safeLnk) + '" rel="noopener noreferrer" style="color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:10px">' + inner + '</a>' : '<span style="display:inline-flex;align-items:center;gap:10px">' + inner + '</span>';
+      const item = '<span class="notice-item">' + itemContent + '</span>';
+      return '<div class="notice-bar" role="region" aria-label="Announcement" style="background:' + nBg + ';color:' + nColor + ';font-size:' + nSizePx + 'px;font-weight:' + nWeight + ';font-family:' + escHtml(nFont) + ';--notice-dur:' + dur + '">'
         + '<div class="notice-track dir-' + dir + '">' + item + item + item + item + '</div></div>';
     })())
     + '<main><div class="wrap">' + catsHtml + body + '</div></main>'
@@ -1943,6 +2276,7 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
       : '')
     + authModalHtml
     + authMenuScript
+    + catBarScript
     + '</body></html>';
 }
 
@@ -2213,11 +2547,23 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + adminColorRow('accountIconBgColor', 'Border / Background Color', design.accountIconBgColor || '')
     + '</div></div>'
 
-    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4. Notice / Marquee Bar</div><div class="grid2">'
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600"><span>4. Notice / Marquee Bar</span><span class="muted" style="font-size:.74rem">Auto-collapses when empty or OFF</span></div><div class="grid2">'
     + '<div><label>Enable Notice Bar</label><select name="noticeEnabled">'
     + '<option value="false"' + (design.noticeEnabled !== true ? ' selected' : '') + '>OFF (Hidden)</option>'
-    + '<option value="true"' + (design.noticeEnabled === true ? ' selected' : '') + '>ON (Below Header)</option></select></div>'
+    + '<option value="true"' + (design.noticeEnabled === true ? ' selected' : '') + '>ON (Above Category Bar)</option></select></div>'
+    + '<div><label>Notice Mode</label><select name="noticeMode">'
+    + '<option value="text"' + ((design.noticeMode || 'text') === 'text' ? ' selected' : '') + '>Text only</option>'
+    + '<option value="image"' + (design.noticeMode === 'image' ? ' selected' : '') + '>Image only</option>'
+    + '<option value="both"' + (design.noticeMode === 'both' ? ' selected' : '') + '>Text + Image</option></select></div>'
     + '<div><label>Notice Text <button type="button" class="btn-ghost" data-clear-input="noticeText" style="padding:1px 7px;font-size:.72rem;margin-left:6px">Clear</button></label><input name="noticeText" value="' + escHtml(design.noticeText || '') + '" placeholder="Empty = bar hidden" /></div>'
+    + '<div><label>Optional Link (https:// only)</label><input name="noticeLink" type="url" value="' + escHtml(design.noticeLink || '') + '" placeholder="https://example.com/offer" /></div>'
+    + '<div><label>Image URL (https:// only)</label><input name="noticeImageUrl" type="url" value="' + escHtml(design.noticeImageUrl || '') + '" placeholder="https://.../banner.png" /></div>'
+    + '<div><label>Image Width (px)</label><input name="noticeImageWidth" type="number" min="16" max="1200" value="' + (Number(design.noticeImageWidth) || 120) + '" /></div>'
+    + '<div><label>Image Height (px)</label><input name="noticeImageHeight" type="number" min="16" max="160" value="' + (Number(design.noticeImageHeight) || 32) + '" /></div>'
+    + '<div><label>Font Size (px)</label><input name="noticeFontSize" type="number" min="10" max="28" value="' + (Number(design.noticeFontSize) || 14) + '" /></div>'
+    + '<div><label>Font Weight</label><select name="noticeFontWeight">'
+    + [400, 500, 600, 700, 800].map((w) => '<option value="' + w + '"' + ((Number(design.noticeFontWeight) || (design.noticeBold ? 700 : 500)) === w ? ' selected' : '') + '>' + w + '</option>').join('')
+    + '</select></div>'
     + '<div><label>Direction</label><select name="noticeDirection">'
     + '<option value="left"' + (design.noticeDirection !== 'right' ? ' selected' : '') + '>Right &rarr; Left</option>'
     + '<option value="right"' + (design.noticeDirection === 'right' ? ' selected' : '') + '>Left &rarr; Right</option></select></div>'
@@ -2227,16 +2573,23 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<option value="fast"' + (design.noticeSpeed === 'fast' ? ' selected' : '') + '>Fast</option></select></div>'
     + adminColorRow('noticeBgColor', 'Background Color', design.noticeBgColor || '#0f172a')
     + adminColorRow('noticeTextColor', 'Text Color', design.noticeTextColor || '#f8fafc')
-    + '<div><label>Size</label><select name="noticeSize">'
-    + '<option value="small"' + (design.noticeSize === 'small' ? ' selected' : '') + '>Small</option>'
-    + '<option value="normal"' + (design.noticeSize !== 'small' && design.noticeSize !== 'large' ? ' selected' : '') + '>Normal</option>'
-    + '<option value="large"' + (design.noticeSize === 'large' ? ' selected' : '') + '>Large</option></select></div>'
-    + '<div><label>Bold</label><select name="noticeBold">'
-    + '<option value="false"' + (design.noticeBold !== true ? ' selected' : '') + '>Normal</option>'
-    + '<option value="true"' + (design.noticeBold === true ? ' selected' : '') + '>Bold</option></select></div>'
     + '<div><label>Font Style</label><select name="noticeFontStyle">'
     + ['sans', 'geometric', 'display', 'serif', 'mono'].map((fs) => '<option value="' + fs + '"' + ((design.noticeFontStyle || 'sans') === fs ? ' selected' : '') + '>' + fs.charAt(0).toUpperCase() + fs.slice(1) + '</option>').join('')
     + '</select></div>'
+    + '</div></div>'
+
+    + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">4b. Category Bar Layout</div><div class="grid2">'
+    + '<div><label>Default Display Mode</label><select name="categoryDisplayMode">'
+    + [['text', 'Text only'], ['icon', 'Icon only'], ['image', 'Image only'], ['icon_text', 'Icon + Text'], ['image_text', 'Image + Text']].map((p) => '<option value="' + p[0] + '"' + ((design.categoryDisplayMode || 'text') === p[0] ? ' selected' : '') + '>' + p[1] + '</option>').join('')
+    + '</select></div>'
+    + '<div><label>Desktop Max Visible (1–10)</label><input name="categoryDesktopMax" type="number" min="1" max="10" value="' + Math.max(1, Math.min(10, Number(design.categoryDesktopMax) || 8)) + '" /></div>'
+    + '<div><label>Mobile Max Visible (0–4; 0 = Drawer only)</label><input name="categoryMobileMax" type="number" min="0" max="4" value="' + Math.max(0, Math.min(4, Number.isFinite(Number(design.categoryMobileMax)) ? Number(design.categoryMobileMax) : 3)) + '" /></div>'
+    + '<div><label>Show Names on Desktop</label><select name="categoryShowNamesDesktop">'
+    + '<option value="true"' + (design.categoryShowNamesDesktop !== false ? ' selected' : '') + '>ON</option>'
+    + '<option value="false"' + (design.categoryShowNamesDesktop === false ? ' selected' : '') + '>OFF</option></select></div>'
+    + '<div><label>Show Names on Mobile</label><select name="categoryShowNamesMobile">'
+    + '<option value="true"' + (design.categoryShowNamesMobile !== false ? ' selected' : '') + '>ON</option>'
+    + '<option value="false"' + (design.categoryShowNamesMobile === false ? ' selected' : '') + '>OFF</option></select></div>'
     + '</div></div>'
 
     + '<div style="margin-bottom:12px;padding:12px;border:1px solid rgba(255,255,255,.12);border-radius:10px"><div style="font-weight:600;margin-bottom:8px">5. Layout &amp; Theme</div>'
@@ -2512,15 +2865,22 @@ function updateThemePreview() {
   var lpNotice = document.getElementById('lpNotice');
   if (lpNotice) {
     var nt = form.noticeText ? form.noticeText.value.trim() : '';
+    var nMode = form.noticeMode ? form.noticeMode.value : 'text';
+    var nImg = form.noticeImageUrl ? form.noticeImageUrl.value.trim() : '';
+    var nImgOk = /^https:\/\//i.test(nImg);
     var ne = form.noticeEnabled && form.noticeEnabled.value === 'true';
-    if (ne && nt) {
-      lpNotice.style.display = 'block';
-      lpNotice.textContent = nt;
+    var showT = (nMode === 'text' || nMode === 'both') && Boolean(nt);
+    var showI = (nMode === 'image' || nMode === 'both') && nImgOk;
+    if (ne && (showT || showI)) {
+      lpNotice.style.display = 'flex';
+      lpNotice.style.alignItems = 'center';
+      lpNotice.style.gap = '8px';
+      lpNotice.textContent = showT ? nt : '[Image Notice]';
       lpNotice.style.background = (form.noticeBgColor && form.noticeBgColor.value) || '#0f172a';
       lpNotice.style.color = (form.noticeTextColor && form.noticeTextColor.value) || '#f8fafc';
-      lpNotice.style.fontWeight = (form.noticeBold && form.noticeBold.value === 'true') ? '700' : '500';
-      var nsz = form.noticeSize ? form.noticeSize.value : 'normal';
-      lpNotice.style.fontSize = nsz === 'small' ? '.72rem' : (nsz === 'large' ? '.88rem' : '.78rem');
+      lpNotice.style.fontWeight = (form.noticeFontWeight && form.noticeFontWeight.value) || '500';
+      var nszPx = form.noticeFontSize ? Math.max(10, Math.min(28, Number(form.noticeFontSize.value) || 14)) : 14;
+      lpNotice.style.fontSize = nszPx + 'px';
       lpNotice.style.fontFamily = lpFonts[(form.noticeFontStyle && form.noticeFontStyle.value) || 'sans'] || lpFonts.sans;
     } else {
       lpNotice.style.display = 'none';
@@ -2723,7 +3083,15 @@ document.getElementById('designForm').addEventListener('submit', function (event
   payload.showHeroHeading = payload.showHeroHeading === 'true';
   payload.siteNameBold = payload.siteNameBold !== 'false';
   payload.noticeEnabled = payload.noticeEnabled === 'true';
-  payload.noticeBold = payload.noticeBold === 'true';
+  payload.noticeFontWeight = Number(payload.noticeFontWeight) || 500;
+  payload.noticeBold = payload.noticeFontWeight >= 600;
+  payload.noticeFontSize = Number(payload.noticeFontSize) || 14;
+  payload.noticeImageWidth = Number(payload.noticeImageWidth) || 120;
+  payload.noticeImageHeight = Number(payload.noticeImageHeight) || 32;
+  payload.categoryDesktopMax = Math.max(1, Math.min(10, Number(payload.categoryDesktopMax) || 8));
+  payload.categoryMobileMax = Math.max(0, Math.min(4, Number(payload.categoryMobileMax)));
+  payload.categoryShowNamesDesktop = payload.categoryShowNamesDesktop !== 'false';
+  payload.categoryShowNamesMobile = payload.categoryShowNamesMobile !== 'false';
   payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);
   payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;
   payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);

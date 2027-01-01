@@ -3592,7 +3592,37 @@ export async function handleAdminSaveCategories(request, env) {
   if (check.error) return check.error;
 
   const body = await readJson(request);
-  const categories = sanitizeCategories(body.categories);
+  const rawList = Array.isArray(body.categories) ? body.categories : [];
+  const existingIds = new Set(
+    (Array.isArray(check.site?.design_config?.categories) ? check.site.design_config.categories : [])
+      .map((c) => String(c?.id || c?.slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40))
+      .filter(Boolean),
+  );
+  for (const raw of rawList.slice(0, 50)) {
+    const id = String(raw?.id || raw?.slug || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+    const name = String(raw?.name || '').trim();
+    if (!id || !name) continue;
+    const rawDesc = typeof raw?.description === 'string' ? raw.description : '';
+    if (rawDesc.length > 500) {
+      return json({
+        ok: false,
+        error: 'description_too_long',
+        category_id: id,
+        message: `Category "${name}" description must be 500 characters or fewer.`,
+      }, 400, request, env);
+    }
+    const isNew = !existingIds.has(id);
+    if (isNew && !rawDesc.trim()) {
+      return json({
+        ok: false,
+        error: 'description_required',
+        category_id: id,
+        message: `Category "${name}" requires an SEO description (up to 500 characters).`,
+      }, 400, request, env);
+    }
+  }
+
+  const categories = sanitizeCategories(rawList);
   const design = sanitizeDesign(
     { ...(check.site.design_config || {}), categories },
     DEFAULT_DESIGN,

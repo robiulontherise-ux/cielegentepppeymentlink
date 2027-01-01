@@ -339,7 +339,7 @@ export function ncReorderPosts(site: NcSiteRef | null, category: string, slugs: 
   });
 }
 
-export function ncSaveCategories(site: NcSiteRef | null, categories: Array<{ id: string; name: string }>) {
+export function ncSaveCategories(site: NcSiteRef | null, categories: Array<Record<string, any>>) {
   return ncRequest('/api/nc/v1/admin/categories', { method: 'POST', site, body: { categories } });
 }
 

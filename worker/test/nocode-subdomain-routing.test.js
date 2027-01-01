@@ -873,7 +873,10 @@ test('handleCreateSite 409 retry and POST /api/site/write/nc-sites/:brandCode/re
     assert.equal(cleared.design_config.orderAccessUrl, '');
     assert.equal(cleared.design_config.orderAccessEnabled, false);
     assert.equal(cleared.design_config.primaryColor, '#10b981');
-    assert.deepEqual(cleared.design_config.categories, [{ id: 'courses', name: 'Courses' }]);
+    assert.deepEqual(
+      cleared.design_config.categories.map(({ id, name, slug, order_index, parent_id, description, featured }) => ({ id, name, slug, order_index, parent_id, description, featured })),
+      [{ id: 'courses', name: 'Courses', slug: 'courses', order_index: 1, parent_id: null, description: '', featured: false }],
+    );
     assert.equal(cleared.worker_key, 'existing-secret-worker-key');
     assert.deepEqual(cleared.custom_domains, ['academy.rsg.example']);
     assert.equal(cleared.site_type, 'edtech');
@@ -1067,7 +1070,10 @@ test('handleRedeploySite preserves non-empty design_config fields, keeps plain_t
     assert.equal(saved.design_config.siteName, 'RSG Edu Blog');
     assert.equal(saved.design_config.tagline, 'Real courses & articles');
     assert.equal(saved.design_config.logoUrl, 'https://cdn.example/rsg-logo.png');
-    assert.deepEqual(saved.design_config.categories, [{ id: 'news', name: 'News' }]);
+    assert.deepEqual(
+      saved.design_config.categories.map(({ id, name, slug, order_index, parent_id, description, featured }) => ({ id, name, slug, order_index, parent_id, description, featured })),
+      [{ id: 'news', name: 'News', slug: 'news', order_index: 1, parent_id: null, description: '', featured: false }],
+    );
     assert.ok(brandKv.store.get(`posts_index:${BRAND_CODE}:news`).includes('Welcome Post'));
   } finally {
     globalThis.fetch = origFetch;

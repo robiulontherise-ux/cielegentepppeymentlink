@@ -286,6 +286,7 @@ interface AdminPanelProps {
   onNavigateBrands?: () => void;
   onSaveSiteSettings?: (settings: SiteSettings) => Promise<{ redeployed?: boolean; redeploy_error?: string } | void>;
   onSaveCategory: (category: Category) => Promise<void>;
+  onSaveCategories?: (categories: Category[]) => Promise<void>;
   onDeleteCategory: (categoryId: string) => Promise<void>;
   onSavePost: (post: Post) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
@@ -306,6 +307,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onNavigateBrands,
   onSaveSiteSettings,
   onSaveCategory,
+  onSaveCategories,
   onDeleteCategory,
   onSavePost,
   onDeletePost,
@@ -361,7 +363,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       : 'sans'
   );
   const [noticeEnabled, setNoticeEnabled] = useState<boolean>(siteSettings?.notice_enabled === true);
+  const [noticeMode, setNoticeMode] = useState<'text' | 'image' | 'both'>(
+    siteSettings?.notice_mode === 'image' || siteSettings?.notice_mode === 'both' ? siteSettings.notice_mode : 'text'
+  );
   const [noticeText, setNoticeText] = useState(siteSettings?.notice_text || '');
+  const [noticeLink, setNoticeLink] = useState(siteSettings?.notice_link || '');
+  const [noticeImageUrl, setNoticeImageUrl] = useState(siteSettings?.notice_image_url || '');
+  const [noticeImageWidth, setNoticeImageWidth] = useState<number>(Number(siteSettings?.notice_image_width) || 120);
+  const [noticeImageHeight, setNoticeImageHeight] = useState<number>(Number(siteSettings?.notice_image_height) || 32);
+  const [noticeUploadingImage, setNoticeUploadingImage] = useState(false);
+  const [noticePreviewOpen, setNoticePreviewOpen] = useState(false);
+  const [noticePreviewDevice, setNoticePreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [noticeDirection, setNoticeDirection] = useState<'left' | 'right'>(
     siteSettings?.notice_direction === 'right' ? 'right' : 'left'
   );
@@ -371,11 +383,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [noticeBgColor, setNoticeBgColor] = useState(siteSettings?.notice_bg_color || '#0f172a');
   const [noticeTextColor, setNoticeTextColor] = useState(siteSettings?.notice_text_color || '#f8fafc');
   const [noticeSize, setNoticeSize] = useState(siteSettings?.notice_size || 'normal');
+  const [noticeFontSize, setNoticeFontSize] = useState<number>(
+    Number(siteSettings?.notice_font_size)
+      || (siteSettings?.notice_size === 'small' ? 12 : siteSettings?.notice_size === 'large' ? 17 : 14)
+  );
   const [noticeBold, setNoticeBold] = useState<boolean>(siteSettings?.notice_bold === true);
+  const [noticeFontWeight, setNoticeFontWeight] = useState<400 | 500 | 600 | 700 | 800>(
+    [400, 500, 600, 700, 800].includes(Number(siteSettings?.notice_font_weight))
+      ? (Number(siteSettings!.notice_font_weight) as 400 | 500 | 600 | 700 | 800)
+      : (siteSettings?.notice_bold ? 700 : 500)
+  );
   const [noticeFontStyle, setNoticeFontStyle] = useState<'sans' | 'geometric' | 'display' | 'serif' | 'mono'>(
     siteSettings?.notice_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.notice_font_style)
       ? siteSettings.notice_font_style
       : 'sans'
+  );
+  const [categoryDisplayMode, setCategoryDisplayMode] = useState<'text' | 'icon' | 'image' | 'icon_text' | 'image_text'>(
+    siteSettings?.category_display_mode && ['text', 'icon', 'image', 'icon_text', 'image_text'].includes(siteSettings.category_display_mode)
+      ? siteSettings.category_display_mode
+      : 'text'
+  );
+  const [categoryDesktopMax, setCategoryDesktopMax] = useState<number>(
+    Math.max(1, Math.min(10, Number(siteSettings?.category_desktop_max) || 8))
+  );
+  const [categoryMobileMax, setCategoryMobileMax] = useState<number>(
+    Number.isFinite(Number(siteSettings?.category_mobile_max))
+      ? Math.max(0, Math.min(4, Number(siteSettings!.category_mobile_max)))
+      : 3
+  );
+  const [categoryShowNamesDesktop, setCategoryShowNamesDesktop] = useState<boolean>(
+    siteSettings?.category_show_names_desktop !== false
+  );
+  const [categoryShowNamesMobile, setCategoryShowNamesMobile] = useState<boolean>(
+    siteSettings?.category_show_names_mobile !== false
   );
   const [postStyle, setPostStyle] = useState<'seamless' | 'boxed'>(
     siteSettings?.post_style === 'boxed' ? 'boxed' : 'seamless'
@@ -735,18 +775,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           : 'sans'
       );
       setNoticeEnabled(siteSettings.notice_enabled === true);
+      setNoticeMode(siteSettings.notice_mode === 'image' || siteSettings.notice_mode === 'both' ? siteSettings.notice_mode : 'text');
       setNoticeText(siteSettings.notice_text || '');
+      setNoticeLink(siteSettings.notice_link || '');
+      setNoticeImageUrl(siteSettings.notice_image_url || '');
+      setNoticeImageWidth(Number(siteSettings.notice_image_width) || 120);
+      setNoticeImageHeight(Number(siteSettings.notice_image_height) || 32);
       setNoticeDirection(siteSettings.notice_direction === 'right' ? 'right' : 'left');
       setNoticeSpeed(siteSettings.notice_speed === 'slow' || siteSettings.notice_speed === 'fast' ? siteSettings.notice_speed : 'normal');
       setNoticeBgColor(siteSettings.notice_bg_color || '#0f172a');
       setNoticeTextColor(siteSettings.notice_text_color || '#f8fafc');
       setNoticeSize(siteSettings.notice_size || 'normal');
+      setNoticeFontSize(Number(siteSettings.notice_font_size) || (siteSettings.notice_size === 'small' ? 12 : siteSettings.notice_size === 'large' ? 17 : 14));
       setNoticeBold(siteSettings.notice_bold === true);
+      setNoticeFontWeight(
+        [400, 500, 600, 700, 800].includes(Number(siteSettings.notice_font_weight))
+          ? (Number(siteSettings.notice_font_weight) as 400 | 500 | 600 | 700 | 800)
+          : (siteSettings.notice_bold ? 700 : 500)
+      );
       setNoticeFontStyle(
         siteSettings.notice_font_style && ['sans', 'geometric', 'display', 'serif', 'mono'].includes(siteSettings.notice_font_style)
           ? siteSettings.notice_font_style
           : 'sans'
       );
+      setCategoryDisplayMode(
+        siteSettings.category_display_mode && ['text', 'icon', 'image', 'icon_text', 'image_text'].includes(siteSettings.category_display_mode)
+          ? siteSettings.category_display_mode
+          : 'text'
+      );
+      setCategoryDesktopMax(Math.max(1, Math.min(10, Number(siteSettings.category_desktop_max) || 8)));
+      setCategoryMobileMax(
+        Number.isFinite(Number(siteSettings.category_mobile_max))
+          ? Math.max(0, Math.min(4, Number(siteSettings.category_mobile_max)))
+          : 3
+      );
+      setCategoryShowNamesDesktop(siteSettings.category_show_names_desktop !== false);
+      setCategoryShowNamesMobile(siteSettings.category_show_names_mobile !== false);
       setPostStyle(siteSettings.post_style === 'boxed' ? 'boxed' : 'seamless');
       setEdtechCarousel(siteSettings.edtech_carousel === true);
       setFooterNote(siteSettings.footer_note || '');
@@ -825,14 +889,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       site_name_size: siteNameSize,
       site_name_font_style: siteNameFontStyle,
       notice_enabled: noticeEnabled,
+      notice_mode: noticeMode,
       notice_text: noticeText.trim(),
+      notice_link: /^https:\/\//i.test(noticeLink.trim()) ? noticeLink.trim() : '',
+      notice_image_url: /^https:\/\//i.test(noticeImageUrl.trim()) ? noticeImageUrl.trim() : '',
+      notice_image_width: Math.max(16, Math.min(1200, Math.round(Number(noticeImageWidth) || 120))),
+      notice_image_height: Math.max(16, Math.min(160, Math.round(Number(noticeImageHeight) || 32))),
       notice_direction: noticeDirection,
       notice_speed: noticeSpeed,
       notice_bg_color: noticeBgColor,
       notice_text_color: noticeTextColor,
       notice_size: noticeSize,
-      notice_bold: noticeBold,
+      notice_font_size: Math.max(10, Math.min(28, Math.round(Number(noticeFontSize) || 14))),
+      notice_bold: noticeFontWeight >= 600,
+      notice_font_weight: noticeFontWeight,
       notice_font_style: noticeFontStyle,
+      category_display_mode: categoryDisplayMode,
+      category_desktop_max: Math.max(1, Math.min(10, Math.round(Number(categoryDesktopMax) || 8))),
+      category_mobile_max: Math.max(0, Math.min(4, Math.round(Number(categoryMobileMax)))),
+      category_show_names_desktop: categoryShowNamesDesktop,
+      category_show_names_mobile: categoryShowNamesMobile,
       post_style: postStyle,
       edtech_carousel: edtechCarousel,
       primary_color: primaryColor,
@@ -1252,8 +1328,19 @@ ${defaultHomeContent}`
   const [catOrder, setCatOrder] = useState(1);
   const [catDesc, setCatDesc] = useState('');
   const [catParentId, setCatParentId] = useState<string | null>(null);
+  const [catDisplayMode, setCatDisplayMode] = useState<'' | 'text' | 'icon' | 'image' | 'icon_text' | 'image_text'>('');
+  const [catIconName, setCatIconName] = useState('');
   const [catIconImage, setCatIconImage] = useState('');
   const [catCustomBadge, setCatCustomBadge] = useState('');
+  const [catFeatured, setCatFeatured] = useState(false);
+  const [catFeaturedOrder, setCatFeaturedOrder] = useState(1);
+  const [catFeaturedImage, setCatFeaturedImage] = useState('');
+  const [catFeaturedShowName, setCatFeaturedShowName] = useState(true);
+  const [catFeaturedTextColor, setCatFeaturedTextColor] = useState('');
+  const [catFeaturedTextSize, setCatFeaturedTextSize] = useState<'small' | 'normal' | 'large'>('normal');
+  const [catFeaturedTextBold, setCatFeaturedTextBold] = useState(false);
+  const [catFormError, setCatFormError] = useState('');
+  const [catUploadingField, setCatUploadingField] = useState<'icon' | 'featured' | null>(null);
 
   const showNotice = (msg: string) => {
     setStatusNotice(msg);
@@ -2081,30 +2168,143 @@ ${effectiveContent}`
     }
   };
 
+  const resetCategoryForm = () => {
+    setEditingCategory(null);
+    setCatName('');
+    setCatSlug('');
+    setCatOrder(categories.filter((c) => !c.parent_id).length + 1);
+    setCatDesc('');
+    setCatParentId(null);
+    setCatDisplayMode('');
+    setCatIconName('');
+    setCatIconImage('');
+    setCatCustomBadge('');
+    setCatFeatured(false);
+    setCatFeaturedOrder(1);
+    setCatFeaturedImage('');
+    setCatFeaturedShowName(true);
+    setCatFeaturedTextColor('');
+    setCatFeaturedTextSize('normal');
+    setCatFeaturedTextBold(false);
+    setCatFormError('');
+  };
+
+  const handleUploadCategoryAsset = async (field: 'icon' | 'featured', file: File) => {
+    if (!siteSettings || !ncIsSiteConfigured(siteSettings as any)) {
+      setCatFormError('Image upload requires a connected site. Paste a safe https:// URL instead.');
+      return;
+    }
+    setCatUploadingField(field);
+    setCatFormError('');
+    try {
+      const up = await ncUploadFile(siteSettings as any, file);
+      const url = String((up?.data as any)?.url || '');
+      if (up.ok && /^https:\/\//i.test(url)) {
+        if (field === 'icon') setCatIconImage(url);
+        else setCatFeaturedImage(url);
+        showNotice('Image uploaded!');
+      } else {
+        setCatFormError((up?.data as any)?.message || 'Upload failed. Paste an https:// URL.');
+      }
+    } catch (err: any) {
+      setCatFormError(err?.message || 'Upload failed.');
+    } finally {
+      setCatUploadingField(null);
+    }
+  };
+
   const handleSaveCategoryForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catName.trim()) return;
+    setCatFormError('');
+    if (!catName.trim()) {
+      setCatFormError('Category name is required.');
+      return;
+    }
+    const cleanDesc = catDesc.trim();
+    if (catDesc.length > 500) {
+      setCatFormError('SEO Description cannot exceed 500 characters.');
+      return;
+    }
+    // Require non-empty SEO description on new categories (keep legacy blank records editable cleanly).
+    const isNew = !editingCategory;
+    if (isNew && !cleanDesc) {
+      setCatFormError('SEO Description is required for new categories (up to 500 characters).');
+      return;
+    }
+    if (editingCategory && editingCategory.description?.trim() && !cleanDesc) {
+      setCatFormError('SEO Description cannot be cleared once set.');
+      return;
+    }
 
     const newCat: Category = {
       id: editingCategory?.id || `cat-${Date.now()}`,
       name: catName.trim(),
-      slug: catSlug.trim() || catName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      order_index: Number(catOrder),
-      description: catDesc.trim(),
-      icon_name: 'BookOpen',
+      slug: (catSlug.trim() || catName.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/^-+|-+$/g, ''),
+      order_index: Math.max(1, Number(catOrder) || 1),
+      description: cleanDesc.slice(0, 500),
+      icon_name: catIconName.trim() || undefined,
       icon_image: catIconImage.trim() || undefined,
       custom_badge: catCustomBadge.trim() || undefined,
       parent_id: catParentId || null,
+      display_mode: catDisplayMode || undefined,
+      featured: catFeatured,
+      featured_order: Math.max(1, Math.min(999, Math.round(Number(catFeaturedOrder) || 1))),
+      featured_image: catFeaturedImage.trim() || undefined,
+      featured_show_name: catFeaturedShowName,
+      featured_text_color: /^#[0-9a-fA-F]{3,8}$/.test(catFeaturedTextColor.trim()) ? catFeaturedTextColor.trim() : undefined,
+      featured_text_size: catFeaturedTextSize,
+      featured_text_bold: catFeaturedTextBold,
     };
 
     await onSaveCategory(newCat);
-    setEditingCategory(null);
-    setCatName('');
-    setCatSlug('');
-    setCatDesc('');
-    setCatIconImage('');
-    setCatCustomBadge('');
+    resetCategoryForm();
     showNotice('Navbar category updated successfully!');
+  };
+
+  // Moves a root category left/right WITH all of its sub-categories coupled underneath it,
+  // or moves a sub-category within its parent group.
+  const handleMoveCategory = async (cat: Category, dir: -1 | 1) => {
+    const roots = categories
+      .filter((c) => !c.parent_id)
+      .slice()
+      .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+    const kidsOf = (pid: string) =>
+      categories
+        .filter((c) => c.parent_id === pid)
+        .slice()
+        .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+
+    let nextOrdered: Category[] = [];
+    if (!cat.parent_id) {
+      const idx = roots.findIndex((r) => r.id === cat.id);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= roots.length) return;
+      const moved = roots.slice();
+      const [item] = moved.splice(idx, 1);
+      moved.splice(targetIdx, 0, item);
+      for (const r of moved) {
+        nextOrdered.push(r, ...kidsOf(r.id));
+      }
+    } else {
+      const pid = cat.parent_id;
+      const siblings = kidsOf(pid);
+      const idx = siblings.findIndex((s) => s.id === cat.id);
+      const targetIdx = idx + dir;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= siblings.length) return;
+      const moved = siblings.slice();
+      const [item] = moved.splice(idx, 1);
+      moved.splice(targetIdx, 0, item);
+      for (const r of roots) {
+        nextOrdered.push(r, ...(r.id === pid ? moved : kidsOf(r.id)));
+      }
+    }
+    const reindexed = nextOrdered.map((c, i) => ({ ...c, order_index: i + 1 }));
+    if (onSaveCategories) {
+      await onSaveCategories(reindexed);
+    } else {
+      for (const c of reindexed) await onSaveCategory(c);
+    }
+    showNotice('Category order updated.');
   };
 
   return (
@@ -2536,212 +2736,564 @@ ${effectiveContent}`
 
         {/* TAB 2: DYNAMIC NAVBAR CATEGORY MANAGER */}
         {activeTab === 'categories' && (
-          <div className="grid lg:grid-cols-3 gap-6">
-            {/* Category Form */}
-            <div className="lg:col-span-1 bg-slate-900 border border-slate-800 rounded-2xl p-5 h-fit">
-              <h3 className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                <Layers className="w-4 h-4 text-indigo-400" />
-                {editingCategory ? 'Edit Navbar Category' : 'Add New Category'}
-              </h3>
-              <p className="text-xs text-slate-400 mb-4">
-                Instantly updates the website header navigation menu and category filtering.
-              </p>
-
-              <form onSubmit={handleSaveCategoryForm} className="space-y-3">
+          <div className="space-y-6">
+            {/* Category Bar Layout Settings */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Category Name</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. SSC, HSC, Admission"
-                    value={catName}
-                    onChange={(e) => {
-                      setCatName(e.target.value);
-                      if (!editingCategory) {
-                        setCatSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-                      }
+                  <h3 className="text-sm font-bold text-white">Category Bar Layout &amp; Responsive Controls</h3>
+                  <p className="text-xs text-slate-400">
+                    The forced &ldquo;All&rdquo; pill is removed — clicking your logo/brand returns visitors to all items.
+                  </p>
+                </div>
+                {onSaveSiteSettings && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onSaveSiteSettings(buildSettingsPayload());
+                      showNotice('Category Bar layout saved!');
                     }}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">URL Slug</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. science-batch"
-                    value={catSlug}
-                    onChange={(e) => setCatSlug(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Parent Category (Optional)</label>
-                  <select
-                    value={catParentId || ''}
-                    onChange={(e) => setCatParentId(e.target.value || null)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500 mb-3"
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
-                    <option value="">None (Main Category)</option>
-                    {categories.filter(c => !c.parent_id && c.id !== editingCategory?.id).map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Save Layout Settings</span>
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Default Display Mode</label>
+                  <select
+                    value={categoryDisplayMode}
+                    onChange={(e) => setCategoryDisplayMode(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                  >
+                    <option value="text">Text only</option>
+                    <option value="icon">Icon only</option>
+                    <option value="image">Image only</option>
+                    <option value="icon_text">Icon + Text</option>
+                    <option value="image_text">Image + Text</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Navbar Display Order</label>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Desktop Max Visible (1–10)</label>
                   <input
                     type="number"
-                    min="1"
-                    max="99"
-                    value={catOrder}
-                    onChange={(e) => setCatOrder(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    min={1}
+                    max={10}
+                    value={categoryDesktopMax}
+                    onChange={(e) => setCategoryDesktopMax(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
                 </div>
-
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Category Icon or Image URL (Optional)
-                  </label>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Mobile Max Visible (0–4)</label>
                   <input
-                    type="url"
-                    placeholder="e.g. https://.../baby-icon.png or dress-icon.svg"
-                    value={catIconImage}
-                    onChange={(e) => setCatIconImage(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    type="number"
+                    min={0}
+                    max={4}
+                    value={categoryMobileMax}
+                    onChange={(e) => setCategoryMobileMax(Math.max(0, Math.min(4, Number(e.target.value))))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
-                  <p className="text-[10px] text-slate-500 mt-1">
-                    {tGuide(
-                      'বাচ্চাদের বা মেয়েদের পোশাক ইত্যাদির ছোট আইকন/ছবি দেওয়ার জন্য',
-                      'Optional small icon or image for categories like kids or women wear.',
-                    )}
-                  </p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">0 = Hide row, all in left &equiv; drawer</p>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Custom Badge or Sticker Tag (Optional)
-                  </label>
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer self-end h-[38px]">
+                  <span className="text-xs text-slate-200">Desktop Names</span>
                   <input
-                    type="text"
-                    placeholder="e.g. HOT, NEW, 50% OFF, বা স্পেশাল ব্যাজ"
-                    value={catCustomBadge}
-                    onChange={(e) => setCatCustomBadge(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    type="checkbox"
+                    checked={categoryShowNamesDesktop}
+                    onChange={(e) => setCategoryShowNamesDesktop(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Description</label>
-                  <textarea
-                    rows={2}
-                    placeholder="Short description for category..."
-                    value={catDesc}
-                    onChange={(e) => setCatDesc(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                </label>
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer self-end h-[38px]">
+                  <span className="text-xs text-slate-200">Mobile Names</span>
+                  <input
+                    type="checkbox"
+                    checked={categoryShowNamesMobile}
+                    onChange={(e) => setCategoryShowNamesMobile(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
                   />
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  {editingCategory && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingCategory(null);
-                        setCatName('');
-                        setCatSlug('');
-                        setCatDesc('');
-                        setCatIconImage('');
-                        setCatCustomBadge('');
-                      }}
-                      className="w-1/3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs hover:bg-slate-700"
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    className="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{editingCategory ? 'Update Category' : 'Save to Navbar'}</span>
-                  </button>
-                </div>
-          </form>
+                </label>
+              </div>
             </div>
 
-            {/* Categories List */}
-            <div className="lg:col-span-2 space-y-3">
-              <div className="flex items-center justify-between mb-1">
-                <h3 className="text-sm font-bold text-white">Active Navbar Links ({categories.length})</h3>
-                <span className="text-xs text-slate-400">Order by Index</span>
-              </div>
+            <div className="grid lg:grid-cols-12 gap-6">
+              {/* Category Form */}
+              <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 h-fit">
+                <h3 className="text-sm font-bold text-white mb-1 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-indigo-400" />
+                  {editingCategory ? 'Edit Navbar Category' : 'Add New Category'}
+                </h3>
+                <p className="text-xs text-slate-400 mb-4">
+                  Instantly updates your top navigation bar, mobile drawer, and Featured Categories settings.
+                </p>
 
-              {categories.map((cat) => (
-                <div
-                  key={cat.id}
-                  className="p-4 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3">
-                    {cat.icon_image ? (
-                      <img src={cat.icon_image} alt={cat.name} className="w-9 h-9 rounded-lg object-cover bg-slate-950 border border-slate-800 shrink-0" />
-                    ) : (
-                      <span className="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0">
-                        {cat.order_index}
-                      </span>
-                    )}
+                <form onSubmit={handleSaveCategoryForm} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <h4 className="text-sm font-bold text-white">{cat.name}</h4>
-                        {cat.custom_badge && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                            {cat.custom_badge}
-                          </span>
-                        )}
-                        <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                          /{cat.slug}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-400">{cat.description || 'No description provided.'}</p>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Category Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Organic Honey, Gadgets"
+                        value={catName}
+                        onChange={(e) => {
+                          setCatName(e.target.value);
+                          if (!editingCategory) {
+                            setCatSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+                          }
+                        }}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">URL Slug *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. organic-honey"
+                        value={catSlug}
+                        onChange={(e) => setCatSlug(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
+                      />
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => {
-                        setEditingCategory(cat);
-                        setCatName(cat.name);
-                        setCatSlug(cat.slug);
-                        setCatOrder(cat.order_index);
-                        setCatDesc(cat.description || '');
-                        setCatParentId(cat.parent_id || null);
-                        setCatIconImage(cat.icon_image || '');
-                        setCatCustomBadge(cat.custom_badge || '');
-                      }}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs"
-                      title="Edit Category"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
-                    </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Parent Category (Optional)</label>
+                      <select
+                        value={catParentId || ''}
+                        onChange={(e) => setCatParentId(e.target.value || null)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">None (Main Category)</option>
+                        {categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id).map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Display Order</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="99"
+                        value={catOrder}
+                        onChange={(e) => setCatOrder(Number(e.target.value))}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Top Bar Display Mode</label>
+                      <select
+                        value={catDisplayMode}
+                        onChange={(e) => setCatDisplayMode(e.target.value as any)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                      >
+                        <option value="">Use Global Default ({categoryDisplayMode})</option>
+                        <option value="text">Text only</option>
+                        <option value="icon">Icon only</option>
+                        <option value="image">Image only</option>
+                        <option value="icon_text">Icon + Text</option>
+                        <option value="image_text">Image + Text</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Icon / Emoji (Optional)</label>
+                      <input
+                        type="text"
+                        maxLength={40}
+                        placeholder="e.g. 🍯 or ★"
+                        value={catIconName}
+                        onChange={(e) => setCatIconName(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Category Icon / Image URL (Optional)</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="https://example.com/category-icon.png"
+                        value={catIconImage}
+                        onChange={(e) => setCatIconImage(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <label className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">
+                        {catUploadingField === 'icon' ? 'Uploading...' : 'Upload'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadCategoryAsset('icon', f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Custom Badge Tag (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      placeholder="e.g. HOT, NEW, 50% OFF"
+                      value={catCustomBadge}
+                      onChange={(e) => setCatCustomBadge(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  {/* Featured Categories Block */}
+                  <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white">Featured Categories</span>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <span className="text-[11px] text-slate-300">Show in Featured Categories</span>
+                        <input
+                          type="checkbox"
+                          checked={catFeatured}
+                          onChange={(e) => setCatFeatured(e.target.checked)}
+                          className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                    {catFeatured && (
+                      <div className="space-y-3 pt-1">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">Featured Order</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={999}
+                              value={catFeaturedOrder}
+                              onChange={(e) => setCatFeaturedOrder(Number(e.target.value) || 1)}
+                              className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            />
+                          </div>
+                          <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px]">
+                            <span className="text-[11px] text-slate-200">Show Name</span>
+                            <input
+                              type="checkbox"
+                              checked={catFeaturedShowName}
+                              onChange={(e) => setCatFeaturedShowName(e.target.checked)}
+                              className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                            />
+                          </label>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Featured Card Image / Icon</label>
+                          <div className="flex gap-2">
+                            <input
+                              type="url"
+                              placeholder="https://example.com/featured-card.png"
+                              value={catFeaturedImage}
+                              onChange={(e) => setCatFeaturedImage(e.target.value)}
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            />
+                            <label className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0">
+                              {catUploadingField === 'featured' ? '...' : 'Upload'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleUploadCategoryAsset('featured', f);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Text Color</label>
+                            <input
+                              type="text"
+                              placeholder="#ffffff"
+                              value={catFeaturedTextColor}
+                              onChange={(e) => setCatFeaturedTextColor(e.target.value)}
+                              className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Size</label>
+                            <select
+                              value={catFeaturedTextSize}
+                              onChange={(e) => setCatFeaturedTextSize(e.target.value as any)}
+                              className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              <option value="small">Small</option>
+                              <option value="normal">Normal</option>
+                              <option value="large">Large</option>
+                            </select>
+                          </div>
+                          <label className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[30px]">
+                            <span className="text-[11px] text-slate-200">Bold</span>
+                            <input
+                              type="checkbox"
+                              checked={catFeaturedTextBold}
+                              onChange={(e) => setCatFeaturedTextBold(e.target.checked)}
+                              className="w-3.5 h-3.5 accent-indigo-500 cursor-pointer"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SEO-Required Category Description */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-medium text-slate-200">
+                        Category Description <span className="text-amber-300">*</span>
+                      </label>
+                      <span className={`text-[11px] tabular-nums ${catDesc.length >= 480 ? 'text-amber-300 font-semibold' : 'text-slate-400'}`}>
+                        {catDesc.length} / 500
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mb-1.5">Required for SEO &amp; search rankings</p>
+                    <textarea
+                      rows={4}
+                      maxLength={500}
+                      required={!editingCategory}
+                      placeholder="Write a clear summary of products or courses in this category for visitors and search engines..."
+                      value={catDesc}
+                      onChange={(e) => setCatDesc(e.target.value.slice(0, 500))}
+                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  {catFormError && (
+                    <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-200">
+                      {catFormError}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2 pt-1">
+                    {editingCategory && (
+                      <button
+                        type="button"
+                        onClick={resetCategoryForm}
+                        className="w-1/3 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    )}
                     <button
-                      onClick={async () => {
-                        if (await showConfirm(`Delete category "${cat.name}"? Posts in this category will become uncategorized.`)) {
-                          onDeleteCategory(cat.id);
-                          showNotice('Category removed.');
-                        }
-                      }}
-                      className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs"
-                      title="Delete Category"
+                      type="submit"
+                      className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{editingCategory ? 'Update Category' : 'Save Category'}</span>
                     </button>
                   </div>
+                </form>
+              </div>
+
+              {/* Categories Hierarchy List with Coupled Reorder */}
+              <div className="lg:col-span-7 space-y-3">
+                <div className="flex items-center justify-between mb-1">
+                  <h3 className="text-sm font-bold text-white">Active Categories ({categories.length})</h3>
+                  <span className="text-xs text-slate-400">Move Left/Right keeps sub-categories attached</span>
                 </div>
-              ))}
+
+                {(() => {
+                  const roots = categories
+                    .filter((c) => !c.parent_id)
+                    .slice()
+                    .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                  const populateEdit = (cat: Category) => {
+                    setEditingCategory(cat);
+                    setCatName(cat.name);
+                    setCatSlug(cat.slug);
+                    setCatOrder(cat.order_index);
+                    setCatDesc(cat.description || '');
+                    setCatParentId(cat.parent_id || null);
+                    setCatDisplayMode(cat.display_mode || '');
+                    setCatIconName(cat.icon_name || '');
+                    setCatIconImage(cat.icon_image || '');
+                    setCatCustomBadge(cat.custom_badge || '');
+                    setCatFeatured(cat.featured === true);
+                    setCatFeaturedOrder(Number(cat.featured_order) || 1);
+                    setCatFeaturedImage(cat.featured_image || '');
+                    setCatFeaturedShowName(cat.featured_show_name !== false);
+                    setCatFeaturedTextColor(cat.featured_text_color || '');
+                    setCatFeaturedTextSize(cat.featured_text_size || 'normal');
+                    setCatFeaturedTextBold(cat.featured_text_bold === true);
+                    setCatFormError('');
+                  };
+                  if (roots.length === 0) {
+                    return (
+                      <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
+                        No categories yet. Add your first category using the form on the left.
+                      </div>
+                    );
+                  }
+                  return roots.map((cat, rootIdx) => {
+                    const subs = categories
+                      .filter((s) => s.parent_id === cat.id)
+                      .slice()
+                      .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                    return (
+                      <div key={cat.id} className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {cat.icon_image ? (
+                              <img src={cat.icon_image} alt={cat.name} className="w-9 h-9 rounded-lg object-cover bg-slate-950 border border-slate-800 shrink-0" />
+                            ) : (
+                              <span className="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                                {cat.order_index}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                                <h4 className="text-sm font-bold text-white truncate">{cat.name}</h4>
+                                {cat.featured && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                    Featured #{cat.featured_order || 1}
+                                  </span>
+                                )}
+                                {cat.display_mode && (
+                                  <span className="text-[10px] text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
+                                    {cat.display_mode}
+                                  </span>
+                                )}
+                                {cat.custom_badge && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                    {cat.custom_badge}
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                                  /{cat.slug}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-400 line-clamp-2">{cat.description || 'No SEO description yet.'}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={rootIdx === 0}
+                              onClick={() => handleMoveCategory(cat, -1)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
+                              title="Move Left (moves sub-categories together)"
+                            >
+                              &larr;
+                            </button>
+                            <button
+                              type="button"
+                              disabled={rootIdx === roots.length - 1}
+                              onClick={() => handleMoveCategory(cat, 1)}
+                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
+                              title="Move Right (moves sub-categories together)"
+                            >
+                              &rarr;
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => populateEdit(cat)}
+                              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer"
+                              title="Edit Category"
+                            >
+                              <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (await showConfirm(`Delete category "${cat.name}"? Posts in this category will become uncategorized.`)) {
+                                  onDeleteCategory(cat.id);
+                                  showNotice('Category removed.');
+                                }
+                              }}
+                              className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs cursor-pointer"
+                              title="Delete Category"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {subs.length > 0 && (
+                          <div className="pl-6 ml-4 border-l border-slate-800 space-y-2 pt-1">
+                            {subs.map((sub, subIdx) => (
+                              <div key={sub.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 border border-slate-800/80 px-3 py-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-xs font-semibold text-slate-200">{sub.name}</span>
+                                    {sub.featured && (
+                                      <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                                        Featured #{sub.featured_order || 1}
+                                      </span>
+                                    )}
+                                    <span className="text-[10px] font-mono text-slate-500">/{sub.slug}</span>
+                                  </div>
+                                  {sub.description && <p className="text-[11px] text-slate-500 truncate">{sub.description}</p>}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={subIdx === 0}
+                                    onClick={() => handleMoveCategory(sub, -1)}
+                                    className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
+                                    title="Move Left"
+                                  >
+                                    &larr;
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={subIdx === subs.length - 1}
+                                    onClick={() => handleMoveCategory(sub, 1)}
+                                    className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
+                                    title="Move Right"
+                                  >
+                                    &rarr;
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => populateEdit(sub)}
+                                    className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-400 cursor-pointer"
+                                    title="Edit Sub-category"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (await showConfirm(`Delete sub-category "${sub.name}"?`)) {
+                                        onDeleteCategory(sub.id);
+                                        showNotice('Sub-category removed.');
+                                      }
+                                    }}
+                                    className="p-1.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                    title="Delete Sub-category"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
             </div>
           </div>
         )}
@@ -2853,18 +3405,31 @@ ${effectiveContent}`
                       </svg>
                     </div>
                   </div>
-                  {noticeEnabled && noticeText.trim() && (
+                  {noticeEnabled && (
+                    ((noticeMode === 'text' || noticeMode === 'both') && noticeText.trim())
+                    || ((noticeMode === 'image' || noticeMode === 'both') && /^https:\/\//i.test(noticeImageUrl.trim()))
+                  ) && (
                     <div
-                      className={`px-3 py-1 whitespace-nowrap overflow-hidden border-b border-white/10 ${
-                        noticeBold ? 'font-bold' : 'font-medium'
-                      } ${noticeSize === 'small' ? 'text-[10px]' : noticeSize === 'large' ? 'text-xs' : 'text-[11px]'}`}
+                      className="px-3 py-1.5 whitespace-nowrap overflow-hidden border-b border-white/10 flex items-center justify-center gap-2"
                       style={{
                         backgroundColor: noticeBgColor || '#0f172a',
                         color: noticeTextColor || '#f8fafc',
                         fontFamily: PREVIEW_FONTS[noticeFontStyle] || PREVIEW_FONTS.sans,
+                        fontSize: `${Math.max(10, Math.min(28, Number(noticeFontSize) || 14))}px`,
+                        fontWeight: noticeFontWeight,
                       }}
                     >
-                      {noticeText.trim()}
+                      {(noticeMode === 'image' || noticeMode === 'both') && /^https:\/\//i.test(noticeImageUrl.trim()) && (
+                        <img
+                          src={noticeImageUrl.trim()}
+                          alt={noticeText.trim() || 'Announcement'}
+                          style={{ maxWidth: `${Math.min(180, Number(noticeImageWidth) || 120)}px`, height: `${Math.min(40, Number(noticeImageHeight) || 32)}px` }}
+                          className="object-contain shrink-0"
+                        />
+                      )}
+                      {(noticeMode === 'text' || noticeMode === 'both') && noticeText.trim() && (
+                        <span>{noticeText.trim()}</span>
+                      )}
                     </div>
                   )}
                   <div
@@ -3077,28 +3642,177 @@ ${effectiveContent}`
 
               {/* 4. NOTICE / MARQUEE BAR */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white">4. Notice / Marquee Bar</span>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <span className="text-[11px] text-slate-300">{noticeEnabled ? 'ON' : 'OFF'}</span>
-                    <input type="checkbox" checked={noticeEnabled} onChange={(e) => setNoticeEnabled(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
-                  </label>
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={noticeText}
-                    onChange={(e) => setNoticeText(e.target.value)}
-                    placeholder="Announcement text (empty = hidden)"
-                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                  />
-                  {noticeText && (
-                    <button type="button" onClick={() => setNoticeText('')} className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700">
-                      Clear
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-white">4. Notice / Marquee Bar</span>
+                    <p className="text-[10px] text-slate-400">Renders above the Category Bar; auto-collapses (0px) when OFF or empty.</p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setNoticePreviewOpen((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {noticePreviewOpen ? 'Hide Preview' : 'Live Preview'}
                     </button>
-                  )}
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <span className="text-[11px] text-slate-300">{noticeEnabled ? 'ON' : 'OFF'}</span>
+                      <input type="checkbox" checked={noticeEnabled} onChange={(e) => setNoticeEnabled(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
+                    </label>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+
+                {/* Mode selector */}
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ['text', 'Text only'],
+                    ['image', 'Image only'],
+                    ['both', 'Text + Image'],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setNoticeMode(val)}
+                      className={`py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        noticeMode === val
+                          ? 'bg-indigo-600/20 border-indigo-400 text-indigo-200'
+                          : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {(noticeMode === 'text' || noticeMode === 'both') && (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={noticeText}
+                      onChange={(e) => setNoticeText(e.target.value)}
+                      placeholder="Announcement text (empty = bar hidden)"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                    />
+                    {noticeText && (
+                      <button type="button" onClick={() => setNoticeText('')} className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-700 text-slate-400 hover:text-white text-xs border border-slate-700 cursor-pointer">
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(noticeMode === 'image' || noticeMode === 'both') && (
+                  <div className="space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        value={noticeImageUrl}
+                        onChange={(e) => setNoticeImageUrl(e.target.value)}
+                        placeholder="Image URL (https:// only)"
+                        className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                      />
+                      <label className="px-3 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-xs font-semibold cursor-pointer shrink-0">
+                        {noticeUploadingImage ? 'Uploading...' : 'Upload'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!f || !siteSettings || !ncIsSiteConfigured(siteSettings as any)) return;
+                            setNoticeUploadingImage(true);
+                            try {
+                              const up = await ncUploadFile(siteSettings as any, f);
+                              const url = String((up?.data as any)?.url || '');
+                              if (up.ok && /^https:\/\//i.test(url)) {
+                                setNoticeImageUrl(url);
+                                showNotice('Notice image uploaded!');
+                              }
+                            } finally {
+                              setNoticeUploadingImage(false);
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                          <span>Image Width</span>
+                          <span className="tabular-nums">{noticeImageWidth}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={24}
+                          max={600}
+                          value={Math.min(600, Math.max(24, noticeImageWidth))}
+                          onChange={(e) => setNoticeImageWidth(Number(e.target.value))}
+                          className="w-full accent-indigo-500"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                          <span>Image Height</span>
+                          <span className="tabular-nums">{noticeImageHeight}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={16}
+                          max={120}
+                          value={Math.min(120, Math.max(16, noticeImageHeight))}
+                          onChange={(e) => setNoticeImageHeight(Number(e.target.value))}
+                          className="w-full accent-indigo-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Optional Link (https:// only)</label>
+                  <input
+                    type="url"
+                    value={noticeLink}
+                    onChange={(e) => setNoticeLink(e.target.value)}
+                    placeholder="https://example.com/offer"
+                    className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Font Weight</label>
+                    <select
+                      value={noticeFontWeight}
+                      onChange={(e) => {
+                        const w = Number(e.target.value) as 400 | 500 | 600 | 700 | 800;
+                        setNoticeFontWeight(w);
+                        setNoticeBold(w >= 600);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                    >
+                      <option value={400}>400 (Regular)</option>
+                      <option value={500}>500 (Medium)</option>
+                      <option value={600}>600 (Semibold)</option>
+                      <option value={700}>700 (Bold)</option>
+                      <option value={800}>800 (Extrabold)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                      <span>Font Size</span>
+                      <span className="tabular-nums">{noticeFontSize}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={28}
+                      value={noticeFontSize}
+                      onChange={(e) => setNoticeFontSize(Number(e.target.value))}
+                      className="w-full accent-indigo-500 mt-1.5"
+                    />
+                  </div>
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Direction</label>
                     <select value={noticeDirection} onChange={(e) => setNoticeDirection(e.target.value as 'left' | 'right')} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
@@ -3114,16 +3828,9 @@ ${effectiveContent}`
                       <option value="fast">Fast</option>
                     </select>
                   </div>
-                  <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Size</label>
-                    <select value={noticeSize} onChange={(e) => setNoticeSize(e.target.value)} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
-                      <option value="small">Small</option>
-                      <option value="normal">Normal</option>
-                      <option value="large">Large</option>
-                    </select>
-                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <div>
                     <label className="block text-[10px] text-slate-400 mb-1">Background Color</label>
                     <div className="flex items-center gap-2">
@@ -3138,20 +3845,80 @@ ${effectiveContent}`
                       <input type="text" value={noticeTextColor} onChange={(e) => setNoticeTextColor(e.target.value)} placeholder="#f8fafc" className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100" />
                     </div>
                   </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-400 mb-1">Font Style</label>
+                    <select value={noticeFontStyle} onChange={(e) => setNoticeFontStyle(e.target.value as any)} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
+                      <option value="sans">Sans</option>
+                      <option value="geometric">Geometric</option>
+                      <option value="display">Display</option>
+                      <option value="serif">Serif</option>
+                      <option value="mono">Mono</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <span className="text-xs text-slate-200">Bold Text</span>
-                    <input type="checkbox" checked={noticeBold} onChange={(e) => setNoticeBold(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
-                  </label>
-                  <select value={noticeFontStyle} onChange={(e) => setNoticeFontStyle(e.target.value as any)} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
-                    <option value="sans">Font: Sans</option>
-                    <option value="geometric">Font: Geometric</option>
-                    <option value="display">Font: Display</option>
-                    <option value="serif">Font: Serif</option>
-                    <option value="mono">Font: Mono</option>
-                  </select>
-                </div>
+
+                {/* Live Desktop / Mobile Preview inside Notice Bar Editor */}
+                {noticePreviewOpen && (
+                  <div className="rounded-xl bg-slate-950 border border-slate-700 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-slate-300">Notice Bar Preview</span>
+                      <div className="inline-flex rounded-lg border border-slate-700 overflow-hidden text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setNoticePreviewDevice('desktop')}
+                          className={`px-2.5 py-1 cursor-pointer ${noticePreviewDevice === 'desktop' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'}`}
+                        >
+                          Desktop
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNoticePreviewDevice('mobile')}
+                          className={`px-2.5 py-1 cursor-pointer ${noticePreviewDevice === 'mobile' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-slate-400'}`}
+                        >
+                          Mobile
+                        </button>
+                      </div>
+                    </div>
+                    <div className={`mx-auto rounded-lg overflow-hidden border border-slate-800 ${noticePreviewDevice === 'mobile' ? 'max-w-[360px]' : 'w-full'}`}>
+                      <div className="px-3 py-1.5 bg-slate-900 text-[10px] text-slate-400 border-b border-slate-800">Header (Logo &amp; Actions)</div>
+                      {noticeEnabled && (
+                        ((noticeMode === 'text' || noticeMode === 'both') && noticeText.trim())
+                        || ((noticeMode === 'image' || noticeMode === 'both') && /^https:\/\//i.test(noticeImageUrl.trim()))
+                      ) ? (
+                        <div
+                          className="px-3 py-1.5 flex items-center justify-center gap-2 overflow-hidden whitespace-nowrap"
+                          style={{
+                            backgroundColor: noticeBgColor || '#0f172a',
+                            color: noticeTextColor || '#f8fafc',
+                            fontFamily: PREVIEW_FONTS[noticeFontStyle] || PREVIEW_FONTS.sans,
+                            fontSize: `${noticeFontSize}px`,
+                            fontWeight: noticeFontWeight,
+                          }}
+                        >
+                          {(noticeMode === 'image' || noticeMode === 'both') && /^https:\/\//i.test(noticeImageUrl.trim()) && (
+                            <img
+                              src={noticeImageUrl.trim()}
+                              alt=""
+                              style={{ maxWidth: `${noticeImageWidth}px`, height: `${noticeImageHeight}px` }}
+                              className="object-contain shrink-0"
+                            />
+                          )}
+                          {(noticeMode === 'text' || noticeMode === 'both') && noticeText.trim() && (
+                            <span>{noticeText.trim()}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="px-3 py-1 text-[10px] text-slate-500 italic bg-slate-950">(Collapsed — 0px height on live site)</div>
+                      )}
+                      <div className="px-3 py-1.5 bg-slate-900/60 text-[10px] text-slate-400 border-t border-slate-800 flex items-center gap-2">
+                        {noticePreviewDevice === 'mobile' && <span>&equiv;</span>}
+                        <span>Category 1</span>
+                        <span>Category 2</span>
+                        <span>Category 3</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 5. LAYOUT & THEME */}

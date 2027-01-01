@@ -14,6 +14,10 @@ import {
   KeyRound,
   FileCheck2,
   Award,
+  Menu,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -54,7 +58,19 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [catDrawerOpen, setCatDrawerOpen] = useState(false);
+  const [expandedDrawerCats, setExpandedDrawerCats] = useState<Record<string, boolean>>({});
   const acctMenuRef = useRef<HTMLDivElement | null>(null);
+  const catScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!catDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCatDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [catDrawerOpen]);
 
   useEffect(() => {
     if (!userDropdownOpen) return;
@@ -115,12 +131,137 @@ export const Navbar: React.FC<NavbarProps> = ({
   const siteNameFont = FONT_STACKS[siteSettings?.site_name_font_style || 'sans'] || FONT_STACKS.sans;
   const acctColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.account_icon_color || '') ? siteSettings!.account_icon_color! : '';
   const acctBg = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.account_icon_bg_color || '') ? siteSettings!.account_icon_bg_color! : '';
+  const safeHttpsOnly = (raw?: string) => {
+    const t = String(raw || '').trim();
+    if (!t) return '';
+    try {
+      const u = new URL(t);
+      return u.protocol === 'https:' ? u.toString() : '';
+    } catch {
+      return '';
+    }
+  };
+  const noticeMode: 'text' | 'image' | 'both' =
+    siteSettings?.notice_mode === 'image' || siteSettings?.notice_mode === 'both'
+      ? siteSettings.notice_mode
+      : 'text';
   const noticeText = (siteSettings?.notice_text || '').trim();
-  const showNotice = siteSettings?.notice_enabled === true && Boolean(noticeText);
+  const noticeImgUrl = safeHttpsOnly(siteSettings?.notice_image_url);
+  const noticeLinkUrl = safeHttpsOnly(siteSettings?.notice_link);
+  const noticeShowText = (noticeMode === 'text' || noticeMode === 'both') && Boolean(noticeText);
+  const noticeShowImg = (noticeMode === 'image' || noticeMode === 'both') && Boolean(noticeImgUrl);
+  const showNotice = siteSettings?.notice_enabled === true && (noticeShowText || noticeShowImg);
   const noticeBg = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.notice_bg_color || '') ? siteSettings!.notice_bg_color! : '#0f172a';
   const noticeColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.notice_text_color || '') ? siteSettings!.notice_text_color! : '#f8fafc';
   const noticeFont = FONT_STACKS[siteSettings?.notice_font_style || 'sans'] || FONT_STACKS.sans;
-  const noticeSizeCls = siteSettings?.notice_size === 'small' ? 'text-xs' : siteSettings?.notice_size === 'large' ? 'text-base' : 'text-sm';
+  const noticeFontSizePx = Math.max(
+    10,
+    Math.min(
+      28,
+      Math.trunc(
+        Number(siteSettings?.notice_font_size)
+        || (siteSettings?.notice_size === 'small' ? 12 : siteSettings?.notice_size === 'large' ? 17 : 14),
+      ),
+    ),
+  );
+  const noticeFontWeight = [400, 500, 600, 700, 800].includes(Number(siteSettings?.notice_font_weight))
+    ? Number(siteSettings!.notice_font_weight)
+    : (siteSettings?.notice_bold ? 700 : 500);
+  const noticeImgWidth = Math.max(16, Math.min(1200, Math.trunc(Number(siteSettings?.notice_image_width) || 120)));
+  const noticeImgHeight = Math.max(16, Math.min(160, Math.trunc(Number(siteSettings?.notice_image_height) || 32)));
+
+  const rootCategories = categories
+    .filter((c) => !c.parent_id)
+    .slice()
+    .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+  const catDesktopMax = Math.max(1, Math.min(10, Math.trunc(Number(siteSettings?.category_desktop_max) || 8)));
+  const catMobileMax = Number.isFinite(Number(siteSettings?.category_mobile_max))
+    ? Math.max(0, Math.min(4, Math.trunc(Number(siteSettings?.category_mobile_max))))
+    : 3;
+  const catGlobalMode = siteSettings?.category_display_mode || 'text';
+  const catShowNamesDesktop = siteSettings?.category_show_names_desktop !== false;
+  const catShowNamesMobile = siteSettings?.category_show_names_mobile !== false;
+
+  const renderCategoryContent = (cat: Category, compact = false) => {
+    const mode = cat.display_mode || catGlobalMode || 'text';
+    const hasImg = Boolean(cat.icon_image);
+    const hasIcon = Boolean(cat.icon_name) && !/^[A-Za-z]+Open$|^BookOpen$/.test(String(cat.icon_name || ''));
+    const showMediaImg = hasImg && (mode === 'image' || mode === 'image_text' || (!hasIcon && (mode === 'icon' || mode === 'icon_text')));
+    const showMediaIcon = !showMediaImg && hasIcon && (mode === 'icon' || mode === 'icon_text');
+    const wantsText = mode === 'text' || mode === 'icon_text' || mode === 'image_text' || (!showMediaImg && !showMediaIcon);
+    const labelVisibilityCls = compact
+      ? ''
+      : `${catShowNamesDesktop ? 'sm:inline' : 'sm:hidden'} ${catShowNamesMobile ? 'inline' : 'hidden'}`;
+    return (
+      <span className="flex items-center gap-1.5">
+        {showMediaImg && (
+          <img
+            src={cat.icon_image}
+            alt={wantsText ? '' : cat.name}
+            className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} rounded object-cover shrink-0`}
+          />
+        )}
+        {showMediaIcon && (
+          <span className="text-sm leading-none shrink-0" aria-hidden="true">{cat.icon_name}</span>
+        )}
+        {wantsText && (
+          <span className={labelVisibilityCls}>{cat.name}</span>
+        )}
+        {cat.custom_badge && (
+          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+            {cat.custom_badge}
+          </span>
+        )}
+      </span>
+    );
+  };
+
+  const noticeBarNode = showNotice ? (
+    <div
+      role="region"
+      aria-label="Announcement"
+      style={{
+        backgroundColor: noticeBg,
+        color: noticeColor,
+        fontFamily: noticeFont,
+        fontSize: `${noticeFontSizePx}px`,
+        fontWeight: noticeFontWeight,
+      }}
+      className="w-full overflow-hidden whitespace-nowrap border-t border-white/10 py-1.5"
+    >
+      <div className="flex items-center justify-center gap-4 px-4 overflow-x-auto no-scrollbar">
+        {noticeLinkUrl ? (
+          <a
+            href={noticeLinkUrl}
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2.5 text-inherit no-underline hover:opacity-90"
+          >
+            {noticeShowImg && (
+              <img
+                src={noticeImgUrl}
+                alt={noticeText || 'Announcement'}
+                style={{ maxWidth: `${noticeImgWidth}px`, height: `${noticeImgHeight}px` }}
+                className="object-contain shrink-0"
+              />
+            )}
+            {noticeShowText && <span>{noticeText}</span>}
+          </a>
+        ) : (
+          <span className="inline-flex items-center gap-2.5">
+            {noticeShowImg && (
+              <img
+                src={noticeImgUrl}
+                alt={noticeText || 'Announcement'}
+                style={{ maxWidth: `${noticeImgWidth}px`, height: `${noticeImgHeight}px` }}
+                className="object-contain shrink-0"
+              />
+            )}
+            {noticeShowText && <span>{noticeText}</span>}
+          </span>
+        )}
+      </div>
+    </div>
+  ) : null;
 
   const brandNode = (showLogo || showSiteName) ? (
     <div
@@ -422,86 +563,194 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Category Navigation Links */}
-        <div className="flex flex-wrap items-center justify-center py-2 gap-2 sm:gap-3 w-full border-b border-slate-800/30 relative z-30">
-          {categories.filter(c => !c.parent_id).map((cat) => {
-            const subcategories = categories.filter(sub => sub.parent_id === cat.id);
-            const hasSub = subcategories.length > 0;
-            const isCatActive = activeCategory === cat.id || subcategories.some(sub => sub.id === activeCategory);
+      </div>
 
-            return (
-              <div key={cat.id} className="relative group">
-                <button
-                  onClick={() => {
-                    onNavigateHome();
-                    onSelectCategory(cat.id);
-                  }}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all whitespace-nowrap border ${
-                    currentView === 'home' && isCatActive
-                      ? 'bg-indigo-600/10 text-indigo-400 border-indigo-500/30 shadow-sm shadow-indigo-600/10 font-semibold'
-                      : 'text-slate-300 border-transparent hover:text-white hover:bg-slate-800/60 hover:border-slate-700/50'
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5">
-                    {cat.icon_image && (
-                      <img src={cat.icon_image} alt="" className="w-4 h-4 rounded object-cover shrink-0" />
-                    )}
-                    <span>{cat.name}</span>
-                    {cat.custom_badge && (
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                        {cat.custom_badge}
-                      </span>
-                    )}
-                    {hasSub && <span className="text-[10px] opacity-60">▼</span>}
-                  </span>
-                </button>
+      {/* Notice Bar strictly ABOVE Category Bar (auto-collapses to 0px when empty or OFF) */}
+      {noticeBarNode}
 
-                {hasSub && (
-                  <div className="absolute left-0 mt-1 w-48 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl py-1.5 hidden group-hover:block z-50">
-                    {subcategories.map(sub => (
+      {/* Bottom Row: Unified Category Navigation Bar (NO forced All button) */}
+      {rootCategories.length > 0 && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-slate-800/40 relative z-30">
+          <div className="flex items-center gap-2 py-2">
+            {/* Left-side Hamburger Drawer Trigger (Mobile) */}
+            <button
+              type="button"
+              onClick={() => setCatDrawerOpen(true)}
+              aria-label="Open categories menu"
+              aria-expanded={catDrawerOpen}
+              className="sm:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-700/80 bg-slate-900 text-slate-200 hover:bg-slate-800 shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            {/* Desktop overflow left arrow */}
+            {rootCategories.length > catDesktopMax && (
+              <button
+                type="button"
+                onClick={() => catScrollRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}
+                aria-label="Scroll categories left"
+                className="hidden sm:inline-flex items-center justify-center w-7 h-7 rounded-full border border-slate-700 bg-slate-900 text-slate-200 hover:border-indigo-400 shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* Single-row scrollable category rail (hidden on mobile when category_mobile_max === 0) */}
+            <div
+              ref={catScrollRef}
+              className={`${catMobileMax === 0 ? 'hidden sm:flex' : 'flex'} items-center gap-2 flex-1 min-w-0 overflow-x-auto no-scrollbar snap-x snap-proximity`}
+            >
+              {rootCategories.map((cat, idx) => {
+                const subcategories = categories
+                  .filter((sub) => sub.parent_id === cat.id)
+                  .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                const hasSub = subcategories.length > 0;
+                const isCatActive = activeCategory === cat.id || subcategories.some((sub) => sub.id === activeCategory);
+                const mobHideCls = idx >= catMobileMax ? 'hidden sm:block' : 'block';
+
+                return (
+                  <div key={cat.id} className={`relative group shrink-0 snap-start ${mobHideCls}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateHome();
+                        onSelectCategory(cat.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-sm font-medium transition-all whitespace-nowrap border flex items-center gap-1.5 cursor-pointer ${
+                        currentView === 'home' && isCatActive
+                          ? 'bg-indigo-600/10 text-indigo-400 border-indigo-500/30 shadow-sm shadow-indigo-600/10 font-semibold'
+                          : 'text-slate-300 border-transparent hover:text-white hover:bg-slate-800/60 hover:border-slate-700/50'
+                      }`}
+                    >
+                      {renderCategoryContent(cat)}
+                      {hasSub && <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />}
+                    </button>
+
+                    {hasSub && (
+                      <div className="hidden sm:group-hover:block sm:group-focus-within:block absolute left-0 mt-1 w-52 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl py-1.5 z-50">
+                        {subcategories.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onNavigateHome();
+                              onSelectCategory(sub.id);
+                            }}
+                            className={`w-full text-left px-3.5 py-2 text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer ${
+                              activeCategory === sub.id
+                                ? 'text-indigo-400 bg-indigo-500/10 font-semibold'
+                                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                            }`}
+                          >
+                            {renderCategoryContent(sub, true)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop overflow right arrow */}
+            {rootCategories.length > catDesktopMax && (
+              <button
+                type="button"
+                onClick={() => catScrollRef.current?.scrollBy({ left: 240, behavior: 'smooth' })}
+                aria-label="Scroll categories right"
+                className="hidden sm:inline-flex items-center justify-center w-7 h-7 rounded-full border border-slate-700 bg-slate-900 text-slate-200 hover:border-indigo-400 shrink-0"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Left-side Slide-out Categories Drawer (Mobile) */}
+      {catDrawerOpen && (
+        <div className="fixed inset-0 z-50 sm:hidden" role="dialog" aria-modal="true" aria-label="Categories">
+          <div
+            className="absolute inset-0 bg-black/60"
+            onClick={() => setCatDrawerOpen(false)}
+          />
+          <aside className="absolute top-0 left-0 bottom-0 w-72 max-w-[84vw] bg-slate-950 border-r border-slate-800 shadow-2xl p-4 flex flex-col overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-800">
+              <span className="text-sm font-bold text-white">Categories</span>
+              <button
+                type="button"
+                onClick={() => setCatDrawerOpen(false)}
+                aria-label="Close categories menu"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-1">
+              {rootCategories.map((cat) => {
+                const subs = categories
+                  .filter((s) => s.parent_id === cat.id)
+                  .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                const isExpanded = Boolean(expandedDrawerCats[cat.id]);
+                const isActive = activeCategory === cat.id || subs.some((s) => s.id === activeCategory);
+                return (
+                  <div key={cat.id}>
+                    <div className="flex items-center gap-1">
                       <button
-                        key={sub.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
+                        type="button"
+                        onClick={() => {
                           onNavigateHome();
-                          onSelectCategory(sub.id);
+                          onSelectCategory(cat.id);
+                          setCatDrawerOpen(false);
                         }}
-                        className={`w-full text-left px-4 py-2 text-xs transition-colors flex items-center justify-between gap-2 ${
-                          activeCategory === sub.id
-                            ? 'text-indigo-400 bg-indigo-500/10 font-semibold'
-                            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        className={`flex-1 text-left px-3 py-2 rounded-lg text-sm transition-colors ${
+                          isActive
+                            ? 'bg-indigo-600/15 text-indigo-300 font-semibold'
+                            : 'text-slate-200 hover:bg-slate-900'
                         }`}
                       >
-                        <span className="flex items-center gap-1.5">
-                          {sub.icon_image && (
-                            <img src={sub.icon_image} alt="" className="w-3.5 h-3.5 rounded object-cover shrink-0" />
-                          )}
-                          <span>{sub.name}</span>
-                        </span>
-                        {sub.custom_badge && (
-                          <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                            {sub.custom_badge}
-                          </span>
-                        )}
+                        {renderCategoryContent(cat, true)}
                       </button>
-                    ))}
+                      {subs.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedDrawerCats((p) => ({ ...p, [cat.id]: !p[cat.id] }))}
+                          aria-label={`Toggle ${cat.name} subcategories`}
+                          aria-expanded={isExpanded}
+                          className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900"
+                        >
+                          <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                        </button>
+                      )}
+                    </div>
+                    {subs.length > 0 && isExpanded && (
+                      <div className="pl-5 mt-0.5 space-y-0.5">
+                        {subs.map((sub) => (
+                          <button
+                            key={sub.id}
+                            type="button"
+                            onClick={() => {
+                              onNavigateHome();
+                              onSelectCategory(sub.id);
+                              setCatDrawerOpen(false);
+                            }}
+                            className={`w-full text-left px-3 py-1.5 rounded-lg text-xs transition-colors ${
+                              activeCategory === sub.id
+                                ? 'bg-indigo-600/15 text-indigo-300 font-semibold'
+                                : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                            }`}
+                          >
+                            {renderCategoryContent(sub, true)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      {showNotice && (
-        <div
-          role="region"
-          aria-label="Announcement"
-          style={{ backgroundColor: noticeBg, color: noticeColor, fontFamily: noticeFont }}
-          className={`w-full overflow-hidden whitespace-nowrap border-t border-white/10 py-1.5 ${noticeSizeCls} ${siteSettings?.notice_bold ? 'font-bold' : 'font-medium'}`}
-        >
-          <div className="flex items-center gap-12 px-4 overflow-x-auto no-scrollbar">
-            <span>{noticeText}</span>
-          </div>
+                );
+              })}
+            </div>
+          </aside>
         </div>
       )}
     </header>

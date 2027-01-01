@@ -11,6 +11,14 @@ export interface Category {
   custom_badge?: string;
   created_at?: string;
   parent_id?: string | null;
+  display_mode?: 'text' | 'icon' | 'image' | 'icon_text' | 'image_text';
+  featured?: boolean;
+  featured_order?: number;
+  featured_image?: string;
+  featured_show_name?: boolean;
+  featured_text_color?: string;
+  featured_text_size?: 'small' | 'normal' | 'large';
+  featured_text_bold?: boolean;
 }
 
 export interface Post {
@@ -210,14 +218,26 @@ export interface SiteSettings {
   site_name_size?: string;
   site_name_font_style?: 'sans' | 'geometric' | 'display' | 'serif' | 'mono';
   notice_enabled?: boolean;
+  notice_mode?: 'text' | 'image' | 'both';
   notice_text?: string;
+  notice_link?: string;
+  notice_image_url?: string;
+  notice_image_width?: number;
+  notice_image_height?: number;
   notice_direction?: 'left' | 'right';
   notice_speed?: 'slow' | 'normal' | 'fast';
   notice_bg_color?: string;
   notice_text_color?: string;
   notice_size?: string;
+  notice_font_size?: number;
   notice_bold?: boolean;
+  notice_font_weight?: 400 | 500 | 600 | 700 | 800;
   notice_font_style?: 'sans' | 'geometric' | 'display' | 'serif' | 'mono';
+  category_display_mode?: 'text' | 'icon' | 'image' | 'icon_text' | 'image_text';
+  category_desktop_max?: number;
+  category_mobile_max?: number;
+  category_show_names_desktop?: boolean;
+  category_show_names_mobile?: boolean;
   post_style?: 'seamless' | 'boxed';
   edtech_carousel?: boolean;
   primary_color: string;

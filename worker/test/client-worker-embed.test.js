@@ -128,12 +128,23 @@ test('sanitizeDesign keeps only safe colour/radius/size tokens and safe URLs', (
   assert.equal(design.cardSize, 'md');
   assert.equal(design.orderAccessUrl, '');
   assert.deepEqual(design.socialLinks, [{ label: 'Telegram', url: 'https://t.me/example' }]);
-  assert.deepEqual(design.categories, [
-    { id: 'badid', name: 'Bad' },
-    { id: 'digital', name: 'Digital' },
-  ], 'category ids are normalised, never injected as raw HTML');
   assert.deepEqual(
-    sanitizeDesign({ categories: [{ id: '', name: 'No id' }, { id: 'ok', name: 'OK' }] }).categories,
+    design.categories.map(({ id, name }) => ({ id, name })),
+    [
+      { id: 'badid', name: 'Bad' },
+      { id: 'digital', name: 'Digital' },
+    ],
+    'category ids are normalised, never injected as raw HTML',
+  );
+  assert.deepEqual(
+    design.categories.map(({ slug, order_index, parent_id, description, featured }) => ({ slug, order_index, parent_id, description, featured })),
+    [
+      { slug: 'badid', order_index: 1, parent_id: null, description: '', featured: false },
+      { slug: 'digital', order_index: 2, parent_id: null, description: '', featured: false },
+    ],
+  );
+  assert.deepEqual(
+    sanitizeDesign({ categories: [{ id: '', name: 'No id' }, { id: 'ok', name: 'OK' }] }).categories.map(({ id, name }) => ({ id, name })),
     [{ id: 'ok', name: 'OK' }],
     'categories without an id are dropped',
   );

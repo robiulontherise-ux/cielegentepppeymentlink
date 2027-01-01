@@ -550,7 +550,8 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       const savedCat: Category = { ...cat, ...sanitizedCat } as Category;
       try {
         const nextCategories = [...categories.filter((c) => c.id !== savedCat.id), savedCat]
-          .map((c) => ({ id: String(c.slug || c.id), name: c.name }));
+          .sort((a, b) => (a.order_index || 0) - (b.order_index || 0))
+          .map((c) => ({ ...c, id: String(c.slug || c.id) }));
         const ncRes = await ncSaveCategories(ncSite, nextCategories);
         if (!ncRes.ok) {
           setToast({ message: (ncRes.data as any)?.message || 'No-Code category save failed.', type: 'error' });
@@ -596,6 +597,33 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
     }
   };
 
+  const handleSaveCategoriesBatch = async (orderedCategories: Category[]) => {
+    const ncSite = siteSettings as any;
+    if (ncIsSiteConfigured(ncSite)) {
+      try {
+        const payload = orderedCategories.map((c, idx) => ({
+          ...c,
+          id: String(c.slug || c.id),
+          order_index: idx + 1,
+        }));
+        const ncRes = await ncSaveCategories(ncSite, payload);
+        if (!ncRes.ok) {
+          setToast({ message: (ncRes.data as any)?.message || 'Category reorder failed.', type: 'error' });
+          return;
+        }
+        setCategories(orderedCategories.map((c, idx) => ({ ...c, order_index: idx + 1 })));
+      } catch (err: any) {
+        setToast({ message: `Category reorder failed: ${err?.message || err}`, type: 'error' });
+      }
+      return;
+    }
+    const normalized = orderedCategories.map((c, idx) => ({ ...c, order_index: idx + 1 }));
+    setCategories(normalized);
+    for (const c of normalized) {
+      await handleSaveCategory(c);
+    }
+  };
+
   const handleDeleteCategory = async (catId: string) => {
     try {
       await verifySharedEditWithFeedback();
@@ -603,7 +631,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
       if (ncIsSiteConfigured(ncSite)) {
         const nextCategories = categories
           .filter((c) => c.id !== catId)
-          .map((c) => ({ id: String(c.slug || c.id), name: c.name }));
+          .map((c) => ({ ...c, id: String(c.slug || c.id) }));
         const ncRes = await ncSaveCategories(ncSite, nextCategories);
         if (!ncRes.ok) {
           setToast({ message: (ncRes.data as any)?.message || 'No-Code category delete failed.', type: 'error' });
@@ -943,6 +971,7 @@ export default function App(props: { builderUser?: any, activeSiteId?: string, b
             onNavigateBrands={onNavigateBrands}
             onSaveSiteSettings={handleSaveSiteSettings}
             onSaveCategory={handleSaveCategory}
+            onSaveCategories={handleSaveCategoriesBatch}
             onDeleteCategory={handleDeleteCategory}
             onSavePost={handleSavePost}
             onDeletePost={handleDeletePost}
