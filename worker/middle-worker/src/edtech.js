@@ -682,10 +682,80 @@ export function teacherJoinUrl(baseUrl, token) {
   return `${base}/api/nc/v1/live/join?token=${encodeURIComponent(token)}`;
 }
 
-// ---------- RealtimeKit room presence (30s ping / joined / left) ----------
+// ---------- RealtimeKit room presence (ping / joined / left / 20-speaker cap / controls / chat) ----------
+
+export const DEFAULT_ROOM_PERMISSIONS = Object.freeze({
+  allow_self_unmute: false,
+  allow_hand_raise: true,
+  allow_chat: true,
+});
+
+export const DEFAULT_ROOM_LAYOUT = Object.freeze({
+  solo_mode: 'rounded',          // 'circle' | 'rounded' | 'fullscreen'
+  pip_shape: 'circle',           // 'circle' | 'square'
+  pip_size: 'medium',            // 'small' | 'medium' | 'large'
+  pip_corner: 'bottom-right',    // 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center'
+  panel_position: 'right',       // 'right' | 'left' | 'bottom' | 'hidden'
+});
+
+const SOLO_MODES = new Set(['circle', 'rounded', 'fullscreen']);
+const PIP_SHAPES = new Set(['circle', 'square']);
+const PIP_SIZES = new Set(['small', 'medium', 'large']);
+const PIP_CORNERS = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center']);
+const PANEL_POSITIONS = new Set(['right', 'left', 'bottom', 'hidden']);
+export const ROOM_CHAT_MAX_MESSAGES = 100;
+export const ROOM_CHAT_MAX_LENGTH = 500;
+export const ROOM_CHAT_RATE_MS = 1500;
+
+export function speakerQueueFullMessage(serial) {
+  const num = Math.max(1, Math.floor(Number(serial) || 1));
+  return `২০ জন স্পিকার পূর্ণ হয়ে গেছে — আপনি এখন শুনতে পারবেন; একজন স্পিকার সরে গেলে সুযোগ পাবেন (সিরিয়াল: #${num})।`;
+}
+
+export function normalizeRoomPermissions(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    allow_self_unmute: src.allow_self_unmute === true,
+    allow_hand_raise: src.allow_hand_raise !== false,
+    allow_chat: src.allow_chat !== false,
+  };
+}
+
+export function normalizeRoomLayout(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const soloMode = String(src.solo_mode || '').toLowerCase();
+  const pipShape = String(src.pip_shape || '').toLowerCase();
+  const pipSize = String(src.pip_size || '').toLowerCase();
+  const pipCorner = String(src.pip_corner || '').toLowerCase();
+  const panelPosition = String(src.panel_position || '').toLowerCase();
+  return {
+    solo_mode: SOLO_MODES.has(soloMode) ? soloMode : DEFAULT_ROOM_LAYOUT.solo_mode,
+    pip_shape: PIP_SHAPES.has(pipShape) ? pipShape : DEFAULT_ROOM_LAYOUT.pip_shape,
+    pip_size: PIP_SIZES.has(pipSize) ? pipSize : DEFAULT_ROOM_LAYOUT.pip_size,
+    pip_corner: PIP_CORNERS.has(pipCorner) ? pipCorner : DEFAULT_ROOM_LAYOUT.pip_corner,
+    panel_position: PANEL_POSITIONS.has(panelPosition) ? panelPosition : DEFAULT_ROOM_LAYOUT.panel_position,
+  };
+}
 
 export function emptyRoomState() {
-  return { participants: [] };
+  return {
+    participants: [],
+    permissions: { ...DEFAULT_ROOM_PERMISSIONS },
+    layout: { ...DEFAULT_ROOM_LAYOUT },
+    chat: [],
+    chat_rate: {},
+  };
+}
+
+function normalizeRoomState(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    participants: Array.isArray(src.participants) ? src.participants.filter((item) => item && item.participant_id) : [],
+    permissions: normalizeRoomPermissions(src.permissions),
+    layout: normalizeRoomLayout(src.layout),
+    chat: Array.isArray(src.chat) ? src.chat.filter((m) => m && typeof m.text === 'string').slice(-ROOM_CHAT_MAX_MESSAGES) : [],
+    chat_rate: src.chat_rate && typeof src.chat_rate === 'object' && !Array.isArray(src.chat_rate) ? { ...src.chat_rate } : {},
+  };
 }
 
 function roomParticipants(state) {
@@ -694,17 +764,23 @@ function roomParticipants(state) {
 
 export function participantIsActive(participant, now = Date.now()) {
   if (!participant || participant.left_at) return false;
+  if (participant.removed_by_host) return false;
   const seen = Date.parse(participant.last_seen_at || participant.joined_at || '');
   return Number.isFinite(seen) && now - seen <= ROOM_PING_WINDOW_MS;
 }
 
 export function roomPresenceView(state, now = Date.now()) {
-  const participants = roomParticipants(state);
+  const normalized = normalizeRoomState(state);
+  const participants = normalized.participants;
   const active = participants.filter((item) => participantIsActive(item, now));
   const speakers = active.filter((item) => item.role === 'speaker');
   const listeners = active
     .filter((item) => item.role === 'listener')
-    .sort((a, b) => Date.parse(a.joined_at || 0) - Date.parse(b.joined_at || 0));
+    .sort((a, b) => Date.parse(a.queue_joined_at || a.joined_at || 0) - Date.parse(b.queue_joined_at || b.joined_at || 0));
+  const handQueue = active
+    .filter((item) => item.role !== 'host' && item.hand_raised)
+    .sort((a, b) => Date.parse(a.hand_raised_at || a.joined_at || 0) - Date.parse(b.hand_raised_at || b.joined_at || 0));
+
   return {
     host: active.some((item) => item.role === 'host'),
     speakers: speakers.length,
@@ -715,7 +791,26 @@ export function roomPresenceView(state, now = Date.now()) {
       position: index + 1,
       participant_id: item.participant_id,
       name: item.name || '',
-      joined_at: item.joined_at || '',
+      joined_at: item.queue_joined_at || item.joined_at || '',
+      hand_raised: Boolean(item.hand_raised),
+    })),
+    hand_queue: handQueue.map((item, index) => ({
+      position: index + 1,
+      participant_id: item.participant_id,
+      name: item.name || '',
+      role: item.role,
+      hand_raised_at: item.hand_raised_at || '',
+    })),
+    participants: active.map((item) => ({
+      participant_id: item.participant_id,
+      name: item.name || 'Participant',
+      role: item.role,
+      hand_raised: Boolean(item.hand_raised),
+      muted_by_host: Boolean(item.muted_by_host),
+      queued: Boolean(item.queued),
+      queue_position: item.role === 'listener'
+        ? (listeners.findIndex((l) => l.participant_id === item.participant_id) + 1)
+        : 0,
     })),
     active: active.length,
     ping_window_seconds: Math.round(ROOM_PING_WINDOW_MS / 1000),
@@ -729,54 +824,287 @@ export function listenerQueuePosition(state, participantId, now = Date.now()) {
 }
 
 // joined -> add (speaker is downgraded to a queued listener once 20 speakers are live)
-// ping   -> refresh `last_seen_at` (the client sends this every 30 seconds)
+// ping   -> refresh `last_seen_at` (never overrides host-promoted speaker / listener role)
 // left   -> mark `left_at` so the queue moves up
 export function applyRoomEvent(state, { type = 'ping', participantId = '', role = 'listener', name = '', now = Date.now() } = {}) {
   const event = String(type || '').toLowerCase();
   if (!['joined', 'ping', 'left'].includes(event)) return { ok: false, error: 'invalid_event' };
   const id = text(participantId, 80);
   if (!id) return { ok: false, error: 'missing_participant' };
-  const participants = roomParticipants(state).slice();
+  const base = normalizeRoomState(state);
+  const participants = base.participants.slice();
   const index = participants.findIndex((item) => item.participant_id === id);
   const stamp = new Date(now).toISOString();
 
   if (event === 'joined') {
     const wanted = normalizeTeacherJoinRole(role) || 'listener';
-    const presence = roomPresenceView({ participants }, now);
-    const assigned = wanted === 'speaker' && presence.speaker_full ? 'listener' : wanted;
+    const existing = index >= 0 ? participants[index] : null;
+    if (existing?.removed_by_host) {
+      return { ok: false, error: 'removed_by_host' };
+    }
+    const others = participants.filter((item) => item.participant_id !== id);
+    const otherPresence = roomPresenceView({ ...base, participants: others }, now);
+    const effectiveWanted = existing?.role === 'speaker' && wanted === 'listener' ? 'speaker'
+      : (existing?.role === 'listener' && existing?.demoted_by_host ? 'listener' : wanted);
+    const assigned = effectiveWanted === 'speaker' && otherPresence.speaker_full ? 'listener' : effectiveWanted;
+    const isQueued = assigned === 'listener';
     const record = {
+      ...(existing || {}),
       participant_id: id,
       role: assigned,
       requested_role: wanted,
-      name: text(name, 120),
-      joined_at: stamp,
+      name: text(name || existing?.name || '', 120),
+      joined_at: existing?.joined_at || stamp,
+      queue_joined_at: isQueued ? (existing?.queue_joined_at || stamp) : '',
       last_seen_at: stamp,
       left_at: '',
-      queued: assigned === 'listener',
+      queued: isQueued,
+      hand_raised: Boolean(existing?.hand_raised),
+      muted_by_host: Boolean(existing?.muted_by_host),
+      removed_by_host: false,
     };
-    if (index >= 0) participants[index] = { ...participants[index], ...record, joined_at: participants[index].joined_at || stamp };
+    if (index >= 0) participants[index] = record;
     else participants.push(record);
+    const nextState = { ...base, participants };
     return {
       ok: true,
-      state: { participants },
-      participant: participants.find((item) => item.participant_id === id),
-      presence: roomPresenceView({ participants }, now),
+      state: nextState,
+      participant: record,
+      presence: roomPresenceView(nextState, now),
     };
   }
 
   if (index < 0) return { ok: false, error: 'unknown_participant' };
   if (event === 'left') {
-    participants[index] = { ...participants[index], left_at: stamp, last_seen_at: stamp };
+    participants[index] = {
+      ...participants[index],
+      left_at: stamp,
+      last_seen_at: stamp,
+      hand_raised: false,
+      queued: false,
+    };
   } else {
-    participants[index] = { ...participants[index], last_seen_at: stamp, left_at: '' };
+    participants[index] = {
+      ...participants[index],
+      last_seen_at: stamp,
+      left_at: '',
+    };
   }
+  const nextState = { ...base, participants };
   return {
     ok: true,
-    state: { participants },
+    state: nextState,
     participant: participants[index],
-    presence: roomPresenceView({ participants }, now),
+    presence: roomPresenceView(nextState, now),
   };
 }
+
+export function applyRoomPermissions(state, patch = {}) {
+  const base = normalizeRoomState(state);
+  const nextPermissions = {
+    allow_self_unmute: typeof patch.allow_self_unmute === 'boolean' ? patch.allow_self_unmute : base.permissions.allow_self_unmute,
+    allow_hand_raise: typeof patch.allow_hand_raise === 'boolean' ? patch.allow_hand_raise : base.permissions.allow_hand_raise,
+    allow_chat: typeof patch.allow_chat === 'boolean' ? patch.allow_chat : base.permissions.allow_chat,
+  };
+  return { ok: true, state: { ...base, permissions: nextPermissions }, permissions: nextPermissions };
+}
+
+export function applyRoomLayout(state, patch = {}) {
+  const base = normalizeRoomState(state);
+  const nextLayout = normalizeRoomLayout({ ...base.layout, ...(patch && typeof patch === 'object' ? patch : {}) });
+  return { ok: true, state: { ...base, layout: nextLayout }, layout: nextLayout };
+}
+
+export function applyRoomHandEvent(state, { participantId = '', raised = true, requestSpeaker = false, name = '', now = Date.now() } = {}) {
+  const id = text(participantId, 80);
+  if (!id) return { ok: false, error: 'missing_participant' };
+  const base = normalizeRoomState(state);
+  const participants = base.participants.slice();
+  const stamp = new Date(now).toISOString();
+  let index = participants.findIndex((item) => item.participant_id === id);
+  if (index < 0) {
+    participants.push({
+      participant_id: id,
+      role: 'listener',
+      requested_role: requestSpeaker ? 'speaker' : 'listener',
+      name: text(name, 120),
+      joined_at: stamp,
+      queue_joined_at: stamp,
+      last_seen_at: stamp,
+      left_at: '',
+      queued: true,
+      hand_raised: false,
+      muted_by_host: false,
+      removed_by_host: false,
+    });
+    index = participants.length - 1;
+  }
+  const current = participants[index];
+  if (current.removed_by_host) return { ok: false, error: 'removed_by_host' };
+
+  const others = participants.filter((item) => item.participant_id !== id);
+  const otherPresence = roomPresenceView({ ...base, participants: others }, now);
+
+  if (requestSpeaker && current.role === 'listener' && otherPresence.speaker_full) {
+    participants[index] = {
+      ...current,
+      queued: true,
+      queue_joined_at: current.queue_joined_at || stamp,
+      hand_raised: true,
+      hand_raised_at: current.hand_raised_at || stamp,
+      last_seen_at: stamp,
+    };
+    const nextState = { ...base, participants };
+    const presence = roomPresenceView(nextState, now);
+    const pos = listenerQueuePosition(nextState, id, now) || presence.listeners;
+    return {
+      ok: true,
+      queued: true,
+      speaker_full: true,
+      queue_position: pos,
+      message: speakerQueueFullMessage(pos),
+      state: nextState,
+      presence,
+    };
+  }
+
+  if (raised && !base.permissions.allow_hand_raise && current.role !== 'host') {
+    return { ok: false, error: 'hand_raise_disabled', message: 'Hand raise is currently turned off by the teacher.' };
+  }
+
+  participants[index] = {
+    ...current,
+    hand_raised: Boolean(raised),
+    hand_raised_at: raised ? (current.hand_raised_at || stamp) : '',
+    last_seen_at: stamp,
+  };
+  const nextState = { ...base, participants };
+  return {
+    ok: true,
+    queued: false,
+    speaker_full: otherPresence.speaker_full,
+    state: nextState,
+    participant: participants[index],
+    presence: roomPresenceView(nextState, now),
+  };
+}
+
+export function applyRoomHostModeration(state, { action = '', targetParticipantId = '', now = Date.now() } = {}) {
+  const targetId = text(targetParticipantId, 80);
+  if (!targetId) return { ok: false, error: 'missing_target_participant' };
+  const base = normalizeRoomState(state);
+  const participants = base.participants.slice();
+  const index = participants.findIndex((item) => item.participant_id === targetId);
+  if (index < 0) return { ok: false, error: 'unknown_participant' };
+  const current = participants[index];
+  if (current.role === 'host') return { ok: false, error: 'cannot_moderate_host' };
+  const stamp = new Date(now).toISOString();
+
+  if (action === 'allow_speaker') {
+    const others = participants.filter((item) => item.participant_id !== targetId);
+    const otherPresence = roomPresenceView({ ...base, participants: others }, now);
+    if (otherPresence.speaker_full) {
+      const pos = listenerQueuePosition(base, targetId, now) || otherPresence.listeners + 1;
+      return {
+        ok: false,
+        error: 'speaker_cap_reached',
+        queue_position: pos,
+        message: speakerQueueFullMessage(pos),
+        presence: roomPresenceView(base, now),
+      };
+    }
+    participants[index] = {
+      ...current,
+      role: 'speaker',
+      queued: false,
+      queue_joined_at: '',
+      hand_raised: false,
+      hand_raised_at: '',
+      demoted_by_host: false,
+      muted_by_host: false,
+      last_seen_at: stamp,
+    };
+  } else if (action === 'move_to_listener') {
+    participants[index] = {
+      ...current,
+      role: 'listener',
+      queued: true,
+      queue_joined_at: stamp,
+      hand_raised: false,
+      hand_raised_at: '',
+      demoted_by_host: true,
+      muted_by_host: true,
+      last_seen_at: stamp,
+    };
+  } else if (action === 'mute_participant') {
+    participants[index] = {
+      ...current,
+      muted_by_host: true,
+      muted_at: stamp,
+    };
+  } else if (action === 'remove_participant') {
+    participants[index] = {
+      ...current,
+      removed_by_host: true,
+      left_at: stamp,
+      hand_raised: false,
+      queued: false,
+    };
+  } else {
+    return { ok: false, error: 'invalid_action' };
+  }
+
+  const nextState = { ...base, participants };
+  return {
+    ok: true,
+    state: nextState,
+    participant: participants[index],
+    presence: roomPresenceView(nextState, now),
+  };
+}
+
+export function applyRoomChatMessage(state, {
+  participantId = '',
+  name = '',
+  role = 'listener',
+  messageText = '',
+  now = Date.now(),
+} = {}) {
+  const id = text(participantId, 80);
+  const safeRole = normalizeTeacherJoinRole(role) || 'listener';
+  const isHost = safeRole === 'host';
+  const cleanText = String(messageText || '').replace(/[\r\n]+/g, ' ').trim().slice(0, ROOM_CHAT_MAX_LENGTH);
+  if (!id) return { ok: false, error: 'missing_participant' };
+  if (!cleanText) return { ok: false, error: 'empty_message', message: 'Please enter a message.' };
+
+  const base = normalizeRoomState(state);
+  if (!isHost && !base.permissions.allow_chat) {
+    return { ok: false, error: 'chat_disabled', message: 'Live chat is currently turned off by the teacher.' };
+  }
+  const prevMs = Number(base.chat_rate[id] || 0);
+  if (!isHost && prevMs > 0 && now - prevMs < ROOM_CHAT_RATE_MS) {
+    return { ok: false, error: 'rate_limited', message: 'Please wait a moment before sending another message.' };
+  }
+
+  const msg = {
+    id: `m-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    participant_id: id,
+    name: text(name || (isHost ? 'Teacher' : 'Student'), 80),
+    role: safeRole,
+    text: cleanText,
+    created_at: new Date(now).toISOString(),
+    is_notice: isHost && !base.permissions.allow_chat,
+  };
+  const nextChat = [...base.chat, msg].slice(-ROOM_CHAT_MAX_MESSAGES);
+  const nextRate = { ...base.chat_rate, [id]: now };
+  return {
+    ok: true,
+    message: msg,
+    chat: nextChat,
+    state: { ...base, chat: nextChat, chat_rate: nextRate },
+  };
+}
+
 
 export function roomEventSignatureText({ brand = '', courseId = '', event = '', participantId = '', role = '', ts = '' } = {}) {
   return `edtech-room|${text(brand, 80)}|${normalizeId(courseId, '')}|${String(event || '').toLowerCase()}|${text(participantId, 80)}|${String(role || '').toLowerCase()}|${text(ts, 20)}`;

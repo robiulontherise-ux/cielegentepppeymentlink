@@ -6,6 +6,7 @@ import {
   resolveRealtimeKitPreset,
   sanitizeClassroomJoinError,
   signTeacherJoinToken,
+  speakerQueueFullMessage,
   verifyTeacherJoinToken,
 } from '../middle-worker/src/edtech.js';
 import {
@@ -13,6 +14,7 @@ import {
   handleAdminLiveRoom,
   handleAdminSaveCourse,
   handleAdminTeacherJoinLink,
+  handleLiveAction,
   handleLiveJoin,
   handleLivePing,
 } from '../middle-worker/src/index.js';
@@ -622,4 +624,244 @@ test('realistic >500-char signed join_url from handleAdminLiveRoom survives hand
     globalThis.fetch = origFetch;
   }
 });
+
+test('Live classroom enforces 20-speaker hard cap, queues 21st requester with Bengali serial message, and sets Permissions-Policy', async () => {
+  const env = makeEnv();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    result: { token: 'room_media_jwt' },
+  }), { status: 201, headers: { 'content-type': 'application/json' } });
+
+  try {
+    // Fill 20 active speakers via signed pings
+    for (let i = 1; i <= 20; i += 1) {
+      const sp = buildTeacherJoinClaims({
+        brand: BRAND,
+        courseId: COURSE,
+        role: 'speaker',
+        name: `Speaker ${i}`,
+        meetingId: 'mtg-live-001',
+        liveClassId: 'live-1',
+      });
+      const tok = await signTeacherJoinToken(sp.claims, HMAC_SECRET);
+      const u = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/ping?token=${encodeURIComponent(tok)}`);
+      const res = await handleLivePing(new Request(u.toString(), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ event: 'joined' }),
+      }), env, u);
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.presence.speakers, i);
+    }
+
+    // 21st requester tries to join as speaker -> downgraded to listener + Bengali serial #1
+    const sp21 = buildTeacherJoinClaims({
+      brand: BRAND,
+      courseId: COURSE,
+      role: 'speaker',
+      name: 'Speaker 21',
+      meetingId: 'mtg-live-001',
+      liveClassId: 'live-1',
+    });
+    const tok21 = await signTeacherJoinToken(sp21.claims, HMAC_SECRET);
+    const join21JsonUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(tok21)}&format=json`);
+    const join21JsonRes = await handleLiveJoin(new Request(join21JsonUrl.toString()), env, join21JsonUrl);
+    assert.equal(join21JsonRes.status, 200);
+    const join21Body = await join21JsonRes.json();
+    assert.equal(join21Body.role, 'listener');
+    assert.equal(join21Body.downgraded, true);
+    assert.equal(join21Body.queue_position, 1);
+    assert.equal(join21Body.queue_message, speakerQueueFullMessage(1));
+    assert.equal(
+      join21Body.queue_message,
+      '২০ জন স্পিকার পূর্ণ হয়ে গেছে — আপনি এখন শুনতে পারবেন; একজন স্পিকার সরে গেলে সুযোগ পাবেন (সিরিয়াল: #1)।',
+    );
+
+    // HTML join page includes Permissions-Policy, default muted/cam-off, and zero vendor leaks
+    const join21HtmlUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(tok21)}`);
+    const join21HtmlRes = await handleLiveJoin(new Request(join21HtmlUrl.toString(), {
+      headers: { accept: 'text/html' },
+    }), env, join21HtmlUrl);
+    assert.equal(join21HtmlRes.status, 200);
+    assert.equal(
+      join21HtmlRes.headers.get('permissions-policy'),
+      'camera=(self), microphone=(self), display-capture=(self)',
+    );
+    const html = await join21HtmlRes.text();
+    assert.match(html, /defaults:\s*\{\s*audio:\s*false,\s*video:\s*false\s*\}/);
+    assert.match(html, /২০ জন স্পিকার পূর্ণ হয়ে গেছে/);
+    assert.match(html, /\/api\/nc\/v1\/live\/action\?token=/);
+    assert.doesNotMatch(stripScriptAndStyle(html), /\b(cloudflare|realtimekit|dyte|workers?)\b/i);
+
+    // Request speaker action when 20 full -> queued with serial #1
+    const actUrl21 = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/action?token=${encodeURIComponent(tok21)}`);
+    const reqRes = await handleLiveAction(new Request(actUrl21.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'request_speaker' }),
+    }), env, actUrl21);
+    assert.equal(reqRes.status, 200);
+    const reqBody = await reqRes.json();
+    assert.equal(reqBody.queued, true);
+    assert.equal(reqBody.speaker_full, true);
+    assert.equal(reqBody.queue_position, 1);
+    assert.equal(reqBody.message, speakerQueueFullMessage(1));
+
+    // Host trying to allow_speaker while 20 active gets 409 speaker_cap_reached
+    const hostClaims = buildTeacherJoinClaims({
+      brand: BRAND,
+      courseId: COURSE,
+      role: 'host',
+      name: 'Teacher Host',
+      meetingId: 'mtg-live-001',
+      liveClassId: 'live-1',
+    });
+    const hostTok = await signTeacherJoinToken(hostClaims.claims, HMAC_SECRET);
+    const hostActUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/action?token=${encodeURIComponent(hostTok)}`);
+    const capRes = await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'allow_speaker', target_participant_id: sp21.claims.participant_id }),
+    }), env, hostActUrl);
+    assert.equal(capRes.status, 409);
+    const capBody = await capRes.json();
+    assert.equal(capBody.error, 'speaker_cap_reached');
+    assert.equal(capBody.message, speakerQueueFullMessage(1));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Live classroom permissions (all 3 OFF), layout controls, chat rules, moderation, and promotion fresh_auth_token', async () => {
+  const env = makeEnv();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    result: { token: 'promoted_speaker_jwt_999' },
+  }), { status: 201, headers: { 'content-type': 'application/json' } });
+
+  try {
+    const host = buildTeacherJoinClaims({
+      brand: BRAND, courseId: COURSE, role: 'host', name: 'Teacher', meetingId: 'mtg-live-001', liveClassId: 'live-1',
+    });
+    const student = buildTeacherJoinClaims({
+      brand: BRAND, courseId: COURSE, role: 'listener', name: 'Student A', meetingId: 'mtg-live-001', liveClassId: 'live-1',
+    });
+    const hostTok = await signTeacherJoinToken(host.claims, HMAC_SECRET);
+    const studentTok = await signTeacherJoinToken(student.claims, HMAC_SECRET);
+    const hostActUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/action?token=${encodeURIComponent(hostTok)}`);
+    const studentActUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/action?token=${encodeURIComponent(studentTok)}`);
+    const studentPingUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/ping?token=${encodeURIComponent(studentTok)}`);
+
+    // Student joins room
+    await handleLivePing(new Request(studentPingUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'joined' }),
+    }), env, studentPingUrl);
+
+    // Student blocked from host-only actions
+    const denied = await handleLiveAction(new Request(studentActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'toggle_permissions', allow_chat: false }),
+    }), env, studentActUrl);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error, 'host_only');
+
+    // Host turns Open Mic, Hand Raise, and Chat ALL OFF simultaneously (lecture-only mode)
+    const permRes = await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'toggle_permissions',
+        allow_self_unmute: false,
+        allow_hand_raise: false,
+        allow_chat: false,
+      }),
+    }), env, hostActUrl);
+    assert.equal(permRes.status, 200);
+    const permBody = await permRes.json();
+    assert.deepEqual(permBody.permissions, {
+      allow_self_unmute: false,
+      allow_hand_raise: false,
+      allow_chat: false,
+    });
+
+    // Student cannot raise hand or send chat while OFF
+    const handBlocked = await handleLiveAction(new Request(studentActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'raise_hand' }),
+    }), env, studentActUrl);
+    assert.equal(handBlocked.status, 403);
+    assert.equal((await handBlocked.json()).error, 'hand_raise_disabled');
+
+    const chatBlocked = await handleLiveAction(new Request(studentActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_chat', text: 'Hello!' }),
+    }), env, studentActUrl);
+    assert.equal(chatBlocked.status, 403);
+    assert.equal((await chatBlocked.json()).error, 'chat_disabled');
+
+    // Teacher can still post a notice when chat is OFF
+    const noticeRes = await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_chat', text: 'Class starts now' }),
+    }), env, hostActUrl);
+    assert.equal(noticeRes.status, 200);
+    const noticeBody = await noticeRes.json();
+    assert.equal(noticeBody.chat_message.is_notice, true);
+    assert.equal(noticeBody.chat.length, 1);
+
+    // Host updates camera/screen/PiP/student-panel layout
+    const layoutRes = await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_layout',
+        solo_mode: 'circle',
+        pip_shape: 'square',
+        pip_size: 'large',
+        pip_corner: 'top-left',
+        panel_position: 'bottom',
+      }),
+    }), env, hostActUrl);
+    assert.equal(layoutRes.status, 200);
+    assert.deepEqual((await layoutRes.json()).layout, {
+      solo_mode: 'circle',
+      pip_shape: 'square',
+      pip_size: 'large',
+      pip_corner: 'top-left',
+      panel_position: 'bottom',
+    });
+
+    // Host promotes student listener -> speaker; next student ping returns fresh_auth_token
+    const promoteRes = await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'allow_speaker', target_participant_id: student.claims.participant_id }),
+    }), env, hostActUrl);
+    assert.equal(promoteRes.status, 200);
+
+    const pingAfterPromote = await handleLivePing(new Request(studentPingUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'ping' }),
+    }), env, studentPingUrl);
+    assert.equal(pingAfterPromote.status, 200);
+    const pBody = await pingAfterPromote.json();
+    assert.equal(pBody.your_state.role, 'speaker');
+    assert.equal(pBody.fresh_auth_token, 'promoted_speaker_jwt_999');
+
+    // Host enables chat; student rate-limit triggers on rapid second message
+    await handleLiveAction(new Request(hostActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'toggle_permissions', allow_chat: true }),
+    }), env, hostActUrl);
+    const m1 = await handleLiveAction(new Request(studentActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_chat', text: 'First msg' }),
+    }), env, studentActUrl);
+    assert.equal(m1.status, 200);
+    const m2 = await handleLiveAction(new Request(studentActUrl.toString(), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send_chat', text: 'Too fast' }),
+    }), env, studentActUrl);
+    assert.equal(m2.status, 429);
+    assert.equal((await m2.json()).error, 'rate_limited');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 

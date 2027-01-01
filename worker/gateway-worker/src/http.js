@@ -62,3 +62,11 @@ export function serviceSuspendedPage(status = 503) {
     'This website is not active right now. If you own this domain, please contact Social Agent support.',
   );
 }
+
+export function unavailablePage(
+  status = 502,
+  title = 'Website Temporarily Unavailable',
+  message = 'This website is temporarily unavailable. Please try again shortly.',
+) {
+  return errorPage(status, title, message);
+}

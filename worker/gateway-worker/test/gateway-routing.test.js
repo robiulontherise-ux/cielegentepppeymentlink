@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyHost, handleRequest, motherHosts, pagesOriginFor } from '../src/index.js';
+import { classifyHost, handleRequest, isNoStorePath, motherHosts, pagesOriginFor } from '../src/index.js';
+import { pickOriginUrl, readServiceHost, resetHostCache } from '../src/registry.js';
 import { buildTrackerTag, TRACKER_PATH, TRACKER_SCRIPT_PATH } from '../src/tracker.js';
 import { escapeHtml, escapeJsonForScript } from '../../shared/html.js';
 import { isBotUserAgent } from '../src/bot.js';
@@ -624,3 +625,324 @@ test('custom /api/capi/tracker.js serves the external tracker script', async () 
   assert.match(response.headers.get('content-type'), /javascript/);
   assert.match(await response.text(), /api\/capi\/ping/);
 });
+
+test('Host rsgedu.online and www.rsgedu.online resolve cleanly to No-Code site without duplicate KV keys', async () => {
+  resetHostCache();
+  const { env } = makeEnv({
+    kvRecords: {
+      'rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        subdomain: 'neon.socialagent.site',
+        client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+      },
+    },
+  });
+  const fetcher = stubFetch(async () => new Response('<html><body>RSG Edu</body></html>', {
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const apexRes = await handleRequest(new Request('https://rsgedu.online/courses'), env, makeCtx());
+    assert.equal(apexRes.status, 200);
+    assert.match(await apexRes.text(), /RSG Edu/);
+
+    const wwwRes = await handleRequest(new Request('https://www.rsgedu.online/courses'), env, makeCtx());
+    assert.equal(wwwRes.status, 200);
+    assert.match(await wwwRes.text(), /RSG Edu/);
+    assert.equal(fetcher.calls.length, 2);
+    assert.equal(new URL(fetcher.calls[0].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev');
+    assert.equal(new URL(fetcher.calls[1].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev');
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('external origin timeout, 500, and 522 return clean white-labeled HTML with no vendor strings or 522', async () => {
+  const { env } = makeEnv({
+    kvRecords: {
+      'ext.rsgedu.online': {
+        hostname: 'ext.rsgedu.online',
+        brand_unique_code: '2-000003',
+        status: 'on',
+        mode: 'external_site',
+        origin_url: 'https://wp-origin.example.org',
+      },
+    },
+  });
+  for (const scenario of ['522', '500', 'throw']) {
+    resetHostCache();
+    const fetcher = stubFetch(async () => {
+      if (scenario === 'throw') throw new Error('network timeout');
+      return new Response('<html>Error 522 Cloudflare</html>', { status: Number(scenario), headers: { 'content-type': 'text/html' } });
+    });
+    try {
+      const res = await handleRequest(new Request('https://ext.rsgedu.online/'), env, makeCtx());
+      assert.equal(res.status, 502);
+      const body = await res.text();
+      assert.match(body, /Website Temporarily Unavailable/);
+      assert.doesNotMatch(body, /cloudflare|workers\.dev|client_worker_url|CF_WORKERS_DEV_SUBDOMAIN|522/i);
+    } finally {
+      fetcher.restore();
+    }
+  }
+});
+
+test('SSRF guard blocks localhost, private IPs, credentials, and self/www origin loops', () => {
+  assert.equal(pickOriginUrl({ originUrl: 'https://origin.example.org' }, 'rsgedu.online'), 'https://origin.example.org');
+  assert.equal(pickOriginUrl({ originUrl: 'http://127.0.0.1:8080' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://10.0.0.5' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://169.254.169.254' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://192.168.1.1' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://localhost' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://user:pass@origin.example.org' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://rsgedu.online' }, 'rsgedu.online'), '');
+  assert.equal(pickOriginUrl({ originUrl: 'https://www.rsgedu.online' }, 'rsgedu.online'), '');
+});
+
+test('per-isolate TTL cache minimizes KV reads and resetHostCache clears it', async () => {
+  resetHostCache();
+  let getCount = 0;
+  const kv = {
+    async get(key) {
+      getCount += 1;
+      if (key === 'ttl.example.com') {
+        return JSON.stringify({
+          hostname: 'ttl.example.com',
+          brand_unique_code: '12-000077',
+          status: 'on',
+          mode: 'external_site',
+          origin_url: ORIGIN,
+        });
+      }
+      return null;
+    },
+  };
+  const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: kv };
+  const first = await readServiceHost(env, 'ttl.example.com');
+  const second = await readServiceHost(env, 'ttl.example.com');
+  const third = await readServiceHost(env, 'ttl.example.com');
+  assert.equal(first.brandUniqueCode, '12-000077');
+  assert.equal(second.brandUniqueCode, '12-000077');
+  assert.equal(third.brandUniqueCode, '12-000077');
+  assert.equal(getCount, 1);
+
+  resetHostCache();
+  await readServiceHost(env, 'ttl.example.com');
+  assert.equal(getCount, 2);
+});
+
+test('auth, checkout, cart, account, nc-admin, live classroom, and webhook paths force no-store and bypass edge cache', async () => {
+  const originalCaches = globalThis.caches;
+  const store = new Map();
+  globalThis.caches = {
+    default: {
+      async match(key) { return store.get(key.url) || null; },
+      async put(key, response) { store.set(key.url, response.clone()); },
+    },
+  };
+  const { env } = makeEnv();
+  const fetcher = stubFetch(async () => new Response('<html>private</html>', {
+    headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=300' },
+  }));
+  const paths = [
+    '/api/auth/session',
+    '/login',
+    '/checkout',
+    '/cart',
+    '/account/courses',
+    '/nc-admin/dashboard',
+    '/live/room-1',
+    '/api/nc/v1/live/state',
+    '/api/webhook/payments',
+  ];
+  try {
+    for (const path of paths) {
+      assert.equal(isNoStorePath(path), true, `Expected no-store path: ${path}`);
+      const ctx = makeCtx();
+      const res = await handleRequest(new Request(`https://${CUSTOM_HOST}${path}`), env, ctx);
+      await Promise.all(ctx.pending);
+      assert.equal(res.headers.get('cache-control'), 'no-store', `Expected no-store header for ${path}`);
+      assert.equal(res.headers.get('x-gateway-cache'), 'BYPASS');
+    }
+    assert.equal(store.size, 0);
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+    fetcher.restore();
+  }
+});
+
+test('bumping cache_version invalidates cached external origin responses', async () => {
+  resetHostCache();
+  const originalCaches = globalThis.caches;
+  const store = new Map();
+  globalThis.caches = {
+    default: {
+      async match(key) {
+        const cached = store.get(key.url);
+        return cached ? cached.clone() : null;
+      },
+      async put(key, response) {
+        store.set(key.url, response.clone());
+      },
+    },
+  };
+  const { env } = makeEnv({
+    kvRecords: {
+      'ver.example.com': {
+        hostname: 'ver.example.com',
+        brand_unique_code: '12-000088',
+        status: 'on',
+        mode: 'external_site',
+        origin_url: ORIGIN,
+        cache_version: 1,
+      },
+    },
+  });
+  let renderNum = 0;
+  const fetcher = stubFetch(async () => {
+    renderNum += 1;
+    return new Response(`<html><body>v${renderNum}</body></html>`, {
+      headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=60' },
+    });
+  });
+  try {
+    const ctx1 = makeCtx();
+    const r1 = await handleRequest(new Request('https://ver.example.com/home'), env, ctx1);
+    await Promise.all(ctx1.pending);
+    assert.equal(r1.headers.get('x-gateway-cache'), 'MISS');
+    assert.match(await r1.text(), /v1/);
+
+    const r2 = await handleRequest(new Request('https://ver.example.com/home'), env, makeCtx());
+    assert.equal(r2.headers.get('x-gateway-cache'), 'HIT');
+    assert.match(await r2.text(), /v1/);
+    assert.equal(fetcher.calls.length, 1);
+
+    // Bump cache_version -> MISS & fresh v2
+    const current = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('ver.example.com'));
+    await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.put('ver.example.com', JSON.stringify({ ...current, cache_version: 2 }));
+    resetHostCache();
+
+    const ctx3 = makeCtx();
+    const r3 = await handleRequest(new Request('https://ver.example.com/home'), env, ctx3);
+    await Promise.all(ctx3.pending);
+    assert.equal(r3.headers.get('x-gateway-cache'), 'MISS');
+    assert.match(await r3.text(), /v2/);
+    assert.equal(fetcher.calls.length, 2);
+  } finally {
+    if (originalCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = originalCaches;
+    fetcher.restore();
+  }
+});
+
+test('Host rsgedu.online missing client_worker_url and subdomain falls back to brand/pool/subdomain records', async () => {
+  const scenarios = [
+    {
+      name: 'NC_POOL_STATE_KV nc:pool:site:<code>',
+      extraEnv: {
+        NC_POOL_STATE_KV: makeKv({
+          'nc:pool:site:2-000002': {
+            brand_unique_code: '2-000002',
+            subdomain: 'rsg.socialagent.site',
+            client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+          },
+        }),
+      },
+      extraServiceRecords: {},
+    },
+    {
+      name: 'SOCIAL_AGENT_WEBSITE_SERVICE_KV section:site:brand:<code> -> subdomain lookup',
+      extraEnv: {},
+      extraServiceRecords: {
+        'section:site:brand:2-000002': {
+          brand_unique_code: '2-000002',
+          subdomain: 'rsg.socialagent.site',
+        },
+        'rsg.socialagent.site': {
+          hostname: 'rsg.socialagent.site',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+          client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+        },
+      },
+    },
+    {
+      name: 'BRAND_KV brand:<code> -> subdomain lookup',
+      extraEnv: {
+        BRAND_KV: makeKv({
+          'brand:2-000002': {
+            brand_unique_code: '2-000002',
+            subdomain: 'rsg.socialagent.site',
+          },
+        }),
+      },
+      extraServiceRecords: {
+        'host:rsg.socialagent.site': {
+          hostname: 'rsg.socialagent.site',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+          client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+        },
+      },
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    resetHostCache();
+    const { env } = makeEnv({
+      kvRecords: {
+        'host:rsgedu.online': {
+          hostname: 'rsgedu.online',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+        },
+        ...scenario.extraServiceRecords,
+      },
+    });
+    Object.assign(env, scenario.extraEnv);
+    const fetcher = stubFetch(async () => new Response('<html><body>RSG Live</body></html>', {
+      headers: { 'content-type': 'text/html' },
+    }));
+    try {
+      const res = await handleRequest(new Request('https://rsgedu.online/'), env, makeCtx());
+      assert.equal(res.status, 200, scenario.name);
+      assert.match(await res.text(), /RSG Live/, scenario.name);
+      assert.equal(fetcher.calls.length, 1, scenario.name);
+      assert.equal(new URL(fetcher.calls[0].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev', scenario.name);
+    } finally {
+      fetcher.restore();
+    }
+  }
+});
+
+test('unconfigured custom domain No-Code HTML is white-labeled with zero internal env/field names', async () => {
+  resetHostCache();
+  const { env } = makeEnv({
+    kvRecords: {
+      'host:rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000999',
+        status: 'on',
+        mode: 'nocode',
+      },
+    },
+  });
+  const fetcher = stubFetch(async () => new Response('unexpected', { status: 200 }));
+  try {
+    const res = await handleRequest(new Request('https://rsgedu.online/'), env, makeCtx());
+    assert.equal(res.status, 502);
+    const body = await res.text();
+    assert.match(body, /No-Code Site Not Configured/);
+    assert.doesNotMatch(body, /CF_WORKERS_DEV_SUBDOMAIN|client_worker_url|workers\.dev|522/i);
+    assert.equal(fetcher.calls.length, 0);
+  } finally {
+    fetcher.restore();
+  }
+});
+

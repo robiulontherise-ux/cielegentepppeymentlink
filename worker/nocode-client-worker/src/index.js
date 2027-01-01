@@ -177,16 +177,49 @@ function getMiddleBase(env) {
 }
 
 function getLoginLink(env, requestUrl) {
-  const base = String(env.AUTH_LOGIN_URL || '').trim();
-  if (!base) return '/login';
+  return (requestUrl && requestUrl.origin ? requestUrl.origin : '') + '/login';
+}
+
+const NC_AUTH_PROXY_PATHS = new Set([
+  '/api/auth/nc/login',
+  '/api/auth/nc/signup/request-code',
+  '/api/auth/nc/signup/verify-code',
+  '/api/auth/nc/signup/set-password',
+  '/api/auth/nc/password/forgot',
+  '/api/auth/nc/password/verify-code',
+  '/api/auth/nc/password/reset',
+  '/api/auth/nc/telegram/request-link',
+  '/api/auth/nc/telegram/verify',
+]);
+
+function resolveAuthReturnTo(rawReturnTo, requestUrl) {
+  const fallback = requestUrl.origin + '/auth/callback';
+  const raw = String(rawReturnTo || '').trim();
+  if (!raw) return fallback;
   try {
-    const target = new URL(base);
-    target.searchParams.set('brand', env.BRAND_UNIQUE_CODE || '');
-    target.searchParams.set('return_to', requestUrl.origin + '/auth/callback');
-    return target.toString();
+    const parsed = new URL(raw);
+    if (parsed.origin !== requestUrl.origin) return fallback;
+    if (parsed.pathname !== '/auth/callback') return fallback;
+    const next = parsed.searchParams.get('next') || '';
+    return next ? fallback + '?next=' + encodeURIComponent(next) : fallback;
   } catch (e) {
-    return '/login';
+    return fallback;
   }
+}
+
+function copySetCookies(fromHeaders, toHeaders) {
+  if (!fromHeaders || !toHeaders) return;
+  if (typeof fromHeaders.getSetCookie === 'function') {
+    const list = fromHeaders.getSetCookie();
+    if (Array.isArray(list) && list.length) {
+      for (let i = 0; i < list.length; i += 1) {
+        if (list[i]) toHeaders.append('set-cookie', list[i]);
+      }
+      return;
+    }
+  }
+  const single = fromHeaders.get('set-cookie');
+  if (single) toHeaders.append('set-cookie', single);
 }
 
 function authOriginOf(env) {
@@ -508,9 +541,113 @@ function customThemeCssBlock(design) {
   return safe.indexOf('{') >= 0 ? safe : ':root{' + safe + '}';
 }
 
+async function readBrandKvJson(env, key, fallback) {
+  const kv = env && env.BRAND_KV;
+  if (!kv || !key || typeof kv.get !== 'function') return fallback;
+  try {
+    const raw = await kv.get(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed !== undefined && parsed !== null ? parsed : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+async function readPostsFromBrandKv(env, requestedCategory, includeHidden) {
+  const brand = String((env && env.BRAND_UNIQUE_CODE) || '').trim();
+  if (!brand || !(env && env.BRAND_KV)) return null;
+  const rawCats = await readBrandKvJson(env, 'posts_cats:' + brand, []);
+  const categories = Array.isArray(rawCats) ? rawCats : [];
+  let rows = [];
+  if (requestedCategory) {
+    const catList = await readBrandKvJson(env, 'posts_index:' + brand + ':' + requestedCategory, []);
+    rows = Array.isArray(catList) ? catList : [];
+  } else if (categories.length) {
+    const seen = {};
+    for (let i = 0; i < categories.length; i += 1) {
+      const cat = String(categories[i] || '').trim().toLowerCase() || 'general';
+      const list = await readBrandKvJson(env, 'posts_index:' + brand + ':' + cat, []);
+      if (!Array.isArray(list)) continue;
+      for (let j = 0; j < list.length; j += 1) {
+        const item = list[j];
+        if (!item || !item.slug) continue;
+        const k = (item.category || cat) + ':' + item.slug;
+        if (seen[k]) continue;
+        seen[k] = true;
+        rows.push(Object.assign({}, item, { category: item.category || cat }));
+      }
+    }
+  } else {
+    const legacy = await readBrandKvJson(env, 'posts_index:' + brand, []);
+    rows = Array.isArray(legacy) ? legacy : [];
+  }
+  const posts = includeHidden ? sortPosts(rows) : publicPosts(rows);
+  return { ok: true, category: requestedCategory || '', categories: categories, posts: posts };
+}
+
+async function readSinglePostFromBrandKv(env, category, slug) {
+  const brand = String((env && env.BRAND_UNIQUE_CODE) || '').trim();
+  if (!brand || !slug || !(env && env.BRAND_KV)) return null;
+  let post = null;
+  if (category) {
+    post = await readBrandKvJson(env, 'post:' + brand + ':' + category + ':' + slug, null);
+  }
+  if (!post) {
+    const rawCats = await readBrandKvJson(env, 'posts_cats:' + brand, []);
+    const categories = Array.isArray(rawCats) ? rawCats : [];
+    for (let i = 0; i < categories.length; i += 1) {
+      const cat = String(categories[i] || '').trim().toLowerCase() || 'general';
+      post = await readBrandKvJson(env, 'post:' + brand + ':' + cat + ':' + slug, null);
+      if (post) break;
+    }
+  }
+  if (!post) post = await readBrandKvJson(env, 'post:' + brand + ':' + slug, null);
+  return post ? { ok: true, post: post } : null;
+}
+
+async function readBrandFromKv(env) {
+  const brand = String((env && env.BRAND_UNIQUE_CODE) || '').trim();
+  if (!brand || !(env && env.BRAND_KV)) return null;
+  const record = await readBrandKvJson(env, 'brand:' + brand, null);
+  if (!record || typeof record !== 'object') return null;
+  return {
+    ok: true,
+    brand: {
+      brand_unique_code: brand,
+      site_type: getSiteType(env),
+      name: record.name || record.site_name || brand,
+      logo_url: record.logo_url || '',
+    },
+  };
+}
+
+async function readFromBrandKvFallback(env, path) {
+  if (!(env && env.BRAND_KV) || !(env && env.BRAND_UNIQUE_CODE)) return null;
+  try {
+    const parsed = new URL(path, 'https://cache.internal');
+    if (parsed.pathname === '/api/nc/v1/posts') {
+      const cat = String(parsed.searchParams.get('category') || '').trim().toLowerCase();
+      const includeHidden = parsed.searchParams.get('include_hidden') === '1';
+      return await readPostsFromBrandKv(env, cat, includeHidden);
+    }
+    if (parsed.pathname.indexOf('/api/nc/v1/posts/') === 0) {
+      const parts = parsed.pathname.slice('/api/nc/v1/posts/'.length).split('/').filter(Boolean);
+      if (parts.length === 2) return await readSinglePostFromBrandKv(env, decodeURIComponent(parts[0]).toLowerCase(), decodeURIComponent(parts[1]).toLowerCase());
+      if (parts.length === 1) return await readSinglePostFromBrandKv(env, '', decodeURIComponent(parts[0]).toLowerCase());
+    }
+    if (parsed.pathname === '/api/nc/v1/brand') {
+      return await readBrandFromKv(env);
+    }
+  } catch (e) {}
+  return null;
+}
+
 async function fetchMiddleData(env, path, ctx) {
   const base = getMiddleBase(env);
-  if (!base || !env.BRAND_UNIQUE_CODE || !env.WORKER_API_KEY) return null;
+  if (!base || !env.BRAND_UNIQUE_CODE || !env.WORKER_API_KEY) {
+    return await readFromBrandKvFallback(env, path);
+  }
 
   const cacheUrl = new URL('/__cache' + path, 'https://cache.internal');
   const cache = caches.default;
@@ -519,14 +656,21 @@ async function fetchMiddleData(env, path, ctx) {
     try { return await cached.json(); } catch (e) {}
   }
 
-  const upstream = await fetch(base + path, {
-    headers: {
-      'x-brand-code': env.BRAND_UNIQUE_CODE,
-      'x-worker-key': env.WORKER_API_KEY,
-      accept: 'application/json',
-    },
-  });
-  if (!upstream.ok) return null;
+  let upstream = null;
+  try {
+    upstream = await fetch(base + path, {
+      headers: {
+        'x-brand-code': env.BRAND_UNIQUE_CODE,
+        'x-worker-key': env.WORKER_API_KEY,
+        accept: 'application/json',
+      },
+    });
+  } catch (e) {
+    upstream = null;
+  }
+  if (!upstream || !upstream.ok) {
+    return await readFromBrandKvFallback(env, path);
+  }
   const payload = await upstream.json();
   const toCache = new Response(JSON.stringify(payload), {
     headers: {
@@ -914,8 +1058,17 @@ function renderLayout(options) {
       + '<div class="acct-menu-sep" role="separator"></div>'
       + '<a class="acct-menu-item acct-menu-logout" role="menuitem" href="/logout">Logout</a>'
       + '</div></div>'
-    : '<a class="auth-pill-btn" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
-      + '<a class="auth-pill-btn" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
+    : '<a class="auth-pill-btn" data-nc-auth-open="signin" href="' + escHtml(safeUrl(safeLoginHref)) + '">Sign In</a>'
+      + '<a class="auth-pill-btn" data-nc-auth-open="signup" href="' + escHtml(safeUrl(signupHref)) + '">Sign Up</a>';
+  const authModalHtml = (!activeUser && !options.hideAuthModal)
+    ? renderBrandedAuthUi({
+        design: design,
+        initialTab: 'signin',
+        inlineModal: true,
+        returnTo: (options.origin || '') + '/auth/callback',
+        brandCode: options.brandCode || '',
+      })
+    : '';
   const authMenuScript = activeUser
     ? '<script>(function(){'
       + 'var w=document.querySelector("[data-acct-menu]");if(!w)return;'
@@ -1252,8 +1405,151 @@ function renderLayout(options) {
         + (socialHtml ? '<div class="foot-links">' + socialHtml + '</div>' : '')
         + '</div></footer>'
       : '')
+    + authModalHtml
     + authMenuScript
     + '</body></html>';
+}
+
+function renderBrandedAuthUi(opts) {
+  const o = opts || {};
+  const design = o.design || {};
+  const inlineModal = Boolean(o.inlineModal);
+  const startTab = o.initialTab === 'signup' ? 'signup' : (o.initialTab === 'forgot' ? 'forgot' : 'signin');
+  const siteName = String(design.siteName || '').trim().slice(0, 80);
+  const logoUrl = safeHttpOrRelativeUrl(design.logoUrl || design.site_logo || '');
+  const returnTo = String(o.returnTo || '/auth/callback');
+  const brandCode = String(o.brandCode || '');
+  const hideCls = (name) => (startTab === name ? '' : ' nc-auth-hide');
+  const cfg = JSON.stringify({ brand: brandCode, returnTo: returnTo, initialTab: startTab, inlineModal: inlineModal })
+    .replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+  const brandHead = (logoUrl || siteName)
+    ? '<div class="nc-auth-brand">'
+      + (logoUrl ? '<img class="nc-auth-logo" src="' + escHtml(logoUrl) + '" alt="' + escHtml(siteName || 'Site logo') + '" />' : '')
+      + (siteName ? '<span class="nc-auth-brand-name">' + escHtml(siteName) + '</span>' : '')
+      + '</div>'
+    : '';
+  const closeHtml = inlineModal
+    ? '<button type="button" class="nc-auth-close" id="ncAuthClose" aria-label="Close sign in"><span>Close</span><span aria-hidden="true">&times;</span></button>'
+    : '<a class="nc-auth-close" href="/" aria-label="Back to website"><span>Back</span><span aria-hidden="true">&times;</span></a>';
+  const wrapStart = inlineModal
+    ? '<div id="ncAuthOverlay" class="nc-auth-overlay nc-auth-hide" role="dialog" aria-modal="true" aria-labelledby="ncAuthHeading">'
+    : '<div class="nc-auth-page-wrap">';
+  const wrapEnd = '</div>';
+  return '<style>'
+    + '.nc-auth-hide{display:none!important}'
+    + '.nc-auth-overlay{position:fixed;inset:0;z-index:9990;display:grid;place-items:center;padding:18px;background:rgba(3,10,28,.78);backdrop-filter:blur(8px)}'
+    + '.nc-auth-page-wrap{display:grid;place-items:center;padding:24px 12px}'
+    + '.nc-auth-box{position:relative;width:min(380px,calc(100vw - 28px));padding:20px 22px 22px;border:1px solid rgba(177,211,251,.3);border-radius:12px;background:rgba(5,24,61,.98);color:#f3f8ff;box-shadow:0 20px 48px rgba(0,0,0,.45);text-align:left}'
+    + '.nc-auth-brand{display:flex;align-items:center;gap:10px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(177,211,251,.16)}'
+    + '.nc-auth-logo{width:34px;height:34px;border-radius:8px;object-fit:cover;flex-shrink:0;background:rgba(255,255,255,.08)}'
+    + '.nc-auth-brand-name{font-size:14px;font-weight:800;color:#f3f8ff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.nc-auth-top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}'
+    + '.nc-auth-kicker{margin:0;color:#9ccaff;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}'
+    + '.nc-auth-close{display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border:1px solid rgba(248,113,113,.65);border-radius:999px;color:#fee2e2;background:rgba(185,28,28,.35);font-size:11px;font-weight:700;cursor:pointer;text-decoration:none}'
+    + '.nc-auth-close:hover{background:rgba(220,38,38,.65);color:#fff}'
+    + '.nc-auth-box h2{margin:0;color:#f3f8ff;font-size:24px;line-height:1.12;letter-spacing:-.03em}'
+    + '.nc-auth-intro{margin:8px 0 16px;color:#aac3e4;font-size:12px;line-height:1.5}'
+    + '.nc-auth-tabs{display:flex;gap:6px;margin-bottom:14px}'
+    + '.nc-auth-tab{flex:1;padding:7px 10px;border:1px solid rgba(177,211,251,.25);border-radius:8px;background:rgba(255,255,255,.04);color:#c7defa;font-size:12px;font-weight:700;cursor:pointer}'
+    + '.nc-auth-tab.active{background:#cde5ff;color:#071b45;border-color:#cde5ff}'
+    + '.nc-auth-box form{display:flex;flex-direction:column;gap:9px}'
+    + '.nc-auth-box label{color:#d9e9ff;font-size:12px;font-weight:700}'
+    + '.nc-auth-box input{width:100%;height:42px;border:1px solid rgba(177,211,251,.3);border-radius:8px;padding:0 12px;color:#f3f8ff;background:rgba(4,19,52,.45);outline:none;font:inherit}'
+    + '.nc-auth-box input:focus{border-color:#92c4ff;box-shadow:0 0 0 3px rgba(112,174,255,.15)}'
+    + '.nc-auth-primary{width:100%;min-height:42px;margin-top:4px;border:0;border-radius:8px;color:#071b45;background:#cde5ff;font-size:12px;font-weight:800;cursor:pointer}'
+    + '.nc-auth-primary:disabled{opacity:.6;cursor:wait}'
+    + '.nc-auth-text{align-self:center;margin-top:2px;padding:4px 8px;border:0;color:#abd0fa;background:transparent;font-size:11px;font-weight:700;cursor:pointer}'
+    + '.nc-auth-divider{display:flex;align-items:center;gap:8px;margin:14px 0 0;color:#7e9cc4;font-size:10px;letter-spacing:.08em;text-transform:uppercase}'
+    + '.nc-auth-divider::before,.nc-auth-divider::after{content:"";flex:1;height:1px;background:rgba(177,211,251,.22)}'
+    + '.nc-auth-tg{width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:43px;padding:0 14px;margin-top:10px;border:1px solid rgba(112,174,255,.45);border-radius:8px;color:#dcebff;background:rgba(112,174,255,.12);font-size:12px;font-weight:800;cursor:pointer}'
+    + '.nc-auth-tg:disabled{opacity:.6;cursor:wait}'
+    + '.nc-auth-tg-open{width:100%;min-height:39px;margin-top:8px;display:inline-flex;align-items:center;justify-content:center;border:1px solid rgba(112,174,255,.5);border-radius:8px;color:#dcebff;background:rgba(42,171,238,.18);font-size:12px;font-weight:700;text-decoration:none}'
+    + '.nc-auth-msg{min-height:20px;margin:12px 0 0;font-size:11px;line-height:1.45;text-align:center}'
+    + '.nc-auth-msg.err{color:#ffadad}.nc-auth-msg.ok{color:#a6e5c7}'
+    + '</style>'
+    + wrapStart
+    + '<div class="nc-auth-box">'
+    + brandHead
+    + '<div class="nc-auth-top"><p class="nc-auth-kicker" id="ncAuthKicker">' + (startTab === 'signup' ? 'Create your account' : (startTab === 'forgot' ? 'Reset password' : 'Welcome back')) + '</p>' + closeHtml + '</div>'
+    + '<h2 id="ncAuthHeading">' + (startTab === 'signup' ? 'Join ' + escHtml(siteName || 'us') : (startTab === 'forgot' ? 'Forgot your password?' : 'Sign in to continue')) + '</h2>'
+    + '<p class="nc-auth-intro" id="ncAuthIntro">' + (startTab === 'signup' ? 'Use your email to receive a verification code.' : (startTab === 'forgot' ? 'Enter your email to receive a password reset code.' : 'Sign in with your email, password, or Telegram.')) + '</p>'
+    + '<div class="nc-auth-tabs">'
+    + '<button type="button" class="nc-auth-tab' + (startTab === 'signin' ? ' active' : '') + '" data-nc-tab="signin">Sign In</button>'
+    + '<button type="button" class="nc-auth-tab' + (startTab === 'signup' ? ' active' : '') + '" data-nc-tab="signup">Sign Up</button>'
+    + '</div>'
+    + '<section id="ncTabSignin" class="' + hideCls('signin').trim() + '">'
+    + '<form id="ncSigninForm">'
+    + '<label for="ncSigninEmail">Email address</label><input id="ncSigninEmail" type="email" autocomplete="email" required placeholder="you@example.com" />'
+    + '<label for="ncSigninPass">Password</label><input id="ncSigninPass" type="password" autocomplete="current-password" required placeholder="Enter your password" />'
+    + '<button class="nc-auth-primary" type="submit">Sign In</button>'
+    + '<button class="nc-auth-text" type="button" data-nc-tab="forgot">Forgot password?</button>'
+    + '</form></section>'
+    + '<section id="ncTabSignup" class="' + hideCls('signup').trim() + '">'
+    + '<form id="ncSignupEmailForm"><label for="ncSignupEmail">Email address</label><input id="ncSignupEmail" type="email" autocomplete="email" required placeholder="you@example.com" /><button class="nc-auth-primary" type="submit">Get code</button></form>'
+    + '<form id="ncSignupCodeForm" class="nc-auth-hide"><label for="ncSignupCode">Verification code</label><input id="ncSignupCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="000000" /><button class="nc-auth-primary" type="submit">Verify code</button><button class="nc-auth-text" type="button" id="ncSignupDiff">Use a different email</button></form>'
+    + '<form id="ncSignupPassForm" class="nc-auth-hide"><label for="ncSignupPass">Password</label><input id="ncSignupPass" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" /><label for="ncSignupConf">Confirm password</label><input id="ncSignupConf" type="password" autocomplete="new-password" required minlength="8" placeholder="Re-enter your password" /><button class="nc-auth-primary" type="submit">Save password &amp; sign in</button></form>'
+    + '</section>'
+    + '<section id="ncTabForgot" class="' + hideCls('forgot').trim() + '">'
+    + '<form id="ncForgotEmailForm"><label for="ncForgotEmail">Email address</label><input id="ncForgotEmail" type="email" autocomplete="email" required placeholder="you@example.com" /><button class="nc-auth-primary" type="submit">Send reset code</button><button class="nc-auth-text" type="button" data-nc-tab="signin">Back to Sign In</button></form>'
+    + '<form id="ncForgotCodeForm" class="nc-auth-hide"><label for="ncForgotCode">Verification code</label><input id="ncForgotCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required placeholder="000000" /><button class="nc-auth-primary" type="submit">Verify code</button><button class="nc-auth-text" type="button" id="ncForgotDiff">Use a different email</button></form>'
+    + '<form id="ncForgotPassForm" class="nc-auth-hide"><label for="ncForgotPass">New password</label><input id="ncForgotPass" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" /><label for="ncForgotConf">Confirm new password</label><input id="ncForgotConf" type="password" autocomplete="new-password" required minlength="8" placeholder="Re-enter your password" /><button class="nc-auth-primary" type="submit">Update password &amp; sign in</button></form>'
+    + '</section>'
+    + '<div id="ncTgBlock" class="' + (startTab === 'forgot' ? 'nc-auth-hide' : '') + '">'
+    + '<div class="nc-auth-divider"><span>or</span></div>'
+    + '<button id="ncTgStartBtn" class="nc-auth-tg" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.9 9.5c-1.2.5-1.1 2.2.1 2.5l4.4 1.4 1.7 5.3c.3 1 1.6 1.2 2.3.4l2.5-2.6 4.7 3.5c.9.7 2.2.2 2.4-.9l3-14.5zM8.8 12.6l8.6-5.4c.2-.1.4.2.2.3l-7.1 6.4-.3 3.2-1.4-4.5z"/></svg><span>Continue with Telegram</span></button>'
+    + '<a id="ncTgOpenLink" class="nc-auth-tg-open nc-auth-hide" href="#" target="_blank" rel="noopener noreferrer">Open the Telegram bot again</a>'
+    + '</div>'
+    + '<p id="ncAuthMsg" class="nc-auth-msg" role="status" aria-live="polite"></p>'
+    + '</div>'
+    + wrapEnd
+    + '<script>(function(){'
+    + 'var CFG=' + cfg + ';'
+    + 'var overlay=document.getElementById("ncAuthOverlay");'
+    + 'var closeBtn=document.getElementById("ncAuthClose");'
+    + 'var msg=document.getElementById("ncAuthMsg");'
+    + 'var kicker=document.getElementById("ncAuthKicker");'
+    + 'var heading=document.getElementById("ncAuthHeading");'
+    + 'var intro=document.getElementById("ncAuthIntro");'
+    + 'var tgBlock=document.getElementById("ncTgBlock");'
+    + 'var tgBtn=document.getElementById("ncTgStartBtn");'
+    + 'var tgOpen=document.getElementById("ncTgOpenLink");'
+    + 'var isMob=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent||"");'
+    + 'var tgKey="nc_tg_pending:"+(CFG.brand||"")+":"+(CFG.returnTo||"");'
+    + 'var st={signupEmail:"",signupToken:"",forgotEmail:"",forgotToken:"",tgChallengeId:"",tgLoginUrl:"",tgTimer:null,tgTries:0,tgBusy:false,tgDone:false};'
+    + 'function show(t,ok){if(!msg)return;msg.textContent=t||"";msg.className=t?(ok?"nc-auth-msg ok":"nc-auth-msg err"):"nc-auth-msg";}'
+    + 'function saveTg(id,url,exp){try{sessionStorage.setItem(tgKey,JSON.stringify({id:id,url:url,exp:Number(exp)||(Date.now()+290000)}));}catch(e){}}'
+    + 'function clearTg(){try{sessionStorage.removeItem(tgKey);}catch(e){}}'
+    + 'function loadTg(){try{var r=sessionStorage.getItem(tgKey);if(!r)return null;var p=JSON.parse(r);if(!p||!p.id||!p.url||p.url.indexOf("https://t.me/")!==0)return null;if(p.exp&&p.exp<=Date.now()){clearTg();return null;}return p;}catch(e){return null;}}'
+    + 'function setTgLabel(l){var s=tgBtn&&tgBtn.querySelector("span");if(s)s.textContent=l;}'
+    + 'function stopPoll(){if(st.tgTimer){clearInterval(st.tgTimer);st.tgTimer=null;}st.tgTries=0;}'
+    + 'function resetTg(){stopPoll();clearTg();st.tgChallengeId="";st.tgLoginUrl="";st.tgBusy=false;st.tgDone=false;if(tgOpen){tgOpen.classList.add("nc-auth-hide");tgOpen.setAttribute("href","#");}if(tgBtn){tgBtn.disabled=false;setTgLabel("Continue with Telegram");}}'
+    + 'function step(pre,n){var m={1:"EmailForm",2:"CodeForm",3:"PassForm"};for(var i=1;i<=3;i++){var el=document.getElementById(pre+m[i]);if(el)el.classList.toggle("nc-auth-hide",i!==n);}}'
+    + 'function switchTab(t){var map={signin:"ncTabSignin",signup:"ncTabSignup",forgot:"ncTabForgot"};for(var k in map){var el=document.getElementById(map[k]);if(el)el.classList.toggle("nc-auth-hide",k!==t);}var btns=document.querySelectorAll("[data-nc-tab]");for(var j=0;j<btns.length;j++){if(btns[j].classList.contains("nc-auth-tab"))btns[j].classList.toggle("active",btns[j].getAttribute("data-nc-tab")===t);}if(tgBlock)tgBlock.classList.toggle("nc-auth-hide",t==="forgot");if(kicker)kicker.textContent=t==="signup"?"Create your account":(t==="forgot"?"Reset password":"Welcome back");if(heading)heading.textContent=t==="signup"?"Create your account":(t==="forgot"?"Forgot your password?":"Sign in to continue");if(intro)intro.textContent=t==="signup"?"Use your email to receive a verification code.":(t==="forgot"?"Enter your email to receive a password reset code.":"Sign in with your email, password, or Telegram.");show("",true);}'
+    + 'function openModal(t){if(!overlay)return;switchTab(t||"signin");overlay.classList.remove("nc-auth-hide");}'
+    + 'function closeModal(){if(!overlay)return;overlay.classList.add("nc-auth-hide");}'
+    + 'var openers=document.querySelectorAll("[data-nc-auth-open]");for(var a=0;a<openers.length;a++){openers[a].addEventListener("click",function(e){if(!overlay)return;e.preventDefault();openModal(e.currentTarget.getAttribute("data-nc-auth-open"));});}'
+    + 'if(closeBtn&&overlay)closeBtn.addEventListener("click",closeModal);'
+    + 'if(overlay)overlay.addEventListener("click",function(e){if(e.target===overlay)closeModal();});'
+    + 'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&overlay&&!overlay.classList.contains("nc-auth-hide"))closeModal();});'
+    + 'var tbtns=document.querySelectorAll("[data-nc-tab]");for(var b=0;b<tbtns.length;b++){tbtns[b].addEventListener("click",function(e){switchTab(e.currentTarget.getAttribute("data-nc-tab"));});}'
+    + 'function post(p,body){return fetch(p,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,data:d||{}};});});}'
+    + 'function finish(r){if(r.ok&&r.data.redirect_url){st.tgDone=true;stopPoll();clearTg();show("Success — redirecting...",true);location.href=r.data.redirect_url;return true;}return false;}'
+    + 'function fail(r,fb){show((r.data&&r.data.message)||fb||"Something went wrong. Please try again.",false);}'
+    + 'var sf=document.getElementById("ncSigninForm");if(sf)sf.addEventListener("submit",function(e){e.preventDefault();show("Signing in...",true);post("/api/auth/nc/login",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:document.getElementById("ncSigninEmail").value.trim(),password:document.getElementById("ncSigninPass").value}).then(function(r){if(!finish(r))fail(r,"Unable to sign in.");});});'
+    + 'var sue=document.getElementById("ncSignupEmailForm");if(sue)sue.addEventListener("submit",function(e){e.preventDefault();show("Sending code...",true);var em=document.getElementById("ncSignupEmail").value.trim();post("/api/auth/nc/signup/request-code",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:em}).then(function(r){if(r.ok){st.signupEmail=em;step("ncSignup",2);show("Verification code sent to your email.",true);return;}if(r.data.code==="ACCOUNT_EXISTS"){document.getElementById("ncSigninEmail").value=em;switchTab("signin");show("This email already has an account — please sign in.",false);return;}fail(r,"Unable to send the verification code.");});});'
+    + 'var suc=document.getElementById("ncSignupCodeForm");if(suc)suc.addEventListener("submit",function(e){e.preventDefault();show("Verifying...",true);post("/api/auth/nc/signup/verify-code",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:st.signupEmail,code:document.getElementById("ncSignupCode").value.trim()}).then(function(r){if(r.ok&&r.data.setupToken){st.signupToken=r.data.setupToken;step("ncSignup",3);show("Email confirmed — choose your password.",true);return;}fail(r,"The verification code is invalid or expired.");});});'
+    + 'var sup=document.getElementById("ncSignupPassForm");if(sup)sup.addEventListener("submit",function(e){e.preventDefault();show("Creating your account...",true);post("/api/auth/nc/signup/set-password",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:st.signupEmail,setupToken:st.signupToken,password:document.getElementById("ncSignupPass").value,confirmPassword:document.getElementById("ncSignupConf").value}).then(function(r){if(!finish(r))fail(r,"Unable to create the account.");});});'
+    + 'var fe=document.getElementById("ncForgotEmailForm");if(fe)fe.addEventListener("submit",function(e){e.preventDefault();show("Sending reset code...",true);var em=document.getElementById("ncForgotEmail").value.trim();post("/api/auth/nc/password/forgot",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:em}).then(function(r){if(r.ok){st.forgotEmail=em;step("ncForgot",2);show("If that email is registered, a reset code is on its way.",true);return;}fail(r,"Unable to send the reset code.");});});'
+    + 'var fc=document.getElementById("ncForgotCodeForm");if(fc)fc.addEventListener("submit",function(e){e.preventDefault();show("Verifying...",true);post("/api/auth/nc/password/verify-code",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:st.forgotEmail,code:document.getElementById("ncForgotCode").value.trim()}).then(function(r){if(r.ok&&r.data.setupToken){st.forgotToken=r.data.setupToken;step("ncForgot",3);show("Code verified — choose a new password.",true);return;}fail(r,"The reset code is invalid or expired.");});});'
+    + 'var fp=document.getElementById("ncForgotPassForm");if(fp)fp.addEventListener("submit",function(e){e.preventDefault();show("Resetting your password...",true);post("/api/auth/nc/password/reset",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:st.forgotEmail,setupToken:st.forgotToken,password:document.getElementById("ncForgotPass").value,confirmPassword:document.getElementById("ncForgotConf").value}).then(function(r){if(!finish(r))fail(r,"Unable to reset the password.");});});'
+    + 'var sde=document.getElementById("ncSignupDiff");if(sde)sde.addEventListener("click",function(){step("ncSignup",1);show("",true);});'
+    + 'var fde=document.getElementById("ncForgotDiff");if(fde)fde.addEventListener("click",function(){step("ncForgot",1);show("",true);});'
+    + 'function checkTg(manual){if(st.tgDone||st.tgBusy)return;if(!st.tgChallengeId){if(manual)show("Request a Telegram login link first.",false);return;}st.tgBusy=true;if(manual&&tgBtn){tgBtn.disabled=true;setTgLabel("Verifying...");show("Checking Telegram confirmation...",true);}post("/api/auth/nc/telegram/verify",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,challenge_id:st.tgChallengeId}).then(function(r){st.tgBusy=false;if(st.tgDone)return;if(r.ok&&r.data.status==="pending"){if(manual){if(tgBtn)tgBtn.disabled=false;setTgLabel("I clicked Start — Verify & Sign In");var ps=(r.data&&(r.data.state||r.data.status))||"pending";var ls=r.data&&r.data.last_webhook_status?String(r.data.last_webhook_status):"none";var lr=r.data&&r.data.last_webhook_reason?String(r.data.last_webhook_reason):"no_webhook_hit_yet";show((r.data&&r.data.message)||("Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: "+ps+" | webhook: "+ls+" ("+lr+")]"),true);}return;}if(r.ok&&r.data.redirect_url){finish(r);return;}var dg=(r.data&&(r.data.state||r.data.error))||("HTTP_"+r.status);if(r.status===401||r.status===410){resetTg();show(((r.data&&r.data.message)||"Your Telegram login link expired. Please request a new one.")+" [state: "+dg+"]",false);return;}if(manual){if(tgBtn)tgBtn.disabled=false;setTgLabel("I clicked Start — Verify & Sign In");show(((r.data&&r.data.message)||"Telegram verification failed.")+" [state: "+dg+"]",false);}}).catch(function(){st.tgBusy=false;if(manual&&!st.tgDone){if(tgBtn)tgBtn.disabled=false;setTgLabel("I clicked Start — Verify & Sign In");show("Unable to reach the server. Please try again.",false);}});}'
+    + 'function startPoll(){stopPoll();st.tgTimer=setInterval(function(){st.tgTries+=1;if(st.tgTries>40){resetTg();show("Telegram confirmation timed out. Please try again.",false);return;}checkTg(false);},3000);}'
+    + 'function activateTg(id,url,exp){st.tgChallengeId=id;st.tgLoginUrl=url;saveTg(id,url,exp);if(tgOpen){tgOpen.setAttribute("href",url);tgOpen.classList.remove("nc-auth-hide");}if(tgBtn)tgBtn.disabled=false;setTgLabel("I clicked Start — Verify & Sign In");}'
+    + 'var saved=loadTg();if(saved){activateTg(saved.id,saved.url,saved.exp);if(overlay)openModal("signin");show("Returned from Telegram? Click \\"I clicked Start — Verify & Sign In\\" to continue.",true);startPoll();}'
+    + 'if(tgBtn)tgBtn.addEventListener("click",function(){if(st.tgChallengeId){checkTg(true);return;}tgBtn.disabled=true;show("Creating your Telegram login link...",true);post("/api/auth/nc/telegram/request-link",{brand_unique_code:CFG.brand,return_to:CFG.returnTo}).then(function(r){var lu=r.data&&typeof r.data.login_url==="string"?r.data.login_url:"";var ci=r.data&&typeof r.data.challenge_id==="string"?r.data.challenge_id:"";if(r.ok&&ci&&lu.indexOf("https://t.me/")===0){activateTg(ci,lu,r.data.expires_at);startPoll();show("Telegram opened. Tap Start in the bot, then click \\"I clicked Start — Verify & Sign In\\".",true);if(isMob){location.href=lu;}else{try{window.open(lu,"_blank","noopener,noreferrer");}catch(e){}}return;}resetTg();fail(r,(r.data&&r.data.error)||"Telegram login is unavailable right now.");}).catch(function(){resetTg();show("Unable to reach the server. Please try again.",false);});});'
+    + '})();</script>';
 }
 
 function adminColorRow(name, label, value) {
@@ -2503,10 +2799,58 @@ async function handleSiteRequest(request, env, ctx) {
       return jsonResponse({ ok: true });
     }
 
+    // Same-origin auth proxy: keeps Telegram flow cookie first-party on the tenant origin.
+    if (request.method === 'POST' && NC_AUTH_PROXY_PATHS.has(url.pathname)) {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) {
+        return jsonResponse({ ok: false, message: 'Origin mismatch.' }, 403);
+      }
+      const authOrigin = authOriginOf(env);
+      if (!authOrigin || !env.BRAND_UNIQUE_CODE) {
+        return jsonResponse({ ok: false, message: 'Sign in service is not configured.' }, 503);
+      }
+      let payload = {};
+      try {
+        const parsed = await request.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed;
+      } catch (e) {
+        payload = {};
+      }
+      payload.brand_unique_code = String(env.BRAND_UNIQUE_CODE).trim();
+      payload.return_to = resolveAuthReturnTo(payload.return_to, url);
+      const upHeaders = new Headers({
+        'content-type': 'application/json',
+        origin: authOrigin,
+      });
+      const cookieHdr = request.headers.get('cookie');
+      if (cookieHdr) upHeaders.set('cookie', cookieHdr);
+      const clientIp = request.headers.get('cf-connecting-ip');
+      if (clientIp) upHeaders.set('cf-connecting-ip', clientIp);
+      const uaHdr = request.headers.get('user-agent');
+      if (uaHdr) upHeaders.set('user-agent', uaHdr);
+      const upstream = await fetch(authOrigin + url.pathname, {
+        method: 'POST',
+        headers: upHeaders,
+        body: JSON.stringify(payload),
+      });
+      const respHeaders = new Headers({
+        'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      copySetCookies(upstream.headers, respHeaders);
+      return new Response(await upstream.text(), {
+        status: upstream.status,
+        headers: respHeaders,
+      });
+    }
+
     if (url.pathname === '/login') {
-      if (env.AUTH_LOGIN_URL) return Response.redirect(loginHref, 302);
+      const rawTab = String(url.searchParams.get('tab') || '').trim().toLowerCase();
+      const initialTab = rawTab === 'signup' ? 'signup' : (rawTab === 'forgot' ? 'forgot' : 'signin');
+      const nextParam = url.searchParams.get('next') || '';
+      const loginReturnTo = url.origin + '/auth/callback' + (nextParam ? '?next=' + encodeURIComponent(nextParam) : '');
       return htmlResponse(renderLayout({
-        title: withSiteTitle('Login', design, url.hostname),
+        title: withSiteTitle(initialTab === 'signup' ? 'Sign Up' : (initialTab === 'forgot' ? 'Reset Password' : 'Sign In'), design, url.hostname),
         hostname: url.hostname,
         origin: url.origin,
         design: design,
@@ -2514,8 +2858,16 @@ async function handleSiteRequest(request, env, ctx) {
         activeUser: Boolean(sessionToken),
         userInfo: sessionInfo,
         siteType: getSiteType(env),
-        body: '<div class="post-box"><h1>Login</h1><p class="muted">Set AUTH_LOGIN_URL to the main authworker No-Code login route.</p></div>',
-      }));
+        hideAuthModal: true,
+        brandCode: String(env.BRAND_UNIQUE_CODE || ''),
+        body: renderBrandedAuthUi({
+          design: design,
+          initialTab: initialTab,
+          inlineModal: false,
+          returnTo: loginReturnTo,
+          brandCode: String(env.BRAND_UNIQUE_CODE || ''),
+        }),
+      }), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/auth/callback') {

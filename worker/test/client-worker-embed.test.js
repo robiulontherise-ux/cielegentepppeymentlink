@@ -170,8 +170,8 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.match(header, /href="https:\/\/orders\.example\/start"[^>]*>Order Now</);
     assert.doesNotMatch(header, />Home</, 'hardcoded Home button is removed from header');
     assert.doesNotMatch(header, /href="\/shop">Products</, 'hardcoded Products button is removed from header');
-    assert.match(header, /class="auth-pill-btn" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback">Sign In</);
-    assert.match(header, /class="auth-pill-btn" href="[^"]*\/api\/auth\/nc\/login\?brand=12-000012&amp;return_to=https%3A%2F%2Fshop\.example%2Fauth%2Fcallback&amp;tab=signup">Sign Up</);
+    assert.match(header, /class="auth-pill-btn" data-nc-auth-open="signin" href="https:\/\/shop\.example\/login">Sign In</);
+    assert.match(header, /class="auth-pill-btn" data-nc-auth-open="signup" href="https:\/\/shop\.example\/login\?tab=signup">Sign Up</);
     assert.doesNotMatch(header, /class="[^"]*\bactive\b/, 'neither header auth pill is pre-selected by default');
     assert.match(html, /\.auth-pill-btn\{[^}]*border:1px solid rgba\(179,216,255,\.34\)[^}]*border-radius:999px[^}]*background:rgba\(8,31,75,\.28\)/);
     assert.match(html, /\.auth-pill-btn:hover[^{]*\{[^}]*background:#cde5ff/);
@@ -301,7 +301,7 @@ test('admin panel embeds colour pickers, size selects, category/social reorder a
 
     const anonymous = await worker.fetch(new Request('https://shop.example/admin'), makeEnv(), { waitUntil() {} });
     assert.equal(anonymous.status, 302);
-    assert.match(anonymous.headers.get('location'), /\/api\/auth\/nc\/login/);
+    assert.equal(anonymous.headers.get('location'), 'https://shop.example/login');
 
     const response = await worker.fetch(new Request('https://shop.example/admin', {
       headers: { cookie: 'nc_session=fake-session-token' },

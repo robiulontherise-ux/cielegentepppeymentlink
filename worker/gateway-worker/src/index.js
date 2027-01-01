@@ -20,8 +20,14 @@
 // Client Worker, not by this gateway.
 
 import { isBotRequest } from './bot.js';
-import { errorPage, json, serviceSuspendedPage } from './http.js';
-import { normalizeHostname, pickOriginUrl, readServiceHost } from './registry.js';
+import { errorPage, json, serviceSuspendedPage, unavailablePage } from './http.js';
+import {
+  hostLookupCandidates,
+  isPrivateOrReservedHost,
+  normalizeHostname,
+  pickOriginUrl,
+  readServiceHost,
+} from './registry.js';
 import {
   CAPI_CHANNELS,
   consumeCapiQuota,
@@ -42,6 +48,7 @@ const DEFAULT_MOTHER_HOSTS = ['socialagent.site', 'www.socialagent.site'];
 const DEFAULT_PAGES_ORIGIN = 'https://mainbdsed.pages.dev';
 const DEFAULT_HTML_CACHE_TTL = 30;
 const MAX_PING_BYTES = 8 * 1024;
+const ORIGIN_TIMEOUT_MS = 10_000;
 
 const STRIPPED_REQUEST_HEADERS = [
   'host',
@@ -170,8 +177,73 @@ function rewriteRedirect(response, fromOrigin, toOrigin) {
   return copyResponse(response, { set: { location: next } });
 }
 
-function isCacheableRequest(request) {
+export function isNoStorePath(pathname) {
+  const path = String(pathname || '/').toLowerCase();
+  if (
+    path === '/api/auth' || path.startsWith('/api/auth/')
+    || path === '/auth' || path.startsWith('/auth/')
+    || path === '/login' || path.startsWith('/login/')
+    || path === '/logout' || path.startsWith('/logout/')
+    || path === '/signup' || path.startsWith('/signup/')
+    || path === '/register' || path.startsWith('/register/')
+    || path === '/checkout' || path.startsWith('/checkout/')
+    || path === '/cart' || path.startsWith('/cart/')
+    || path === '/pay' || path.startsWith('/pay/')
+    || path === '/account' || path.startsWith('/account/')
+    || path === '/nc-admin' || path.startsWith('/nc-admin/')
+    || path === '/admin' || path.startsWith('/admin/')
+    || path === '/live' || path.startsWith('/live/')
+    || path === '/webhook' || path.startsWith('/webhook/')
+    || path === '/webhooks' || path.startsWith('/webhooks/')
+    || path.startsWith('/api/webhook/')
+    || path.startsWith('/api/webhooks/')
+    || path.startsWith('/api/capi/')
+    || path.startsWith('/api/nc/v1/live/')
+    || /^\/api\/nc\/v1\/account\/course\/[^/]+\/live-/.test(path)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function withNoStore(response) {
+  const headers = new Headers(response.headers);
+  headers.set('cache-control', 'no-store');
+  headers.set('x-gateway-cache', 'BYPASS');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function isUpstreamUnavailableStatus(status) {
+  return status >= 500 && status <= 599;
+}
+
+async function fetchWithTimeout(requestOrUrl, timeoutMs = ORIGIN_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('origin_timeout')), timeoutMs);
+  try {
+    const req = requestOrUrl instanceof Request
+      ? new Request(requestOrUrl, { signal: controller.signal })
+      : requestOrUrl;
+    return await fetch(req, requestOrUrl instanceof Request ? undefined : { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function buildCacheKeyUrl(url, cacheVersion = 0) {
+  const cv = Math.max(0, Number(cacheVersion) || 0);
+  if (cv <= 0) return `${url.origin}${url.pathname}${url.search}`;
+  const sep = url.search ? '&' : '?';
+  return `${url.origin}${url.pathname}${url.search}${sep}__sa_cv=${cv}`;
+}
+
+function isCacheableRequest(request, pathname = '') {
   if (request.method !== 'GET') return false;
+  if (pathname && isNoStorePath(pathname)) return false;
   for (const name of ['authorization', 'cookie', 'range']) {
     if (request.headers.get(name)) return false;
   }
@@ -260,9 +332,10 @@ async function serveCustomSite(request, env, ctx, record, url) {
   target.pathname = url.pathname;
   target.search = url.search;
 
-  const cache = defaultCache();
-  const cacheKey = cache && isCacheableRequest(request)
-    ? new Request(`${url.origin}${url.pathname}${url.search}`, { method: 'GET' })
+  const noStore = isNoStorePath(url.pathname);
+  const cache = !noStore ? defaultCache() : null;
+  const cacheKey = cache && isCacheableRequest(request, url.pathname)
+    ? new Request(buildCacheKeyUrl(url, record?.cacheVersion), { method: 'GET' })
     : null;
 
   if (cacheKey) {
@@ -272,12 +345,22 @@ async function serveCustomSite(request, env, ctx, record, url) {
 
   let response;
   try {
-    response = await fetch(buildUpstreamRequest(request, target.toString(), { forwardedHost: url.hostname }));
+    response = await fetchWithTimeout(
+      buildUpstreamRequest(request, target.toString(), { forwardedHost: url.hostname }),
+    );
   } catch {
-    return errorPage(502, 'Bad Gateway', 'The origin server did not respond. Please try again.');
+    return unavailablePage(502);
+  }
+
+  if (isUpstreamUnavailableStatus(response.status)) {
+    return unavailablePage(502);
   }
 
   const prepared = prepareCustomResponse(rewriteRedirect(response, originUrl, url.origin), env, url);
+
+  if (noStore) {
+    return withNoStore(prepared);
+  }
 
   if (cacheKey && isCacheableResponse(prepared)) {
     const ttl = isHtmlResponse(prepared) ? htmlCacheTtl(env) : 300;
@@ -310,50 +393,55 @@ async function proxyOriginOnly(request, record, url) {
   target.pathname = url.pathname;
   target.search = url.search;
 
+  const noStore = isNoStorePath(url.pathname);
   try {
-    const response = await fetch(buildUpstreamRequest(request, target.toString(), { forwardedHost: url.hostname }));
-    return rewriteRedirect(response, originUrl, url.origin);
+    const response = await fetchWithTimeout(
+      buildUpstreamRequest(request, target.toString(), { forwardedHost: url.hostname }),
+    );
+    if (isUpstreamUnavailableStatus(response.status)) {
+      return unavailablePage(502);
+    }
+    const rewritten = rewriteRedirect(response, originUrl, url.origin);
+    return noStore ? withNoStore(rewritten) : rewritten;
   } catch {
-    return errorPage(502, 'Bad Gateway', 'The origin server did not respond. Please try again.');
+    return unavailablePage(502);
   }
 }
 
-// mode: "nocode" — forward to the client's own No-Code Client Worker.
-// The client Worker renders the storefront and owns its own tracking; the gateway
-// only forwards the Host + brand code (1ms KV lookup, never a DB query).
+// mode: "nocode" — forward to the client's own No-Code site runtime.
+// The runtime renders the storefront and owns its own tracking; the gateway
+// forwards Host + brand code cleanly without DB queries.
 async function serveNoCodeSite(request, env, ctx, record, url) {
   const target = String(record.clientWorkerUrl || '').trim();
   if (!target) {
     return errorPage(
       502,
       'No-Code Site Not Configured',
-      'This No-Code site has no client_worker_url configured yet. Set CF_WORKERS_DEV_SUBDOMAIN and click Activate Subdomain to finish launching it.',
+      'This website is still being set up. Please try again shortly or contact Social Agent support.',
     );
   }
   let targetUrl;
   try {
     targetUrl = new URL(target);
   } catch {
-    return errorPage(502, 'No-Code Site Not Configured', 'The No-Code site client_worker_url is invalid.');
+    return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
   }
   if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
-    return errorPage(502, 'No-Code Site Not Configured', 'The No-Code site client_worker_url must use http or https.');
+    return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
+  }
+  if (targetUrl.username || targetUrl.password || isPrivateOrReservedHost(targetUrl.hostname)) {
+    return unavailablePage(502);
   }
   const targetHost = normalizeHostname(targetUrl.hostname);
-  const requestHost = normalizeHostname(url.hostname);
-  const siteSubdomain = normalizeHostname(record.subdomain || '');
-  if (!targetHost || targetHost === requestHost) {
-    return errorPage(
+  const blockedHosts = new Set([
+    ...hostLookupCandidates(url.hostname),
+    ...hostLookupCandidates(record.subdomain || ''),
+  ]);
+  if (!targetHost || blockedHosts.has(targetHost)) {
+    return unavailablePage(
       502,
-      'No-Code Loop Detected',
-      'client_worker_url points to this same hostname instead of a dedicated *.workers.dev worker URL (loop prevented to avoid HTTP 522).',
-    );
-  }
-  if (siteSubdomain && targetHost === siteSubdomain) {
-    return errorPage(
-      502,
-      'No-Code Loop Detected',
-      'client_worker_url points to the site public subdomain instead of a dedicated *.workers.dev worker URL (loop prevented to avoid HTTP 522).',
+      'Website Temporarily Unavailable',
+      'This website is temporarily unavailable due to a routing configuration issue. Please contact Social Agent support.',
     );
   }
   targetUrl.pathname = url.pathname;
@@ -370,11 +458,16 @@ async function serveNoCodeSite(request, env, ctx, record, url) {
     init.body = request.body;
     init.duplex = 'half';
   }
+  const noStore = isNoStorePath(url.pathname);
   try {
-    const response = await fetch(new Request(targetUrl.toString(), init));
-    return rewriteRedirect(response, targetUrl.origin, url.origin);
+    const response = await fetchWithTimeout(new Request(targetUrl.toString(), init));
+    if (isUpstreamUnavailableStatus(response.status)) {
+      return unavailablePage(502);
+    }
+    const rewritten = rewriteRedirect(response, targetUrl.origin, url.origin);
+    return noStore ? withNoStore(rewritten) : rewritten;
   } catch {
-    return errorPage(502, 'Bad Gateway', 'The No-Code site did not respond. Please try again.');
+    return unavailablePage(502);
   }
 }
 

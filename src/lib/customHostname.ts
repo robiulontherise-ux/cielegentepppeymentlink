@@ -8,7 +8,7 @@
 
 const CUSTOM_HOSTNAME_PROXY_PATH = '/api/site/write/nc-admin/custom-hostname';
 
-export type CustomHostnameAction = 'create' | 'verify' | 'sync_brand' | 'delete';
+export type CustomHostnameAction = 'create' | 'verify' | 'sync_brand' | 'delete' | 'purge_cache';
 
 export interface CustomHostnameInput {
   action: CustomHostnameAction;

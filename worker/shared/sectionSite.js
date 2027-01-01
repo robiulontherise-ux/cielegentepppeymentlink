@@ -644,7 +644,36 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const existingSubBare = subdomain ? ((await readKvJson(kv, subdomain, null)) || {}) : {};
   const existingSubInternal = subdomain ? ((await readKvJson(kv, subdomainRegistryKey(subdomain), null)) || {}) : {};
   const existingHostBare = host ? ((await readKvJson(kv, host, null)) || {}) : {};
-  const blockedWorkerHosts = new Set([host, subdomain].filter(Boolean));
+  const existingHostInternal = host ? ((await readKvJson(kv, hostRegistryKey(host), null)) || {}) : {};
+  const existingHostAlias = host ? ((await readKvJson(kv, `host:${host}`, null)) || {}) : {};
+  const existingServiceBrand = code ? ((await readKvJson(kv, `section:site:brand:${code}`, null)) || {}) : {};
+  const brandKv = BRAND_KV(env);
+  const existingBrandRecord = (code && brandKv)
+    ? ((await readKvJson(brandKv, `brand:${code}`, null)) || (await readKvJson(brandKv, `site:${code}`, null)) || {})
+    : {};
+  const poolKv = env?.NC_POOL_STATE_KV;
+  const existingPoolRecord = (code && poolKv)
+    ? ((await readKvJson(poolKv, `nc:pool:site:${code}`, null)) || {})
+    : {};
+
+  const resolvedSubdomain = subdomain
+    || normalizeHostnameValue(
+      existingPoolRecord.subdomain
+      || existingHostBare.subdomain
+      || existingHostInternal.subdomain
+      || existingHostAlias.subdomain
+      || existingServiceBrand.subdomain
+      || existingBrandRecord.subdomain
+      || '',
+    );
+  const fallbackSubBare = resolvedSubdomain && resolvedSubdomain !== subdomain
+    ? ((await readKvJson(kv, resolvedSubdomain, null)) || {})
+    : {};
+  const fallbackSubInternal = resolvedSubdomain && resolvedSubdomain !== subdomain
+    ? ((await readKvJson(kv, subdomainRegistryKey(resolvedSubdomain), null)) || {})
+    : {};
+
+  const blockedWorkerHosts = new Set([host, subdomain, resolvedSubdomain].filter(Boolean));
   const pickDistinctWorkerUrl = (...candidates) => {
     for (const rawCandidate of candidates) {
       const candidate = String(rawCandidate || '').trim();
@@ -663,15 +692,52 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   };
   // NEVER fall back to https://{subdomain} (causes 100:: self-loop / HTTP 522).
   const subdomainWorkerUrl = pickDistinctWorkerUrl(
+    existingPoolRecord.client_worker_url,
+    existingPoolRecord.worker_url,
     existingSubBare.client_worker_url,
     existingSubBare.worker_url,
     existingSubInternal.client_worker_url,
     existingSubInternal.worker_url,
+    fallbackSubBare.client_worker_url,
+    fallbackSubBare.worker_url,
+    fallbackSubInternal.client_worker_url,
+    fallbackSubInternal.worker_url,
+    existingServiceBrand.client_worker_url,
+    existingBrandRecord.client_worker_url,
     existingHostBare.client_worker_url,
     existingHostBare.worker_url,
+    existingHostInternal.client_worker_url,
+    existingHostAlias.client_worker_url,
   );
+  const resolvedWorkerName = String(
+    existingPoolRecord.worker_name
+    || existingSubBare.worker_name
+    || existingSubInternal.worker_name
+    || fallbackSubBare.worker_name
+    || fallbackSubInternal.worker_name
+    || existingServiceBrand.worker_name
+    || existingBrandRecord.worker_name
+    || existingHostBare.worker_name
+    || existingHostInternal.worker_name
+    || existingHostAlias.worker_name
+    || '',
+  ).trim();
+  const resolvedSiteId = String(
+    settings.site_id
+    || existingPoolRecord.site_id
+    || existingSubBare.site_id
+    || existingSubInternal.site_id
+    || fallbackSubBare.site_id
+    || existingHostBare.site_id
+    || settings.id
+    || brandId
+    || '',
+  ).trim();
+
   const existingSubIsNoCode = String(existingSubBare.mode || existingSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
-    || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode';
+    || String(existingSubInternal.mode || existingSubInternal.site_mode || '').trim().toLowerCase() === 'nocode'
+    || String(fallbackSubBare.mode || fallbackSubBare.site_mode || '').trim().toLowerCase() === 'nocode'
+    || Boolean(existingPoolRecord.client_worker_url);
 
   const disconnectingCustomDomain = !host && Boolean(previousSettings?.domain || previousDomain?.hostname);
   const resolvedCustomDomain = host
@@ -682,12 +748,14 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     client_id: clientId,
     brand_id: brandId || '',
     brand_unique_code: code,
+    ...(resolvedSiteId ? { site_id: resolvedSiteId } : {}),
+    ...(resolvedWorkerName ? { worker_name: resolvedWorkerName } : {}),
     site_name: settings.site_name,
     site_type: settings.site_type,
     mode,
     site_mode: mode,
-    hostname: host || subdomain,
-    subdomain: subdomain || '',
+    hostname: host || resolvedSubdomain,
+    subdomain: resolvedSubdomain || '',
     custom_domain: host || '',
     site_url: siteUrl,
     status: 'on',
@@ -696,7 +764,13 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   if (mode === 'nocode' && subdomainWorkerUrl) {
     internal.client_worker_url = subdomainWorkerUrl;
   }
-  if (host) await writeKvJson(kv, hostRegistryKey(host), internal);
+  const hostApex = host && host.startsWith('www.') && host.slice(4).includes('.') ? host.slice(4) : host;
+  const customHostVariants = host ? [...new Set([host, hostApex, hostApex ? `www.${hostApex}` : ''].filter(Boolean))] : [];
+  for (const hostVariant of customHostVariants) {
+    const variantInternal = { ...internal, hostname: hostVariant, custom_domain: host };
+    await writeKvJson(kv, hostRegistryKey(hostVariant), variantInternal);
+    await writeKvJson(kv, `host:${hostVariant}`, variantInternal);
+  }
   if (subdomain) {
     const subInternal = {
       ...existingSubInternal,
@@ -712,13 +786,17 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     await writeKvJson(kv, subdomainRegistryKey(subdomain), subInternal);
   }
 
-  for (const hostname of [host, subdomain].filter(Boolean)) {
+  const targetHosts = [...new Set([...customHostVariants, subdomain].filter(Boolean))];
+  for (const hostname of targetHosts) {
     if (!code) continue;
+    const isCustomHostVariant = customHostVariants.includes(hostname);
     const existing = (await readKvJson(kv, hostname, {})) || {};
     const record = {
       ...existing,
       hostname,
       brand_unique_code: code,
+      ...(resolvedSiteId ? { site_id: resolvedSiteId } : {}),
+      ...(resolvedWorkerName ? { worker_name: resolvedWorkerName } : {}),
       status: 'on',
       client_id: clientId,
       brand_id: brandId || '',
@@ -733,7 +811,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       subdomainWorkerUrl,
     );
 
-    if (host && hostname === host) {
+    if (isCustomHostVariant) {
       if (mode === 'external_site') {
         record.mode = 'external_site';
         record.site_mode = 'external_site';
@@ -741,7 +819,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
       } else {
         record.mode = 'nocode';
         record.site_mode = 'nocode';
-        record.subdomain = subdomain || normalizeHostnameValue(existing.subdomain || '') || '';
+        record.subdomain = resolvedSubdomain || normalizeHostnameValue(existing.subdomain || '') || '';
         record.custom_domain = host;
         if (clientWorkerUrl) record.client_worker_url = clientWorkerUrl;
         else delete record.client_worker_url;
@@ -771,7 +849,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const oldHosts = [...new Set([
     normalizeHostnameValue(previousSettings?.domain),
     normalizeHostnameValue(previousDomain?.hostname),
-  ].filter((oldHost) => oldHost && oldHost !== host))];
+  ].filter((oldHost) => oldHost && oldHost !== host && !customHostVariants.includes(oldHost)))];
 
   const oldSubdomains = [...new Set([
     normalizeHostnameValue(previousSettings?.subdomain),
@@ -780,6 +858,7 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   const removed = [];
   for (const oldHost of oldHosts) {
     if (await deleteHostKeyIfOwned(kv, hostRegistryKey(oldHost), owner)) removed.push(hostRegistryKey(oldHost));
+    if (await deleteHostKeyIfOwned(kv, `host:${oldHost}`, owner)) removed.push(`host:${oldHost}`);
     if (oldHost !== subdomain && await deleteHostKeyIfOwned(kv, oldHost, owner)) removed.push(oldHost);
   }
   for (const oldSub of oldSubdomains) {

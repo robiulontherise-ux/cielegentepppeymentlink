@@ -78,10 +78,12 @@ export default function IntegrateCustomDomain({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [purgingCache, setPurgingCache] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [copied, setCopied] = useState<string | false>(false);
   const [activeTab, setActiveTab] = useState<'wordpress' | 'laravel' | 'nocode'>('wordpress');
+  const [hasNoCodeSite, setHasNoCodeSite] = useState<boolean>(false);
   const isSharedMode = Boolean(sharedContext);
 
   // Ref and state for Origin URL 3-line auto-resize and overflow detection
@@ -120,6 +122,44 @@ export default function IntegrateCustomDomain({
       .split('/')[0]
       .split(':')[0]
       .trim();
+  };
+
+  const validateExternalOriginInput = (raw: string, domainHost: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return 'Origin URL is required for external websites (must start with https://).';
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return 'Enter a valid https:// Origin URL (e.g., https://origin.yourhost.com).';
+    }
+    if (parsed.protocol !== 'https:') {
+      return 'Origin URL must start with https://.';
+    }
+    if (parsed.username || parsed.password) {
+      return 'Origin URL must not contain embedded credentials.';
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      host === 'localhost'
+      || host.endsWith('.localhost')
+      || host.endsWith('.local')
+      || host.endsWith('.internal')
+      || /^(0|10|127)\./.test(host)
+      || /^169\.254\./.test(host)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      || /^192\.168\./.test(host)
+      || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+      || host === '::1'
+      || host === '::'
+      || /^(fe[89ab]|fc|fd|ff)/i.test(host)
+    ) {
+      return 'Origin URL cannot point to localhost or a private/internal network address.';
+    }
+    if (domainHost && normalizeDomain(host) === normalizeDomain(domainHost)) {
+      return 'Origin URL must point to your hosting server, not the same custom domain.';
+    }
+    return '';
   };
 
   const verifySharedAccess = async (action: 'view' | 'edit') => {
@@ -166,10 +206,27 @@ export default function IntegrateCustomDomain({
       const data: any = result.exists ? result.settings : null;
 
       if (data) {
+        const rawAppType = String(data.app_type || '').trim().toLowerCase();
+        const rawMode = String(data.mode || data.site_mode || data.routing_mode || '').trim().toLowerCase();
+        const rawSiteType = String(data.site_type || '').trim().toLowerCase();
+        const rawSub = String(data.subdomain || '').trim().toLowerCase();
+        const isExternalDeclared = rawMode === 'external_site' || rawAppType === 'wordpress' || rawAppType === 'laravel';
+        const detectedNoCode = Boolean(
+          data.client_worker_url
+          || rawMode === 'nocode'
+          || rawMode === 'no_code'
+          || rawSiteType === 'nocode'
+          || rawSiteType === 'no_code'
+          || rawAppType === 'nocode'
+          || rawAppType === 'no_code'
+          || ((rawSiteType === 'edtech' || rawSiteType === 'ecommerce') && rawSub && !isExternalDeclared)
+          || (rawSub.endsWith('.socialagent.site') && !isExternalDeclared),
+        );
+        setHasNoCodeSite(detectedNoCode);
         setCurrentSubdomain(data.subdomain || '');
-        setSiteType(String(data.site_type || '').trim().toLowerCase());
+        setSiteType(rawSiteType);
         setCustomDomain(data.domain || '');
-        setOriginUrl(data.origin_url || '');
+        setOriginUrl(detectedNoCode ? '' : (data.origin_url || ''));
         setDomainStatus(data.domain_status || (data.domain ? 'pending_validation' : 'none'));
         setSslStatus(data.ssl_status || '');
         setHostnameId(data.custom_hostname_id || '');
@@ -177,6 +234,7 @@ export default function IntegrateCustomDomain({
           setActiveTab(data.app_type === 'no_code' ? 'nocode' : (data.app_type as any));
         }
       } else {
+        setHasNoCodeSite(false);
         setCustomDomain('');
         setOriginUrl('');
         setCurrentSubdomain('');
@@ -204,6 +262,9 @@ export default function IntegrateCustomDomain({
   // Exact matching status
   const hasBrandWebsite = Boolean(cleanBrandWebsite);
   const isDomainMatching = hasBrandWebsite && cleanInputDomain === cleanBrandWebsite;
+  const originValidationError = !hasNoCodeSite
+    ? validateExternalOriginInput(originUrl, cleanInputDomain)
+    : '';
 
   const handleSaveDomain = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,6 +299,11 @@ export default function IntegrateCustomDomain({
       return;
     }
 
+    if (!hasNoCodeSite && originValidationError) {
+      showToast(originValidationError, 'error');
+      return;
+    }
+
     try {
       setSaving(true);
       if (sharedContext) {
@@ -245,7 +311,7 @@ export default function IntegrateCustomDomain({
       }
 
       // One KV document per brand — the Worker writes the hostname registry
-      // (`hostname -> brand_unique_code, mode, client_worker_url`) for gatewayworker.
+      // (`hostname -> brand_unique_code, mode, client_worker_url`) for the edge gateway.
       const existing = await getSiteSettings({
         clientId: sharedContext?.clientId || user.id,
         brandId: sharedContext?.brandId || selectedBrandId,
@@ -255,12 +321,8 @@ export default function IntegrateCustomDomain({
         throw new Error('No website settings exist for this client brand yet. The client must initialize the site in Website Builder first.');
       }
 
-      const cleanOrigin = originUrl.trim();
-      const autoSub = existing.settings?.subdomain
-        || `${(selectedBrand.name || user.id)
-          .toLowerCase()
-          .replace(/[^a-z0-9]/g, '')
-          .slice(0, 10)}.socialagent.site`;
+      const cleanOrigin = hasNoCodeSite ? '' : originUrl.trim();
+      const preservedSubdomain = existing.settings?.subdomain || '';
 
       await saveSiteSettings({
         ...(existing.settings || {}),
@@ -270,9 +332,9 @@ export default function IntegrateCustomDomain({
         site_name: existing.settings?.site_name || selectedBrand.name || 'My Store',
         domain: cleanInputDomain,
         origin_url: cleanOrigin || null,
-        subdomain: autoSub,
+        subdomain: preservedSubdomain,
         domain_status: existing.settings?.domain_status || 'pending_validation',
-        ...(!sharedContext ? { app_type: activeTab === 'nocode' ? 'no_code' : activeTab } : {}),
+        ...(!sharedContext ? { app_type: hasNoCodeSite ? 'no_code' : (activeTab === 'nocode' ? 'wordpress' : activeTab) } : {}),
       }, {
         brandId: String(targetBrandId || ''),
         clientId: String(sharedContext?.clientId || user.id || ''),
@@ -341,11 +403,11 @@ export default function IntegrateCustomDomain({
             site_name: existing.settings?.site_name || selectedBrand.name || 'My Store',
             domain: cleanInputDomain,
             origin_url: cleanOrigin || null,
-            subdomain: autoSub,
+            subdomain: preservedSubdomain,
             domain_status: nextDomainStatus,
             ssl_status: nextSslStatus,
             custom_hostname_id: nextHostnameId,
-            app_type: activeTab === 'nocode' ? 'no_code' : activeTab,
+            app_type: hasNoCodeSite ? 'no_code' : (activeTab === 'nocode' ? 'wordpress' : activeTab),
           }, {
             brandId: String(targetBrandId || ''),
             clientId: String(user.id || ''),
@@ -483,6 +545,33 @@ export default function IntegrateCustomDomain({
       showToast(err.message || 'Failed to verify DNS / SSL', 'error');
     } finally {
       setVerifying(false);
+    }
+  };
+
+  const handlePurgeCache = async () => {
+    if (!customDomain || hasNoCodeSite || isSharedMode) return;
+    try {
+      setPurgingCache(true);
+      setCfNotice(null);
+      const { data: purgeRes, error: purgeErr, status: purgeStatus, errorCode: purgeCode } = await invokeCustomHostname({
+        action: 'purge_cache',
+        brand_unique_code: brandCodeOf(selectedBrand, selectedBrandId),
+        domain: customDomain,
+      });
+      if (purgeErr || !purgeRes?.ok) {
+        const isAppAuth = purgeStatus === 401 || purgeCode === 'auth_required' || purgeCode === 'unauthorized';
+        const msg = isAppAuth
+          ? 'Your login session expired (HTTP 401). Please sign in again.'
+          : (purgeRes?.message || purgeErr?.message || 'Failed to purge edge cache.');
+        setCfNotice({ tone: 'error', message: msg });
+        throw new Error(msg);
+      }
+      showToast(`Edge cache purged for ${customDomain}!`, 'success');
+    } catch (err: any) {
+      console.error(err);
+      showToast(err.message || 'Failed to purge edge cache.', 'error');
+    } finally {
+      setPurgingCache(false);
     }
   };
 
@@ -797,8 +886,8 @@ export default function IntegrateCustomDomain({
         )}
 
         <form onSubmit={handleSaveDomain} className="space-y-4">
-          {/* Side-by-Side: Custom Domain & Origin URL with identical width (Equal columns) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+          {/* Smart Origin URL layout: hidden when a No-Code site exists, required otherwise */}
+          <div className={`grid grid-cols-1 ${hasNoCodeSite ? '' : 'sm:grid-cols-2'} gap-3.5 items-start`}>
             {/* 1. Custom Domain Input */}
             <div className="w-full space-y-1.5 min-w-0">
               <div className="flex items-center justify-between h-5">
@@ -823,58 +912,70 @@ export default function IntegrateCustomDomain({
               />
             </div>
 
-            {/* 2. Origin URL Input: Same width as domain, initial height matches domain (44px), up to 3 lines max */}
-            <div className="w-full space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between h-5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Server className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <label className="text-xs font-semibold text-slate-300 truncate">Origin URL</label>
-                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60 shrink-0">
-                    ঐচ্ছিক
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowOriginDetails(!showOriginDetails)}
-                  className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium transition-colors hover:underline cursor-pointer shrink-0 ml-1"
-                  title="Origin URL কী এবং কাদের প্রয়োজন বিস্তারিত জানুন"
-                >
-                  <HelpCircle className="w-3.5 h-3.5" />
-                  <span>{showOriginDetails ? 'Hide' : 'Details'}</span>
-                </button>
-              </div>
-
-              {/* Textarea: identical width (50% equal column), 44px initial height, wraps up to 3 lines, clips and shows ... if >3 lines */}
-              <div className="relative">
-                <textarea
-                  ref={originTextareaRef}
-                  rows={1}
-                  value={originUrl}
-                  onChange={(e) => setOriginUrl(e.target.value)}
-                  placeholder="ঐচ্ছিক (নো-কোড ওয়েবসাইটের জন্য লাগবে না)"
-                  title={originUrl || 'ঐচ্ছিক (নো-কোড ওয়েবসাইটের জন্য লাগবে না)'}
-                  className="w-full h-[44px] min-h-[44px] max-h-[86px] bg-slate-950 border border-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30 rounded-xl px-3.5 py-2.5 text-white placeholder:text-slate-600 focus:outline-none transition-all text-sm font-mono break-all resize-none overflow-hidden leading-relaxed pr-9"
-                />
-                {originUrl && (
+            {/* 2. Origin URL Input: ONLY shown when brand has NO No-Code site (required https://) */}
+            {!hasNoCodeSite && (
+              <div className="w-full space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between h-5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Server className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <label className="text-xs font-semibold text-slate-300 truncate">
+                      Origin URL <span className="text-rose-400">*</span>
+                    </label>
+                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/30 shrink-0">
+                      Required
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setOriginUrl('')}
-                    className="absolute top-2.5 right-2.5 text-slate-500 hover:text-slate-300 text-xs px-1.5 py-0.5 bg-slate-900 rounded border border-slate-800 transition-colors cursor-pointer z-10"
-                    title="Clear Origin URL"
+                    onClick={() => setShowOriginDetails(!showOriginDetails)}
+                    className="text-[11px] text-emerald-400 hover:text-emerald-300 flex items-center gap-1 font-medium transition-colors hover:underline cursor-pointer shrink-0 ml-1"
+                    title="Origin URL কী এবং কাদের প্রয়োজন বিস্তারিত জানুন"
                   >
-                    ✕
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    <span>{showOriginDetails ? 'Hide' : 'Details'}</span>
                   </button>
-                )}
-                {isOriginOverflowing && (
-                  <span
-                    className="absolute bottom-2 right-2 text-emerald-400 font-black tracking-widest text-xs bg-slate-900/95 px-2 py-0.5 rounded border border-slate-700 shadow-md pointer-events-none select-none z-10"
-                    title="URL exceeds 3 lines (view truncated, full value preserved in system)"
-                  >
-                    ...
-                  </span>
+                </div>
+
+                {/* Textarea: identical width (50% equal column), 44px initial height, wraps up to 3 lines */}
+                <div className="relative">
+                  <textarea
+                    ref={originTextareaRef}
+                    rows={1}
+                    required
+                    value={originUrl}
+                    onChange={(e) => setOriginUrl(e.target.value)}
+                    placeholder="https://origin.yourhosting.com"
+                    title={originUrl || 'https://origin.yourhosting.com'}
+                    className={`w-full h-[44px] min-h-[44px] max-h-[86px] bg-slate-950 border ${
+                      originUrl && originValidationError
+                        ? 'border-rose-500 focus:border-rose-400 focus:ring-1 focus:ring-rose-500/30'
+                        : 'border-slate-800 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/30'
+                    } rounded-xl px-3.5 py-2.5 text-white placeholder:text-slate-600 focus:outline-none transition-all text-sm font-mono break-all resize-none overflow-hidden leading-relaxed pr-9`}
+                  />
+                  {originUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setOriginUrl('')}
+                      className="absolute top-2.5 right-2.5 text-slate-500 hover:text-slate-300 text-xs px-1.5 py-0.5 bg-slate-900 rounded border border-slate-800 transition-colors cursor-pointer z-10"
+                      title="Clear Origin URL"
+                    >
+                      ✕
+                    </button>
+                  )}
+                  {isOriginOverflowing && (
+                    <span
+                      className="absolute bottom-2 right-2 text-emerald-400 font-black tracking-widest text-xs bg-slate-900/95 px-2 py-0.5 rounded border border-slate-700 shadow-md pointer-events-none select-none z-10"
+                      title="URL exceeds 3 lines (view truncated, full value preserved in system)"
+                    >
+                      ...
+                    </span>
+                  )}
+                </div>
+                {originUrl && originValidationError && (
+                  <p className="text-[11px] text-rose-400">{originValidationError}</p>
                 )}
               </div>
-            </div>
+            )}
           </div>
 
           {/* Details / Explanation Box */}
@@ -928,21 +1029,26 @@ export default function IntegrateCustomDomain({
           {/* Form Action Row: Save & Connect Button */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div className="text-xs text-slate-400">
-              {originUrl ? (
+              {hasNoCodeSite ? (
+                <span className="flex items-center gap-1.5 text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>This brand uses an active No-Code site — internal routing is enabled automatically (no Origin URL needed).</span>
+                </span>
+              ) : originUrl && !originValidationError ? (
                 <span className="flex items-center gap-1.5 text-emerald-300">
                   <Server className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span className="truncate max-w-xs md:max-w-md">Target: <code className="font-mono bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 text-[11px]">{originUrl}</code></span>
                 </span>
               ) : (
-                <span className="text-slate-500">
-                  Origin URL খালি থাকলে নো-কোড Social Agent ইন্টারনাল রাউটিং সক্রিয় থাকবে।
+                <span className="text-amber-300">
+                  Enter your external website&apos;s https:// Origin URL to route traffic securely.
                 </span>
               )}
             </div>
 
             <button
               type="submit"
-              disabled={saving || !isDomainMatching}
+              disabled={saving || !isDomainMatching || (!hasNoCodeSite && Boolean(originValidationError))}
               className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold rounded-xl text-sm transition-all shadow-lg shadow-emerald-500/10 flex items-center justify-center gap-2 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
@@ -1041,6 +1147,18 @@ export default function IntegrateCustomDomain({
                     </button>
                   )}
 
+                  {!hasNoCodeSite && !isSharedMode && (
+                    <button
+                      type="button"
+                      onClick={handlePurgeCache}
+                      disabled={purgingCache}
+                      className="px-3.5 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Zap className={`w-3.5 h-3.5 ${purgingCache ? 'animate-pulse' : ''}`} />
+                      {purgingCache ? 'Purging...' : 'Purge Cache'}
+                    </button>
+                  )}
+
                   {!isSharedMode && (
                     <button
                       type="button"
@@ -1084,7 +1202,11 @@ export default function IntegrateCustomDomain({
 
               <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-400 flex items-center gap-2">
                 <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-                <span>Edge cache purge is managed automatically at the edge when your site content updates. Manual purge is not required.</span>
+                <span>
+                  {hasNoCodeSite
+                    ? 'Edge cache purge is managed automatically when your site content updates. Manual purge is not required.'
+                    : 'Use Purge Cache after updating pages on your external website to clear cached edge responses immediately.'}
+                </span>
               </div>
             </div>
           )}

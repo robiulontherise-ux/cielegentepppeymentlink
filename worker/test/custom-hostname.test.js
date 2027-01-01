@@ -699,3 +699,103 @@ test('sectionSite saveSettings clears custom_domain on subdomain registry keys w
   assert.equal(bareSubKey.custom_domain, '');
 });
 
+test('external brand without No-Code site requires a valid https non-private non-self origin_url', async () => {
+  const env = makeEnv({
+    NC_POOL_STATE_KV: makeKv({
+      [`nc:pool:site:${BRAND}`]: JSON.stringify({
+        brand_unique_code: BRAND,
+        owner_email: OWNER,
+        status: 'on',
+        app_type: 'wordpress',
+        subdomain: '',
+        custom_domains: [],
+      }),
+    }),
+  });
+  const badOrigins = [
+    '',
+    'http://origin.example.org',
+    'https://localhost',
+    'https://127.0.0.1',
+    'https://10.0.0.1',
+    'https://169.254.169.254',
+    'https://user:pass@origin.example.org',
+    'https://rsgedu.online',
+    'https://www.rsgedu.online',
+  ];
+  for (const origin_url of badOrigins) {
+    const res = await handleCustomHostname(request({ action: 'create', hostname: 'rsgedu.online', origin_url }), env);
+    assert.equal(res.status, 400, `Expected 400 for origin_url="${origin_url}"`);
+    const body = await res.json();
+    assert.equal(body.ok, false);
+  }
+
+  const okRes = await handleCustomHostname(request({
+    action: 'sync_brand',
+    hostname: 'rsgedu.online',
+    origin_url: 'https://hosting.example.org',
+  }), env);
+  assert.equal(okRes.status, 200);
+  const stored = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('rsgedu.online'));
+  assert.equal(stored.mode, 'external_site');
+  assert.equal(stored.origin_url, 'https://hosting.example.org');
+});
+
+test('No-Code brand clears any stale origin_url from KV during sync_brand', async () => {
+  const env = makeEnv({
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'rsgedu.online': JSON.stringify({
+        hostname: 'rsgedu.online',
+        brand_unique_code: BRAND,
+        mode: 'external_site',
+        origin_url: 'https://stale-origin.example.org',
+        status: 'on',
+      }),
+    }),
+  });
+  const res = await handleCustomHostname(request({
+    action: 'sync_brand',
+    hostname: 'rsgedu.online',
+    origin_url: 'https://should-be-ignored.example.org',
+  }), env);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.has_nocode_site, true);
+  const stored = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('rsgedu.online'));
+  assert.equal(stored.mode, 'nocode');
+  assert.equal(stored.origin_url, undefined);
+});
+
+test('action purge_cache enforces brand ownership and bumps cache_version in KV', async () => {
+  const env = makeEnv({
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: makeKv({
+      'rsgedu.online': JSON.stringify({
+        hostname: 'rsgedu.online',
+        brand_unique_code: BRAND,
+        mode: 'external_site',
+        origin_url: 'https://hosting.example.org',
+        cache_version: 2,
+        status: 'on',
+      }),
+      'foreign.example.com': JSON.stringify({
+        hostname: 'foreign.example.com',
+        brand_unique_code: '99-999999',
+        mode: 'external_site',
+        origin_url: 'https://foreign.example.org',
+        cache_version: 1,
+        status: 'on',
+      }),
+    }),
+  });
+  const denied = await handleCustomHostname(request({ action: 'purge_cache', hostname: 'foreign.example.com' }), env);
+  assert.equal(denied.status, 403);
+
+  const ok = await handleCustomHostname(request({ action: 'purge_cache', hostname: 'rsgedu.online' }), env);
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.purged, true);
+  assert.equal(body.cache_version, 3);
+  const stored = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('rsgedu.online'));
+  assert.equal(stored.cache_version, 3);
+});

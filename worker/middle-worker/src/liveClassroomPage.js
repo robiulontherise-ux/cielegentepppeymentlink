@@ -2,7 +2,7 @@
 // navigations to /api/nc/v1/live/join?token=...
 //
 // Security notes:
-// - All dynamic strings inserted into HTML are escaped via escapeHtml().
+// - All dynamic strings inserted into HTML are escaped via escapeHtml() or textContent.
 // - Boot configuration embedded inside <script> uses safeScriptJson() so "</script>"
 //   or line separators can never break out of the script element.
 // - Zero vendor names, infrastructure labels, env var names, or raw server secrets
@@ -51,45 +51,47 @@ const ROOM_STYLE = `
     display: flex;
     flex-direction: column;
     min-height: 100vh;
+    overflow-x: hidden;
   }
   .topbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 18px;
-    background: rgba(15, 23, 42, 0.88);
+    padding: 10px 16px;
+    background: rgba(15, 23, 42, 0.92);
     border-bottom: 1px solid var(--border);
     backdrop-filter: blur(10px);
     flex-wrap: wrap;
+    z-index: 20;
   }
   .brand-group { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .room-title {
     margin: 0;
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 700;
     color: #f8fafc;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 64vw;
+    max-width: 52vw;
   }
   .room-sub {
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 64vw;
+    max-width: 52vw;
   }
-  .meta-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .meta-group { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     font-weight: 600;
-    padding: 5px 10px;
+    padding: 4px 10px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: rgba(15, 23, 42, 0.85);
@@ -100,11 +102,12 @@ const ROOM_STYLE = `
   .badge-role-listener { border-color: rgba(245, 158, 11, 0.45); color: #fcd34d; background: rgba(245, 158, 11, 0.12); }
   .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; }
   .live-dot.connected { background: var(--ok); box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18); }
+
   .banner {
-    margin: 12px 18px 0;
-    padding: 10px 14px;
+    margin: 10px 16px 0;
+    padding: 9px 14px;
     border-radius: 10px;
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     line-height: 1.5;
     border: 1px solid var(--border);
     background: rgba(15, 23, 42, 0.9);
@@ -113,30 +116,93 @@ const ROOM_STYLE = `
   }
   .banner.show { display: block; }
   .banner.info { border-color: rgba(14, 165, 233, 0.35); background: rgba(14, 165, 233, 0.1); color: #bae6fd; }
-  .banner.warn { border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.1); color: #fde68a; }
+  .banner.warn { border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.12); color: #fde68a; }
   .banner.error { border-color: rgba(225, 29, 72, 0.45); background: rgba(225, 29, 72, 0.12); color: #fecdd3; }
+
+  .host-toolbar {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    background: rgba(10, 18, 34, 0.94);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+    font-size: 0.76rem;
+  }
+  .host-toolbar.show { display: flex; }
+  .toolbar-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding-right: 10px;
+    border-right: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .toolbar-group:last-child { border-right: 0; padding-right: 0; }
+  .toolbar-label { color: var(--muted); font-weight: 600; margin-right: 2px; }
+  .chip-btn {
+    border: 1px solid var(--border);
+    background: #162238;
+    color: #cbd5e1;
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .chip-btn:hover { background: #223352; color: #fff; }
+  .chip-btn.on { background: rgba(16, 185, 129, 0.18); border-color: rgba(16, 185, 129, 0.55); color: #a7f3d0; }
+  .chip-btn.off { background: rgba(225, 29, 72, 0.14); border-color: rgba(225, 29, 72, 0.45); color: #fecdd3; }
+  .chip-btn.sel { background: rgba(14, 165, 233, 0.2); border-color: rgba(14, 165, 233, 0.6); color: #bae6fd; }
+  .toolbar-select {
+    background: #162238;
+    color: #e2e8f0;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 3px 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .workspace {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .workspace.panel-left { flex-direction: row-reverse; }
+  .workspace.panel-bottom { flex-direction: column; }
+  .workspace.panel-hidden .side-panel { display: none !important; }
+
   .stage-wrap {
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    padding: 16px 18px;
+    gap: 12px;
+    padding: 14px 16px;
     min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    position: relative;
   }
+
+  /* Teacher Solo / Screen Share Stage */
   .screen-stage {
     display: none;
     position: relative;
     width: 100%;
-    max-height: 58vh;
+    flex: 1;
+    min-height: 300px;
+    max-height: 70vh;
     background: #020617;
     border: 1px solid rgba(14, 165, 233, 0.35);
     border-radius: 14px;
     overflow: hidden;
-    aspect-ratio: 16 / 9;
     margin: 0 auto;
   }
   .screen-stage.active { display: flex; align-items: center; justify-content: center; }
-  .screen-stage video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .screen-stage > video { width: 100%; height: 100%; object-fit: contain; background: #000; }
   .screen-label {
     position: absolute;
     left: 12px;
@@ -148,13 +214,50 @@ const ROOM_STYLE = `
     background: rgba(2, 6, 23, 0.8);
     color: #bae6fd;
     border: 1px solid rgba(14, 165, 233, 0.35);
+    z-index: 4;
   }
+
+  /* PiP Teacher Camera Overlay during Screen Share */
+  .pip-overlay {
+    display: none;
+    position: absolute;
+    z-index: 6;
+    overflow: hidden;
+    border: 2px solid rgba(14, 165, 233, 0.85);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    background: #09101f;
+    align-items: center;
+    justify-content: center;
+  }
+  .pip-overlay.active { display: flex; }
+  .pip-overlay video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pip-overlay.mirror video { transform: scaleX(-1); }
+  .pip-shape-circle { border-radius: 50%; aspect-ratio: 1 / 1; }
+  .pip-shape-square { border-radius: 12px; aspect-ratio: 16 / 10; }
+  .pip-size-small.pip-shape-circle { width: 96px; }
+  .pip-size-medium.pip-shape-circle { width: 140px; }
+  .pip-size-large.pip-shape-circle { width: 200px; }
+  .pip-size-small.pip-shape-square { width: 140px; }
+  .pip-size-medium.pip-shape-square { width: 210px; }
+  .pip-size-large.pip-shape-square { width: 290px; }
+  .pip-corner-bottom-right { right: 14px; bottom: 14px; }
+  .pip-corner-bottom-left { left: 14px; bottom: 14px; }
+  .pip-corner-top-right { right: 14px; top: 14px; }
+  .pip-corner-top-left { left: 14px; top: 44px; }
+  .pip-corner-center { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
+  /* Video Grid + Teacher Solo Layouts */
   .grid {
     flex: 1;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 12px;
     align-content: start;
+  }
+  .grid.solo-layout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .tile {
     position: relative;
@@ -166,6 +269,28 @@ const ROOM_STYLE = `
     display: flex;
     align-items: center;
     justify-content: center;
+    transition: all 0.2s ease;
+  }
+  .tile.is-host { border-color: rgba(14, 165, 233, 0.5); }
+  .layout-solo-circle .tile.is-host {
+    border-radius: 50%;
+    aspect-ratio: 1 / 1;
+    width: min(360px, 70vw);
+    max-width: 100%;
+    margin: 0 auto;
+    border-width: 3px;
+  }
+  .layout-solo-rounded .tile.is-host {
+    border-radius: 18px;
+    width: min(760px, 100%);
+    margin: 0 auto;
+  }
+  .layout-solo-fullscreen .tile.is-host {
+    border-radius: 10px;
+    width: 100%;
+    height: 100%;
+    min-height: 62vh;
+    aspect-ratio: auto;
   }
   .tile video {
     width: 100%;
@@ -182,14 +307,14 @@ const ROOM_STYLE = `
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 8px;
     color: #cbd5e1;
     background: linear-gradient(160deg, #13203a, #0a1120);
   }
   .avatar.hidden { display: none; }
   .avatar-circle {
-    width: 62px;
-    height: 62px;
+    width: 58px;
+    height: 58px;
     border-radius: 50%;
     background: rgba(14, 165, 233, 0.2);
     border: 1px solid rgba(14, 165, 233, 0.45);
@@ -197,47 +322,152 @@ const ROOM_STYLE = `
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     font-weight: 700;
     text-transform: uppercase;
   }
   .tile-footer {
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     pointer-events: none;
   }
   .tile-name {
-    padding: 4px 10px;
+    padding: 3px 9px;
     border-radius: 8px;
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     font-weight: 600;
     background: rgba(2, 6, 23, 0.78);
     color: #f8fafc;
-    max-width: 78%;
+    max-width: 72%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .tile-mic {
-    padding: 3px 8px;
-    border-radius: 8px;
-    font-size: 0.7rem;
+    padding: 3px 7px;
+    border-radius: 7px;
+    font-size: 0.68rem;
     font-weight: 600;
     background: rgba(2, 6, 23, 0.78);
     color: #6ee7b7;
   }
   .tile-mic.muted { color: #fda4af; }
+
+  /* Side Panel (Participants / Hand Queue / Chat) */
+  .side-panel {
+    width: 310px;
+    min-width: 260px;
+    max-width: 100%;
+    background: rgba(12, 20, 38, 0.96);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .workspace.panel-left .side-panel { border-left: 0; border-right: 1px solid var(--border); }
+  .workspace.panel-bottom .side-panel {
+    width: 100%;
+    min-width: 0;
+    max-height: 240px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .side-panel.closed { display: none; }
+  .panel-tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8, 13, 26, 0.8);
+  }
+  .panel-tab {
+    flex: 1;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 10px 6px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+  }
+  .panel-tab.active { color: #e0f2fe; border-bottom-color: var(--accent); background: rgba(14, 165, 233, 0.08); }
+  .panel-body { flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+  .panel-section.hidden { display: none; }
+  .person-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.72);
+    font-size: 0.78rem;
+  }
+  .person-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .person-name { font-weight: 600; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .person-meta { font-size: 0.68rem; color: var(--muted); }
+  .person-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+  .mini-btn {
+    border: 1px solid var(--border);
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 0.67rem;
+    font-weight: 600;
+    padding: 3px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .mini-btn.allow { background: rgba(16, 185, 129, 0.2); border-color: rgba(16, 185, 129, 0.5); color: #a7f3d0; }
+  .mini-btn.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fde68a; }
+  .mini-btn.del { background: rgba(225, 29, 72, 0.16); border-color: rgba(225, 29, 72, 0.45); color: #fecdd3; }
+  .empty-note { color: var(--muted); font-size: 0.78rem; text-align: center; padding: 14px 6px; }
+
+  .chat-list { flex: 1; display: flex; flex-direction: column; gap: 7px; overflow-y: auto; min-height: 120px; }
+  .chat-item {
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid var(--border);
+    font-size: 0.78rem;
+    line-height: 1.45;
+  }
+  .chat-item.notice { border-color: rgba(14, 165, 233, 0.5); background: rgba(14, 165, 233, 0.12); }
+  .chat-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.68rem; color: var(--muted); margin-bottom: 2px; }
+  .chat-author { font-weight: 700; color: #bae6fd; }
+  .chat-text { color: #f1f5f9; word-break: break-word; }
+  .chat-form {
+    display: flex;
+    gap: 6px;
+    padding: 9px 10px;
+    border-top: 1px solid var(--border);
+    background: rgba(8, 13, 26, 0.9);
+  }
+  .chat-input {
+    flex: 1;
+    min-width: 0;
+    background: #0f172a;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: #f8fafc;
+    font-size: 0.78rem;
+    padding: 7px 10px;
+    outline: none;
+  }
+  .chat-input:focus { border-color: var(--accent); }
+  .chat-input:disabled { opacity: 0.5; }
+  .chat-closed-note { font-size: 0.72rem; color: #fde68a; padding: 6px 10px; text-align: center; background: rgba(245, 158, 11, 0.1); border-top: 1px solid rgba(245, 158, 11, 0.25); }
+
   .lobby {
     margin: auto;
     width: 100%;
     max-width: 500px;
-    background: rgba(15, 23, 42, 0.92);
+    background: rgba(15, 23, 42, 0.94);
     border: 1px solid var(--border);
     border-radius: 16px;
     padding: 26px 24px;
@@ -245,32 +475,33 @@ const ROOM_STYLE = `
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   }
   .lobby h2 { margin: 0 0 8px; font-size: 1.25rem; color: #f8fafc; }
-  .lobby p { margin: 0 0 18px; font-size: 0.88rem; color: var(--muted); line-height: 1.6; }
+  .lobby p { margin: 0 0 18px; font-size: 0.86rem; color: var(--muted); line-height: 1.6; }
   .controls {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    padding: 14px 18px;
-    background: rgba(15, 23, 42, 0.92);
+    gap: 8px;
+    padding: 11px 14px;
+    background: rgba(15, 23, 42, 0.95);
     border-top: 1px solid var(--border);
     flex-wrap: wrap;
+    z-index: 20;
   }
   .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 6px;
     border: 1px solid var(--border);
     background: #1e293b;
     color: #f8fafc;
-    font-size: 0.86rem;
+    font-size: 0.82rem;
     font-weight: 600;
-    padding: 10px 16px;
+    padding: 9px 13px;
     border-radius: 10px;
     cursor: pointer;
     transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
-    min-width: 108px;
+    white-space: nowrap;
   }
   .btn:hover:not(:disabled) { background: #29384f; }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -278,6 +509,7 @@ const ROOM_STYLE = `
   .btn.off { background: rgba(225, 29, 72, 0.16); border-color: rgba(225, 29, 72, 0.45); color: #fecdd3; }
   .btn.primary { background: var(--accent-strong); border-color: rgba(125, 211, 252, 0.35); color: #fff; }
   .btn.primary:hover:not(:disabled) { background: var(--accent); }
+  .btn.warn { background: rgba(245, 158, 11, 0.18); border-color: rgba(245, 158, 11, 0.5); color: #fde68a; }
   .btn.danger { background: var(--danger); border-color: rgba(251, 113, 133, 0.4); color: #fff; }
   .btn.danger:hover:not(:disabled) { background: #be123c; }
   .btn.hidden { display: none !important; }
@@ -295,12 +527,11 @@ const ROOM_STYLE = `
   }
   .error-shell h1 { margin: 0 0 10px; font-size: 1.25rem; color: #f8fafc; }
   .error-shell p { margin: 0; font-size: 0.9rem; color: #cbd5e1; line-height: 1.6; }
-  @media (max-width: 640px) {
-    .topbar { padding: 10px 12px; }
-    .stage-wrap { padding: 12px; }
-    .grid { grid-template-columns: 1fr; }
-    .controls { padding: 10px 12px; gap: 8px; }
-    .btn { min-width: 0; flex: 1 1 auto; padding: 10px 12px; font-size: 0.82rem; }
+  @media (max-width: 780px) {
+    .workspace { flex-direction: column; }
+    .side-panel { width: 100%; min-width: 0; max-height: 40vh; border-left: 0; border-top: 1px solid var(--border); }
+    .room-title, .room-sub { max-width: 90vw; }
+    .btn { padding: 8px 10px; font-size: 0.78rem; }
   }
 `;
 
@@ -310,16 +541,43 @@ const ROOM_SCRIPT = `
   var cfg = {};
   try { cfg = JSON.parse(cfgEl ? cfgEl.textContent : '{}'); } catch (e) { cfg = {}; }
 
+  var workspaceEl = document.getElementById('workspace');
   var statusDot = document.getElementById('status-dot');
   var statusText = document.getElementById('status-text');
   var countEl = document.getElementById('participant-count');
+  var speakerBadgeEl = document.getElementById('speaker-count');
+  var roleBadgeEl = document.getElementById('role-badge');
   var bannerEl = document.getElementById('banner');
   var lobbyEl = document.getElementById('lobby');
   var gridEl = document.getElementById('video-grid');
   var screenStage = document.getElementById('screen-stage');
   var screenVideo = document.getElementById('screen-video');
   var screenLabel = document.getElementById('screen-label');
+  var pipOverlay = document.getElementById('pip-overlay');
+  var pipVideo = document.getElementById('pip-video');
   var audioBin = document.getElementById('audio-bin');
+
+  var hostToolbar = document.getElementById('host-toolbar');
+  var toggleSelfUnmute = document.getElementById('toggle-self-unmute');
+  var toggleHandRaise = document.getElementById('toggle-hand-raise');
+  var toggleChatBtn = document.getElementById('toggle-chat');
+  var soloLayoutBtns = document.querySelectorAll('[data-solo]');
+  var pipShapeBtns = document.querySelectorAll('[data-pip-shape]');
+  var pipSizeBtns = document.querySelectorAll('[data-pip-size]');
+  var pipCornerSelect = document.getElementById('pip-corner-select');
+  var panelPosSelect = document.getElementById('panel-pos-select');
+
+  var sidePanel = document.getElementById('side-panel');
+  var tabParticipants = document.getElementById('tab-participants');
+  var tabChat = document.getElementById('tab-chat');
+  var secParticipants = document.getElementById('sec-participants');
+  var secChat = document.getElementById('sec-chat');
+  var handQueueEl = document.getElementById('hand-queue-list');
+  var peopleListEl = document.getElementById('people-list');
+  var chatListEl = document.getElementById('chat-list');
+  var chatForm = document.getElementById('chat-form');
+  var chatInput = document.getElementById('chat-input');
+  var chatClosedNote = document.getElementById('chat-closed-note');
 
   var joinBtn = document.getElementById('btn-join');
   var lobbyJoinBtn = document.getElementById('btn-lobby-join');
@@ -327,14 +585,26 @@ const ROOM_SCRIPT = `
   var micBtn = document.getElementById('btn-mic');
   var camBtn = document.getElementById('btn-cam');
   var shareBtn = document.getElementById('btn-share');
+  var handBtn = document.getElementById('btn-hand');
+  var panelToggleBtn = document.getElementById('btn-panel');
 
-  var canPublish = cfg.role === 'host' || cfg.role === 'speaker';
+  var currentRole = cfg.role || 'listener';
+  var isHost = currentRole === 'host';
+  var canPublish = currentRole === 'host' || currentRole === 'speaker';
+  var currentAuthToken = cfg.authToken || '';
+  var permissions = Object.assign({ allow_self_unmute: false, allow_hand_raise: true, allow_chat: true }, cfg.permissions || {});
+  var layout = Object.assign({ solo_mode: 'rounded', pip_shape: 'circle', pip_size: 'medium', pip_corner: 'bottom-right', panel_position: 'right' }, cfg.layout || {});
+  var chatMessages = Array.isArray(cfg.chat) ? cfg.chat.slice() : [];
+  var handRaised = Boolean(cfg.handRaised);
+  var sideOpen = true;
+  var activePanelTab = 'people';
   var meeting = null;
   var joined = false;
   var joining = false;
   var pingTimer = null;
   var leftSent = false;
-  var pingIntervalMs = Math.max(15000, Math.min(30000, Math.round((Number(cfg.pingWindowSeconds) || 60) * 500)));
+  var pingIntervalMs = 5000;
+  var speakerCap = Number(cfg.speakerMax) || 20;
 
   var tiles = new Map();
   var audioEls = new Map();
@@ -355,16 +625,244 @@ const ROOM_SCRIPT = `
     statusDot.className = connected ? 'live-dot connected' : 'live-dot';
   }
 
-  function updateCount(fallback) {
+  function updateRoleBadge() {
+    var label = currentRole === 'host' ? 'Host' : (currentRole === 'speaker' ? 'Speaker' : 'Listener');
+    if (roleBadgeEl) {
+      roleBadgeEl.textContent = label;
+      roleBadgeEl.className = 'badge badge-role-' + currentRole;
+    }
+  }
+
+  function applyLayoutClasses() {
+    gridEl.classList.remove('layout-solo-circle', 'layout-solo-rounded', 'layout-solo-fullscreen');
+    gridEl.classList.add('layout-solo-' + (layout.solo_mode || 'rounded'));
+
+    if (pipOverlay) {
+      pipOverlay.className = 'pip-overlay pip-shape-' + (layout.pip_shape || 'circle')
+        + ' pip-size-' + (layout.pip_size || 'medium')
+        + ' pip-corner-' + (layout.pip_corner || 'bottom-right');
+      var selfHostTile = isHost ? tiles.get('__self__') : null;
+      var hasHostCam = Boolean(screenOwnerId && meeting && meeting.self && meeting.self.videoEnabled && meeting.self.videoTrack && isHost);
+      if (hasHostCam) {
+        pipVideo.srcObject = new MediaStream([meeting.self.videoTrack]);
+        pipVideo.play().catch(function () {});
+        pipOverlay.classList.add('active', 'mirror');
+      } else {
+        pipVideo.srcObject = null;
+        pipOverlay.classList.remove('active');
+      }
+      if (selfHostTile) {
+        selfHostTile.el.style.display = hasHostCam ? 'none' : '';
+      }
+    }
+
+    if (workspaceEl) {
+      workspaceEl.classList.remove('panel-left', 'panel-bottom', 'panel-hidden');
+      if (layout.panel_position === 'left') workspaceEl.classList.add('panel-left');
+      else if (layout.panel_position === 'bottom') workspaceEl.classList.add('panel-bottom');
+      else if (layout.panel_position === 'hidden') workspaceEl.classList.add('panel-hidden');
+    }
+
+    soloLayoutBtns.forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-solo') === layout.solo_mode); });
+    pipShapeBtns.forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-pip-shape') === layout.pip_shape); });
+    pipSizeBtns.forEach(function (b) { b.classList.toggle('sel', b.getAttribute('data-pip-size') === layout.pip_size); });
+    if (pipCornerSelect) pipCornerSelect.value = layout.pip_corner || 'bottom-right';
+    if (panelPosSelect) panelPosSelect.value = layout.panel_position || 'right';
+  }
+
+  function applyPermissionUI() {
+    if (hostToolbar) hostToolbar.classList.toggle('show', isHost);
+    if (toggleSelfUnmute) {
+      toggleSelfUnmute.textContent = 'Open Mic: ' + (permissions.allow_self_unmute ? 'ON' : 'OFF');
+      toggleSelfUnmute.className = 'chip-btn ' + (permissions.allow_self_unmute ? 'on' : 'off');
+    }
+    if (toggleHandRaise) {
+      toggleHandRaise.textContent = 'Hand Raise: ' + (permissions.allow_hand_raise ? 'ON' : 'OFF');
+      toggleHandRaise.className = 'chip-btn ' + (permissions.allow_hand_raise ? 'on' : 'off');
+    }
+    if (toggleChatBtn) {
+      toggleChatBtn.textContent = 'Chat: ' + (permissions.allow_chat ? 'ON' : 'OFF');
+      toggleChatBtn.className = 'chip-btn ' + (permissions.allow_chat ? 'on' : 'off');
+    }
+
+    var canChatNow = isHost || permissions.allow_chat;
+    if (chatInput) {
+      chatInput.disabled = !canChatNow;
+      chatInput.placeholder = isHost && !permissions.allow_chat
+        ? 'Post a teacher notice (students muted)...'
+        : (canChatNow ? 'Type a message...' : 'Chat is turned off by teacher');
+    }
+    if (chatClosedNote) {
+      chatClosedNote.style.display = permissions.allow_chat ? 'none' : 'block';
+    }
+    syncControlButtons();
+  }
+
+  function updateCount(presence) {
+    if (presence) {
+      if (typeof presence.active === 'number') countEl.textContent = String(presence.active);
+      if (speakerBadgeEl && typeof presence.speakers === 'number') {
+        speakerBadgeEl.textContent = String(presence.speakers) + '/' + String(presence.speaker_max || speakerCap);
+      }
+      return;
+    }
     if (meeting && meeting.participants && meeting.participants.joined) {
       var remoteCount = typeof meeting.participants.joined.count === 'number'
         ? meeting.participants.joined.count
         : (typeof meeting.participants.joined.toArray === 'function' ? meeting.participants.joined.toArray().length : 0);
       countEl.textContent = String(remoteCount + (joined ? 1 : 0));
+    }
+  }
+
+  function renderParticipants(presence) {
+    if (!peopleListEl || !handQueueEl) return;
+    var list = (presence && Array.isArray(presence.participants)) ? presence.participants : [];
+    var handQueue = (presence && Array.isArray(presence.hand_queue)) ? presence.hand_queue : [];
+
+    handQueueEl.textContent = '';
+    if (handQueue.length === 0) {
+      var hEmpty = document.createElement('div');
+      hEmpty.className = 'empty-note';
+      hEmpty.textContent = 'No raised hands right now.';
+      handQueueEl.appendChild(hEmpty);
+    } else {
+      handQueue.forEach(function (item) {
+        var row = document.createElement('div');
+        row.className = 'person-row';
+        var info = document.createElement('div');
+        info.className = 'person-info';
+        var nm = document.createElement('div');
+        nm.className = 'person-name';
+        nm.textContent = '#' + item.position + ' ' + (item.name || 'Student');
+        var meta = document.createElement('div');
+        meta.className = 'person-meta';
+        meta.textContent = 'Raised hand · ' + item.role;
+        info.appendChild(nm);
+        info.appendChild(meta);
+        row.appendChild(info);
+
+        if (isHost) {
+          var actions = document.createElement('div');
+          actions.className = 'person-actions';
+          var allowBtn = document.createElement('button');
+          allowBtn.type = 'button';
+          allowBtn.className = 'mini-btn allow';
+          allowBtn.textContent = 'Allow to Speak';
+          allowBtn.addEventListener('click', function () {
+            sendAction({ action: 'allow_speaker', target_participant_id: item.participant_id });
+          });
+          actions.appendChild(allowBtn);
+          row.appendChild(actions);
+        }
+        handQueueEl.appendChild(row);
+      });
+    }
+
+    peopleListEl.textContent = '';
+    if (list.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-note';
+      empty.textContent = 'No active participants yet.';
+      peopleListEl.appendChild(empty);
       return;
     }
-    var n = Number(fallback);
-    countEl.textContent = String(Number.isFinite(n) && n >= 0 ? n : 0);
+    list.forEach(function (p) {
+      var row = document.createElement('div');
+      row.className = 'person-row';
+      var info = document.createElement('div');
+      info.className = 'person-info';
+      var nm = document.createElement('div');
+      nm.className = 'person-name';
+      nm.textContent = (p.name || 'Participant') + (p.participant_id === cfg.participantId ? ' (You)' : '');
+      var meta = document.createElement('div');
+      meta.className = 'person-meta';
+      var tags = [p.role];
+      if (p.queue_position > 0) tags.push('queue #' + p.queue_position);
+      if (p.hand_raised) tags.push('hand raised');
+      if (p.muted_by_host) tags.push('muted');
+      meta.textContent = tags.join(' · ');
+      info.appendChild(nm);
+      info.appendChild(meta);
+      row.appendChild(info);
+
+      if (isHost && p.role !== 'host') {
+        var actions = document.createElement('div');
+        actions.className = 'person-actions';
+        if (p.role === 'listener') {
+          var upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'mini-btn allow';
+          upBtn.textContent = 'Speak';
+          upBtn.addEventListener('click', function () {
+            sendAction({ action: 'allow_speaker', target_participant_id: p.participant_id });
+          });
+          actions.appendChild(upBtn);
+        } else {
+          var downBtn = document.createElement('button');
+          downBtn.type = 'button';
+          downBtn.className = 'mini-btn warn';
+          downBtn.textContent = 'Listen';
+          downBtn.addEventListener('click', function () {
+            sendAction({ action: 'move_to_listener', target_participant_id: p.participant_id });
+          });
+          actions.appendChild(downBtn);
+        }
+        var muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'mini-btn';
+        muteBtn.textContent = 'Mute';
+        muteBtn.addEventListener('click', function () {
+          sendAction({ action: 'mute_participant', target_participant_id: p.participant_id });
+        });
+        var remBtn = document.createElement('button');
+        remBtn.type = 'button';
+        remBtn.className = 'mini-btn del';
+        remBtn.textContent = 'Remove';
+        remBtn.addEventListener('click', function () {
+          sendAction({ action: 'remove_participant', target_participant_id: p.participant_id });
+        });
+        actions.appendChild(muteBtn);
+        actions.appendChild(remBtn);
+        row.appendChild(actions);
+      }
+      peopleListEl.appendChild(row);
+    });
+  }
+
+  function renderChat(list) {
+    if (!chatListEl) return;
+    if (Array.isArray(list)) chatMessages = list;
+    chatListEl.textContent = '';
+    if (chatMessages.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-note';
+      empty.textContent = 'No messages yet.';
+      chatListEl.appendChild(empty);
+      return;
+    }
+    chatMessages.forEach(function (m) {
+      var card = document.createElement('div');
+      card.className = 'chat-item' + (m.is_notice || m.role === 'host' ? ' notice' : '');
+      var head = document.createElement('div');
+      head.className = 'chat-head';
+      var author = document.createElement('span');
+      author.className = 'chat-author';
+      author.textContent = (m.name || 'Member') + (m.is_notice ? ' (Notice)' : (m.role === 'host' ? ' (Teacher)' : ''));
+      var time = document.createElement('span');
+      try {
+        var dt = new Date(m.created_at);
+        time.textContent = Number.isFinite(dt.getTime()) ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      } catch (e) { time.textContent = ''; }
+      head.appendChild(author);
+      head.appendChild(time);
+      var body = document.createElement('div');
+      body.className = 'chat-text';
+      body.textContent = m.text || '';
+      card.appendChild(head);
+      card.appendChild(body);
+      chatListEl.appendChild(card);
+    });
+    chatListEl.scrollTop = chatListEl.scrollHeight;
   }
 
   function initials(name) {
@@ -374,14 +872,15 @@ const ROOM_SCRIPT = `
     return s.slice(0, 2).toUpperCase();
   }
 
-  function getOrCreateTile(id, name, isSelf) {
+  function getOrCreateTile(id, name, isSelf, isTileHost) {
     if (tiles.has(id)) {
       var existing = tiles.get(id);
       if (name) existing.nameEl.textContent = isSelf ? (name + ' (You)') : name;
+      if (isTileHost) existing.el.classList.add('is-host');
       return existing;
     }
     var el = document.createElement('div');
-    el.className = 'tile';
+    el.className = 'tile' + (isTileHost ? ' is-host' : '');
     el.setAttribute('data-participant', id);
 
     var video = document.createElement('video');
@@ -473,18 +972,22 @@ const ROOM_SCRIPT = `
     screenVideo.srcObject = new MediaStream([track]);
     screenVideo.play().catch(function () {});
     screenStage.classList.add('active');
+    applyLayoutClasses();
   }
 
   function clearScreenShare() {
     screenOwnerId = '';
     try { screenVideo.srcObject = null; } catch (e) {}
     screenStage.classList.remove('active');
+    applyLayoutClasses();
   }
 
   function syncParticipant(p, isSelf) {
     if (!p) return;
     var id = isSelf ? '__self__' : String(p.id || p.customParticipantId || 'remote');
-    var entry = getOrCreateTile(id, p.name || cfg.participantName || 'Participant', isSelf);
+    var preset = String(p.presetName || '').toLowerCase();
+    var looksHost = isSelf ? isHost : preset.indexOf('host') >= 0;
+    var entry = getOrCreateTile(id, p.name || cfg.participantName || 'Participant', isSelf, looksHost);
     attachVideo(entry, p.videoTrack || null, Boolean(p.videoEnabled && p.videoTrack));
     entry.micEl.textContent = p.audioEnabled ? 'Mic on' : 'Mic off';
     entry.micEl.className = p.audioEnabled ? 'tile-mic' : 'tile-mic muted';
@@ -497,11 +1000,18 @@ const ROOM_SCRIPT = `
     } else if (screenOwnerId === id) {
       clearScreenShare();
     }
+    applyLayoutClasses();
   }
 
   function syncControlButtons() {
     joinBtn.classList.toggle('hidden', joined);
     leaveBtn.classList.toggle('hidden', !joined);
+    if (handBtn) {
+      handBtn.classList.toggle('hidden', isHost || !joined);
+      handBtn.disabled = !joined || (!handRaised && !permissions.allow_hand_raise);
+      handBtn.textContent = handRaised ? 'Lower Hand' : 'Raise Hand';
+      handBtn.className = 'btn ' + (handRaised ? 'warn' : '') + (isHost || !joined ? ' hidden' : '');
+    }
     if (!canPublish) {
       micBtn.classList.add('hidden');
       camBtn.classList.add('hidden');
@@ -515,15 +1025,92 @@ const ROOM_SCRIPT = `
     var micOn = Boolean(self && self.audioEnabled);
     var camOn = Boolean(self && self.videoEnabled);
     var shareOn = Boolean(self && self.screenShareEnabled);
-    micBtn.disabled = !joined;
+    var micLocked = !isHost && !permissions.allow_self_unmute && !micOn;
+    micBtn.disabled = !joined || micLocked;
+    micBtn.title = micLocked ? 'Teacher has turned off self-unmute' : '';
     camBtn.disabled = !joined;
     shareBtn.disabled = !joined;
-    micBtn.textContent = micOn ? 'Mic On' : 'Mic Off';
+    micBtn.textContent = micOn ? 'Mic On' : (micLocked ? 'Mic Locked' : 'Mic Off');
     micBtn.className = 'btn ' + (micOn ? 'active' : 'off');
     camBtn.textContent = camOn ? 'Camera On' : 'Camera Off';
     camBtn.className = 'btn ' + (camOn ? 'active' : 'off');
     shareBtn.textContent = shareOn ? 'Stop Share' : 'Share Screen';
     shareBtn.className = 'btn ' + (shareOn ? 'active' : '');
+  }
+
+  async function applyServerSync(data) {
+    if (!data || typeof data !== 'object') return;
+    if (data.permissions) permissions = Object.assign({}, permissions, data.permissions);
+    if (data.layout) layout = Object.assign({}, layout, data.layout);
+    if (Array.isArray(data.chat)) renderChat(data.chat);
+    if (data.presence) {
+      updateCount(data.presence);
+      renderParticipants(data.presence);
+    }
+    if (data.your_state) {
+      if (data.your_state.removed_by_host && joined) {
+        showBanner('error', 'You were removed from this live class by the teacher.');
+        await leaveRoom();
+        return;
+      }
+      if (typeof data.your_state.hand_raised === 'boolean') {
+        handRaised = data.your_state.hand_raised;
+      }
+      if (data.your_state.role && data.your_state.role !== currentRole) {
+        currentRole = data.your_state.role;
+        isHost = currentRole === 'host';
+        canPublish = isHost || currentRole === 'speaker';
+        updateRoleBadge();
+        if (currentRole === 'speaker') {
+          showBanner('info', 'The teacher allowed you to speak! You can now turn on your Mic / Camera.');
+          if (data.fresh_auth_token && data.fresh_auth_token !== currentAuthToken) {
+            currentAuthToken = data.fresh_auth_token;
+            // Re-init silently with elevated speaker media token so real publish works
+            await switchMediaToken(data.fresh_auth_token);
+          }
+        } else if (currentRole === 'listener') {
+          if (meeting && meeting.self) {
+            try { await meeting.self.disableAudio(); } catch (e) {}
+            try { await meeting.self.disableVideo(); } catch (e) {}
+            try { await meeting.self.disableScreenShare(); } catch (e) {}
+          }
+          showBanner('warn', data.your_state.queue_position > 0
+            ? ('Moved to listener mode (queue #' + data.your_state.queue_position + ').')
+            : 'Moved to listener mode by the teacher.');
+        }
+      }
+      if (data.your_state.muted_by_host && !isHost && meeting && meeting.self && meeting.self.audioEnabled) {
+        try { await meeting.self.disableAudio(); } catch (e) {}
+        showBanner('warn', 'Your microphone was muted by the teacher.');
+      }
+    }
+    applyPermissionUI();
+    applyLayoutClasses();
+  }
+
+  async function switchMediaToken(nextToken) {
+    if (!nextToken || typeof window.RealtimeKitClient === 'undefined') return;
+    try {
+      if (meeting && typeof meeting.leave === 'function') {
+        try { await meeting.leave(); } catch (e) {}
+      }
+      clearScreenShare();
+      Array.from(tiles.keys()).forEach(function (id) { removeTile(id); });
+      meeting = await window.RealtimeKitClient.init({
+        authToken: nextToken,
+        defaults: { audio: false, video: false },
+      });
+      bindMeetingEvents(meeting);
+      await meeting.join();
+      syncParticipant(meeting.self, true);
+      var existing = meeting.participants && meeting.participants.joined && typeof meeting.participants.joined.toArray === 'function'
+        ? meeting.participants.joined.toArray()
+        : [];
+      existing.forEach(function (p) { syncParticipant(p, false); });
+      syncControlButtons();
+    } catch (e) {
+      showBanner('warn', 'Speaker permission granted — please click Leave and rejoin to activate mic/camera.');
+    }
   }
 
   function sendPing(eventName, useBeacon) {
@@ -545,11 +1132,33 @@ const ROOM_SCRIPT = `
       }).then(function (res) {
         return res.json().catch(function () { return null; });
       }).then(function (data) {
-        if (data && data.presence && !meeting) {
-          updateCount(data.presence.active);
-        }
+        if (data && data.ok) void applyServerSync(data);
       }).catch(function () {});
     } catch (e) {}
+  }
+
+  function sendAction(payload) {
+    var targetUrl = cfg.actionUrl || cfg.pingUrl;
+    if (!targetUrl) return Promise.resolve(null);
+    return fetch(targetUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      credentials: 'omit',
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          if (data && data.message) showBanner('warn', data.message);
+          return data;
+        }
+        if (data && data.message) showBanner(data.queued ? 'warn' : 'info', data.message);
+        void applyServerSync(data);
+        return data;
+      });
+    }).catch(function () {
+      showBanner('warn', 'Action could not reach the classroom server.');
+      return null;
+    });
   }
 
   function startHeartbeat() {
@@ -610,7 +1219,7 @@ const ROOM_SCRIPT = `
 
   async function joinRoom() {
     if (joined || joining) return;
-    if (!cfg.roomReady || !cfg.authToken) {
+    if (!cfg.roomReady || !currentAuthToken) {
       showBanner('error', cfg.mediaError || 'This live classroom is not ready right now. Please try again shortly.');
       return;
     }
@@ -622,17 +1231,23 @@ const ROOM_SCRIPT = `
     joinBtn.disabled = true;
     if (lobbyJoinBtn) lobbyJoinBtn.disabled = true;
     setStatus('Connecting...', false);
-    showBanner('info', 'Joining the live classroom...');
+    showBanner('info', 'Joining the live classroom (camera & mic off by default)...');
     try {
+      // ALWAYS default join with camera OFF and mic MUTED for both teacher and students.
       meeting = await window.RealtimeKitClient.init({
-        authToken: cfg.authToken,
+        authToken: currentAuthToken,
         defaults: {
-          audio: canPublish,
-          video: canPublish,
+          audio: false,
+          video: false,
         },
       });
       bindMeetingEvents(meeting);
       await meeting.join();
+      // Safety guarantee: enforce muted & camera off right after join
+      if (meeting.self) {
+        try { if (meeting.self.audioEnabled) await meeting.self.disableAudio(); } catch (e) {}
+        try { if (meeting.self.videoEnabled) await meeting.self.disableVideo(); } catch (e) {}
+      }
       joined = true;
       joining = false;
       lobbyEl.style.display = 'none';
@@ -646,7 +1261,9 @@ const ROOM_SCRIPT = `
       updateCount();
       syncControlButtons();
       startHeartbeat();
-      if (!canPublish) {
+      if (cfg.queueMessage) {
+        showBanner('warn', cfg.queueMessage);
+      } else if (!canPublish) {
         showBanner('info', cfg.queuePosition > 0
           ? ('You are listening in queue position #' + cfg.queuePosition + '.')
           : 'You joined in listen-only mode.');
@@ -675,6 +1292,10 @@ const ROOM_SCRIPT = `
 
   async function toggleMic() {
     if (!joined || !meeting || !meeting.self || !canPublish) return;
+    if (!meeting.self.audioEnabled && !isHost && !permissions.allow_self_unmute) {
+      showBanner('warn', 'Open mic is turned off. Raise your hand to ask the teacher to speak.');
+      return;
+    }
     try {
       if (meeting.self.audioEnabled) await meeting.self.disableAudio();
       else await meeting.self.enableAudio();
@@ -709,12 +1330,95 @@ const ROOM_SCRIPT = `
     }
   }
 
+  function switchPanelTab(tab) {
+    activePanelTab = tab === 'chat' ? 'chat' : 'people';
+    tabParticipants.classList.toggle('active', activePanelTab === 'people');
+    tabChat.classList.toggle('active', activePanelTab === 'chat');
+    secParticipants.classList.toggle('hidden', activePanelTab !== 'people');
+    secChat.classList.toggle('hidden', activePanelTab !== 'chat');
+  }
+
   joinBtn.addEventListener('click', joinRoom);
   if (lobbyJoinBtn) lobbyJoinBtn.addEventListener('click', joinRoom);
   leaveBtn.addEventListener('click', leaveRoom);
   micBtn.addEventListener('click', toggleMic);
   camBtn.addEventListener('click', toggleCam);
   shareBtn.addEventListener('click', toggleShare);
+  if (handBtn) {
+    handBtn.addEventListener('click', function () {
+      if (!handRaised && !permissions.allow_hand_raise) {
+        showBanner('warn', 'Hand raise is currently turned off by the teacher.');
+        return;
+      }
+      var nextRaised = !handRaised;
+      handRaised = nextRaised;
+      syncControlButtons();
+      sendAction({ action: nextRaised ? 'request_speaker' : 'lower_hand' });
+    });
+  }
+  if (panelToggleBtn && sidePanel) {
+    panelToggleBtn.addEventListener('click', function () {
+      sideOpen = !sideOpen;
+      sidePanel.classList.toggle('closed', !sideOpen);
+    });
+  }
+  if (tabParticipants) tabParticipants.addEventListener('click', function () { switchPanelTab('people'); });
+  if (tabChat) tabChat.addEventListener('click', function () { switchPanelTab('chat'); });
+
+  if (chatForm) {
+    chatForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var txt = (chatInput.value || '').trim();
+      if (!txt) return;
+      if (!isHost && !permissions.allow_chat) {
+        showBanner('warn', 'Live chat is currently turned off by the teacher.');
+        return;
+      }
+      chatInput.value = '';
+      sendAction({ action: 'send_chat', text: txt });
+    });
+  }
+
+  if (toggleSelfUnmute) {
+    toggleSelfUnmute.addEventListener('click', function () {
+      sendAction({ action: 'toggle_permissions', allow_self_unmute: !permissions.allow_self_unmute });
+    });
+  }
+  if (toggleHandRaise) {
+    toggleHandRaise.addEventListener('click', function () {
+      sendAction({ action: 'toggle_permissions', allow_hand_raise: !permissions.allow_hand_raise });
+    });
+  }
+  if (toggleChatBtn) {
+    toggleChatBtn.addEventListener('click', function () {
+      sendAction({ action: 'toggle_permissions', allow_chat: !permissions.allow_chat });
+    });
+  }
+  soloLayoutBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      sendAction({ action: 'update_layout', solo_mode: btn.getAttribute('data-solo') });
+    });
+  });
+  pipShapeBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      sendAction({ action: 'update_layout', pip_shape: btn.getAttribute('data-pip-shape') });
+    });
+  });
+  pipSizeBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      sendAction({ action: 'update_layout', pip_size: btn.getAttribute('data-pip-size') });
+    });
+  });
+  if (pipCornerSelect) {
+    pipCornerSelect.addEventListener('change', function () {
+      sendAction({ action: 'update_layout', pip_corner: pipCornerSelect.value });
+    });
+  }
+  if (panelPosSelect) {
+    panelPosSelect.addEventListener('change', function () {
+      sendAction({ action: 'update_layout', panel_position: panelPosSelect.value });
+    });
+  }
 
   window.addEventListener('pagehide', function () {
     if (joined) stopHeartbeat(true);
@@ -727,11 +1431,18 @@ const ROOM_SCRIPT = `
     showBanner('error', cfg.mediaError);
     if (lobbyJoinBtn) lobbyJoinBtn.disabled = true;
     joinBtn.disabled = true;
+  } else if (cfg.queueMessage) {
+    showBanner('warn', cfg.queueMessage);
   } else if (cfg.downgraded) {
     showBanner('warn', 'Speaker slots are currently full. You joined as a listener.');
   }
-  syncControlButtons();
-  updateCount(cfg.initialCount);
+
+  updateRoleBadge();
+  applyPermissionUI();
+  applyLayoutClasses();
+  renderChat(chatMessages);
+  renderParticipants(cfg.initialPresence || null);
+  updateCount(cfg.initialPresence || { active: cfg.initialCount, speakers: 0, speaker_max: speakerCap });
 })();
 `;
 
@@ -744,6 +1455,7 @@ export function classroomHtmlResponse(html, status = 200) {
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'x-robots-tag': 'noindex, nofollow',
+      'permissions-policy': 'camera=(self), microphone=(self), display-capture=(self)',
       'content-security-policy': "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://cdn.jsdelivr.net; connect-src 'self' wss: https:; img-src 'self' data: https: blob:; media-src 'self' blob: mediastream:; frame-ancestors *",
     },
   });
@@ -778,10 +1490,15 @@ export function renderLiveClassroomPage({
   role = 'listener',
   downgraded = false,
   queuePosition = 0,
+  queueMessage = '',
   presence = null,
+  permissions = null,
+  layout = null,
+  chat = null,
   authToken = '',
   participantId = '',
   pingUrl = '',
+  actionUrl = '',
   mediaError = '',
   roomReady = false,
 } = {}) {
@@ -789,16 +1506,24 @@ export function renderLiveClassroomPage({
   const roleLabel = safeRole === 'host' ? 'Host' : (safeRole === 'speaker' ? 'Speaker' : 'Listener');
   const pingWindowSeconds = Math.max(30, Number(presence?.ping_window_seconds) || 60);
   const initialCount = Math.max(0, Number(presence?.active) || 0);
+  const speakerMax = Math.max(1, Number(presence?.speaker_max) || 20);
   const config = {
     role: safeRole,
     downgraded: Boolean(downgraded),
     queuePosition: Math.max(0, Number(queuePosition) || 0),
+    queueMessage: String(queueMessage || '').slice(0, 300),
     participantName: String(participantName || 'Participant').slice(0, 120),
     participantId: String(participantId || '').slice(0, 80),
     authToken: roomReady ? String(authToken || '') : '',
     pingUrl: String(pingUrl || ''),
+    actionUrl: String(actionUrl || pingUrl || ''),
     pingWindowSeconds,
     initialCount,
+    speakerMax,
+    initialPresence: presence || { active: initialCount, speakers: 0, speaker_max: speakerMax, participants: [], hand_queue: [] },
+    permissions: permissions || { allow_self_unmute: false, allow_hand_raise: true, allow_chat: true },
+    layout: layout || { solo_mode: 'rounded', pip_shape: 'circle', pip_size: 'medium', pip_corner: 'bottom-right', panel_position: 'right' },
+    chat: Array.isArray(chat) ? chat : [],
     roomReady: Boolean(roomReady && authToken),
     mediaError: String(mediaError || '').slice(0, 240),
   };
@@ -820,35 +1545,105 @@ export function renderLiveClassroomPage({
     </div>
     <div class="meta-group">
       <span class="badge"><span id="status-dot" class="live-dot"></span><span id="status-text">Ready</span></span>
-      <span class="badge badge-role-${safeRole}">${escapeHtml(roleLabel)}</span>
+      <span id="role-badge" class="badge badge-role-${safeRole}">${escapeHtml(roleLabel)}</span>
+      <span class="badge">Speakers: <span id="speaker-count">0/${speakerMax}</span></span>
       <span class="badge"><span id="participant-count">${initialCount}</span>&nbsp;in class</span>
     </div>
   </header>
 
+  <section id="host-toolbar" class="host-toolbar${safeRole === 'host' ? ' show' : ''}" aria-label="Teacher Controls">
+    <div class="toolbar-group">
+      <span class="toolbar-label">Permissions:</span>
+      <button id="toggle-self-unmute" type="button" class="chip-btn off">Open Mic: OFF</button>
+      <button id="toggle-hand-raise" type="button" class="chip-btn on">Hand Raise: ON</button>
+      <button id="toggle-chat" type="button" class="chip-btn on">Chat: ON</button>
+    </div>
+    <div class="toolbar-group">
+      <span class="toolbar-label">Teacher View:</span>
+      <button type="button" class="chip-btn" data-solo="circle">Circle</button>
+      <button type="button" class="chip-btn sel" data-solo="rounded">Rounded</button>
+      <button type="button" class="chip-btn" data-solo="fullscreen">Full Screen</button>
+    </div>
+    <div class="toolbar-group">
+      <span class="toolbar-label">PiP:</span>
+      <button type="button" class="chip-btn sel" data-pip-shape="circle">Circle</button>
+      <button type="button" class="chip-btn" data-pip-shape="square">Square</button>
+      <button type="button" class="chip-btn" data-pip-size="small">S</button>
+      <button type="button" class="chip-btn sel" data-pip-size="medium">M</button>
+      <button type="button" class="chip-btn" data-pip-size="large">L</button>
+      <select id="pip-corner-select" class="toolbar-select" aria-label="Camera overlay corner">
+        <option value="bottom-right">Bottom-Right</option>
+        <option value="bottom-left">Bottom-Left</option>
+        <option value="top-right">Top-Right</option>
+        <option value="top-left">Top-Left</option>
+        <option value="center">Center</option>
+      </select>
+    </div>
+    <div class="toolbar-group">
+      <span class="toolbar-label">Students:</span>
+      <select id="panel-pos-select" class="toolbar-select" aria-label="Student panel position">
+        <option value="right">Right</option>
+        <option value="left">Left</option>
+        <option value="bottom">Bottom</option>
+        <option value="hidden">Hidden</option>
+      </select>
+    </div>
+  </section>
+
   <div id="banner" class="banner" role="status" aria-live="polite"></div>
 
-  <main class="stage-wrap">
-    <section id="lobby" class="lobby">
-      <h2>${escapeHtml(title)}</h2>
-      <p>${safeRole === 'listener'
-        ? 'Join to watch and listen to this live class. Your attendance is tracked automatically while connected.'
-        : 'Click below to enter the classroom with live audio, camera, and screen sharing controls.'}</p>
-      <button id="btn-lobby-join" type="button" class="btn primary">Join Live Class</button>
-    </section>
+  <div id="workspace" class="workspace">
+    <main class="stage-wrap">
+      <section id="lobby" class="lobby">
+        <h2>${escapeHtml(title)}</h2>
+        <p>${safeRole === 'listener'
+          ? 'You will join with microphone and camera off. Watch, listen, chat, or raise your hand to request to speak.'
+          : 'You will join with microphone and camera off by default. Turn them on whenever you are ready.'}</p>
+        <button id="btn-lobby-join" type="button" class="btn primary">Join Live Class</button>
+      </section>
 
-    <section id="screen-stage" class="screen-stage" aria-label="Shared screen">
-      <div id="screen-label" class="screen-label">Screen share</div>
-      <video id="screen-video" autoplay playsinline></video>
-    </section>
+      <section id="screen-stage" class="screen-stage" aria-label="Shared screen">
+        <div id="screen-label" class="screen-label">Screen share</div>
+        <video id="screen-video" autoplay playsinline></video>
+        <div id="pip-overlay" class="pip-overlay pip-shape-circle pip-size-medium pip-corner-bottom-right" aria-label="Teacher camera overlay">
+          <video id="pip-video" autoplay playsinline muted></video>
+        </div>
+      </section>
 
-    <section id="video-grid" class="grid" aria-label="Participants"></section>
-  </main>
+      <section id="video-grid" class="grid layout-solo-rounded" aria-label="Participants"></section>
+    </main>
+
+    <aside id="side-panel" class="side-panel" aria-label="Classroom panel">
+      <div class="panel-tabs">
+        <button id="tab-participants" type="button" class="panel-tab active">People</button>
+        <button id="tab-chat" type="button" class="panel-tab">Chat</button>
+      </div>
+      <div class="panel-body">
+        <section id="sec-participants" class="panel-section">
+          <div style="font-size:0.7rem;font-weight:700;color:#94a3b8;text-transform:uppercase;margin:2px 0 6px;">Hand Raise Queue</div>
+          <div id="hand-queue-list"></div>
+          <div style="font-size:0.7rem;font-weight:700;color:#94a3b8;text-transform:uppercase;margin:12px 0 6px;">Participants</div>
+          <div id="people-list"></div>
+        </section>
+        <section id="sec-chat" class="panel-section hidden" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+          <div id="chat-list" class="chat-list"></div>
+        </section>
+      </div>
+      <div id="chat-closed-note" class="chat-closed-note" style="display:none;">Chat is muted for students. Teacher notices stay visible.</div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" class="chat-input" type="text" maxlength="500" placeholder="Type a message..." />
+        <button type="submit" class="btn primary" style="padding:7px 11px;font-size:0.76rem;">Send</button>
+      </form>
+    </aside>
+  </div>
 
   <footer class="controls">
     <button id="btn-join" type="button" class="btn primary">Join Class</button>
-    <button id="btn-mic" type="button" class="btn active hidden">Mic On</button>
-    <button id="btn-cam" type="button" class="btn active hidden">Camera On</button>
+    <button id="btn-mic" type="button" class="btn off hidden">Mic Off</button>
+    <button id="btn-cam" type="button" class="btn off hidden">Camera Off</button>
     <button id="btn-share" type="button" class="btn hidden">Share Screen</button>
+    <button id="btn-hand" type="button" class="btn hidden">Raise Hand</button>
+    <button id="btn-panel" type="button" class="btn">Panel</button>
     <button id="btn-leave" type="button" class="btn danger hidden">Leave</button>
   </footer>
 

@@ -121,22 +121,41 @@ export async function verifyServiceHost(env, brandCode, hostname) {
   return { ok: true, reason: '', entry };
 }
 
-// Client Brand Name for the OTP subject/header. BRAND_KV `brand:{code}` is the canonical
-// record; when it is missing we fall back to the brand code (never a broken email).
-async function readBrandName(env, brandCode) {
-  const code = String(brandCode || '').trim();
-  const kv = env?.BRAND_KV;
-  if (!code || !kv || typeof kv.get !== 'function') return '';
+function safeHttpsLogoUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
   try {
-    const raw = await kv.get(`brand:${code}`);
-    if (!raw) return '';
-    const parsed = JSON.parse(raw);
-    return String(parsed?.brand_name || parsed?.name || parsed?.display_name || parsed?.site_name || parsed?.title || '')
-      .trim()
-      .slice(0, 80);
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return '';
+    return parsed.toString().slice(0, 500);
   } catch {
     return '';
   }
+}
+
+async function readBrandBranding(env, brandCode) {
+  const code = String(brandCode || '').trim();
+  const kv = env?.BRAND_KV;
+  if (!code || !kv || typeof kv.get !== 'function') return { name: '', logo: '' };
+  try {
+    const raw = await kv.get(`brand:${code}`);
+    if (!raw) return { name: '', logo: '' };
+    const parsed = JSON.parse(raw);
+    const name = String(parsed?.brand_name || parsed?.name || parsed?.display_name || parsed?.site_name || parsed?.title || '')
+      .trim()
+      .slice(0, 80);
+    const logo = safeHttpsLogoUrl(parsed?.logo_url || parsed?.logo || parsed?.brand_logo || parsed?.site_logo || '');
+    return { name, logo };
+  } catch {
+    return { name: '', logo: '' };
+  }
+}
+
+// Client Brand Name for the OTP subject/header. BRAND_KV `brand:{code}` is the canonical
+// record; when it is missing we fall back to the brand code (never a broken email).
+async function readBrandName(env, brandCode) {
+  const branding = await readBrandBranding(env, brandCode);
+  return branding.name;
 }
 
 function hostError(json, reason) {
@@ -205,11 +224,17 @@ function resolveBackHref(returnTo) {
   return '/';
 }
 
-function renderLoginPage({ brandCode, returnTo, initialTab = 'signin' }) {
+function renderLoginPage({ brandCode, returnTo, initialTab = 'signin', brandName = '', brandLogo = '' }) {
   const startTab = initialTab === 'signup' ? 'signup' : (initialTab === 'forgot' ? 'forgot' : 'signin');
   const hideClass = (name) => (startTab === name ? '' : ' class="hide"');
   const hideTgBlock = startTab === 'forgot' ? ' class="hide"' : '';
-  const pageTitle = startTab === 'signup' ? 'Sign Up' : (startTab === 'forgot' ? 'Reset Password' : 'Sign In');
+  const safeBrandName = String(brandName || '').trim().slice(0, 80);
+  const safeBrandLogo = safeHttpsLogoUrl(brandLogo);
+  const pageBaseTitle = startTab === 'signup' ? 'Sign Up' : (startTab === 'forgot' ? 'Reset Password' : 'Sign In');
+  const pageTitle = safeBrandName ? `${pageBaseTitle} · ${escHtml(safeBrandName)}` : pageBaseTitle;
+  const brandBadgeHtml = (safeBrandName || safeBrandLogo)
+    ? `<div class="auth-brand-head">${safeBrandLogo ? `<img class="auth-brand-logo" src="${escHtml(safeBrandLogo)}" alt="${escHtml(safeBrandName || 'Site logo')}" />` : ''}${safeBrandName ? `<span class="auth-brand-name">${escHtml(safeBrandName)}</span>` : ''}</div>`
+    : '';
   const formKicker = startTab === 'signup' ? 'Create your account' : (startTab === 'forgot' ? 'Reset password' : 'Welcome back');
   const formHeading = startTab === 'signup' ? 'Join the platform' : (startTab === 'forgot' ? 'Forgot your password?' : 'Sign in to continue');
   const formIntro = startTab === 'signup'
@@ -232,6 +257,9 @@ button{-webkit-tap-highlight-color:transparent}
 .auth-shell::before{content:'';position:absolute;inset:0;opacity:.15;pointer-events:none;background-image:linear-gradient(rgba(130,181,255,.12) 1px,transparent 1px),linear-gradient(90deg,rgba(130,181,255,.12) 1px,transparent 1px);background-size:64px 64px;mask-image:linear-gradient(120deg,transparent 5%,#000 45%,transparent 100%)}
 .auth-shell::after{content:'';position:absolute;width:70vw;height:70vw;max-width:900px;max-height:900px;right:-32vw;bottom:-48vw;border:1px solid rgba(140,194,255,.14);border-radius:50%;box-shadow:0 0 0 70px rgba(140,194,255,.025),0 0 0 140px rgba(140,194,255,.018);pointer-events:none}
 .auth-box{position:relative;z-index:2;width:min(360px,calc(100vw - 32px));padding:18px 20px 20px;border:1px solid rgba(177,211,251,.3);border-radius:10px;background:rgba(5,24,61,.98);box-shadow:0 18px 40px rgba(0,0,0,.35);animation:auth-dropdown-in .18s ease-out;transform-origin:top right}
+.auth-brand-head{display:flex;align-items:center;gap:10px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(177,211,251,.16)}
+.auth-brand-logo{width:34px;height:34px;border-radius:8px;object-fit:cover;flex-shrink:0;background:rgba(255,255,255,.08)}
+.auth-brand-name{color:#f3f8ff;font-size:14px;font-weight:800;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auth-box-topbar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
 .form-kicker{margin:0;color:#9ccaff;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
 .auth-close-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:4px;padding:5px 11px;border:1px solid rgba(248,113,113,.72);border-radius:999px;color:#fee2e2;background:linear-gradient(135deg,rgba(220,38,38,.34),rgba(153,27,27,.42));box-shadow:0 0 12px rgba(239,68,68,.28);font-size:11px;font-weight:700;line-height:1;white-space:nowrap;text-decoration:none;cursor:pointer;transition:background .18s,border-color .18s,transform .15s,box-shadow .18s}
@@ -268,6 +296,7 @@ button{-webkit-tap-highlight-color:transparent}
 </style></head><body>
 <main class="auth-shell">
 <div class="auth-box">
+${brandBadgeHtml}
 <div class="auth-box-topbar">
 <p class="form-kicker" id="formKicker">${formKicker}</p>
 <a class="auth-close-btn" href="${backHref}" aria-label="Back to website"><span>Back</span><span aria-hidden="true">×</span></a>
@@ -393,8 +422,37 @@ button{-webkit-tap-highlight-color:transparent}
     }
     state.tgPollAttempts = 0;
   }
+  var tgStorageKey = 'nc_tg_pending:' + BRAND + ':' + RETURN_TO;
+  var isMobileUa = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  function saveTgPending(challengeId, loginUrl, expiresAt) {
+    try {
+      sessionStorage.setItem(tgStorageKey, JSON.stringify({
+        challengeId: challengeId,
+        loginUrl: loginUrl,
+        expiresAt: Number(expiresAt) || (Date.now() + 290000),
+      }));
+    } catch (e) {}
+  }
+  function clearTgPending() {
+    try { sessionStorage.removeItem(tgStorageKey); } catch (e) {}
+  }
+  function loadTgPending() {
+    try {
+      var raw = sessionStorage.getItem(tgStorageKey);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.challengeId || !parsed.loginUrl) return null;
+      if (parsed.loginUrl.indexOf('https://t.me/') !== 0) return null;
+      if (parsed.expiresAt && parsed.expiresAt <= Date.now()) {
+        clearTgPending();
+        return null;
+      }
+      return parsed;
+    } catch (e) { return null; }
+  }
   function resetTelegram() {
     stopTelegramPoll();
+    clearTgPending();
     state.tgChallengeId = '';
     state.tgLoginUrl = '';
     state.tgVerifying = false;
@@ -598,7 +656,7 @@ button{-webkit-tap-highlight-color:transparent}
           var lastStatus = result.data && result.data.last_webhook_status ? String(result.data.last_webhook_status) : 'none';
           var lastReason = result.data && result.data.last_webhook_reason ? String(result.data.last_webhook_reason) : 'no_webhook_hit_yet';
           var pendMsg = (result.data && result.data.message)
-            || ('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + ', webhook: ' + lastStatus + ' (' + lastReason + ')]');
+            || ('Not confirmed yet — open the Telegram bot, tap Start, then click Verify & Sign In again. [state: ' + pendState + ' | webhook: ' + lastStatus + ' (' + lastReason + ')]');
           show(pendMsg, true);
         }
         return;
@@ -606,6 +664,7 @@ button{-webkit-tap-highlight-color:transparent}
       if (result.ok && result.data.redirect_url) {
         state.tgRedirecting = true;
         stopTelegramPoll();
+        clearTgPending();
         finish(result);
         return;
       }
@@ -643,6 +702,23 @@ button{-webkit-tap-highlight-color:transparent}
     }, 3000);
   }
 
+  function activatePendingTelegram(challengeId, loginUrl, expiresAt) {
+    state.tgChallengeId = challengeId;
+    state.tgLoginUrl = loginUrl;
+    saveTgPending(challengeId, loginUrl, expiresAt);
+    if (tgOpenLink) tgOpenLink.setAttribute('href', loginUrl);
+    if (tgActions) tgActions.classList.remove('hide');
+    if (tgStartBtn) tgStartBtn.disabled = false;
+    setTgLabel('I clicked Start — Verify & Sign In');
+  }
+
+  var restoredTg = loadTgPending();
+  if (restoredTg) {
+    activatePendingTelegram(restoredTg.challengeId, restoredTg.loginUrl, restoredTg.expiresAt);
+    show('Returned from Telegram? Click "I clicked Start — Verify & Sign In" to continue.', true);
+    startTelegramPoll();
+  }
+
   if (tgStartBtn) {
     tgStartBtn.addEventListener('click', function () {
       if (state.tgChallengeId) {
@@ -657,16 +733,16 @@ button{-webkit-tap-highlight-color:transparent}
       }).then(function (result) {
         var loginUrl = result.data && typeof result.data.login_url === 'string' ? result.data.login_url : '';
         var challengeId = result.data && typeof result.data.challenge_id === 'string' ? result.data.challenge_id : '';
+        var expiresAt = result.data && result.data.expires_at ? Number(result.data.expires_at) : 0;
         if (result.ok && challengeId && loginUrl.indexOf('https://t.me/') === 0) {
-          state.tgChallengeId = challengeId;
-          state.tgLoginUrl = loginUrl;
-          tgOpenLink.setAttribute('href', loginUrl);
-          tgActions.classList.remove('hide');
-          tgStartBtn.disabled = false;
-          setTgLabel('I clicked Start — Verify & Sign In');
-          try { window.open(loginUrl, '_blank', 'noopener,noreferrer'); } catch (e) {}
-          show('Telegram opened. Tap Start in the bot, then click "I clicked Start — Verify & Sign In".', true);
+          activatePendingTelegram(challengeId, loginUrl, expiresAt);
           startTelegramPoll();
+          show('Telegram opened. Tap Start in the bot, then click "I clicked Start — Verify & Sign In".', true);
+          if (isMobileUa) {
+            location.href = loginUrl;
+          } else {
+            try { window.open(loginUrl, '_blank', 'noopener,noreferrer'); } catch (e) {}
+          }
           return;
         }
         resetTelegram();
@@ -1427,7 +1503,7 @@ async function handleNoCodeTelegramVerify(request, env, helpers) {
     const lastWebhook = await readLastTelegramWebhookDebug(env);
     const whStatus = lastWebhook?.status ? String(lastWebhook.status) : 'none';
     const whReason = lastWebhook?.reason || 'no_webhook_hit_yet';
-    const diagState = `pending, webhook: ${whStatus} (${whReason})`;
+    const diagState = `pending | webhook: ${whStatus} (${whReason})`;
     return helpers.json({
       ok: true,
       status: 'pending',
@@ -1718,8 +1794,15 @@ export async function handleNoCodeAuthRoute(request, env, helpers) {
     if (!host.ok) return hostError(helpers.json, host.reason);
     const rawTab = String(url.searchParams.get('tab') || '').trim().toLowerCase();
     const initialTab = rawTab === 'signup' ? 'signup' : (rawTab === 'forgot' ? 'forgot' : 'signin');
+    const branding = await readBrandBranding(env, brandCode);
     return new Response(
-      renderLoginPage({ brandCode, returnTo: returnUrl.toString(), initialTab }),
+      renderLoginPage({
+        brandCode,
+        returnTo: returnUrl.toString(),
+        initialTab,
+        brandName: branding.name,
+        brandLogo: branding.logo,
+      }),
       {
         headers: {
           'content-type': 'text/html; charset=utf-8',

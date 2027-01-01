@@ -34,7 +34,12 @@ import {
   applyLiveAttendanceEvent,
   applyLiveTrialGrant,
   applyRecordingToCourse,
+  applyRoomChatMessage,
   applyRoomEvent,
+  applyRoomHandEvent,
+  applyRoomHostModeration,
+  applyRoomLayout,
+  applyRoomPermissions,
   buildCourseAnalyticsSummary,
   buildRealtimeKitParticipantRequest,
   buildRealtimeKitRoomRequest,
@@ -62,6 +67,8 @@ import {
   normalizeEdtechQuota,
   normalizeLessonId,
   normalizeLiveClassId,
+  normalizeRoomLayout,
+  normalizeRoomPermissions,
   normalizeStudentId,
   normalizeTeacherJoinRole,
   normalizeTopupPackages,
@@ -77,6 +84,7 @@ import {
   roomPresenceView,
   sanitizeClassroomJoinError,
   signTeacherJoinToken,
+  speakerQueueFullMessage,
   subtractR2Bytes,
   teacherJoinUrl,
   verifyTeacherJoinToken,
@@ -418,6 +426,9 @@ export async function upsertServiceHost(env, {
   originUrl,
   subdomain,
   customDomain,
+  workerName,
+  siteId,
+  cacheVersion,
 } = {}) {
   const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   const host = normalizeHostname(hostname);
@@ -443,17 +454,29 @@ export async function upsertServiceHost(env, {
   if (origin !== undefined) record.origin = String(origin || '');
   if (mode !== undefined && mode) record.mode = String(mode);
   if (siteMode !== undefined && siteMode) record.site_mode = String(siteMode);
+  if (workerName !== undefined && workerName) record.worker_name = String(workerName);
+  if (siteId !== undefined && siteId) record.site_id = String(siteId);
   if (clientWorkerUrl !== undefined) {
     if (clientWorkerUrl) record.client_worker_url = String(clientWorkerUrl);
     else delete record.client_worker_url;
   }
-  if (originUrl !== undefined && originUrl) record.origin_url = String(originUrl);
+  if (originUrl !== undefined) {
+    const cleanOrigin = String(originUrl || '').trim();
+    if (cleanOrigin) record.origin_url = cleanOrigin;
+    else delete record.origin_url;
+  }
+  if (cacheVersion !== undefined) {
+    record.cache_version = Math.max(0, Number(cacheVersion) || 0);
+  }
   if (subdomain !== undefined) record.subdomain = normalizeHostname(subdomain) || '';
   if (customDomain !== undefined) {
     const cleanCustom = normalizeHostname(customDomain);
     record.custom_domain = cleanCustom || normalizeHostname(base.custom_domain || '') || '';
   }
   await kv.put(host, JSON.stringify(record));
+  if (record.mode === 'nocode' && record.client_worker_url) {
+    await kv.put(`host:${host}`, JSON.stringify(record)).catch(() => {});
+  }
   return true;
 }
 
@@ -901,12 +924,12 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
     }
   }
 
+  const middleUrl = String(env.MIDDLE_WORKER_URL || env.NC_MIDDLE_WORKER_URL || '').trim();
+  const authLoginUrl = String(env.AUTH_LOGIN_URL || '').trim();
   const bindings = [
     { type: 'plain_text', name: 'BRAND_UNIQUE_CODE', text: brandCode },
     // ecommerce -> Orders/Access dashboard; edtech -> Orders/Access/Classes/Live Class/Exams/Results.
     { type: 'plain_text', name: 'SITE_TYPE', text: normalizedType },
-    { type: 'plain_text', name: 'MIDDLE_WORKER_URL', text: String(env.MIDDLE_WORKER_URL || '') },
-    { type: 'plain_text', name: 'AUTH_LOGIN_URL', text: String(env.AUTH_LOGIN_URL || '') },
     { type: 'plain_text', name: 'SITE_NAME', text: design.siteName },
     { type: 'plain_text', name: 'SITE_TAGLINE', text: design.tagline },
     { type: 'plain_text', name: 'LOGO_URL', text: design.logoUrl },
@@ -917,6 +940,14 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
     { type: 'plain_text', name: 'SA_CLIENT_ID', text: clientId },
     { type: 'plain_text', name: 'SA_BRAND_ID', text: brandId },
   ];
+  // Only set MIDDLE_WORKER_URL / AUTH_LOGIN_URL when non-empty; otherwise keep_bindings
+  // preserves the existing Worker binding so a redeploy never wipes live data fetches.
+  if (middleUrl) {
+    bindings.push({ type: 'plain_text', name: 'MIDDLE_WORKER_URL', text: middleUrl });
+  }
+  if (authLoginUrl) {
+    bindings.push({ type: 'plain_text', name: 'AUTH_LOGIN_URL', text: authLoginUrl });
+  }
   if (proxySecret) {
     bindings.push({ type: 'secret_text', name: 'AI_PROXY_SECRET', text: proxySecret });
   }
@@ -930,12 +961,16 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
     bindings.push({ type: 'secret_text', name: 'WORKER_API_KEY', text: workerKey });
   }
 
+  const keepBindings = [];
+  if (!workerKey) keepBindings.push('secret_text');
+  if (!middleUrl || !authLoginUrl) keepBindings.push('plain_text');
+
   const metadata = {
     main_module: 'index.js',
     compatibility_date: '2026-12-22',
     bindings,
-    // Keep the existing WORKER_API_KEY secret when only the design changes.
-    keep_bindings: workerKey ? [] : ['secret_text'],
+    // Keep existing secrets/URLs when omitted so redeploy never drops live bindings.
+    keep_bindings: keepBindings,
   };
 
   const form = new FormData();
@@ -956,8 +991,54 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
   return source;
 }
 
-// SSRF-safe purge: only calls the KV-stored hostname over HTTPS with the Worker's own key.
+// SSRF-safe purge: only calls the KV-stored hostname over HTTPS with the Worker's own key,
+// and bumps gateway cache_version for any linked custom domains so edge caches invalidate.
+async function bumpServiceHostCacheVersion(env, hostname) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  const host = normalizeCustomHostname(hostname);
+  if (!kv || !host) return { bumped: false, cache_version: 0, touchedHosts: [] };
+  const apex = host.startsWith('www.') && host.slice(4).includes('.') ? host.slice(4) : host;
+  const variants = [...new Set([host, apex, `www.${apex}`].filter(Boolean))];
+  let nextVersion = 1;
+  const touchedHosts = [];
+  for (const variant of variants) {
+    const raw = await kv.get(variant).catch(() => null);
+    if (!raw) continue;
+    let parsed = null;
+    try { parsed = JSON.parse(raw); } catch { parsed = null; }
+    if (!parsed || typeof parsed !== 'object') continue;
+    const prevVersion = Math.max(0, Number(parsed.cache_version) || 0);
+    const bumped = Math.max(prevVersion + 1, nextVersion);
+    nextVersion = bumped;
+    parsed.cache_version = bumped;
+    parsed.cache_purged_at = new Date().toISOString();
+    parsed.updated_at = parsed.cache_purged_at;
+    await kv.put(variant, JSON.stringify(parsed));
+    touchedHosts.push({ host: variant, prevVersion, nextVersion: bumped });
+  }
+  try {
+    const cache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+    if (cache) {
+      const targets = touchedHosts.length ? touchedHosts : [{ host, prevVersion: 0, nextVersion }];
+      for (const item of targets) {
+        const urls = [`https://${item.host}/`];
+        if (item.prevVersion > 0) urls.push(`https://${item.host}/?__sa_cv=${item.prevVersion}`);
+        for (const u of urls) {
+          await cache.delete(new Request(u, { method: 'GET' })).catch(() => {});
+        }
+      }
+    }
+  } catch {
+    // Non-blocking: cache_version bump invalidates subsequent edge reads regardless.
+  }
+  return { bumped: touchedHosts.length > 0, cache_version: nextVersion, touchedHosts };
+}
+
 async function purgeClientWorkerCache(site, env) {
+  const customDomains = Array.isArray(site?.custom_domains) ? site.custom_domains : [];
+  for (const domain of customDomains) {
+    await bumpServiceHostCacheVersion(env, domain).catch(() => {});
+  }
   const host = normalizeHostname(site?.subdomain || site?.site_url || '');
   if (!host || !HOSTNAME_RE.test(host) || !site?.worker_key) return false;
   try {
@@ -2612,6 +2693,24 @@ export async function handleGetSite(request, env, brandCode) {
   return json({ ok: true, site: publicSiteView(site) }, 200, request, env);
 }
 
+function mergeDesignPreservingExisting(existingDesign, incomingDesign) {
+  const merged = { ...(existingDesign && typeof existingDesign === 'object' ? existingDesign : {}) };
+  if (!incomingDesign || typeof incomingDesign !== 'object') return merged;
+  for (const [k, v] of Object.entries(incomingDesign)) {
+    if (v === undefined || v === null) continue;
+    // Never overwrite existing branding/content fields with blank strings or empty arrays
+    // during automatic/partial redeploys (use clear_branding: true for explicit resets).
+    if (typeof v === 'string' && v.trim() === '' && typeof merged[k] === 'string' && merged[k].trim() !== '') {
+      continue;
+    }
+    if (Array.isArray(v) && v.length === 0 && Array.isArray(merged[k]) && merged[k].length > 0) {
+      continue;
+    }
+    merged[k] = v;
+  }
+  return merged;
+}
+
 export async function handleRedeploySite(request, env, brandCode) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
@@ -2642,9 +2741,9 @@ export async function handleRedeploySite(request, env, brandCode) {
         orderAccessUrl: '',
         orderAccessEnabled: false,
       }
-    : (incomingDesign ? { ...rawDesign, ...incomingDesign } : { ...rawDesign });
+    : (incomingDesign ? mergeDesignPreservingExisting(rawDesign, incomingDesign) : { ...rawDesign });
   // Keep logo synced with the single canonical Brand logo when not explicitly cleared/supplied.
-  if (!clearBranding && !(incomingDesign && ('logoUrl' in incomingDesign || 'site_logo' in incomingDesign))) {
+  if (!clearBranding && !(incomingDesign && typeof incomingDesign.logoUrl === 'string' && incomingDesign.logoUrl.trim())) {
     const brandRecord = await readBrandKv(env, `brand:${brandCode}`, null).catch(() => null);
     const liveBrandLogo = typeof brandRecord?.logo_url === 'string' ? brandRecord.logo_url.trim() : '';
     if (liveBrandLogo) designInput = { ...designInput, logoUrl: liveBrandLogo };
@@ -4652,9 +4751,127 @@ async function deleteCloudflareCustomHostnameBestEffort({ zoneId, token, hostnam
   }
 }
 
+function stripWwwHost(hostname) {
+  const clean = normalizeCustomHostname(hostname);
+  if (clean.startsWith('www.') && clean.slice(4).includes('.')) return clean.slice(4);
+  return clean;
+}
+
+function isPrivateOrReservedIpv4Host(host) {
+  const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return false;
+  const [a, b, c, d] = match.slice(1).map((n) => Number(n));
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function isUnsafeOriginHostname(hostname) {
+  const raw = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!raw) return true;
+  if (
+    raw === 'localhost'
+    || raw.endsWith('.localhost')
+    || raw.endsWith('.local')
+    || raw.endsWith('.internal')
+  ) {
+    return true;
+  }
+  if (isPrivateOrReservedIpv4Host(raw)) return true;
+  if (raw.includes(':')) {
+    if (raw === '::' || raw === '::1' || raw === '0:0:0:0:0:0:0:1') return true;
+    if (raw.startsWith('fe8') || raw.startsWith('fe9') || raw.startsWith('fea') || raw.startsWith('feb')) return true;
+    if (raw.startsWith('fc') || raw.startsWith('fd') || raw.startsWith('ff')) return true;
+    const v4Mapped = raw.match(/::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+    if (v4Mapped && isPrivateOrReservedIpv4Host(v4Mapped[1])) return true;
+  }
+  return false;
+}
+
+export function validateExternalOriginUrl(rawOrigin, customHostname = '') {
+  const trimmed = String(rawOrigin || '').trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: 'origin_url_required',
+      message: 'An Origin URL (https://...) is required for external websites.',
+    };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error: 'origin_url_invalid',
+      message: 'Origin URL must be a valid https:// URL.',
+    };
+  }
+  if (parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      error: 'origin_url_https_required',
+      message: 'Origin URL must use https://.',
+    };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      error: 'origin_url_unsafe',
+      message: 'Origin URL must not include embedded credentials.',
+    };
+  }
+  if (isUnsafeOriginHostname(parsed.hostname)) {
+    return {
+      ok: false,
+      error: 'origin_url_unsafe',
+      message: 'Origin URL cannot point to localhost or a private/internal network address.',
+    };
+  }
+  const targetHost = normalizeCustomHostname(parsed.hostname);
+  if (!targetHost) {
+    return {
+      ok: false,
+      error: 'origin_url_invalid',
+      message: 'Origin URL hostname is invalid.',
+    };
+  }
+  const customApex = stripWwwHost(customHostname);
+  const targetApex = stripWwwHost(targetHost);
+  if (customApex && targetApex && customApex === targetApex) {
+    return {
+      ok: false,
+      error: 'origin_url_self_loop',
+      message: 'Origin URL must point to your hosting server, not the same custom domain.',
+    };
+  }
+  return { ok: true, origin: parsed.origin };
+}
+
+function detectBrandHasNoCodeSite(existing, site, safeSiteWorkerUrl = '', customHostname = '') {
+  const rawMode = String(site?.routing_mode || site?.site_mode || site?.mode || '').trim().toLowerCase();
+  const rawAppType = String(site?.app_type || '').trim().toLowerCase();
+  const rawSiteType = String(site?.site_type || '').trim().toLowerCase();
+  const existingMode = String(existing?.mode || existing?.site_mode || '').trim().toLowerCase();
+  const siteSubdomain = normalizeCustomHostname(site?.subdomain || '');
+  const isExternalDeclared = rawMode === 'external_site' || rawAppType === 'wordpress' || rawAppType === 'laravel';
+
+  if (safeSiteWorkerUrl && !isExternalDeclared) return true;
+  if (rawMode === 'nocode' || rawMode === 'no_code') return true;
+  if (rawSiteType === 'nocode' || rawSiteType === 'no_code') return true;
+  if (rawAppType === 'nocode' || rawAppType === 'no_code') return true;
+  if ((rawSiteType === 'edtech' || rawSiteType === 'ecommerce') && siteSubdomain && !isExternalDeclared) return true;
+  if (siteSubdomain.endsWith('.socialagent.site') && !isExternalDeclared) return true;
+  if (existingMode === 'nocode' && !isExternalDeclared) return true;
+  return false;
+}
+
 function resolveRoutingHints(existing, site, originUrlInput = '', env = null, customHostname = '') {
-  const cleanOrigin = String(originUrlInput || '').trim();
-  const existingMode = String(existing?.mode || existing?.site_mode || '').trim();
   const siteSubdomain = normalizeCustomHostname(site?.subdomain || '');
   const hostsToAvoid = [siteSubdomain, normalizeCustomHostname(customHostname)].filter(Boolean);
   const candidateExistingUrl = String(existing?.client_worker_url || '').trim();
@@ -4663,19 +4880,31 @@ function resolveRoutingHints(existing, site, originUrlInput = '', env = null, cu
     ? resolveNoCodeClientWorkerUrl(env, findAccountBySlot(env, site?.account_slot), site, customHostname)
     : (!isSelfLoopWorkerUrl(site?.client_worker_url, hostsToAvoid) ? String(site.client_worker_url).trim() : '');
   const workerUrl = safeSiteWorkerUrl || safeExistingUrl;
+  const hasNoCodeSite = detectBrandHasNoCodeSite(existing, site, safeSiteWorkerUrl, customHostname);
 
-  if (cleanOrigin) {
-    return { mode: 'external_site', siteMode: 'external_site', originUrl: cleanOrigin, clientWorkerUrl: workerUrl || undefined };
+  if (hasNoCodeSite) {
+    const siteWorkerName = String(site?.worker_name || existing?.worker_name || '').trim();
+    const siteRecordId = String(site?.site_id || site?.id || existing?.site_id || '').trim();
+    return {
+      hasNoCodeSite: true,
+      mode: 'nocode',
+      siteMode: 'nocode',
+      originUrl: '',
+      ...(siteSubdomain ? { subdomain: siteSubdomain } : {}),
+      ...(customHostname ? { customDomain: normalizeCustomHostname(customHostname) } : {}),
+      ...(siteWorkerName ? { workerName: siteWorkerName } : {}),
+      ...(siteRecordId ? { siteId: siteRecordId } : {}),
+      ...(workerUrl ? { clientWorkerUrl: workerUrl } : {}),
+    };
   }
-  if (existingMode === 'external_site') {
-    return { mode: 'external_site', siteMode: 'external_site', clientWorkerUrl: workerUrl || undefined };
-  }
+
+  const cleanOrigin = String(originUrlInput || '').trim();
   return {
-    mode: existingMode || 'nocode',
-    siteMode: existingMode || 'nocode',
-    ...(siteSubdomain ? { subdomain: siteSubdomain } : {}),
-    ...(customHostname ? { customDomain: normalizeCustomHostname(customHostname) } : {}),
-    ...(workerUrl ? { clientWorkerUrl: workerUrl } : {}),
+    hasNoCodeSite: false,
+    mode: 'external_site',
+    siteMode: 'external_site',
+    ...(cleanOrigin ? { originUrl: cleanOrigin } : {}),
+    clientWorkerUrl: workerUrl || undefined,
   };
 }
 
@@ -4683,7 +4912,8 @@ export async function handleCustomHostname(request, env) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
   const body = await readJson(request);
-  const action = ['create', 'verify', 'sync_brand', 'delete'].includes(body.action) ? body.action : 'create';
+  const allowedActions = ['create', 'verify', 'sync_brand', 'delete', 'purge_cache'];
+  const action = allowedActions.includes(body.action) ? body.action : 'create';
   const origin = customHostnameOrigin(env);
   const firstDomain = Array.isArray(check.site.custom_domains) ? check.site.custom_domains[0] : '';
   const hostname = normalizeCustomHostname(body.hostname || body.domain || firstDomain || '');
@@ -4694,6 +4924,31 @@ export async function handleCustomHostname(request, env) {
 
   const zoneId = String(env.CF_CUSTOM_HOSTNAME_ZONE_ID || env.MAIN_ZONE_ID || '').trim();
   const token = String(env.CF_CUSTOM_HOSTNAME_TOKEN || env.CF_ACCOUNT_1_TOKEN || '').trim();
+
+  if (action === 'purge_cache') {
+    const existingRecord = await readServiceHostRecord(env, hostname);
+    if (existingRecord?.brand_unique_code && existingRecord.brand_unique_code !== check.brandCode) {
+      return json({ ok: false, message: 'This hostname belongs to another brand.' }, 403, request, env);
+    }
+    const result = await bumpServiceHostCacheVersion(env, hostname);
+    if (!result.bumped && existingRecord) {
+      const nextVersion = Math.max(0, Number(existingRecord.cache_version) || 0) + 1;
+      await upsertServiceHost(env, {
+        hostname,
+        brandCode: check.brandCode,
+        status: existingRecord.status || check.site.status,
+        siteUrl: existingRecord.site_url || `https://${hostname}`,
+        cacheVersion: nextVersion,
+      });
+      return json({ ok: true, purged: true, hostname, cache_version: nextVersion }, 200, request, env);
+    }
+    return json({
+      ok: true,
+      purged: true,
+      hostname,
+      cache_version: result.cache_version,
+    }, 200, request, env);
+  }
 
   if (action === 'delete') {
     const existingRecord = await readServiceHostRecord(env, hostname);
@@ -4729,7 +4984,24 @@ export async function handleCustomHostname(request, env) {
   }
 
   const existingRecord = await readServiceHostRecord(env, hostname);
-  const routingHints = resolveRoutingHints(existingRecord, check.site, body.origin_url, env, hostname);
+  const rawOriginInput = body.origin_url !== undefined ? body.origin_url : '';
+  const routingHintsFull = resolveRoutingHints(existingRecord, check.site, rawOriginInput, env, hostname);
+  const { hasNoCodeSite, ...routingHints } = routingHintsFull;
+
+  if (!hasNoCodeSite && (action === 'create' || action === 'sync_brand')) {
+    const candidateOrigin = body.origin_url !== undefined
+      ? String(body.origin_url || '').trim()
+      : String(existingRecord?.origin_url || '').trim();
+    const checkOrigin = validateExternalOriginUrl(candidateOrigin, hostname);
+    if (!checkOrigin.ok) {
+      return json({
+        ok: false,
+        error: checkOrigin.error,
+        message: checkOrigin.message,
+      }, 400, request, env);
+    }
+    routingHints.originUrl = checkOrigin.origin;
+  }
 
   if (action === 'sync_brand') {
     const saved = await upsertServiceHost(env, {
@@ -4743,7 +5015,7 @@ export async function handleCustomHostname(request, env) {
       origin,
       ...routingHints,
     });
-    return json({ ok: saved === true, synced: saved === true, hostname, origin }, saved ? 200 : 503, request, env);
+    return json({ ok: saved === true, synced: saved === true, hostname, origin, has_nocode_site: hasNoCodeSite }, saved ? 200 : 503, request, env);
   }
 
   const spec = action === 'create'
@@ -5420,11 +5692,40 @@ export async function handleLiveJoin(request, env, url) {
   }
   const claims = verified.claims;
   const state = await readBrandKv(env, edtechRoomKeys.room(claims.brand, claims.course_id), emptyRoomState());
+  const existing = Array.isArray(state?.participants)
+    ? state.participants.find((item) => item && item.participant_id === claims.participant_id)
+    : null;
+  if (existing?.removed_by_host) {
+    if (isHtml) {
+      return classroomHtmlResponse(renderLiveClassroomErrorPage({
+        title: 'Removed From Class',
+        message: 'You have been removed from this live class by the teacher.',
+      }), 403);
+    }
+    return json({ ok: false, error: 'removed_by_host', message: 'You have been removed from this live class by the teacher.' }, 403, request, env);
+  }
+
+  const othersState = {
+    ...state,
+    participants: Array.isArray(state?.participants)
+      ? state.participants.filter((item) => item && item.participant_id !== claims.participant_id)
+      : [],
+  };
+  const otherPresence = roomPresenceView(othersState);
   const presence = roomPresenceView(state);
-  const role = claims.role === 'speaker' && presence.speaker_full ? 'listener' : claims.role;
+  const wantedRole = existing?.role === 'speaker' && claims.role === 'listener'
+    ? 'speaker'
+    : (existing?.role === 'listener' && existing?.demoted_by_host ? 'listener' : claims.role);
+  const downgraded = wantedRole === 'speaker' && otherPresence.speaker_full;
+  const role = downgraded ? 'listener' : wantedRole;
   const queuePosition = role === 'listener'
     ? (listenerQueuePosition(state, claims.participant_id) || presence.listeners + 1)
     : 0;
+  const queueMessage = downgraded ? speakerQueueFullMessage(queuePosition) : '';
+  const permissions = normalizeRoomPermissions(state?.permissions);
+  const layout = normalizeRoomLayout(state?.layout);
+  const chat = Array.isArray(state?.chat) ? state.chat.slice(-100) : [];
+
   const course = await readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null);
   const roomCtx = resolveLiveRoomContext(course, claims.live_class_id || '');
   const meetingId = String(claims.meeting_id || roomCtx.meetingId || '').trim();
@@ -5450,17 +5751,23 @@ export async function handleLiveJoin(request, env, url) {
 
   if (isHtml) {
     const pingUrl = `/api/nc/v1/live/ping?token=${encodeURIComponent(token)}`;
+    const actionUrl = `/api/nc/v1/live/action?token=${encodeURIComponent(token)}`;
     return classroomHtmlResponse(renderLiveClassroomPage({
       title: roomTitle,
       courseTitle: roomCtx.courseTitle,
       participantName,
       role,
-      downgraded: role !== claims.role,
+      downgraded,
       queuePosition,
+      queueMessage,
       presence,
+      permissions,
+      layout,
+      chat,
       authToken: roomReady ? participantResult.authToken : '',
       participantId: claims.participant_id,
       pingUrl,
+      actionUrl,
       mediaError,
       roomReady,
     }), 200);
@@ -5472,11 +5779,15 @@ export async function handleLiveJoin(request, env, url) {
     course_id: claims.course_id,
     role,
     requested_role: claims.role,
-    downgraded: role !== claims.role,
+    downgraded,
     participant_id: claims.participant_id,
     name: claims.name || '',
     queue_position: queuePosition,
+    queue_message: queueMessage,
     presence,
+    permissions,
+    layout,
+    chat,
     media: EDTECH_MEDIA_PRESET,
     retry: CALL_RETRY_POLICY,
     expires_at: new Date(claims.exp * 1000).toISOString(),
@@ -5487,17 +5798,159 @@ export async function handleLiveJoin(request, env, url) {
   }, 200, request, env);
 }
 
-// POST /api/nc/v1/live/ping?token=... -> signed heartbeat & room presence ping (no JWT needed).
-export async function handleLivePing(request, env, url) {
-  let body = {};
+async function readLiveBody(request) {
   try {
     const raw = await request.text();
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed;
-    }
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
-    body = {};
+    return {};
+  }
+}
+
+function buildLiveYourState(state, claims, presence) {
+  const rec = Array.isArray(state?.participants)
+    ? state.participants.find((item) => item && item.participant_id === claims.participant_id)
+    : null;
+  const effectiveRole = rec?.role || claims.role || 'listener';
+  const queuePos = effectiveRole === 'listener'
+    ? (listenerQueuePosition(state, claims.participant_id) || 0)
+    : 0;
+  return {
+    participant_id: claims.participant_id,
+    role: effectiveRole,
+    queue_position: queuePos,
+    hand_raised: Boolean(rec?.hand_raised),
+    muted_by_host: Boolean(rec?.muted_by_host),
+    removed_by_host: Boolean(rec?.removed_by_host),
+    queued: Boolean(rec?.queued),
+    speaker_full: Boolean(presence?.speaker_full),
+  };
+}
+
+// POST /api/nc/v1/live/action?token=... -> live classroom permissions, layout, hand raise, moderation & chat.
+export async function handleLiveAction(request, env, url, preParsedBody = null) {
+  const body = preParsedBody && typeof preParsedBody === 'object' ? preParsedBody : await readLiveBody(request);
+  const token = String(url?.searchParams?.get('token') || body.token || '').trim();
+  const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || env?.hmac_secret || ''));
+  if (!verified.ok) {
+    return json({ ok: false, error: verified.error, message: 'This join link is not valid or has expired.' }, 403, request, env);
+  }
+  const claims = verified.claims;
+  const action = String(body.action || '').trim().toLowerCase();
+  const roomKey = edtechRoomKeys.room(claims.brand, claims.course_id);
+  const state = await readBrandKv(env, roomKey, emptyRoomState());
+  const isHost = claims.role === 'host';
+
+  const selfRec = Array.isArray(state?.participants)
+    ? state.participants.find((item) => item && item.participant_id === claims.participant_id)
+    : null;
+  if (!isHost && selfRec?.removed_by_host) {
+    return json({ ok: false, error: 'removed_by_host', message: 'You have been removed from this live class.' }, 403, request, env);
+  }
+
+  const hostActions = new Set([
+    'toggle_permissions',
+    'update_layout',
+    'allow_speaker',
+    'move_to_listener',
+    'mute_participant',
+    'remove_participant',
+  ]);
+  if (hostActions.has(action) && !isHost) {
+    return json({ ok: false, error: 'host_only', message: 'Only the teacher can perform this action.' }, 403, request, env);
+  }
+
+  let nextState = state;
+  let extra = {};
+
+  if (action === 'toggle_permissions') {
+    const patch = body.permissions && typeof body.permissions === 'object' ? body.permissions : body;
+    const res = applyRoomPermissions(state, patch);
+    nextState = res.state;
+    extra = { permissions: res.permissions };
+  } else if (action === 'update_layout') {
+    const patch = body.layout && typeof body.layout === 'object' ? body.layout : body;
+    const res = applyRoomLayout(state, patch);
+    nextState = res.state;
+    extra = { layout: res.layout };
+  } else if (['allow_speaker', 'move_to_listener', 'mute_participant', 'remove_participant'].includes(action)) {
+    const targetParticipantId = String(body.target_participant_id || body.participant_id || '').trim();
+    const res = applyRoomHostModeration(state, { action, targetParticipantId });
+    if (!res.ok) {
+      const status = res.error === 'speaker_cap_reached' ? 409 : (res.error === 'unknown_participant' ? 404 : 400);
+      return json({
+        ok: false,
+        error: res.error,
+        message: res.message || 'Action could not be completed.',
+        ...(res.queue_position ? { queue_position: res.queue_position } : {}),
+        ...(res.presence ? { presence: res.presence } : {}),
+      }, status, request, env);
+    }
+    nextState = res.state;
+    extra = { participant: res.participant };
+  } else if (action === 'request_speaker' || action === 'raise_hand' || action === 'lower_hand') {
+    const res = applyRoomHandEvent(state, {
+      participantId: claims.participant_id,
+      raised: action !== 'lower_hand',
+      requestSpeaker: action === 'request_speaker',
+      name: claims.name || '',
+    });
+    if (!res.ok) {
+      const status = res.error === 'hand_raise_disabled' ? 403 : 400;
+      return json({ ok: false, error: res.error, message: res.message || 'Hand raise is not available.' }, status, request, env);
+    }
+    nextState = res.state;
+    extra = {
+      queued: Boolean(res.queued),
+      speaker_full: Boolean(res.speaker_full),
+      ...(res.queue_position ? { queue_position: res.queue_position } : {}),
+      ...(res.message ? { message: res.message } : {}),
+    };
+  } else if (action === 'send_chat') {
+    const messageText = String(body.text || body.message || '').trim();
+    const effectiveRole = isHost ? 'host' : (selfRec?.role || claims.role || 'listener');
+    const res = applyRoomChatMessage(state, {
+      participantId: claims.participant_id,
+      name: claims.name || (isHost ? 'Teacher' : 'Participant'),
+      role: effectiveRole,
+      messageText,
+    });
+    if (!res.ok) {
+      const status = res.error === 'chat_disabled' ? 403 : (res.error === 'rate_limited' ? 429 : 400);
+      return json({ ok: false, error: res.error, message: res.message || 'Message could not be sent.' }, status, request, env);
+    }
+    nextState = res.state;
+    extra = { chat_message: res.message };
+  } else {
+    return json({ ok: false, error: 'invalid_action', message: 'Invalid live classroom action.' }, 400, request, env);
+  }
+
+  await writeBrandKv(env, roomKey, nextState);
+  const presence = roomPresenceView(nextState);
+  const permissions = normalizeRoomPermissions(nextState?.permissions);
+  const layout = normalizeRoomLayout(nextState?.layout);
+  const chat = Array.isArray(nextState?.chat) ? nextState.chat.slice(-100) : [];
+  const yourState = buildLiveYourState(nextState, claims, presence);
+
+  return json({
+    ok: true,
+    action,
+    presence,
+    permissions,
+    layout,
+    chat,
+    your_state: yourState,
+    ...extra,
+  }, 200, request, env);
+}
+
+// POST /api/nc/v1/live/ping?token=... -> signed heartbeat & room presence ping (no JWT needed).
+export async function handleLivePing(request, env, url) {
+  const body = await readLiveBody(request);
+  if (body.action && typeof body.action === 'string') {
+    return handleLiveAction(request, env, url, body);
   }
   const token = String(url?.searchParams?.get('token') || body.token || '').trim();
   const verified = await verifyTeacherJoinToken(token, String(env?.HMAC_SECRET || env?.hmac_secret || ''));
@@ -5533,6 +5986,8 @@ export async function handleLivePing(request, env, url) {
     await writeBrandKv(env, roomKey, result.state);
   }
 
+  const activeState = result.ok ? result.state : state;
+
   // Record student live attendance & actual minute billing from the same signed heartbeat.
   let attendanceSummary = null;
   if (claims.role !== 'host') {
@@ -5560,12 +6015,41 @@ export async function handleLivePing(request, env, url) {
     }
   }
 
-  const presence = result.ok ? result.presence : roomPresenceView(state);
+  const presence = result.ok ? result.presence : roomPresenceView(activeState);
+  const permissions = normalizeRoomPermissions(activeState?.permissions);
+  const layout = normalizeRoomLayout(activeState?.layout);
+  const chat = Array.isArray(activeState?.chat) ? activeState.chat.slice(-100) : [];
+  const yourState = buildLiveYourState(activeState, claims, presence);
+
+  // If the teacher promoted this listener to a speaker, mint a fresh speaker media token.
+  let freshAuthToken = '';
+  if (roomEvent === 'ping' && claims.role === 'listener' && yourState.role === 'speaker' && !yourState.removed_by_host) {
+    const course = await readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null);
+    const roomCtx = resolveLiveRoomContext(course, claims.live_class_id || '');
+    const meetingId = String(claims.meeting_id || roomCtx.meetingId || '').trim();
+    if (meetingId) {
+      const promoted = await mintLiveParticipantToken(env, {
+        meetingId,
+        name: claims.name || 'Speaker',
+        role: 'speaker',
+        participantId: claims.participant_id,
+      });
+      if (promoted?.ok && promoted?.authToken) {
+        freshAuthToken = promoted.authToken;
+      }
+    }
+  }
+
   return json({
     ok: true,
     event: roomEvent,
     presence,
+    permissions,
+    layout,
+    chat,
+    your_state: yourState,
     ping_window_seconds: presence.ping_window_seconds,
+    ...(freshAuthToken ? { fresh_auth_token: freshAuthToken } : {}),
     ...(attendanceSummary ? { attendance: attendanceSummary } : {}),
   }, 200, request, env);
 }
@@ -6958,6 +7442,7 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/live/teacher-link') return await handleAdminTeacherJoinLink(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/live/join') return await handleLiveJoin(request, env, url);
       if (method === 'POST' && pathname === '/api/nc/v1/live/ping') return await handleLivePing(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/live/action') return await handleLiveAction(request, env, url);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/room-event') return await handleInternalRoomEvent(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/recording') return await handleInternalRecording(request, env);
       // Inventory automation (manual stock click + order-paid hook).

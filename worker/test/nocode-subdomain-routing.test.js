@@ -5,6 +5,7 @@ import { handleCreateSite, handleGetSite, handleRedeploySite } from '../middle-w
 import siteWrite from '../site-write-worker/src/index.js';
 import siteRead from '../site-read-worker/src/index.js';
 import { handleRequest } from '../gateway-worker/src/index.js';
+import clientWorker from '../nocode-client-worker/src/index.js';
 
 const ACCOUNT_1 = 'fb351b8bac2c238f7705938e9ca75f71';
 const ZONE_1 = '11111111111111111111111111111111';
@@ -663,15 +664,21 @@ test('gatewayworker never fetches self/100:: when nocode client_worker_url is mi
   try {
     const missingRes = await handleRequest(new Request(`https://${MISSING_HOST}/`), env, {});
     assert.equal(missingRes.status, 502);
-    assert.match(await missingRes.text(), /client_worker_url configured/);
+    const missingBody = await missingRes.text();
+    assert.match(missingBody, /No-Code Site Not Configured/);
+    assert.doesNotMatch(missingBody, /CF_WORKERS_DEV_SUBDOMAIN|workers\.dev|522/i);
 
     const loopRes = await handleRequest(new Request(`https://${SELF_LOOP_HOST}/`), env, {});
     assert.equal(loopRes.status, 502);
-    assert.match(await loopRes.text(), /No-Code Loop Detected/);
+    const loopBody = await loopRes.text();
+    assert.match(loopBody, /Website Temporarily Unavailable/);
+    assert.doesNotMatch(loopBody, /client_worker_url|workers\.dev|522/i);
 
     const customLoopRes = await handleRequest(new Request(`https://${CUSTOM_SUB_LOOP}/`), env, {});
     assert.equal(customLoopRes.status, 502);
-    assert.match(await customLoopRes.text(), /No-Code Loop Detected/);
+    const customLoopBody = await customLoopRes.text();
+    assert.match(customLoopBody, /Website Temporarily Unavailable/);
+    assert.doesNotMatch(customLoopBody, /client_worker_url|workers\.dev|522/i);
 
     assert.equal(fetchCount, 0, 'gatewayworker must never fetch self/subdomain on nocode loop');
   } finally {
@@ -875,3 +882,183 @@ test('handleCreateSite 409 retry and POST /api/site/write/nc-sites/:brandCode/re
     globalThis.fetch = origFetch;
   }
 });
+
+test('syncHostRegistries copies client_worker_url, worker_name, subdomain, site_id, and brand_unique_code into host: apex and www keys', async () => {
+  const serviceKv = makeKv({
+    [SUB_HOST]: JSON.stringify({
+      hostname: SUB_HOST,
+      brand_unique_code: BRAND_CODE,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: SUB_HOST,
+      worker_name: `nc-${BRAND_CODE}`,
+      site_id: 'site-rsg-1',
+      client_worker_url: EXPECTED_WORKER_URL,
+    }),
+  });
+  const brandKv = makeKv(makeBrandSeed());
+  const poolKv = makeKv({
+    [`nc:pool:site:${BRAND_CODE}`]: JSON.stringify({
+      brand_unique_code: BRAND_CODE,
+      owner_email: 'owner@example.com',
+      subdomain: SUB_HOST,
+      worker_name: `nc-${BRAND_CODE}`,
+      site_id: 'site-rsg-1',
+      client_worker_url: EXPECTED_WORKER_URL,
+      status: 'on',
+    }),
+  });
+  const sectionEnv = {
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    BRAND_KV: brandKv,
+    NC_POOL_STATE_KV: poolKv,
+    JWT_Secret: JWT_SECRET,
+    ALLOWED_ORIGINS: 'https://socialagent.site',
+  };
+  const saveRes = await siteWrite.fetch(saveSettingsRequest({
+    brand_id: BRAND,
+    site_name: 'RSG Edu',
+    domain: 'rsgedu.online',
+    site_mode: 'nocode',
+    status: 'on',
+  }), sectionEnv);
+  assert.equal(saveRes.status, 200);
+
+  for (const hostKey of ['host:rsgedu.online', 'host:www.rsgedu.online', 'section:site:hostname:rsgedu.online', 'rsgedu.online']) {
+    const raw = serviceKv.store.get(hostKey);
+    assert.ok(raw, `expected KV key ${hostKey}`);
+    const parsed = JSON.parse(raw);
+    assert.equal(parsed.client_worker_url, EXPECTED_WORKER_URL, hostKey);
+    assert.equal(parsed.worker_name, `nc-${BRAND_CODE}`, hostKey);
+    assert.equal(parsed.subdomain, SUB_HOST, hostKey);
+    assert.equal(parsed.site_id, 'site-rsg-1', hostKey);
+    assert.equal(parsed.brand_unique_code, BRAND_CODE, hostKey);
+  }
+});
+
+test('handleRedeploySite preserves non-empty design_config fields, keeps plain_text bindings when env omits URLs, and leaves BRAND_KV posts intact', async () => {
+  const serviceKv = makeKv();
+  const brandKv = makeKv({
+    ...makeBrandSeed(),
+    [`posts_cats:${BRAND_CODE}`]: JSON.stringify(['news']),
+    [`posts_index:${BRAND_CODE}:news`]: JSON.stringify([
+      {
+        slug: 'welcome-post',
+        title: 'Welcome Post',
+        excerpt: 'Existing post survives redeploy',
+        category: 'news',
+        published_at: '2026-12-10T00:00:00.000Z',
+        status: 'published',
+      },
+    ]),
+  });
+  const poolKv = makeKv({
+    [`nc:pool:site:${BRAND_CODE}`]: JSON.stringify({
+      brand_unique_code: BRAND_CODE,
+      site_type: 'blog',
+      owner_email: 'owner@example.com',
+      account_slot: '1',
+      cf_account_id: ACCOUNT_1,
+      zone_id: ZONE_1,
+      worker_name: `nc-${BRAND_CODE}`,
+      worker_key: 'existing-secret-worker-key',
+      serial: 52,
+      subdomain: SUB_HOST,
+      site_url: `https://${SUB_HOST}`,
+      client_worker_url: EXPECTED_WORKER_URL,
+      custom_domains: ['rsgedu.online'],
+      design_config: {
+        siteName: 'RSG Edu Blog',
+        tagline: 'Real courses & articles',
+        logoUrl: 'https://cdn.example/rsg-logo.png',
+        primaryColor: '#0ea5e9',
+        categories: [{ id: 'news', name: 'News' }],
+      },
+      status: 'on',
+      created_at: '2026-12-01T00:00:00.000Z',
+      last_deployed_at: '2026-12-01T00:00:00.000Z',
+    }),
+  });
+  // Intentionally omit MIDDLE_WORKER_URL and AUTH_LOGIN_URL to verify keep_bindings preserves them.
+  const middleEnv = {
+    NC_POOL_STATE_KV: poolKv,
+    BRAND_KV: brandKv,
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    JWT_Secret: JWT_SECRET,
+    SITE_ROOT_DOMAIN: 'socialagent.site',
+    MAIN_ZONE_ID: ZONE_1,
+    CF_ACCOUNT_1_ID: ACCOUNT_1,
+    CF_ACCOUNT_1_TOKEN: TOKEN,
+    CF_WORKERS_DEV_SUBDOMAIN: WORKER_DEV_SUB,
+  };
+  const uploads = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const href = String(url);
+    if (href.includes('/workers/scripts/') && !href.endsWith('/subdomain') && init.method === 'PUT' && init.body) {
+      const metaRaw = await init.body.get('metadata').text();
+      uploads.push({ href, metadata: JSON.parse(metaRaw) });
+    }
+    return { ok: true, status: 200, json: async () => ({ success: true, result: { id: 'ok' } }) };
+  };
+  try {
+    const res = await handleRedeploySite(new Request(`https://nc-middle.example/api/nc/sites/${BRAND_CODE}/redeploy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${authJwt()}` },
+      body: JSON.stringify({
+        design: { siteName: '', tagline: '', logoUrl: '', categories: [] },
+      }),
+    }), middleEnv, BRAND_CODE);
+    assert.equal(res.status, 200);
+    assert.equal(uploads.length, 1);
+    assert.ok(uploads[0].metadata.keep_bindings.includes('secret_text'));
+    assert.ok(uploads[0].metadata.keep_bindings.includes('plain_text'));
+    assert.equal(uploads[0].metadata.bindings.find((b) => b.name === 'MIDDLE_WORKER_URL'), undefined);
+    assert.equal(uploads[0].metadata.bindings.find((b) => b.name === 'AUTH_LOGIN_URL'), undefined);
+
+    const saved = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND_CODE}`));
+    assert.equal(saved.design_config.siteName, 'RSG Edu Blog');
+    assert.equal(saved.design_config.tagline, 'Real courses & articles');
+    assert.equal(saved.design_config.logoUrl, 'https://cdn.example/rsg-logo.png');
+    assert.deepEqual(saved.design_config.categories, [{ id: 'news', name: 'News' }]);
+    assert.ok(brandKv.store.get(`posts_index:${BRAND_CODE}:news`).includes('Welcome Post'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('generated nocode-client-worker reads canonical BRAND_KV posts identically on custom host and subdomain when MIDDLE_WORKER_URL is unset', async () => {
+  const brandKv = makeKv({
+    [`brand:${BRAND_CODE}`]: JSON.stringify({
+      brand_unique_code: BRAND_CODE,
+      name: 'RSG Canonical',
+      tagline: 'Canonical Tagline',
+      logo_url: 'https://cdn.example/canonical-logo.png',
+    }),
+    [`posts_cats:${BRAND_CODE}`]: JSON.stringify(['news']),
+    [`posts_index:${BRAND_CODE}:news`]: JSON.stringify([
+      {
+        slug: 'canonical-post',
+        title: 'Canonical Saved Post',
+        excerpt: 'Read from BRAND_KV fallback',
+        category: 'news',
+        published_at: '2026-12-15T00:00:00.000Z',
+        status: 'published',
+      },
+    ]),
+  });
+  const env = {
+    BRAND_UNIQUE_CODE: BRAND_CODE,
+    SITE_TYPE: 'blog',
+    BRAND_KV: brandKv,
+  };
+  for (const host of ['rsgedu.online', SUB_HOST]) {
+    const res = await clientWorker.fetch(new Request(`https://${host}/`, {
+      headers: { 'x-forwarded-host': host },
+    }), env, { waitUntil() {} });
+    assert.equal(res.status, 200, host);
+    const html = await res.text();
+    assert.match(html, /Canonical Saved Post/, host);
+  }
+});
+

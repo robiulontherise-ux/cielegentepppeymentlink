@@ -41,6 +41,10 @@ CAPI_TIMEOUT_MS = "5000"
 binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
 id = "01699c50a3a441f5bed029bc009cfe80"
 
+[[kv_namespaces]]
+binding = "BRAND_KV"
+id = "eb698fbd3df04952beb3b36fd34164b3"
+
 # Service bindings. Kept in wrangler.toml on purpose: a `wrangler deploy` replaces the
 # Worker's binding list, so dashboard-only service bindings would disappear on the next deploy.
 [[services]]

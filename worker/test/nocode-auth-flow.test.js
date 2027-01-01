@@ -811,5 +811,151 @@ test('No-Code Telegram login completes request-link -> webhook -> verify -> exch
   }
 });
 
+test('GET /api/auth/nc/login shows tenant brand name and safe HTTPS logo when present in BRAND_KV', async () => {
+  const { env, helpers } = makeEnv();
+  const brandData = JSON.stringify({
+    brand_unique_code: BRAND,
+    brand_name: 'RSG Academy',
+    logo_url: 'https://cdn.rsg.example/logo.png',
+  });
+  env.BRAND_KV = {
+    async get(key) { return key === `brand:${BRAND}` ? brandData : null; },
+  };
+  const res = await handleNoCodeAuthRoute(
+    new Request(`https://socialagent.site/api/auth/nc/login?brand=${BRAND}&return_to=${encodeURIComponent(RETURN_TO)}`),
+    env,
+    helpers,
+  );
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.match(html, /RSG Academy/);
+  assert.match(html, /https:\/\/cdn\.rsg\.example\/logo\.png/);
+  assert.match(html, /sessionStorage\.setItem/);
+  assert.match(html, /\| webhook:/);
+  assert.match(html, /I clicked Start — Verify & Sign In/);
+  assert.match(html, /Open the Telegram bot again/);
+  assert.doesNotMatch(html, /Social Agent/i);
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
+});
+
+test('No-Code client worker renders in-tab tenant-branded auth UI and proxies Telegram verify -> handoff cookie same-origin', async () => {
+  const { buildClientWorkerSource } = await import('../middle-worker/src/clientTemplate.js');
+  const source = buildClientWorkerSource({
+    design: {
+      siteName: 'RSG Academy',
+      logoUrl: 'https://cdn.rsg.example/logo.png',
+      primaryColor: '#0ea5e9',
+      categories: [],
+    },
+  });
+  const modUrl = `data:text/javascript;base64,${Buffer.from(source, 'utf8').toString('base64')}`;
+  const worker = (await import(modUrl)).default;
+
+  const env = {
+    BRAND_UNIQUE_CODE: BRAND,
+    AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+    AUTH_EXCHANGE_URL: 'https://socialagent.site/api/auth/nc/exchange',
+    MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+  };
+
+  // 1. /login renders in-tab on tenant origin (no external redirect) with brand name & logo
+  const loginRes = await worker.fetch(new Request('https://rsg.socialagent.site/login'), env, { waitUntil() {} });
+  assert.equal(loginRes.status, 200);
+  const loginHtml = await loginRes.text();
+  assert.match(loginHtml, /RSG Academy/);
+  assert.match(loginHtml, /https:\/\/cdn\.rsg\.example\/logo\.png/);
+  assert.match(loginHtml, /Continue with Telegram/);
+  assert.match(loginHtml, /I clicked Start — Verify & Sign In/);
+  assert.match(loginHtml, /Open the Telegram bot again/);
+  assert.doesNotMatch(loginHtml, /Social Agent/i);
+  assert.doesNotMatch(loginHtml, /socialagent\.site\/api\/auth\/nc\/login/i);
+
+  // Inline script parses cleanly
+  const inlineScripts = [...loginHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.ok(inlineScripts.length >= 1);
+  for (const m of inlineScripts) {
+    assert.doesNotThrow(() => new Function(m[1]));
+  }
+
+  // 2. Same-origin /api/auth/nc/telegram/request-link proxy sets __Host-sa_tg_flow cookie first-party
+  const origFetch = globalThis.fetch;
+  const upstreamCalls = [];
+  globalThis.fetch = async (reqUrl, init) => {
+    const u = String(reqUrl);
+    const hdrs = new Headers(init?.headers || {});
+    const body = init?.body ? JSON.parse(init.body) : null;
+    upstreamCalls.push({ url: u, origin: hdrs.get('origin'), cookie: hdrs.get('cookie'), body });
+    if (u.endsWith('/api/auth/nc/telegram/request-link')) {
+      return new Response(JSON.stringify({
+        ok: true,
+        challenge_id: '11111111-1111-4111-8111-111111111111',
+        login_url: 'https://t.me/AgentofAuth_bot?start=abc123',
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'set-cookie': '__Host-sa_tg_flow=signed_flow_tok; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300',
+        },
+      });
+    }
+    if (u.endsWith('/api/auth/nc/telegram/verify')) {
+      return new Response(JSON.stringify({
+        ok: true,
+        status: 'verified',
+        redirect_url: 'https://rsg.socialagent.site/auth/callback?code=handoff_tok_1',
+      }), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'set-cookie': '__Host-sa_tg_flow=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0',
+        },
+      });
+    }
+    if (u.endsWith('/api/auth/nc/exchange')) {
+      return new Response(JSON.stringify({ ok: true, token: 'tenant_jwt_abc' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('{}', { status: 404 });
+  };
+
+  try {
+    const reqLinkRes = await worker.fetch(new Request('https://rsg.socialagent.site/api/auth/nc/telegram/request-link', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://rsg.socialagent.site' },
+      body: JSON.stringify({ brand_unique_code: 'spoofed', return_to: 'https://evil.example/auth/callback' }),
+    }), env, { waitUntil() {} });
+    assert.equal(reqLinkRes.status, 200);
+    assert.match(reqLinkRes.headers.get('set-cookie') || '', /^__Host-sa_tg_flow=signed_flow_tok/);
+    assert.equal(upstreamCalls[0].origin, 'https://socialagent.site');
+    assert.equal(upstreamCalls[0].body.brand_unique_code, BRAND);
+    assert.equal(upstreamCalls[0].body.return_to, 'https://rsg.socialagent.site/auth/callback');
+
+    const verifyRes = await worker.fetch(new Request('https://rsg.socialagent.site/api/auth/nc/telegram/verify', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://rsg.socialagent.site',
+        cookie: '__Host-sa_tg_flow=signed_flow_tok',
+      },
+      body: JSON.stringify({ challenge_id: '11111111-1111-4111-8111-111111111111' }),
+    }), env, { waitUntil() {} });
+    assert.equal(verifyRes.status, 200);
+    assert.equal(upstreamCalls[1].cookie, '__Host-sa_tg_flow=signed_flow_tok');
+    const verifyBody = await verifyRes.json();
+    assert.equal(verifyBody.redirect_url, 'https://rsg.socialagent.site/auth/callback?code=handoff_tok_1');
+
+    const cbRes = await worker.fetch(new Request(verifyBody.redirect_url), env, { waitUntil() {} });
+    assert.equal(cbRes.status, 302);
+    assert.match(cbRes.headers.get('set-cookie') || '', /^nc_session=tenant_jwt_abc;/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+
 
 
