@@ -1096,3 +1096,60 @@ test('rsgedu.online missing client_worker_url resolves via subdomain key (full o
   }
 });
 
+test('stale custom-domain record with empty client_worker_url still falls back to discovered subdomain and diagnoseServiceHost exposes safe field contract', async () => {
+  resetHostCache();
+  const { env } = makeEnv({
+    kvRecords: {
+      'rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        client_worker_url: '',
+      },
+      'host:rsgedu.online': {
+        hostname: 'rsgedu.online',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        subdomain: 'rsg',
+        client_worker_url: '',
+        internal_note: 'should-never-appear',
+      },
+      'rsg.socialagent.site': {
+        hostname: 'rsg.socialagent.site',
+        brand_unique_code: '2-000002',
+        status: 'on',
+        mode: 'nocode',
+        worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+      },
+    },
+  });
+  delete env.NC_POOL_STATE_KV;
+
+  const fetcher = stubFetch(async () => new Response('<html><body>RSG SHOP OK</body></html>', {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const res = await handleRequest(new Request('https://rsgedu.online/'), env, makeCtx());
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /RSG SHOP OK/);
+    assert.equal(fetcher.calls.length, 1);
+    assert.equal(new URL(fetcher.calls[0].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev');
+    assert.equal(fetcher.calls[0].headers.get('x-forwarded-host'), 'rsgedu.online');
+  } finally {
+    fetcher.restore();
+  }
+
+  const diag = await diagnoseServiceHost(env, 'rsgedu.online');
+  assert.equal(diag.host, 'rsgedu.online');
+  assert.equal(diag.matched_brand_code, '2-000002');
+  assert.equal(diag.matched_subdomain, 'rsg.socialagent.site');
+  assert.equal(diag.has_client_worker_url, true);
+  assert.equal(diag.resolved_via, 'subdomain:rsg.socialagent.site');
+  assert.ok(Array.isArray(diag.found_keys) && diag.found_keys.includes('SERVICE_KV:rsg.socialagent.site'));
+  assert.ok(Array.isArray(diag.record_field_names) && diag.record_field_names.includes('worker_url'));
+  assert.doesNotMatch(JSON.stringify(diag), /should-never-appear/);
+});
+

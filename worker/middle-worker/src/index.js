@@ -5061,23 +5061,32 @@ export async function handleCustomHostname(request, env) {
   const rawOriginInput = body.origin_url !== undefined ? body.origin_url : '';
   const routingHintsFull = resolveRoutingHints(existingRecord, check.site, rawOriginInput, env, hostname);
   // If pool record lacks client_worker_url, also recover the live distinct URL from the
-  // brand's subdomain or section:site:brand:<code> registry entries in SERVICE_KV.
-  if (routingHintsFull.hasNoCodeSite && !routingHintsFull.clientWorkerUrl && env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV) {
-    const svcKv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  // brand's subdomain or brand registry entries in SERVICE_KV / BRAND_KV.
+  if (routingHintsFull.hasNoCodeSite && !routingHintsFull.clientWorkerUrl) {
+    const svcKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || null;
+    const bKv = brandKv(env) || null;
     const siteSub = normalizeCustomHostname(routingHintsFull.subdomain || check.site?.subdomain || '');
     const avoidHosts = [hostname, siteSub].filter(Boolean);
-    const lookupKeys = [
-      ...(siteSub ? [siteSub, `host:${siteSub}`, `section:site:subdomain:${siteSub}`] : []),
-      `section:site:brand:${check.brandCode}`,
+    const lookupTargets = [
+      ...(svcKv && siteSub ? [
+        { kv: svcKv, key: siteSub },
+        { kv: svcKv, key: `host:${siteSub}` },
+        { kv: svcKv, key: `section:site:subdomain:${siteSub}` },
+      ] : []),
+      ...(svcKv ? [{ kv: svcKv, key: `section:site:brand:${check.brandCode}` }] : []),
+      ...(bKv ? [
+        { kv: bKv, key: `brand:${check.brandCode}` },
+        { kv: bKv, key: `site:${check.brandCode}` },
+      ] : []),
     ];
-    for (const lookupKey of lookupKeys) {
-      const rawLookup = await svcKv.get(lookupKey).catch(() => null);
+    for (const { kv: targetKv, key: lookupKey } of lookupTargets) {
+      const rawLookup = await targetKv.get(lookupKey).catch(() => null);
       if (!rawLookup) continue;
       let parsedLookup = null;
       try { parsedLookup = JSON.parse(rawLookup); } catch { parsedLookup = null; }
       if (!parsedLookup || typeof parsedLookup !== 'object') continue;
       const candidateUrl = String(
-        parsedLookup.client_worker_url || parsedLookup.clientWorkerUrl || parsedLookup.worker_url || parsedLookup.workerUrl || '',
+        parsedLookup.client_worker_url || parsedLookup.clientWorkerUrl || parsedLookup.worker_url || parsedLookup.workerUrl || parsedLookup.target_url || parsedLookup.service_url || '',
       ).trim();
       if (candidateUrl && !isSelfLoopWorkerUrl(candidateUrl, avoidHosts)) {
         try {
@@ -5088,12 +5097,88 @@ export async function handleCustomHostname(request, env) {
       }
       if (!routingHintsFull.subdomain && parsedLookup.subdomain) {
         const foundSub = normalizeCustomHostname(parsedLookup.subdomain);
-        if (foundSub) routingHintsFull.subdomain = foundSub;
+        if (foundSub) {
+          routingHintsFull.subdomain = foundSub;
+          if (svcKv && !routingHintsFull.clientWorkerUrl) {
+            for (const subKey of [foundSub, `host:${foundSub}`, `section:site:subdomain:${foundSub}`]) {
+              const rawSub = await svcKv.get(subKey).catch(() => null);
+              if (!rawSub) continue;
+              let parsedSub = null;
+              try { parsedSub = JSON.parse(rawSub); } catch { parsedSub = null; }
+              const subUrl = String(
+                parsedSub?.client_worker_url || parsedSub?.clientWorkerUrl || parsedSub?.worker_url || parsedSub?.workerUrl || parsedSub?.target_url || parsedSub?.service_url || '',
+              ).trim();
+              if (subUrl && !isSelfLoopWorkerUrl(subUrl, [hostname, foundSub].filter(Boolean))) {
+                try {
+                  routingHintsFull.clientWorkerUrl = new URL(subUrl).origin;
+                  break;
+                } catch {
+                  // ignore malformed URL
+                }
+              }
+            }
+          }
+        }
       }
       if (routingHintsFull.clientWorkerUrl) break;
     }
   }
   const { hasNoCodeSite, ...routingHints } = routingHintsFull;
+
+  const mirrorBrandAndPool = async (targetHost) => {
+    const cleanHost = normalizeCustomHostname(targetHost);
+    if (!cleanHost || !check.brandCode) return;
+    const nowIso = new Date().toISOString();
+    const resolvedSub = normalizeCustomHostname(routingHints.subdomain || check.site?.subdomain || '');
+    const resolvedUrl = String(routingHints.clientWorkerUrl || '').trim();
+    const resolvedWorker = String(routingHints.workerName || check.site?.worker_name || '').trim();
+    const resolvedSiteId = String(routingHints.siteId || check.site?.site_id || '').trim();
+    const writes = [];
+    const bKv = brandKv(env);
+    if (bKv) {
+      for (const bKey of [`brand:${check.brandCode}`, `site:${check.brandCode}`]) {
+        const rawB = await bKv.get(bKey).catch(() => null);
+        if (!rawB && bKey.startsWith('site:')) continue;
+        let baseB = {};
+        if (rawB) {
+          try {
+            const parsedB = JSON.parse(rawB);
+            if (parsedB && typeof parsedB === 'object') baseB = parsedB;
+          } catch {
+            baseB = {};
+          }
+        }
+        const nextB = {
+          ...baseB,
+          brand_unique_code: check.brandCode,
+          custom_domain: cleanHost,
+          ...(resolvedSub ? { subdomain: resolvedSub } : {}),
+          ...(hasNoCodeSite ? { mode: 'nocode', site_mode: 'nocode' } : {}),
+          ...(resolvedUrl ? { client_worker_url: resolvedUrl } : {}),
+          ...(resolvedWorker ? { worker_name: resolvedWorker } : {}),
+          ...(resolvedSiteId ? { site_id: resolvedSiteId } : {}),
+          updated_at: nowIso,
+        };
+        writes.push(bKv.put(bKey, JSON.stringify(nextB)).catch(() => {}));
+      }
+    }
+    if (env?.NC_POOL_STATE_KV) {
+      const currentDomains = Array.isArray(check.site?.custom_domains)
+        ? check.site.custom_domains.map((item) => normalizeCustomHostname(item)).filter(Boolean)
+        : [];
+      const nextDomains = currentDomains.includes(cleanHost)
+        ? currentDomains
+        : [cleanHost, ...currentDomains];
+      writes.push(writePool(env, poolKeys.site(check.brandCode), {
+        ...check.site,
+        custom_domains: nextDomains,
+        ...(resolvedUrl && !check.site?.client_worker_url ? { client_worker_url: resolvedUrl } : {}),
+        ...(resolvedSub && !check.site?.subdomain ? { subdomain: resolvedSub } : {}),
+        updated_at: nowIso,
+      }).catch(() => {}));
+    }
+    await Promise.all(writes);
+  };
 
   if (!hasNoCodeSite && (action === 'create' || action === 'sync_brand')) {
     const candidateOrigin = body.origin_url !== undefined
@@ -5122,6 +5207,7 @@ export async function handleCustomHostname(request, env) {
       origin,
       ...routingHints,
     });
+    await mirrorBrandAndPool(hostname);
     return json({ ok: saved === true, synced: saved === true, hostname, origin, has_nocode_site: hasNoCodeSite }, saved ? 200 : 503, request, env);
   }
 
@@ -5139,21 +5225,57 @@ export async function handleCustomHostname(request, env) {
     }, 200, request, env);
   }
   try {
-    const response = await fetch(spec.url, spec.init);
-    const data = await response.json().catch(() => ({}));
+    let response = await fetch(spec.url, spec.init);
+    let data = await response.json().catch(() => ({}));
+    let adoptedExisting = false;
+
     if (!response.ok || data.success !== true) {
-      const rawMsg = String(data.errors?.[0]?.message || '').trim();
-      const isUpstreamAuth = response.status === 401 || response.status === 403;
-      const errCode = isUpstreamAuth ? 'upstream_permission_denied' : 'upstream_hostname_error';
-      const safeMsg = isUpstreamAuth
-        ? `Domain provider rejected the request (HTTP ${response.status})${rawMsg ? `: ${rawMsg}` : '. Check provider permissions.'}`
-        : (rawMsg || `Domain provider request failed (HTTP ${response.status}).`);
-      return json({
-        ok: false,
-        error: errCode,
-        upstream_status: response.status,
-        message: safeMsg.replace(/\bauthentication required\.?\b/gi, 'provider authorization denied'),
-      }, 502, request, env);
+      const firstErr = data.errors?.[0] || {};
+      const rawMsg = String(firstErr.message || '').trim();
+      const isDuplicate = action === 'create' && (
+        response.status === 409
+        || Number(firstErr.code) === 1406
+        || /duplicate\s+custom\s+hostname|already\s+exists/i.test(rawMsg)
+      );
+      if (isDuplicate) {
+        const lookupSpec = buildLookupCustomHostnameRequest({ zoneId, token, hostname });
+        if (lookupSpec.ok) {
+          const lookupRes = await fetch(lookupSpec.url, lookupSpec.init).catch(() => null);
+          const lookupData = lookupRes ? await lookupRes.json().catch(() => ({})) : {};
+          const existingList = Array.isArray(lookupData?.result)
+            ? lookupData.result
+            : (lookupData?.result ? [lookupData.result] : []);
+          if (lookupRes?.ok && lookupData?.success === true && existingList.length > 0) {
+            response = lookupRes;
+            data = lookupData;
+            adoptedExisting = true;
+          } else {
+            // Even if lookup returns empty, keep the live hostname record synced rather than aborting.
+            adoptedExisting = true;
+            data = {
+              success: true,
+              result: {
+                id: String(existingRecord?.custom_hostname_id || body.hostname_id || ''),
+                hostname,
+                status: String(existingRecord?.hostname_status || 'active'),
+                ssl: { status: String(existingRecord?.ssl_status || 'active') },
+              },
+            };
+          }
+        }
+      } else {
+        const isUpstreamAuth = response.status === 401 || response.status === 403;
+        const errCode = isUpstreamAuth ? 'upstream_permission_denied' : 'upstream_hostname_error';
+        const safeMsg = isUpstreamAuth
+          ? `Domain provider rejected the request (HTTP ${response.status})${rawMsg ? `: ${rawMsg}` : '. Check provider permissions.'}`
+          : (rawMsg || `Domain provider request failed (HTTP ${response.status}).`);
+        return json({
+          ok: false,
+          error: errCode,
+          upstream_status: response.status,
+          message: safeMsg.replace(/\bauthentication required\.?\b/gi, 'provider authorization denied'),
+        }, 502, request, env);
+      }
     }
     const summary = summarizeCustomHostname(data);
     const resolvedHost = summary.hostname || hostname;
@@ -5179,6 +5301,8 @@ export async function handleCustomHostname(request, env) {
       await writePool(env, poolKeys.site(check.brandCode), {
         ...check.site,
         custom_domains: [resolvedHost],
+        ...(routingHints.clientWorkerUrl && !check.site?.client_worker_url ? { client_worker_url: routingHints.clientWorkerUrl } : {}),
+        ...(routingHints.subdomain && !check.site?.subdomain ? { subdomain: routingHints.subdomain } : {}),
         updated_at: new Date().toISOString(),
       }).catch(() => {});
     }
@@ -5194,9 +5318,11 @@ export async function handleCustomHostname(request, env) {
       origin,
       ...routingHints,
     });
+    await mirrorBrandAndPool(resolvedHost);
     return json({
       ok: true,
       configured: true,
+      ...(adoptedExisting ? { adopted_existing: true } : {}),
       ...summary,
       origin,
       saved,
@@ -5208,7 +5334,7 @@ export async function handleCustomHostname(request, env) {
         ssl_status: summary.ssl_status,
         origin,
       },
-    }, action === 'create' ? 201 : 200, request, env);
+    }, (action === 'create' && !adoptedExisting) ? 201 : 200, request, env);
   } catch (error) {
     return json({ ok: false, message: String(error?.message || 'Cloudflare API is unreachable.') }, 502, request, env);
   }

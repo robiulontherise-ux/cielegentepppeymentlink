@@ -167,7 +167,20 @@ function isDistinctWorkerUrl(candidateUrl, hostsToAvoid = []) {
 
 function readClientWorkerUrl(record) {
   if (!record || typeof record !== 'object') return '';
-  for (const key of ['client_worker_url', 'clientWorkerUrl', 'worker_url', 'workerUrl', 'subdomain_url', 'subdomainUrl']) {
+  for (const key of [
+    'client_worker_url',
+    'clientWorkerUrl',
+    'worker_url',
+    'workerUrl',
+    'target_url',
+    'targetUrl',
+    'service_url',
+    'serviceUrl',
+    'runtime_url',
+    'runtimeUrl',
+    'subdomain_url',
+    'subdomainUrl',
+  ]) {
     const candidate = normalizeOriginUrl(record[key]);
     if (candidate) return candidate;
   }
@@ -301,6 +314,7 @@ export async function readServiceHost(env, hostname) {
 
   let fallback = null;
   let fallbackWorkerUrl = '';
+  const discoveredSubdomains = new Set(bareSubCandidates);
   const needsFallback = !parsed || !explicitMode || (explicitMode === 'nocode' && !hasDistinctBareWorkerUrl);
   if (needsFallback) {
     const candidates = [];
@@ -320,6 +334,7 @@ export async function readServiceHost(env, hostname) {
       if (!hit) continue;
       if (!fallback) fallback = hit;
       const hitSubCandidates = expandSubdomainCandidates(hit.subdomain || bareSubdomain || '', env);
+      for (const s of hitSubCandidates) discoveredSubdomains.add(s);
       const hitWorker = readClientWorkerUrl(hit);
       if (hitWorker && isDistinctWorkerUrl(hitWorker, [...hostVariants, ...hitSubCandidates].filter(Boolean))) {
         fallback = hit;
@@ -332,6 +347,25 @@ export async function readServiceHost(env, hostname) {
     }
   }
 
+  // If a fallback record revealed a subdomain that wasn't on the bare custom-domain key,
+  // follow it directly in SERVICE_KV before giving up (handles stale records with empty client_worker_url).
+  if (!hasDistinctBareWorkerUrl && !fallbackWorkerUrl && discoveredSubdomains.size > 0) {
+    for (const subCandidate of discoveredSubdomains) {
+      if (hostVariants.includes(subCandidate)) continue;
+      for (const subKey of [subCandidate, `section:site:subdomain:${subCandidate}`, `host:${subCandidate}`]) {
+        const subHit = await readJsonKey(kv, subKey);
+        if (!subHit) continue;
+        const subWorker = readClientWorkerUrl(subHit);
+        if (subWorker && isDistinctWorkerUrl(subWorker, [...hostVariants, ...discoveredSubdomains].filter(Boolean))) {
+          fallback = { ...(fallback || {}), ...subHit };
+          fallbackWorkerUrl = subWorker;
+          break;
+        }
+      }
+      if (fallbackWorkerUrl) break;
+    }
+  }
+
   // Optional direct-key read fallback from BRAND_KV (never list() on hot traffic).
   const brandKv = env?.[BRAND_KV_BINDING];
   if (!parsed && !fallback && brandKv) {
@@ -340,6 +374,7 @@ export async function readServiceHost(env, hostname) {
         || (await readJsonKey(brandKv, `domain:${variant}`));
       if (hit) {
         fallback = hit;
+        for (const s of expandSubdomainCandidates(hit.subdomain || '', env)) discoveredSubdomains.add(s);
         break;
       }
     }
@@ -366,20 +401,21 @@ export async function readServiceHost(env, hostname) {
       const hit = await readJsonKey(store, key);
       if (!hit) continue;
       if (!fallback) fallback = hit;
-      const hitSubCandidates = expandSubdomainCandidates(hit.subdomain || bareSubdomain || '', env);
+      const hitSubCandidates = expandSubdomainCandidates(hit.subdomain || fallback?.subdomain || bareSubdomain || '', env);
+      for (const s of hitSubCandidates) discoveredSubdomains.add(s);
       const hitWorker = readClientWorkerUrl(hit);
-      if (hitWorker && isDistinctWorkerUrl(hitWorker, [...hostVariants, ...hitSubCandidates].filter(Boolean))) {
+      if (hitWorker && isDistinctWorkerUrl(hitWorker, [...hostVariants, ...discoveredSubdomains].filter(Boolean))) {
         fallback = { ...fallback, ...hit };
         fallbackWorkerUrl = hitWorker;
         break;
       }
-      for (const subCandidate of hitSubCandidates) {
+      for (const subCandidate of discoveredSubdomains) {
         if (hostVariants.includes(subCandidate)) continue;
         for (const subKey of [subCandidate, `section:site:subdomain:${subCandidate}`, `host:${subCandidate}`]) {
           const subHit = await readJsonKey(kv, subKey);
           if (!subHit) continue;
           const subWorker = readClientWorkerUrl(subHit);
-          if (subWorker && isDistinctWorkerUrl(subWorker, [...hostVariants, ...hitSubCandidates].filter(Boolean))) {
+          if (subWorker && isDistinctWorkerUrl(subWorker, [...hostVariants, ...discoveredSubdomains].filter(Boolean))) {
             fallback = { ...fallback, ...hit, ...subHit };
             fallbackWorkerUrl = subWorker;
             break;
@@ -454,11 +490,14 @@ export async function diagnoseServiceHost(env, hostname) {
   const poolKv = env?.NC_POOL_STATE_KV || null;
   if (!host) {
     return {
+      host: '',
       hostname: '',
       found_keys: [],
-      has_client_worker_url: false,
       matched_brand_code: '',
+      matched_subdomain: '',
+      has_client_worker_url: false,
       resolved_via: 'invalid_hostname',
+      record_field_names: [],
       mode: '',
       status: '',
       subdomain: '',
@@ -573,12 +612,25 @@ export async function diagnoseServiceHost(env, hostname) {
     }
   }
 
+  const SENSITIVE_FIELD_RE = /(secret|token|password|api_?key|worker_key|credential|cookie|private)/i;
+  const recordFieldNames = new Set();
+  for (const item of inspectedRecords) {
+    for (const k of Object.keys(item.rec || {})) {
+      if (k && k.length <= 64 && !SENSITIVE_FIELD_RE.test(k)) {
+        recordFieldNames.add(k);
+      }
+    }
+  }
+
   return {
+    host,
     hostname: host,
     found_keys: [...foundKeys].sort(),
-    has_client_worker_url: Boolean(resolvedWorkerUrl),
     matched_brand_code: matchedBrandCode,
+    matched_subdomain: primarySub,
+    has_client_worker_url: Boolean(resolvedWorkerUrl),
     resolved_via: resolvedVia,
+    record_field_names: [...recordFieldNames].sort(),
     mode: mode || (resolvedWorkerUrl ? 'nocode' : ''),
     status: status || (foundKeys.size ? 'on' : ''),
     subdomain: primarySub,

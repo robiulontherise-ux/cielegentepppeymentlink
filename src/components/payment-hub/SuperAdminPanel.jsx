@@ -7,6 +7,7 @@ import {
   adjustAdminEdtechQuota,
   destroyBaileysShard,
   fetchAccessMe,
+  fetchAdminDomainDiagnostic,
   fetchAdminEdtechQuota,
   fetchAdminEdtechQuotaBrands,
   fetchBaileysAdmin,
@@ -200,6 +201,10 @@ export default function SuperAdminPanel() {
   const [tgDebug, setTgDebug] = useState(null);
   const [tgWebhookInfo, setTgWebhookInfo] = useState(null);
   const [tgBusy, setTgBusy] = useState('');
+  const [diagHost, setDiagHost] = useState('');
+  const [diagResult, setDiagResult] = useState(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagError, setDiagError] = useState('');
 
   const permissions = me?.permissions || [];
   const isSuper = me?.role?.role === 'super_admin';
@@ -963,6 +968,26 @@ export default function SuperAdminPanel() {
       return;
     }
     setTgDebug(result.data || null);
+  }
+
+  async function runDomainDiagnostic() {
+    const cleanHost = String(diagHost || '').trim();
+    if (!cleanHost) {
+      setDiagError('Enter a domain name first (e.g. rsgedu.online).');
+      return;
+    }
+    setDiagBusy(true);
+    setDiagError('');
+    setDiagResult(null);
+    const result = await fetchAdminDomainDiagnostic(cleanHost);
+    setDiagBusy(false);
+    if (!result.ok) {
+      const msg = result.data?.message || result.data?.error || 'Could not inspect this domain.';
+      setDiagError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+    setDiagResult(result.data || null);
   }
 
   async function loadTelegramWebhookInfo() {
@@ -2481,6 +2506,76 @@ export default function SuperAdminPanel() {
                 ) : (
                   <p className="text-rose-300">{tgWebhookInfo.error || 'Could not query Telegram.'}</p>
                 )}
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-white">Custom Domain Routing Diagnostic</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                Read-only check returning safe routing metadata only (no secrets, tokens, or customer records).
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={diagHost}
+                onChange={(event) => setDiagHost(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void runDomainDiagnostic();
+                  }
+                }}
+                placeholder="rsgedu.online"
+                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+              />
+              <button
+                type="button"
+                onClick={() => void runDomainDiagnostic()}
+                disabled={diagBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${diagBusy ? 'animate-spin' : ''}`} />
+                {diagBusy ? 'Checking…' : 'Diagnose Domain'}
+              </button>
+            </div>
+            {diagError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                {diagError}
+              </div>
+            )}
+            {diagResult && (
+              <div className="rounded-lg border border-cyan-500/30 bg-slate-950 p-3 space-y-2.5 text-xs">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Host</p>
+                    <p className="mt-0.5 font-mono font-bold text-white break-all">{diagResult.host || diagResult.hostname || '—'}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Target Configured</p>
+                    <p className={`mt-0.5 font-bold ${diagResult.has_client_worker_url ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {diagResult.has_client_worker_url ? 'Yes' : 'No'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Brand Code</p>
+                    <p className="mt-0.5 font-mono font-bold text-white">{diagResult.matched_brand_code || '—'}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Subdomain</p>
+                    <p className="mt-0.5 font-mono font-bold text-white break-all">{diagResult.matched_subdomain || diagResult.subdomain || '—'}</p>
+                  </div>
+                </div>
+                <p className="text-slate-300">
+                  Resolved via: <span className="font-mono text-cyan-300">{diagResult.resolved_via || 'none'}</span>
+                </p>
+                <p className="text-slate-300 break-words">
+                  Found keys: <span className="font-mono text-slate-200">{Array.isArray(diagResult.found_keys) && diagResult.found_keys.length ? diagResult.found_keys.join(', ') : '(none)'}</span>
+                </p>
+                <p className="text-slate-300 break-words">
+                  Record fields: <span className="font-mono text-slate-200">{Array.isArray(diagResult.record_field_names) && diagResult.record_field_names.length ? diagResult.record_field_names.join(', ') : '(none)'}</span>
+                </p>
               </div>
             )}
           </div>

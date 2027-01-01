@@ -799,3 +799,108 @@ test('action purge_cache enforces brand ownership and bumps cache_version in KV'
   const stored = JSON.parse(await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get('rsgedu.online'));
   assert.equal(stored.cache_version, 3);
 });
+
+test('409 duplicate custom hostname re-adopts existing hostname and syncs client_worker_url across all KV namespaces', async () => {
+  const WORKER_URL = 'https://nc-2-000002.socialagent-pool.workers.dev';
+  const serviceKv = makeKv({
+    'rsg.socialagent.site': JSON.stringify({
+      hostname: 'rsg.socialagent.site',
+      brand_unique_code: BRAND,
+      status: 'on',
+      mode: 'nocode',
+      subdomain: 'rsg.socialagent.site',
+      client_worker_url: WORKER_URL,
+      worker_name: `nc-${BRAND}`,
+    }),
+    'rsgedu.online': JSON.stringify({
+      hostname: 'rsgedu.online',
+      brand_unique_code: BRAND,
+      status: 'on',
+      mode: 'nocode',
+      client_worker_url: '',
+    }),
+  });
+  const brandKv = makeKv({
+    [`brand:${BRAND}`]: JSON.stringify({
+      brand_unique_code: BRAND,
+      name: 'RSG SHOP',
+    }),
+  });
+  const poolKv = makeKv({
+    [`nc:pool:site:${BRAND}`]: JSON.stringify({
+      brand_unique_code: BRAND,
+      owner_email: 'owner@example.com',
+      subdomain: 'rsg.socialagent.site',
+      worker_name: `nc-${BRAND}`,
+      site_id: 'site-rsg-1',
+      status: 'on',
+      custom_domains: [],
+    }),
+  });
+  const env = makeEnv({
+    SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv,
+    BRAND_KV: brandKv,
+    NC_POOL_STATE_KV: poolKv,
+  });
+
+  const seenCalls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    seenCalls.push({ url: String(url), method: init.method || 'GET' });
+    if ((init.method || 'GET') === 'POST') {
+      return new Response(JSON.stringify({
+        success: false,
+        errors: [{ code: 1406, message: 'Duplicate custom hostname found.' }],
+      }), { status: 409, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({
+      success: true,
+      result: [{
+        id: 'ch_existing_rsg',
+        hostname: 'rsgedu.online',
+        status: 'active',
+        ssl: { status: 'active' },
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const res = await handleCustomHostname(request({ action: 'create', hostname: 'rsgedu.online' }), env);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.adopted_existing, true);
+    assert.equal(body.hostname_id, 'ch_existing_rsg');
+    assert.equal(body.status, 'active');
+    assert.equal(body.ssl_status, 'active');
+    assert.equal(seenCalls.length, 2);
+    assert.equal(seenCalls[0].method, 'POST');
+    assert.equal(seenCalls[1].method, 'GET');
+    assert.match(seenCalls[1].url, /custom_hostnames\?hostname=rsgedu\.online/);
+
+    for (const keyName of [
+      'rsgedu.online',
+      'www.rsgedu.online',
+      'host:rsgedu.online',
+      'host:www.rsgedu.online',
+      'section:site:hostname:rsgedu.online',
+      'section:site:hostname:www.rsgedu.online',
+      `section:site:brand:${BRAND}`,
+    ]) {
+      const rec = JSON.parse(await serviceKv.get(keyName));
+      assert.equal(rec.client_worker_url, WORKER_URL, keyName);
+      assert.equal(rec.brand_unique_code, BRAND, keyName);
+      assert.equal(rec.subdomain, 'rsg.socialagent.site', keyName);
+    }
+
+    const brandRec = JSON.parse(await brandKv.get(`brand:${BRAND}`));
+    assert.equal(brandRec.custom_domain, 'rsgedu.online');
+    assert.equal(brandRec.client_worker_url, WORKER_URL);
+    assert.equal(brandRec.subdomain, 'rsg.socialagent.site');
+
+    const poolRec = JSON.parse(await poolKv.get(`nc:pool:site:${BRAND}`));
+    assert.ok(poolRec.custom_domains.includes('rsgedu.online'));
+    assert.equal(poolRec.client_worker_url, WORKER_URL);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
