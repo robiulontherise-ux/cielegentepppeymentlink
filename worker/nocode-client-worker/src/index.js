@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"adBannersEnabled":false,"adBanners":[],"adBannersDirection":"ltr","adBannersIntervalSec":5,"adBannersPauseOnHover":true,"featuredCategoriesEnabled":true,"featuredCategoriesTitle":"Featured Categories","featuredCategoriesAutoSlide":false,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"reviewsModeration":"auto","socialLinks":[],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"categoryTextColor":"","categoryFontSize":14,"adBannersEnabled":false,"adBanners":[],"adBannersDirection":"ltr","adBannersIntervalSec":5,"adBannersPauseOnHover":true,"featuredCategoriesEnabled":true,"featuredCategoriesTitle":"Featured Categories","featuredCategoriesAutoSlide":false,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"reviewsModeration":"auto","socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function safeReportUrl(invoice) {\n    var data = invoice || {};\n    var explicit = String(data.report_url || '').trim();\n    if (explicit) {\n      if (/^https:\\/\\//i.test(explicit)) return explicit;\n      if (/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?\\//i.test(explicit)) return explicit;\n    }\n    var inv = String(data.invoice_no || data.invoice_id || '').trim();\n    if (/^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$/.test(inv)) {\n      return 'https://socialagent.site/report?invoice=' + encodeURIComponent(inv);\n    }\n    return 'https://socialagent.site/report';\n  }\n  function escapePdfUri(url) {\n    return ascii(url).replace(/[\\s()\\\\]/g, function (ch) {\n      if (ch === '\\\\') return '\\\\\\\\';\n      if (ch === '(') return '\\\\(';\n      if (ch === ')') return '\\\\)';\n      return '';\n    });\n  }\n  function buildPdf(lines, reportLinkUrl) {\n    var linkLabel = 'Report an Issue / Live Support';\n    var startX = 50;\n    var startY = 800;\n    var lineHeight = 15;\n    var content = 'BT /F1 11 Tf ' + startX + ' ' + startY + ' Td ' + lineHeight + ' TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var hasLink = typeof reportLinkUrl === 'string' && /^https?:\\/\\//i.test(reportLinkUrl);\n    var annotObj = '';\n    if (hasLink) {\n      var linkY = Math.max(40, startY - (lines.length + 1) * lineHeight);\n      var linkW = 240;\n      content += '\\n0.05 0.45 0.65 rg BT /F1 11 Tf ' + startX + ' ' + linkY + ' Td (' + escapeText(linkLabel) + ') Tj ET';\n      content += '\\n0.05 0.45 0.65 RG 0.7 w ' + startX + ' ' + (linkY - 2) + ' m ' + (startX + 165) + ' ' + (linkY - 2) + ' l S';\n      content += '\\n0 g BT /F1 9 Tf ' + startX + ' ' + (linkY - 14) + ' Td (' + escapeText(reportLinkUrl) + ') Tj ET';\n      annotObj = '<< /Type /Annot /Subtype /Link /Rect [' + startX + ' ' + (linkY - 4) + ' ' + (startX + linkW) + ' ' + (linkY + 12) + '] /Border [0 0 0] /A << /Type /Action /S /URI /URI (' + escapePdfUri(reportLinkUrl) + ') >> >>';\n    }\n    var pageObj = hasLink\n      ? '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>'\n      : '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      pageObj,\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    if (hasLink) objects.push(annotObj);\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function isVerifiedInvoice(data) {\n    var d = data || {};\n    var status = String(d.status || '').trim().toLowerCase();\n    if (status === 'paid' || status === 'verified' || status === 'completed' || status === 'free_grant') return true;\n    if (d.free_grant === true || (d.meta && d.meta.free_grant && d.meta.free_grant.active === true)) return true;\n    var payable = Number(d.payable_amount !== undefined ? d.payable_amount : d.amount);\n    if ((status === 'confirmed' || status === 'active' || status === 'free') && isFinite(payable) && payable <= 0) return true;\n    return false;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var verified = isVerifiedInvoice(data);\n    var displayStatus = verified ? String(data.status || 'PAID').toUpperCase() : 'UNPAID';\n    var lines = [\n      verified ? 'INVOICE / PAID RECEIPT' : 'INVOICE (UNPAID)',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + displayStatus,\n      'Date: ' + (verified ? (data.paid_at || data.created_at || '') : (data.created_at || '')),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n    ];\n    if (Array.isArray(data.order_items) && data.order_items.length) {\n      lines.push('Items:');\n      for (var i = 0; i < data.order_items.length; i += 1) {\n        var it = data.order_items[i] || {};\n        var sz = it.size ? (' (' + it.size + ')') : '';\n        var qty = Number(it.qty) || 1;\n        var price = Number(it.unit_price) || 0;\n        var lineTotal = Number(it.line_total);\n        if (!isFinite(lineTotal)) lineTotal = price * qty;\n        lines.push(' - ' + (it.variant_label || it.label || it.variant_id || 'Item') + sz + ' x' + qty + ' = ' + money(data.currency, lineTotal));\n      }\n      lines.push('');\n    }\n    var deliveryLabel = data.delivery_zone ? ('Delivery (' + String(data.delivery_zone).replace(/_/g, ' ') + '): ') : 'Delivery fee: ';\n    lines.push(\n      'Product price: ' + money(data.currency, data.product_price),\n      deliveryLabel + money(data.currency, data.delivery_charge || data.delivery_fee || data.courier_charge),\n    );\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.advance_amount) > 0) {\n      lines.push('Advance paid: ' + money(data.currency, data.advance_amount));\n    }\n    var codDue = Number(data.cod_due);\n    if (!isFinite(codDue) || codDue <= 0) {\n      lines.push('COD Due: ' + money(data.currency, 0) + (verified ? ' (Prepaid)' : ''));\n    } else {\n      lines.push('Due on delivery (COD): ' + money(data.currency, codDue));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    if (data.customer_address) lines.push('Address: ' + data.customer_address);\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saIsInvoiceVerified = isVerifiedInvoice;\n  window.saBuildInvoicePdfString = function (invoice) {\n    var data = invoice || {};\n    return buildPdf(invoiceLines(data), safeReportUrl(data));\n  };\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    if (!isVerifiedInvoice(data)) {\n      return false;\n    }\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([window.saBuildInvoicePdfString(data)], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n    return true;\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -463,10 +463,12 @@ function getThemeDesign(env) {
     noticeFontWeight: ([400, 500, 600, 700, 800].includes(Math.trunc(Number(d.noticeFontWeight ?? d.notice_font_weight))) ? Math.trunc(Number(d.noticeFontWeight ?? d.notice_font_weight)) : (parseBool(d.noticeBold ?? d.notice_bold, false) ? 700 : 500)),
     noticeFontStyle: safeFontStyleLocal(d.noticeFontStyle ?? d.notice_font_style),
     categoryDisplayMode: (['text', 'icon', 'image', 'icon_text', 'image_text'].includes(String(d.categoryDisplayMode ?? d.category_display_mode ?? 'text').toLowerCase()) ? String(d.categoryDisplayMode ?? d.category_display_mode).toLowerCase() : 'text'),
-    categoryDesktopMax: Math.max(1, Math.min(10, Math.trunc(Number(d.categoryDesktopMax ?? d.category_desktop_max) || 8))),
-    categoryMobileMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && v !== '' && v !== undefined && v !== null ? Math.max(0, Math.min(4, n)) : 3; })(d.categoryMobileMax ?? d.category_mobile_max),
+    categoryDesktopMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && n >= 1 ? n : 8; })(d.categoryDesktopMax ?? d.category_desktop_max),
+    categoryMobileMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && v !== '' && v !== undefined && v !== null && n >= 0 ? n : 3; })(d.categoryMobileMax ?? d.category_mobile_max),
     categoryShowNamesDesktop: parseBool(d.categoryShowNamesDesktop ?? d.category_show_names_desktop, true),
     categoryShowNamesMobile: parseBool(d.categoryShowNamesMobile ?? d.category_show_names_mobile, true),
+    categoryTextColor: safeOptColor(d.categoryTextColor ?? d.category_text_color),
+    categoryFontSize: Math.max(12, Math.min(20, Math.trunc(Number(d.categoryFontSize ?? d.category_font_size) || 14))),
     adBannersEnabled: parseBool(d.adBannersEnabled ?? d.ad_banners_enabled, false),
     adBanners: (function(arr){
       if (!Array.isArray(arr)) return [];
@@ -490,7 +492,7 @@ function getThemeDesign(env) {
       return out.sort(function(a, b){ return a.order_index - b.order_index; });
     })(d.adBanners ?? d.ad_banners),
     adBannersDirection: (function(v){ var s = String(v || 'ltr').trim().toLowerCase(); return (s === 'rtl' || s === 'right-to-left' || s === 'right') ? 'rtl' : 'ltr'; })(d.adBannersDirection ?? d.ad_banners_direction),
-    adBannersIntervalSec: (function(v){ var n = Math.trunc(Number(v)); return [3, 5, 7, 10].includes(n) ? n : 5; })(d.adBannersIntervalSec ?? d.ad_banners_interval_sec),
+    adBannersIntervalSec: (function(v){ var n = Math.trunc(Number(v)); return [2, 3, 5, 7, 10].includes(n) ? n : 5; })(d.adBannersIntervalSec ?? d.ad_banners_interval_sec),
     adBannersPauseOnHover: parseBool(d.adBannersPauseOnHover ?? d.ad_banners_pause_on_hover, true),
     featuredCategoriesEnabled: parseBool(d.featuredCategoriesEnabled ?? d.featured_categories_enabled, true),
     featuredCategoriesTitle: String(d.featuredCategoriesTitle ?? d.featured_categories_title ?? 'Featured Categories').trim().slice(0, 80) || 'Featured Categories',
@@ -1276,11 +1278,14 @@ function renderLayout(options) {
       subMap[sc.parent_id].push(sc);
     }
   }
-  const catDesktopMax = Math.max(1, Math.min(10, Math.trunc(Number(design.categoryDesktopMax) || 8)));
-  const catMobileMax = Math.max(0, Math.min(4, Number.isFinite(Number(design.categoryMobileMax)) ? Math.trunc(Number(design.categoryMobileMax)) : 3));
+  const catDesktopMax = Math.max(1, Math.trunc(Number(design.categoryDesktopMax) || 8));
+  const catMobileMax = Math.max(0, Number.isFinite(Number(design.categoryMobileMax)) ? Math.trunc(Number(design.categoryMobileMax)) : 3);
   const catGlobalMode = String(design.categoryDisplayMode || 'text').toLowerCase();
   const catShowDesktop = design.categoryShowNamesDesktop !== false;
   const catShowMobile = design.categoryShowNamesMobile !== false;
+  const catTextColor = /^#[0-9a-fA-F]{3,8}$/.test(String(design.categoryTextColor || '')) ? String(design.categoryTextColor) : '';
+  const catFontSize = Math.max(12, Math.min(20, Math.trunc(Number(design.categoryFontSize) || 14)));
+  const catVarStyle = '--cat-font-size:' + catFontSize + 'px' + (catTextColor ? ';--cat-color:' + catTextColor : '');
   const renderCatInner = (cat) => {
     const mode = ['text', 'icon', 'image', 'icon_text', 'image_text'].includes(String(cat.display_mode || '').toLowerCase())
       ? String(cat.display_mode).toLowerCase()
@@ -1313,7 +1318,7 @@ function renderLayout(options) {
     return media + labelHtml + badgeHtml;
   };
   const catsHtml = rootCats.length
-    ? '<div class="cat-bar-shell' + (catMobileMax === 0 ? ' mob-zero' : '') + '" data-dt-max="' + catDesktopMax + '" data-mb-max="' + catMobileMax + '">'
+    ? '<div class="cat-bar-shell' + (catMobileMax === 0 ? ' mob-zero' : '') + '" data-dt-max="' + catDesktopMax + '" data-mb-max="' + catMobileMax + '" style="' + catVarStyle + '">'
       + '<button type="button" class="cat-drawer-btn" id="ncCatDrawerBtn" aria-label="Open categories menu" aria-expanded="false" aria-controls="ncCatDrawer">&#9776;</button>'
       + '<div class="cat-scroll-wrap">'
       + (rootCats.length > catDesktopMax ? '<button type="button" class="cat-arrow cat-prev" id="ncCatPrev" aria-label="Scroll categories left">&#8249;</button>' : '')
@@ -1430,7 +1435,7 @@ function renderLayout(options) {
     + '.cats{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex:1;min-width:0;padding:4px 0}'
     + '.cats::-webkit-scrollbar{display:none}'
     + '.cat-item{position:relative;flex:0 0 auto;scroll-snap-align:start}'
-    + '.cat{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:.9rem;opacity:.88;white-space:nowrap;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
+    + '.cat{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:var(--cat-font-size,.9rem);color:var(--cat-color,inherit);opacity:.88;white-space:nowrap;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
     + '.cat:hover,.cat-item:hover>.cat{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat-img{width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0}'
@@ -1439,7 +1444,7 @@ function renderLayout(options) {
     + '.cat-caret{font-size:.7rem;opacity:.65;margin-left:2px}'
     + '.cat-drop{display:none;position:fixed;left:0;top:0;min-width:190px;padding:6px;border-radius:10px;background:var(--card);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 32px rgba(0,0,0,.4);z-index:80;flex-direction:column;gap:2px}'
     + '.cat-item.has-sub:hover .cat-drop,.cat-item.has-sub:focus-within .cat-drop,.cat-item.has-sub.open .cat-drop{display:flex}'
-    + '.cat-drop-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;font-size:.86rem;color:var(--text);text-decoration:none;white-space:nowrap}'
+    + '.cat-drop-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:7px;font-size:var(--cat-font-size,.86rem);color:var(--cat-color,var(--text));text-decoration:none;white-space:nowrap}'
     + '.cat-drop-item:hover,.cat-drop-item.active{background:rgba(255,255,255,.08);color:var(--primary)}'
     + '.cat-arrow{width:28px;height:28px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:var(--card);color:var(--text);font-size:1.1rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}'
     + '.cat-arrow:hover{border-color:var(--primary);color:var(--primary)}'
@@ -1477,11 +1482,12 @@ function renderLayout(options) {
     + '.feat-cats-arrows{display:flex;gap:6px}'
     + '.feat-cats-track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0}'
     + '.feat-cats-track::-webkit-scrollbar{display:none}'
-    + '.feat-cat-card{flex:0 0 auto;width:118px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 8px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
+    + '.feat-cat-card{flex:0 0 auto;width:clamp(88px,22vw,122px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px 8px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
     + '.feat-cat-card:hover{border-color:var(--primary);transform:translateY(-2px)}'
-    + '.feat-cat-media{width:64px;height:64px;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:1.65rem}'
+    + '.feat-cat-media{width:clamp(48px,12vw,68px);height:clamp(48px,12vw,68px);border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:clamp(1.35rem,3vw,1.8rem);line-height:1;flex-shrink:0}'
+    + '.feat-cat-media.is-icon{border-radius:999px}'
     + '.feat-cat-media img{width:100%;height:100%;object-fit:cover;display:block}'
-    + '.feat-cat-name{line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.feat-cat-name{line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--cat-font-size,.88rem);color:var(--cat-color,inherit)}'
     + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
     + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
     + '.home-page-card:hover{border-color:var(--primary)}'
@@ -4383,7 +4389,7 @@ async function handleSiteRequest(request, env, ctx) {
 
       const adBanners = Array.isArray(design.adBanners) ? design.adBanners.filter((b) => b && /^https:\/\//i.test(String(b.image_url || ''))) : [];
       const adDir = design.adBannersDirection === 'rtl' ? 'rtl' : 'ltr';
-      const adIntervalMs = ([3, 5, 7, 10].includes(Number(design.adBannersIntervalSec)) ? Number(design.adBannersIntervalSec) : 5) * 1000;
+      const adIntervalMs = ([2, 3, 5, 7, 10].includes(Number(design.adBannersIntervalSec)) ? Number(design.adBannersIntervalSec) : 5) * 1000;
       const adPauseHover = design.adBannersPauseOnHover !== false;
       const adBannerHtml = (isHomeRoot && design.adBannersEnabled === true && adBanners.length > 0)
         ? '<section class="ad-banner-shell" id="ncAdBanner" data-dir="' + adDir + '" data-interval="' + adIntervalMs + '" data-pause="' + (adPauseHover ? '1' : '0') + '" aria-label="Promotional Banners">'
@@ -4422,22 +4428,31 @@ async function handleSiteRequest(request, env, ctx) {
           .slice()
           .sort((a, b) => (Number(a.featured_order) || 99) - (Number(b.featured_order) || 99))
         : [];
+      const featCatColor = /^#[0-9a-fA-F]{3,8}$/.test(String(design.categoryTextColor || '')) ? String(design.categoryTextColor) : '';
+      const featCatFontPx = Math.max(12, Math.min(20, Math.trunc(Number(design.categoryFontSize) || 14)));
       const featTitle = String(design.featuredCategoriesTitle || 'Featured Categories').trim() || 'Featured Categories';
       const featHtml = (isHomeRoot && design.featuredCategoriesEnabled !== false && featuredCats.length > 0)
-        ? '<section class="feat-cats" id="ncFeatCats" data-auto="' + (design.featuredCategoriesAutoSlide === true ? '1' : '0') + '" aria-label="' + escHtml(featTitle) + '">'
+        ? '<section class="feat-cats" id="ncFeatCats" data-auto="' + (design.featuredCategoriesAutoSlide === true ? '1' : '0') + '" style="--cat-font-size:' + featCatFontPx + 'px' + (featCatColor ? ';--cat-color:' + featCatColor : '') + '" aria-label="' + escHtml(featTitle) + '">'
           + '<div class="feat-cats-head"><h2>' + escHtml(featTitle) + '</h2>'
           + '<div class="feat-cats-arrows"><button type="button" class="cat-arrow" id="ncFeatPrev" aria-label="Scroll featured categories left">&#8249;</button><button type="button" class="cat-arrow" id="ncFeatNext" aria-label="Scroll featured categories right">&#8250;</button></div></div>'
           + '<div class="feat-cats-track" id="ncFeatTrack">'
           + featuredCats.map((cat) => {
             const img = safeUrl(cat.featured_image || cat.icon_image || '');
             const ico = String(cat.icon_name || '').trim();
-            const fSize = cat.featured_text_size === 'small' ? '0.78rem' : (cat.featured_text_size === 'large' ? '1.02rem' : '0.88rem');
-            const fColor = /^#[0-9a-fA-F]{3,8}$/.test(String(cat.featured_text_color || '')) ? cat.featured_text_color : '';
+            const fMode = ['icon', 'icon_text', 'image', 'image_text'].includes(String(cat.featured_display_mode || ''))
+              ? String(cat.featured_display_mode)
+              : (img ? (cat.featured_show_name !== false ? 'image_text' : 'image') : (cat.featured_show_name !== false ? 'icon_text' : 'icon'));
+            const wantsImg = (fMode === 'image' || fMode === 'image_text') && Boolean(img);
+            const wantsName = fMode === 'icon_text' || fMode === 'image_text';
+            const fSize = cat.featured_text_size === 'small' ? '0.78rem' : (cat.featured_text_size === 'large' ? '1.05rem' : (featCatFontPx + 'px'));
+            const fColor = /^#[0-9a-fA-F]{3,8}$/.test(String(cat.featured_text_color || '')) ? cat.featured_text_color : featCatColor;
             const fWeight = cat.featured_text_bold === true ? '700' : '500';
-            const media = img ? '<img src="' + escHtml(img) + '" alt="' + escHtml(cat.name) + '" loading="lazy" />' : escHtml(ico || cat.name.charAt(0).toUpperCase());
-            return '<a class="feat-cat-card" href="/category/' + encodeURIComponent(cat.id) + '">'
-              + '<div class="feat-cat-media">' + media + '</div>'
-              + (cat.featured_show_name !== false
+            const media = wantsImg
+              ? '<img src="' + escHtml(img) + '" alt="' + escHtml(cat.name) + '" loading="lazy" />'
+              : escHtml(ico || cat.name.charAt(0).toUpperCase());
+            return '<a class="feat-cat-card" data-feat-mode="' + fMode + '" href="/category/' + encodeURIComponent(cat.id) + '">'
+              + '<div class="feat-cat-media' + (wantsImg ? '' : ' is-icon') + '">' + media + '</div>'
+              + (wantsName
                 ? '<span class="feat-cat-name" style="font-size:' + fSize + ';font-weight:' + fWeight + (fColor ? ';color:' + fColor : '') + '">' + escHtml(cat.name) + '</span>'
                 : '')
               + '</a>';
