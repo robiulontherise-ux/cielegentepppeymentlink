@@ -80,12 +80,14 @@ export function resolveCourierAutoConfig({ payload = null, paylink = null, brand
 }
 
 export function buildCourierParcel(invoice) {
-  const rawCodDue = invoice?.cod_due;
+  const rawCodDue = invoice?.remaining_cod !== undefined && invoice?.remaining_cod !== null && invoice?.remaining_cod !== ''
+    ? invoice.remaining_cod
+    : invoice?.cod_due;
   const hasExplicitCodDue = rawCodDue !== undefined && rawCodDue !== null && rawCodDue !== '';
   const codDue = Number(rawCodDue);
   const rawTotal = Number(invoice?.total_amount ?? invoice?.payable_amount ?? 0);
   const total = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
-  // Never fall back to total_amount when cod_due is explicitly 0 (prepaid / fully paid).
+  // Never fall back to total_amount when remaining_cod / cod_due is explicitly 0 (prepaid / fully paid).
   const codAmount = hasExplicitCodDue && Number.isFinite(codDue)
     ? Math.max(0, codDue)
     : total;

@@ -56,6 +56,14 @@ export const DEFAULT_DESIGN = Object.freeze({
   categoryMobileMax: 3,
   categoryShowNamesDesktop: true,
   categoryShowNamesMobile: true,
+  adBannersEnabled: false,
+  adBanners: [],
+  adBannersDirection: 'ltr',
+  adBannersIntervalSec: 5,
+  adBannersPauseOnHover: true,
+  featuredCategoriesEnabled: true,
+  featuredCategoriesTitle: 'Featured Categories',
+  featuredCategoriesAutoSlide: false,
   postStyle: 'seamless',
   edtechCarousel: false,
   footerNote: '',
@@ -307,6 +315,33 @@ export function sanitizeCustomThemeCss(raw) {
     if (decls) rules.push(`${sel}{${decls}}`);
   }
   return rules.join('');
+}
+
+export function sanitizeAdBanners(input = []) {
+  const list = Array.isArray(input) ? input : [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < list.length; i += 1) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const imageUrl = safeHttpsOnlyUrl(raw.image_url ?? raw.imageUrl ?? '');
+    if (!imageUrl) continue;
+    const rawId = String(raw.id || `banner_${i + 1}`).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+    const id = rawId && !seen.has(rawId) ? rawId : `banner_${i + 1}_${out.length + 1}`;
+    seen.add(id);
+    const linkUrl = safeHttpsOnlyUrl(raw.link_url ?? raw.linkUrl ?? '');
+    const alt = String(raw.alt || '').trim().slice(0, 120);
+    const rawOrder = Number(raw.order_index ?? raw.order);
+    const orderIndex = Number.isFinite(rawOrder) && rawOrder >= 1 ? Math.trunc(rawOrder) : i + 1;
+    out.push({
+      id,
+      image_url: imageUrl,
+      ...(linkUrl ? { link_url: linkUrl } : {}),
+      ...(alt ? { alt } : {}),
+      order_index: orderIndex,
+    });
+  }
+  return out.sort((a, b) => a.order_index - b.order_index).map((item, idx) => ({ ...item, order_index: idx + 1 }));
 }
 
 export function sanitizeCategories(input = []) {
@@ -577,6 +612,40 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     categoryShowNamesMobile: parseBool(
       pickBranding('category_show_names_mobile', 'categoryShowNamesMobile'),
       fallback.categoryShowNamesMobile !== false,
+    ),
+    adBannersEnabled: parseBool(
+      pickBranding('ad_banners_enabled', 'adBannersEnabled'),
+      fallback.adBannersEnabled === true,
+    ),
+    adBanners: sanitizeAdBanners(
+      pickBranding('ad_banners', 'adBanners') !== undefined
+        ? pickBranding('ad_banners', 'adBanners')
+        : (fallback.adBanners || []),
+    ),
+    adBannersDirection: (() => {
+      const raw = String(pickBranding('ad_banners_direction', 'adBannersDirection') ?? fallback.adBannersDirection ?? 'ltr').trim().toLowerCase();
+      return (raw === 'rtl' || raw === 'right-to-left' || raw === 'right') ? 'rtl' : 'ltr';
+    })(),
+    adBannersIntervalSec: (() => {
+      const n = Math.trunc(Number(pickBranding('ad_banners_interval_sec', 'adBannersIntervalSec')));
+      return [3, 5, 7, 10].includes(n) ? n : ([3, 5, 7, 10].includes(Number(fallback.adBannersIntervalSec)) ? Number(fallback.adBannersIntervalSec) : 5);
+    })(),
+    adBannersPauseOnHover: parseBool(
+      pickBranding('ad_banners_pause_on_hover', 'adBannersPauseOnHover'),
+      fallback.adBannersPauseOnHover !== false,
+    ),
+    featuredCategoriesEnabled: parseBool(
+      pickBranding('featured_categories_enabled', 'featuredCategoriesEnabled'),
+      fallback.featuredCategoriesEnabled !== false,
+    ),
+    featuredCategoriesTitle: safeClearableText(
+      pickBranding('featured_categories_title', 'featuredCategoriesTitle'),
+      fallback.featuredCategoriesTitle || 'Featured Categories',
+      80,
+    ) || 'Featured Categories',
+    featuredCategoriesAutoSlide: parseBool(
+      pickBranding('featured_categories_auto_slide', 'featuredCategoriesAutoSlide'),
+      fallback.featuredCategoriesAutoSlide === true,
     ),
     postStyle: safePostStyle(pickBranding('post_style', 'postStyle'), fallback.postStyle || 'seamless'),
     edtechCarousel: parseBool(pickBranding('edtech_carousel', 'edtechCarousel'), fallback.edtechCarousel === true),
@@ -1099,6 +1168,34 @@ function getThemeDesign(env) {
     categoryMobileMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && v !== '' && v !== undefined && v !== null ? Math.max(0, Math.min(4, n)) : 3; })(d.categoryMobileMax ?? d.category_mobile_max),
     categoryShowNamesDesktop: parseBool(d.categoryShowNamesDesktop ?? d.category_show_names_desktop, true),
     categoryShowNamesMobile: parseBool(d.categoryShowNamesMobile ?? d.category_show_names_mobile, true),
+    adBannersEnabled: parseBool(d.adBannersEnabled ?? d.ad_banners_enabled, false),
+    adBanners: (function(arr){
+      if (!Array.isArray(arr)) return [];
+      var out = [];
+      for (var i = 0; i < arr.length; i++) {
+        var r = arr[i];
+        if (!r || typeof r !== 'object') continue;
+        var img = '';
+        try { var p = new URL(String(r.image_url ?? r.imageUrl ?? '').trim()); if (p.protocol === 'https:') img = p.toString().slice(0, 500); } catch(e) {}
+        if (!img) continue;
+        var lnk = '';
+        try { var q = new URL(String(r.link_url ?? r.linkUrl ?? '').trim()); if (q.protocol === 'https:') lnk = q.toString().slice(0, 500); } catch(e) {}
+        out.push({
+          id: String(r.id || ('banner_' + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || ('banner_' + (i + 1)),
+          image_url: img,
+          link_url: lnk,
+          alt: String(r.alt || '').trim().slice(0, 120),
+          order_index: Number.isFinite(Number(r.order_index ?? r.order)) && Number(r.order_index ?? r.order) >= 1 ? Math.trunc(Number(r.order_index ?? r.order)) : (i + 1),
+        });
+      }
+      return out.sort(function(a, b){ return a.order_index - b.order_index; });
+    })(d.adBanners ?? d.ad_banners),
+    adBannersDirection: (function(v){ var s = String(v || 'ltr').trim().toLowerCase(); return (s === 'rtl' || s === 'right-to-left' || s === 'right') ? 'rtl' : 'ltr'; })(d.adBannersDirection ?? d.ad_banners_direction),
+    adBannersIntervalSec: (function(v){ var n = Math.trunc(Number(v)); return [3, 5, 7, 10].includes(n) ? n : 5; })(d.adBannersIntervalSec ?? d.ad_banners_interval_sec),
+    adBannersPauseOnHover: parseBool(d.adBannersPauseOnHover ?? d.ad_banners_pause_on_hover, true),
+    featuredCategoriesEnabled: parseBool(d.featuredCategoriesEnabled ?? d.featured_categories_enabled, true),
+    featuredCategoriesTitle: String(d.featuredCategoriesTitle ?? d.featured_categories_title ?? 'Featured Categories').trim().slice(0, 80) || 'Featured Categories',
+    featuredCategoriesAutoSlide: parseBool(d.featuredCategoriesAutoSlide ?? d.featured_categories_auto_slide, false),
     postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     edtechCarousel: parseBool(d.edtechCarousel ?? d.edtech_carousel, false),
     footerNote: d.footerNote || '',
@@ -1374,6 +1471,7 @@ function sortPosts(posts) {
 function publicPosts(posts) {
   return sortPosts(posts).filter((post) => (
     post
+    && !(post.is_custom_page === true && (post.isHidden === true || post.is_private === true))
     && !(post.isHidden === true && post.is_custom_page !== false)
     && String(post.status || 'published').toLowerCase() !== 'draft'
     && post.show_on_home !== false
@@ -1943,6 +2041,30 @@ function renderLayout(options) {
     + '.hide-dt{display:none}'
     + '@media (min-width:641px){.hide-mb{display:inline}.cat-mob-overflow{display:block}}'
     + '@media (max-width:640px){.hide-dt{display:inline}.hide-mb{display:none}.cat-drawer-btn{display:inline-flex}.cat-arrow,.cat-drop{display:none!important}.cat-mob-overflow{display:none}.cat-bar-shell.mob-zero .cat-scroll-wrap{display:none}}'
+    + '.ad-banner-shell{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:var(--radius-card);background:rgba(255,255,255,.04);margin-bottom:22px}'
+    + '.ad-banner-track{display:flex;width:100%;height:100%;transition:transform .45s cubic-bezier(.22,.61,.36,1)}'
+    + '.ad-banner-slide{flex:0 0 100%;width:100%;height:100%;display:block}'
+    + '.ad-banner-slide img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.ad-banner-btn{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.48);color:#fff;font-size:1.35rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:4}'
+    + '.ad-banner-btn:hover{background:rgba(0,0,0,.72)}'
+    + '.ad-banner-prev{left:12px}.ad-banner-next{right:12px}'
+    + '.ad-banner-dots{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:7px;z-index:4}'
+    + '.ad-banner-dot{width:8px;height:8px;border-radius:999px;border:0;padding:0;background:rgba(255,255,255,.45);cursor:pointer;transition:transform .2s ease,background .2s ease}'
+    + '.ad-banner-dot.active{background:#fff;transform:scale(1.25)}'
+    + '.feat-cats{margin-bottom:24px;position:relative}'
+    + '.feat-cats-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}'
+    + '.feat-cats-head h2{margin:0;font-size:1.15rem;font-weight:700}'
+    + '.feat-cats-arrows{display:flex;gap:6px}'
+    + '.feat-cats-track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0}'
+    + '.feat-cats-track::-webkit-scrollbar{display:none}'
+    + '.feat-cat-card{flex:0 0 auto;width:118px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 8px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
+    + '.feat-cat-card:hover{border-color:var(--primary);transform:translateY(-2px)}'
+    + '.feat-cat-media{width:64px;height:64px;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:1.65rem}'
+    + '.feat-cat-media img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.feat-cat-name{line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
+    + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
+    + '.home-page-card:hover{border-color:var(--primary)}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
@@ -5088,8 +5210,90 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         ? '/api/nc/v1/posts?category=' + encodeURIComponent(selectedCat)
         : '/api/nc/v1/posts';
       const postsRes = await fetchMiddleData(env, postsPath, ctx);
-      let posts = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
+      const isHomeRoot = url.pathname === '/' && !selectedCat && !isShop;
+      const allPublicFeed = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
+      const publicHomePages = isHomeRoot
+        ? allPublicFeed.filter((p) => p.is_custom_page === true && p.isHidden !== true && p.is_private !== true && p.show_as_landing !== true && p.show_on_home !== false)
+        : [];
+      const pagesBelowBanner = publicHomePages.filter((p) => p.homepage_placement === 'below_banner');
+      const pagesBelowGrid = publicHomePages.filter((p) => p.homepage_placement !== 'below_banner');
+      let posts = allPublicFeed.filter((p) => p.is_custom_page !== true);
       if (isShop) posts = posts.filter((post) => ['physical', 'digital', 'course', 'just_form'].indexOf(postType(post)) !== -1);
+
+      const adBanners = Array.isArray(design.adBanners) ? design.adBanners.filter((b) => b && /^https:\/\//i.test(String(b.image_url || ''))) : [];
+      const adDir = design.adBannersDirection === 'rtl' ? 'rtl' : 'ltr';
+      const adIntervalMs = ([3, 5, 7, 10].includes(Number(design.adBannersIntervalSec)) ? Number(design.adBannersIntervalSec) : 5) * 1000;
+      const adPauseHover = design.adBannersPauseOnHover !== false;
+      const adBannerHtml = (isHomeRoot && design.adBannersEnabled === true && adBanners.length > 0)
+        ? '<section class="ad-banner-shell" id="ncAdBanner" data-dir="' + adDir + '" data-interval="' + adIntervalMs + '" data-pause="' + (adPauseHover ? '1' : '0') + '" aria-label="Promotional Banners">'
+          + '<div class="ad-banner-track" id="ncAdTrack">'
+          + adBanners.map((b, idx) => {
+            const img = '<img src="' + escHtml(b.image_url) + '" alt="' + escHtml(b.alt || ('Banner ' + (idx + 1))) + '" loading="' + (idx === 0 ? 'eager' : 'lazy') + '" />';
+            return (b.link_url && /^https:\/\//i.test(b.link_url))
+              ? '<a class="ad-banner-slide" href="' + escHtml(b.link_url) + '" rel="noopener noreferrer">' + img + '</a>'
+              : '<div class="ad-banner-slide">' + img + '</div>';
+          }).join('')
+          + '</div>'
+          + (adBanners.length > 1
+            ? '<button type="button" class="ad-banner-btn ad-banner-prev" id="ncAdPrev" aria-label="Previous banner">&#8249;</button>'
+              + '<button type="button" class="ad-banner-btn ad-banner-next" id="ncAdNext" aria-label="Next banner">&#8250;</button>'
+              + '<div class="ad-banner-dots" id="ncAdDots">'
+              + adBanners.map((_, idx) => '<button type="button" class="ad-banner-dot' + (idx === 0 ? ' active' : '') + '" data-idx="' + idx + '" aria-label="Go to banner ' + (idx + 1) + '"></button>').join('')
+              + '</div>'
+            : '')
+          + '</section>'
+          + (adBanners.length > 1
+            ? '<script>(function(){var sh=document.getElementById("ncAdBanner"),tr=document.getElementById("ncAdTrack"),pr=document.getElementById("ncAdPrev"),nx=document.getElementById("ncAdNext"),dots=document.querySelectorAll("#ncAdDots .ad-banner-dot");if(!sh||!tr)return;var n=' + adBanners.length + ',idx=0,dir=sh.getAttribute("data-dir")==="rtl"?-1:1,iv=parseInt(sh.getAttribute("data-interval"),10)||5000,pause=sh.getAttribute("data-pause")==="1",tm=null,sx=0;'
+              + 'function go(i){idx=(i%n+n)%n;tr.style.transform="translateX(-"+(idx*100)+"%)";dots.forEach(function(d,k){d.classList.toggle("active",k===idx);});}'
+              + 'function start(){stop();tm=setInterval(function(){go(idx+dir);},iv);}function stop(){if(tm){clearInterval(tm);tm=null;}}'
+              + 'if(pr)pr.addEventListener("click",function(){go(idx-1);start();});if(nx)nx.addEventListener("click",function(){go(idx+1);start();});'
+              + 'dots.forEach(function(d){d.addEventListener("click",function(){go(parseInt(d.getAttribute("data-idx"),10)||0);start();});});'
+              + 'if(pause){sh.addEventListener("mouseenter",stop);sh.addEventListener("mouseleave",start);}'
+              + 'sh.addEventListener("touchstart",function(e){sx=e.touches[0].clientX;},{passive:true});'
+              + 'sh.addEventListener("touchend",function(e){var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>40){go(idx+(dx<0?1:-1));start();}},{passive:true});'
+              + 'start();})();</script>'
+            : '')
+        : '';
+
+      const featuredCats = isHomeRoot && design.featuredCategoriesEnabled !== false
+        ? (Array.isArray(design.categories) ? design.categories : [])
+          .filter((c) => c && c.featured === true)
+          .slice()
+          .sort((a, b) => (Number(a.featured_order) || 99) - (Number(b.featured_order) || 99))
+        : [];
+      const featTitle = String(design.featuredCategoriesTitle || 'Featured Categories').trim() || 'Featured Categories';
+      const featHtml = (isHomeRoot && design.featuredCategoriesEnabled !== false && featuredCats.length > 0)
+        ? '<section class="feat-cats" id="ncFeatCats" data-auto="' + (design.featuredCategoriesAutoSlide === true ? '1' : '0') + '" aria-label="' + escHtml(featTitle) + '">'
+          + '<div class="feat-cats-head"><h2>' + escHtml(featTitle) + '</h2>'
+          + '<div class="feat-cats-arrows"><button type="button" class="cat-arrow" id="ncFeatPrev" aria-label="Scroll featured categories left">&#8249;</button><button type="button" class="cat-arrow" id="ncFeatNext" aria-label="Scroll featured categories right">&#8250;</button></div></div>'
+          + '<div class="feat-cats-track" id="ncFeatTrack">'
+          + featuredCats.map((cat) => {
+            const img = safeUrl(cat.featured_image || cat.icon_image || '');
+            const ico = String(cat.icon_name || '').trim();
+            const fSize = cat.featured_text_size === 'small' ? '0.78rem' : (cat.featured_text_size === 'large' ? '1.02rem' : '0.88rem');
+            const fColor = /^#[0-9a-fA-F]{3,8}$/.test(String(cat.featured_text_color || '')) ? cat.featured_text_color : '';
+            const fWeight = cat.featured_text_bold === true ? '700' : '500';
+            const media = img ? '<img src="' + escHtml(img) + '" alt="' + escHtml(cat.name) + '" loading="lazy" />' : escHtml(ico || cat.name.charAt(0).toUpperCase());
+            return '<a class="feat-cat-card" href="/category/' + encodeURIComponent(cat.id) + '">'
+              + '<div class="feat-cat-media">' + media + '</div>'
+              + (cat.featured_show_name !== false
+                ? '<span class="feat-cat-name" style="font-size:' + fSize + ';font-weight:' + fWeight + (fColor ? ';color:' + fColor : '') + '">' + escHtml(cat.name) + '</span>'
+                : '')
+              + '</a>';
+          }).join('')
+          + '</div></section>'
+          + '<script>(function(){var sec=document.getElementById("ncFeatCats"),tr=document.getElementById("ncFeatTrack"),pr=document.getElementById("ncFeatPrev"),nx=document.getElementById("ncFeatNext");if(!sec||!tr)return;if(pr)pr.addEventListener("click",function(){tr.scrollBy({left:-260,behavior:"smooth"});});if(nx)nx.addEventListener("click",function(){tr.scrollBy({left:260,behavior:"smooth"});});if(sec.getAttribute("data-auto")==="1"){setInterval(function(){if(tr.scrollLeft+tr.clientWidth>=tr.scrollWidth-4){tr.scrollTo({left:0,behavior:"smooth"});}else{tr.scrollBy({left:160,behavior:"smooth"});}},3500);}})();</script>'
+        : '';
+
+      const renderHomePageSlot = (list) => (list.length
+        ? '<section class="home-page-slot">' + list.map((pg) => (
+          '<a class="home-page-card" href="/category/' + encodeURIComponent(pg.category || 'general') + '/' + encodeURIComponent(pg.slug) + '">'
+          + '<strong>' + escHtml(pg.title || pg.slug) + '</strong>'
+          + (pg.seoDescription ? '<p class="muted" style="margin:6px 0 0">' + escHtml(pg.seoDescription) + '</p>' : '')
+          + '</a>'
+        )).join('') + '</section>'
+        : '');
+
       const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
       const trimmedSite = String(design.siteName || '').trim();
       const trimmedTag = String(design.tagline || '').trim();
@@ -5116,7 +5320,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         activeCat: selectedCat,
         siteType: siteType,
         canonical: publicOrigin + url.pathname,
-        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design),
+        body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design) + renderHomePageSlot(pagesBelowGrid),
       }));
     }
 

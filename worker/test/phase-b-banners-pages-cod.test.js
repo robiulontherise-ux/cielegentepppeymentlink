@@ -1,0 +1,296 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  buildClientWorkerSource,
+  sanitizeAdBanners,
+  sanitizeDesign,
+  DEFAULT_DESIGN,
+} from '../middle-worker/src/clientTemplate.js';
+import { filterPublicPosts, postSummary } from '../middle-worker/src/index.js';
+import {
+  computeOrderBreakdown,
+  normalizePaymentModes,
+  resolveAdvanceAmount,
+} from '../shared/orderPricing.js';
+import { validatePaylinkPayload } from '../checkout-worker/src/paylink.js';
+import { buildCourierParcel } from '../checkout-worker/src/courier-auto.js';
+import { renderStep1Page } from '../checkout-worker/src/pages.js';
+
+const BRAND = '12-000012';
+
+function jsonResponse(data) {
+  return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+}
+
+async function fetchHomeHtml(design, posts = []) {
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      match: async () => null,
+      put: async () => {},
+      delete: async () => {},
+    },
+  };
+  globalThis.fetch = async (input) => {
+    const href = String(input);
+    if (href.includes('/api/nc/v1/posts')) return jsonResponse({ ok: true, posts });
+    if (href.includes('/api/nc/v1/brand')) return jsonResponse({ ok: true, brand: { brand_unique_code: BRAND } });
+    return jsonResponse({ ok: true });
+  };
+  try {
+    const source = buildClientWorkerSource({ design });
+    const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+    const mod = await import(moduleUrl);
+    const res = await mod.default.fetch(
+      new Request('https://shop.example/'),
+      {
+        BRAND_UNIQUE_CODE: BRAND,
+        MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+        AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+        WORKER_API_KEY: 'worker-api-key-with-enough-length',
+      },
+      { waitUntil() {} },
+    );
+    assert.equal(res.status, 200);
+    return await res.text();
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+}
+
+test('Unlimited 16:9 Ad Banner Slider sanitizes https URLs, preserves order, renders below Category Bar and above Featured Categories, and auto-hides when empty/off', async () => {
+  const manyBanners = Array.from({ length: 14 }, (_, i) => ({
+    id: `b${i + 1}`,
+    image_url: `https://cdn.example/banner-${i + 1}.jpg`,
+    link_url: i % 2 === 0 ? `https://shop.example/deal-${i + 1}` : 'javascript:alert(1)',
+    order_index: 14 - i,
+  }));
+  manyBanners.push({ id: 'bad-http', image_url: 'http://insecure.example/x.jpg', order_index: 1 });
+  manyBanners.push({ id: 'bad-js', image_url: 'javascript:alert(1)', order_index: 2 });
+
+  const clean = sanitizeAdBanners(manyBanners);
+  assert.equal(clean.length, 14, 'all 14 valid https banners should be preserved (unlimited)');
+  assert.equal(clean[0].id, 'b14');
+  assert.equal(clean[0].order_index, 1);
+  assert.equal(clean[0].link_url, undefined, 'javascript link_url must be dropped');
+  assert.equal(clean[1].link_url, 'https://shop.example/deal-13');
+
+  const design = sanitizeDesign({
+    ...DEFAULT_DESIGN,
+    adBannersEnabled: true,
+    adBanners: clean.slice(0, 3),
+    adBannersDirection: 'rtl',
+    adBannersIntervalSec: 7,
+    adBannersPauseOnHover: true,
+    featuredCategoriesEnabled: true,
+    featuredCategoriesTitle: 'Top Picks',
+    categories: [
+      { id: 'c1', name: 'Normal Cat', order_index: 1, featured: false },
+      { id: 'c2', name: 'Featured B', order_index: 2, featured: true, featured_order: 2, featured_image: 'https://cdn.example/fb.png' },
+      { id: 'c3', name: 'Featured A', order_index: 3, featured: true, featured_order: 1, featured_image: 'https://cdn.example/fa.png', featured_text_bold: true },
+    ],
+  });
+
+  const html = await fetchHomeHtml(design, [
+    { slug: 'p1', title: 'Main Product', category: 'c1', price: 500, status: 'published', show_on_home: true },
+    { slug: 'pg-private', title: 'Secret Page', category: 'general', is_custom_page: true, isHidden: true, is_private: true, show_on_home: true, status: 'published' },
+    { slug: 'pg-top', title: 'Top Notice Page', category: 'general', is_custom_page: true, isHidden: false, is_private: false, show_on_home: true, homepage_placement: 'below_banner', status: 'published' },
+    { slug: 'pg-bot', title: 'Bottom Info Page', category: 'general', is_custom_page: true, isHidden: false, is_private: false, show_on_home: true, homepage_placement: 'below_grid', status: 'published' },
+  ]);
+
+  const catPos = html.indexOf('class="cat-bar-shell');
+  const adPos = html.indexOf('id="ncAdBanner"');
+  const featPos = html.indexOf('id="ncFeatCats"');
+  const topPagePos = html.indexOf('Top Notice Page');
+  const prodPos = html.indexOf('Main Product');
+  const botPagePos = html.indexOf('Bottom Info Page');
+
+  assert.ok(catPos > 0 && adPos > catPos, 'Ad Banner Slider must render strictly below Category Bar');
+  assert.ok(featPos > adPos, 'Featured Categories must render strictly below Ad Banner Slider');
+  assert.ok(topPagePos > featPos && topPagePos < prodPos, 'below_banner page must render above product grid');
+  assert.ok(botPagePos > prodPos, 'below_grid page must render below product grid');
+  assert.doesNotMatch(html, /Secret Page/, 'private pages must never appear on Home');
+  assert.match(html, /aspect-ratio:16\/9/);
+  assert.match(html, /data-dir="rtl"/);
+  assert.match(html, /data-interval="7000"/);
+  assert.match(html, /data-pause="1"/);
+  assert.match(html, /Top Picks/);
+  const featSection = html.slice(featPos, topPagePos);
+  assert.ok(featSection.indexOf('Featured A') >= 0 && featSection.indexOf('Featured A') < featSection.indexOf('Featured B'), 'Featured Categories must sort by featured_order');
+  assert.doesNotMatch(featSection, /Normal Cat/, 'non-featured categories must not appear in Featured carousel');
+
+  // Auto-hide when disabled or empty
+  const hiddenBanner = await fetchHomeHtml({ ...design, adBannersEnabled: false, featuredCategoriesEnabled: false });
+  assert.doesNotMatch(hiddenBanner, /id="ncAdBanner"/);
+  assert.doesNotMatch(hiddenBanner, /id="ncFeatCats"/);
+  const emptyBanner = await fetchHomeHtml({ ...design, adBanners: [], categories: [{ id: 'only', name: 'Only', order_index: 1, featured: false }] });
+  assert.doesNotMatch(emptyBanner, /id="ncAdBanner"/);
+  assert.doesNotMatch(emptyBanner, /id="ncFeatCats"/);
+});
+
+test('Server-side privacy lock forces show_on_home=false for private pages and keeps public pages placed cleanly', () => {
+  const privSummary = postSummary({
+    slug: 'hidden-ad',
+    title: 'Hidden Ad',
+    category: 'general',
+    is_custom_page: true,
+    isHidden: true,
+    is_private: true,
+    show_on_home: true,
+    homepage_placement: 'below_banner',
+    status: 'published',
+  }, 1);
+  assert.equal(privSummary.show_on_home, false);
+  assert.equal(privSummary.is_private, true);
+
+  const pubSummary = postSummary({
+    slug: 'faq',
+    title: 'FAQ',
+    category: 'general',
+    is_custom_page: true,
+    isHidden: false,
+    is_private: false,
+    show_on_home: true,
+    homepage_placement: 'below_banner',
+    status: 'published',
+  }, 2);
+  assert.equal(pubSummary.show_on_home, true);
+  assert.equal(pubSummary.homepage_placement, 'below_banner');
+
+  const feed = filterPublicPosts([privSummary, pubSummary]);
+  assert.deepEqual(feed.map((p) => p.slug), ['faq']);
+});
+
+test('AdminPanel removes Display & Privacy Settings clutter and enforces Pages privacy lock & placement', async () => {
+  const adminSrc = await readFile(new URL('../../src/mysite/components/AdminPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(adminSrc, /Display & Privacy Settings/);
+  assert.match(adminSrc, /Make it Private/);
+  assert.match(adminSrc, /disabled=\{isEditingPage && isCustomPage\}/);
+  assert.match(adminSrc, /Standalone Landing Page \(Full-Width, Hidden from Home\)/);
+  assert.match(adminSrc, /Homepage Placement/);
+  assert.match(adminSrc, /Below Ad Banner/);
+  assert.match(adminSrc, /Below Products Grid/);
+  assert.match(adminSrc, /Add 16:9 Banner/);
+  assert.match(adminSrc, /Show Featured Categories Section/);
+});
+
+test('E-commerce 3 payment modes (full_payment, advance_cod, full_cod), fixed/% math, digital/course blocking, courier remaining_cod, and Step 1 selector', () => {
+  const allModes = normalizePaymentModes(['full_payment', 'advance_cod', 'full_cod'], {
+    productType: 'physical_full_payment',
+    productCategory: 'ecommerce',
+  });
+  assert.deepEqual(allModes, ['full_payment', 'advance_cod', 'full_cod']);
+
+  // 1) full_payment
+  const full = computeOrderBreakdown({
+    productCategory: 'ecommerce',
+    productType: 'physical_full_payment',
+    paymentModes: allModes,
+    selectedPaymentMode: 'full_payment',
+    productPrice: 1000,
+    deliveryZone: 'inside_dhaka',
+    deliveryFees: { inside_dhaka: 60, sub_dhaka: 100, outside_dhaka: 150, free: 0 },
+  });
+  assert.equal(full.total_amount, 1060);
+  assert.equal(full.payable_amount, 1060);
+  assert.equal(full.cod_due, 0);
+  assert.equal(full.remaining_cod, 0);
+
+  // 2) advance_cod (fixed)
+  const advFixed = computeOrderBreakdown({
+    productCategory: 'ecommerce',
+    productType: 'physical_full_payment',
+    paymentModes: allModes,
+    selectedPaymentMode: 'advance_cod',
+    advanceType: 'fixed',
+    advanceValue: 200,
+    productPrice: 1000,
+    deliveryZone: 'inside_dhaka',
+    deliveryFees: { inside_dhaka: 60, sub_dhaka: 100, outside_dhaka: 150, free: 0 },
+  });
+  assert.equal(advFixed.total_amount, 1060);
+  assert.equal(advFixed.payable_amount, 200);
+  assert.equal(advFixed.cod_due, 860);
+  assert.equal(advFixed.remaining_cod, 860);
+
+  // 3) advance_cod (percent)
+  const advPct = computeOrderBreakdown({
+    productCategory: 'ecommerce',
+    productType: 'physical_full_payment',
+    paymentModes: allModes,
+    selectedPaymentMode: 'advance_cod',
+    advanceType: 'percent',
+    advanceValue: 25,
+    productPrice: 1000,
+    deliveryZone: 'free',
+    deliveryFees: { inside_dhaka: 60, sub_dhaka: 100, outside_dhaka: 150, free: 0 },
+  });
+  assert.equal(advPct.total_amount, 1000);
+  assert.equal(advPct.payable_amount, 250);
+  assert.equal(advPct.remaining_cod, 750);
+
+  // 4) full_cod
+  const cod = computeOrderBreakdown({
+    productCategory: 'ecommerce',
+    productType: 'physical_full_payment',
+    paymentModes: allModes,
+    selectedPaymentMode: 'full_cod',
+    productPrice: 1000,
+    deliveryZone: 'outside_dhaka',
+    deliveryFees: { inside_dhaka: 60, sub_dhaka: 100, outside_dhaka: 150, free: 0 },
+  });
+  assert.equal(cod.total_amount, 1150);
+  assert.equal(cod.payable_amount, 0);
+  assert.equal(cod.cod_due, 1150);
+  assert.equal(cod.remaining_cod, 1150);
+
+  // Advance validation bounds
+  assert.equal(resolveAdvanceAmount({ total: 1000, advanceType: 'fixed', advanceValue: 0 }).ok, false);
+  assert.equal(resolveAdvanceAmount({ total: 1000, advanceType: 'fixed', advanceValue: 1000 }).ok, false);
+  assert.equal(resolveAdvanceAmount({ total: 1000, advanceType: 'percent', advanceValue: 100 }).ok, false);
+  assert.equal(resolveAdvanceAmount({ total: 1000, advanceType: 'percent', advanceValue: 20 }).ok, true);
+
+  // Strictly block COD / advance_cod on digital & course items
+  assert.deepEqual(normalizePaymentModes(['full_payment', 'advance_cod', 'full_cod'], { productType: 'digital', productCategory: 'edtech' }), ['full_payment']);
+  assert.deepEqual(normalizePaymentModes(['full_cod'], { productType: 'physical_cod', productCategory: 'ecommerce', courseId: 'c101' }), ['full_payment']);
+
+  const badDigitalPaylink = validatePaylinkPayload(
+    { title: 'Course', payable_amount: 500, product_type: 'physical_cod', course_id: 'course1' },
+    { brandUniqueCode: BRAND },
+  );
+  assert.equal(badDigitalPaylink.ok, false);
+  assert.equal(badDigitalPaylink.error.code, 'cod_not_allowed_for_digital');
+
+  const badDigitalModes = validatePaylinkPayload(
+    { title: 'Ebook', payable_amount: 300, product_type: 'digital', payment_modes: ['full_payment', 'full_cod'] },
+    { brandUniqueCode: BRAND },
+  );
+  assert.equal(badDigitalModes.ok, false);
+  assert.equal(badDigitalModes.error.code, 'cod_not_allowed_for_digital');
+
+  // Courier parcel receives exact remaining_cod (0 stays 0!)
+  assert.equal(buildCourierParcel({ total_amount: 1060, remaining_cod: 0, cod_due: 0 }).cod_amount, 0);
+  assert.equal(buildCourierParcel({ total_amount: 1060, remaining_cod: 860, cod_due: 860 }).cod_amount, 860);
+  assert.equal(buildCourierParcel({ total_amount: 1150, remaining_cod: 1150, cod_due: 1150 }).cod_amount, 1150);
+
+  // Step 1 renders payment mode radios when >1 mode enabled
+  const step1Html = renderStep1Page({
+    paylink: {
+      link_id: 'pl_test1234',
+      title: 'Cotton Panjabi',
+      payable_amount: 1200,
+      currency: 'BDT',
+      product_type: 'physical_full_payment',
+      payment_modes: ['full_payment', 'advance_cod', 'full_cod'],
+      fields: [],
+    },
+    brand: { brandUniqueCode: BRAND, public: { name: 'Demo Shop' } },
+    signature: { sig: 'abc', ts: 123 },
+  });
+  assert.match(step1Html, /name="payment_mode" value="full_payment"/);
+  assert.match(step1Html, /name="payment_mode" value="advance_cod"/);
+  assert.match(step1Html, /name="payment_mode" value="full_cod"/);
+});

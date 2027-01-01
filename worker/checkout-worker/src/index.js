@@ -89,7 +89,7 @@ import {
   pushStoreRecord,
   storeSignatureText,
 } from './live-sync.js';
-import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown, isDigitalOrder } from './product.js';
+import { quotePaylink, normalizeDeliveryZone, roundMoney, computeOrderBreakdown, isDigitalOrder, isDigitalOrCourseItem, normalizePaymentModes } from './product.js';
 import { validateOrderItems } from '../../shared/productVariants.js';
 import {
   normalizeHostedPgwId,
@@ -393,9 +393,32 @@ async function handleInvoiceCreate(request, env) {
 
   // Server-side quote: browser totals/delivery fees are never trusted. A coupon is
   // re-read from KV and validated against the freshly computed subtotal.
+  const requestedModeRaw = sanitizeText(body.value.payment_mode, 32).toLowerCase();
+  const requestedMode = requestedModeRaw === 'full_advance' ? 'full_payment'
+    : requestedModeRaw === 'partial_advance' ? 'advance_cod'
+      : requestedModeRaw;
+  const isPaylinkDigital = isDigitalOrCourseItem({
+    productType: paylink.product_type,
+    productCategory: paylink.product_category,
+    courseId: paylink.course_id || '',
+    itemType: paylink.item_type || '',
+  });
+  if (isPaylinkDigital && (requestedMode === 'advance_cod' || requestedMode === 'full_cod')) {
+    return jsonError(400, 'cod_not_allowed_for_digital', 'Cash on Delivery and Advance COD are not allowed for digital or course products.');
+  }
+  const allowedModes = normalizePaymentModes(paylink.payment_modes, {
+    productType: paylink.product_type,
+    productCategory: paylink.product_category,
+    courseId: paylink.course_id || '',
+    itemType: paylink.item_type || '',
+  });
+  if (requestedMode && !allowedModes.includes(requestedMode)) {
+    return jsonError(400, 'payment_mode_not_enabled', 'The selected payment mode is not enabled for this product.');
+  }
+  const selectedPaymentMode = isPaylinkDigital ? 'full_payment' : (requestedMode || '');
   const hasCartItems = validatedOrderItems.length > 0;
   const effectiveProductPrice = hasCartItems ? itemsTotal : paylink.payable_amount;
-  const effectiveAdvanceAmount = paylink.product_type === 'physical_advance'
+  const effectiveAdvanceAmount = paylink.product_type === 'physical_advance' || selectedPaymentMode === 'advance_cod'
     ? (Number(paylink.advance_amount) > 0 ? Number(paylink.advance_amount) : paylink.payable_amount)
     : 0;
   const baseQuote = hasCartItems
@@ -405,11 +428,17 @@ async function handleInvoiceCreate(request, env) {
         productPrice: effectiveProductPrice,
         directAmount: effectiveProductPrice,
         advanceAmount: effectiveAdvanceAmount,
+        advanceType: paylink.advance_type || 'fixed',
+        advanceValue: Number(paylink.advance_value || 0),
+        paymentModes: allowedModes,
+        selectedPaymentMode,
+        courseId: paylink.course_id || '',
+        itemType: paylink.item_type || '',
         deliveryZone: deliveryZone || paylink.delivery_zone || '',
         deliveryFees: paylink.delivery_fees || brand?.deliveryFees,
         coupon: null,
       })
-    : quotePaylink({ paylink, deliveryZone, brand });
+    : quotePaylink({ paylink, deliveryZone, selectedPaymentMode, brand });
   let couponResult = { ok: false, coupon: null, error: '' };
   if (couponCode && paylink.coupon_enabled !== false) {
     couponResult = await readAndValidateCoupon(env.BRAND_KV, brandCode, couponCode, {
@@ -427,6 +456,12 @@ async function handleInvoiceCreate(request, env) {
         productPrice: effectiveProductPrice,
         directAmount: effectiveProductPrice,
         advanceAmount: effectiveAdvanceAmount,
+        advanceType: paylink.advance_type || 'fixed',
+        advanceValue: Number(paylink.advance_value || 0),
+        paymentModes: allowedModes,
+        selectedPaymentMode,
+        courseId: paylink.course_id || '',
+        itemType: paylink.item_type || '',
         deliveryZone: deliveryZone || paylink.delivery_zone || '',
         deliveryFees: paylink.delivery_fees || brand?.deliveryFees,
         coupon: couponResult.ok ? couponResult.coupon : null,
@@ -434,6 +469,7 @@ async function handleInvoiceCreate(request, env) {
     : quotePaylink({
         paylink,
         deliveryZone,
+        selectedPaymentMode,
         coupon: couponResult.ok ? couponResult.coupon : null,
         brand,
       });

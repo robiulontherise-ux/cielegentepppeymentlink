@@ -9,6 +9,10 @@ import { sanitizeText } from './html.js';
 import { safeUrl } from './http.js';
 import {
   PRODUCT_TYPES,
+  ECOMMERCE_PAYMENT_MODES,
+  isDigitalOrCourseItem,
+  normalizePaymentModes,
+  resolveAdvanceAmount,
   normalizeDeliveryFees,
   normalizeDeliveryZone,
   normalizeProductCategory,
@@ -166,10 +170,72 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
       ? { ...rawDeliveryFees, custom_zones: variantCfg.delivery_zones.custom_zones }
       : rawDeliveryFees,
   );
+  const itemTypeNorm = sanitizeText(body.item_type, 16).toLowerCase();
+  const courseIdNorm = sanitizeText(body.course_id, 60).toLowerCase();
+  const isDigitalItem = isDigitalOrCourseItem({
+    productType,
+    productCategory,
+    courseId: courseIdNorm,
+    itemType: itemTypeNorm,
+  });
+  const requestedRawModes = Array.isArray(body.payment_modes) ? body.payment_modes : null;
+  if (isDigitalItem && (productType === 'physical_cod' || productType === 'physical_advance')) {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: 'cod_not_allowed_for_digital',
+        message: 'Cash on Delivery and Advance COD are never allowed for digital or course products.',
+      },
+    };
+  }
+  if (isDigitalItem && requestedRawModes && requestedRawModes.some((m) => ['advance_cod', 'full_cod', 'partial_advance'].includes(String(m || '').trim().toLowerCase()))) {
+    return {
+      ok: false,
+      error: {
+        status: 400,
+        code: 'cod_not_allowed_for_digital',
+        message: 'Cash on Delivery and Advance COD are never allowed for digital or course products.',
+      },
+    };
+  }
+  const paymentModes = normalizePaymentModes(requestedRawModes, {
+    productType,
+    productCategory,
+    courseId: courseIdNorm,
+    itemType: itemTypeNorm,
+  }).filter((m) => ECOMMERCE_PAYMENT_MODES.includes(m));
+  const advanceTypeRaw = sanitizeText(body.advance_type ?? body.advanceType, 16).toLowerCase();
+  const advanceType = advanceTypeRaw === 'percent' ? 'percent' : 'fixed';
   const advanceAmountRaw = Number(body.advance_amount ?? body.advanceAmount ?? 0);
   const advanceAmount = Number.isFinite(advanceAmountRaw) && advanceAmountRaw >= 0
     ? Math.round(advanceAmountRaw * 100) / 100
     : 0;
+  const advanceValueRaw = Number(body.advance_value ?? body.advanceValue ?? 0);
+  const advanceValue = Number.isFinite(advanceValueRaw) && advanceValueRaw >= 0
+    ? Math.round(advanceValueRaw * 100) / 100
+    : 0;
+  if (!isDigitalItem && paymentModes.includes('advance_cod') && (advanceValue > 0 || advanceAmount > 0)) {
+    const checkTotal = baseAmount > 0 ? baseAmount : 0;
+    const advCheck = resolveAdvanceAmount({
+      total: checkTotal,
+      advanceType,
+      advanceValue: advanceValue > 0 ? advanceValue : advanceAmount,
+      advanceAmount,
+    });
+    if (!advCheck.ok) {
+      return {
+        ok: false,
+        error: {
+          status: 400,
+          code: advCheck.error,
+          message: advanceType === 'percent'
+            ? 'Advance percentage must be greater than 0 and less than 100.'
+            : 'Advance amount must be greater than 0 and less than total.',
+        },
+      };
+    }
+  }
   return {
     ok: true,
     paylink: {
@@ -180,9 +246,12 @@ export function validatePaylinkPayload(body, brand = {}, env = {}) {
       image_url: safeUrl(body.image_url ?? body.imageUrl),
       payable_amount: baseAmount,
       advance_amount: advanceAmount,
+      advance_type: advanceType,
+      advance_value: advanceValue > 0 ? advanceValue : (advanceType === 'fixed' && advanceAmount > 0 ? advanceAmount : 0),
+      payment_modes: paymentModes,
       currency,
       product_category: productCategory,
-      product_type: productType,
+      product_type: isDigitalItem ? 'digital' : productType,
       delivery_zone: deliveryZone,
       delivery_fees: deliveryFees,
       ...(hasVariantsInput ? {
@@ -272,6 +341,14 @@ export function publicPaylink(paylink) {
     course_id: paylink.course_id || '',
     success_url: paylink.success_url || '',
     ...(Number(paylink.advance_amount) > 0 ? { advance_amount: Number(paylink.advance_amount) } : {}),
+    ...(paylink.advance_type ? { advance_type: paylink.advance_type === 'percent' ? 'percent' : 'fixed' } : {}),
+    ...(Number(paylink.advance_value) > 0 ? { advance_value: Number(paylink.advance_value) } : {}),
+    payment_modes: normalizePaymentModes(paylink.payment_modes, {
+      productType: paylink.product_type,
+      productCategory: paylink.product_category,
+      courseId: paylink.course_id || '',
+      itemType: paylink.item_type || '',
+    }),
     ...(Array.isArray(paylink.variants) && paylink.variants.length > 0 ? {
       variants: paylink.variants,
       delivery_zones: paylink.delivery_zones || DEFAULT_VARIANT_DELIVERY_ZONES,

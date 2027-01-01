@@ -213,6 +213,8 @@ test('category slugs / serial helpers normalise safely', () => {
       stock: -1, out_of_stock: false, stock_blocked: false, low_stock: false,
       authenticity_type: '', authenticity_label: '',
       sync_to_social_agent: true,
+      is_private: false,
+      homepage_placement: 'below_grid',
     },
   );
   // A gadget summary always carries its authenticity label.

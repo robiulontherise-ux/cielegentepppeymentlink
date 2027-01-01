@@ -43,6 +43,8 @@ export interface Post {
   show_full_post?: boolean;
   show_as_landing?: boolean;
   is_custom_page?: boolean;
+  is_private?: boolean;
+  homepage_placement?: 'below_banner' | 'below_grid';
   product_type?: 'physical' | 'digital' | 'just_form' | 'gadget';
   product_category_tag?: string;
   payment_mode?: 'full_advance' | 'partial_advance' | 'full_cod';
@@ -238,6 +240,14 @@ export interface SiteSettings {
   category_mobile_max?: number;
   category_show_names_desktop?: boolean;
   category_show_names_mobile?: boolean;
+  ad_banners_enabled?: boolean;
+  ad_banners?: AdBanner[];
+  ad_banners_direction?: 'ltr' | 'rtl';
+  ad_banners_interval_sec?: 3 | 5 | 7 | 10;
+  ad_banners_pause_on_hover?: boolean;
+  featured_categories_enabled?: boolean;
+  featured_categories_title?: string;
+  featured_categories_auto_slide?: boolean;
   post_style?: 'seamless' | 'boxed';
   edtech_carousel?: boolean;
   primary_color: string;
@@ -275,4 +285,12 @@ export interface SiteSettings {
     url_or_page: string;
     is_external?: boolean;
   }>;
+}
+
+export interface AdBanner {
+  id: string;
+  image_url: string;
+  link_url?: string;
+  alt?: string;
+  order_index?: number;
 }

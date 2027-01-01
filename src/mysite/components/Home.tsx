@@ -1,7 +1,7 @@
-import React, { useMemo, useEffect, useRef } from 'react';
+import React, { useMemo, useEffect, useRef, useState } from 'react';
 import { Category, Post, SiteSettings } from '../types';
 import { 
-  BookOpen, ArrowRight, Filter, User
+  BookOpen, ArrowRight, Filter, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { AutoHeightIframe } from './AutoHeightIframe';
 
@@ -29,6 +29,80 @@ const Home: React.FC<HomeProps> = ({
   onOpenAuthModal,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const featTrackRef = useRef<HTMLDivElement>(null);
+  const [bannerIdx, setBannerIdx] = useState(0);
+  const [bannerPaused, setBannerPaused] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+
+  const safeHttpsOnly = (val?: string) => {
+    const raw = String(val || '').trim();
+    if (!raw) return '';
+    try {
+      const p = new URL(raw);
+      return p.protocol === 'https:' ? p.toString() : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const adBanners = useMemo(() => {
+    const raw = Array.isArray(siteSettings?.ad_banners) ? siteSettings!.ad_banners! : [];
+    return raw
+      .filter((b) => b && safeHttpsOnly(b.image_url))
+      .map((b, i) => ({
+        ...b,
+        image_url: safeHttpsOnly(b.image_url),
+        link_url: safeHttpsOnly(b.link_url),
+        order_index: Number.isFinite(Number(b.order_index)) && Number(b.order_index) >= 1 ? Number(b.order_index) : i + 1,
+      }))
+      .sort((a, b) => (a.order_index || 0) - (b.order_index || 0));
+  }, [siteSettings?.ad_banners]);
+
+  const showAdBanner = Boolean(
+    siteSettings?.ad_banners_enabled === true && adBanners.length > 0 && !activeCategory && !searchQuery,
+  );
+  const adBannerIntervalMs = ([3, 5, 7, 10].includes(Number(siteSettings?.ad_banners_interval_sec))
+    ? Number(siteSettings!.ad_banners_interval_sec)
+    : 5) * 1000;
+  const adBannerStep = siteSettings?.ad_banners_direction === 'rtl' ? -1 : 1;
+  const adBannerPauseHover = siteSettings?.ad_banners_pause_on_hover !== false;
+
+  useEffect(() => {
+    if (!showAdBanner || adBanners.length <= 1 || bannerPaused) return;
+    const timer = window.setInterval(() => {
+      setBannerIdx((prev) => ((prev + adBannerStep) % adBanners.length + adBanners.length) % adBanners.length);
+    }, adBannerIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [showAdBanner, adBanners.length, bannerPaused, adBannerIntervalMs, adBannerStep]);
+
+  useEffect(() => {
+    if (bannerIdx >= adBanners.length) setBannerIdx(0);
+  }, [adBanners.length, bannerIdx]);
+
+  const featuredCategories = useMemo(() => {
+    if (siteSettings?.featured_categories_enabled === false || activeCategory || searchQuery) return [];
+    return categories
+      .filter((c) => c && c.featured === true)
+      .slice()
+      .sort((a, b) => (Number(a.featured_order) || 99) - (Number(b.featured_order) || 99));
+  }, [categories, siteSettings?.featured_categories_enabled, activeCategory, searchQuery]);
+
+  const showFeaturedCats = siteSettings?.featured_categories_enabled !== false && featuredCategories.length > 0;
+  const featuredTitle = (siteSettings?.featured_categories_title || 'Featured Categories').trim() || 'Featured Categories';
+
+  useEffect(() => {
+    if (!showFeaturedCats || siteSettings?.featured_categories_auto_slide !== true) return;
+    const timer = window.setInterval(() => {
+      const el = featTrackRef.current;
+      if (!el) return;
+      if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
+      } else {
+        el.scrollBy({ left: 160, behavior: 'smooth' });
+      }
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [showFeaturedCats, siteSettings?.featured_categories_auto_slide]);
 
   useEffect(() => {
     const handleMessage = (e: MessageEvent) => {
@@ -42,6 +116,21 @@ const Home: React.FC<HomeProps> = ({
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
+
+  const publicHomePages = useMemo(() => {
+    if (activeCategory || searchQuery) return [];
+    return posts.filter((post) => (
+      post.is_custom_page === true
+      && post.status !== 'draft'
+      && post.is_hidden !== true
+      && post.is_private !== true
+      && post.show_as_landing !== true
+      && post.show_on_home !== false
+    ));
+  }, [posts, activeCategory, searchQuery]);
+
+  const pagesBelowBanner = publicHomePages.filter((p) => p.homepage_placement === 'below_banner');
+  const pagesBelowGrid = publicHomePages.filter((p) => p.homepage_placement !== 'below_banner');
 
   const filteredPosts = useMemo(() => {
     return posts
@@ -64,9 +153,175 @@ const Home: React.FC<HomeProps> = ({
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   }, [posts, activeCategory, searchQuery]);
 
+  const renderHomePageCards = (list: Post[]) => {
+    if (list.length === 0) return null;
+    return (
+      <section className="grid gap-4">
+        {list.map((pg) => (
+          <button
+            key={pg.id}
+            type="button"
+            onClick={() => onSelectPost(pg)}
+            className="w-full text-left p-5 rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition-colors"
+          >
+            <h3 className="text-base sm:text-lg font-bold text-white">{pg.title || pg.slug}</h3>
+            {pg.summary && <p className="text-sm text-slate-400 mt-1 line-clamp-2">{pg.summary}</p>}
+          </button>
+        ))}
+      </section>
+    );
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <main className="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-8 sm:space-y-10">
+        {/* 1. Unlimited 16:9 Ad Banner Slider (Directly Below Category Bar) */}
+        {showAdBanner && (
+          <section
+            aria-label="Promotional Banners"
+            onMouseEnter={() => { if (adBannerPauseHover) setBannerPaused(true); }}
+            onMouseLeave={() => { if (adBannerPauseHover) setBannerPaused(false); }}
+            onTouchStart={(e) => { touchStartXRef.current = e.touches[0].clientX; }}
+            onTouchEnd={(e) => {
+              if (touchStartXRef.current === null || adBanners.length <= 1) return;
+              const dx = e.changedTouches[0].clientX - touchStartXRef.current;
+              touchStartXRef.current = null;
+              if (Math.abs(dx) > 40) {
+                const delta = dx < 0 ? 1 : -1;
+                setBannerIdx((prev) => ((prev + delta) % adBanners.length + adBanners.length) % adBanners.length);
+              }
+            }}
+            className="relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-900 border border-slate-800"
+          >
+            <div
+              className="flex w-full h-full transition-transform duration-500 ease-out"
+              style={{ transform: `translateX(-${bannerIdx * 100}%)` }}
+            >
+              {adBanners.map((banner, idx) => {
+                const img = (
+                  <img
+                    src={banner.image_url}
+                    alt={banner.alt || `Banner ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                  />
+                );
+                return banner.link_url ? (
+                  <a
+                    key={banner.id || idx}
+                    href={banner.link_url}
+                    rel="noopener noreferrer"
+                    className="w-full h-full shrink-0 block"
+                  >
+                    {img}
+                  </a>
+                ) : (
+                  <div key={banner.id || idx} className="w-full h-full shrink-0">
+                    {img}
+                  </div>
+                );
+              })}
+            </div>
+            {adBanners.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous banner"
+                  onClick={() => setBannerIdx((prev) => (prev - 1 + adBanners.length) % adBanners.length)}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/50 hover:bg-black/75 border border-white/25 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next banner"
+                  onClick={() => setBannerIdx((prev) => (prev + 1) % adBanners.length)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-black/50 hover:bg-black/75 border border-white/25 text-white flex items-center justify-center transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+                <div className="absolute inset-x-0 bottom-3 flex items-center justify-center gap-2">
+                  {adBanners.map((b, idx) => (
+                    <button
+                      key={b.id || idx}
+                      type="button"
+                      aria-label={`Go to banner ${idx + 1}`}
+                      onClick={() => setBannerIdx(idx)}
+                      className={`w-2 h-2 rounded-full transition-transform ${idx === bannerIdx ? 'bg-white scale-125' : 'bg-white/45'}`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+        )}
+
+        {/* 2. Featured Categories Carousel (Below Ad Banner, Above Product Grid) */}
+        {showFeaturedCats && (
+          <section aria-label={featuredTitle} className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg sm:text-xl font-bold text-white">{featuredTitle}</h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Scroll featured categories left"
+                  onClick={() => featTrackRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+                  className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 flex items-center justify-center"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Scroll featured categories right"
+                  onClick={() => featTrackRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                  className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 flex items-center justify-center"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div
+              ref={featTrackRef}
+              className="flex gap-3 overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1"
+            >
+              {featuredCategories.map((cat) => {
+                const img = cat.featured_image || cat.icon_image || '';
+                const textSizeCls = cat.featured_text_size === 'small'
+                  ? 'text-xs'
+                  : cat.featured_text_size === 'large'
+                    ? 'text-base'
+                    : 'text-sm';
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => onSelectCategory(cat.id)}
+                    className="shrink-0 w-[116px] snap-start flex flex-col items-center gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition-all text-center"
+                  >
+                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-800 flex items-center justify-center text-2xl">
+                      {img ? (
+                        <img src={img} alt={cat.name} className="w-full h-full object-cover" loading="lazy" />
+                      ) : (
+                        <span>{cat.icon_name || cat.name.charAt(0).toUpperCase()}</span>
+                      )}
+                    </div>
+                    {cat.featured_show_name !== false && (
+                      <span
+                        className={`${textSizeCls} ${cat.featured_text_bold ? 'font-bold' : 'font-medium'} truncate max-w-full text-slate-100`}
+                        style={cat.featured_text_color ? { color: cat.featured_text_color } : undefined}
+                      >
+                        {cat.name}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 3. Public Pages Placed Below Ad Banner */}
+        {renderHomePageCards(pagesBelowBanner)}
         
         {/* Optional Default Home / Hero Section */}
         {siteSettings?.show_default_home && !activeCategory && !searchQuery && (
@@ -270,6 +525,9 @@ const Home: React.FC<HomeProps> = ({
             })()}
           </div>
         )}
+
+        {/* 4. Public Pages Placed Below Products Grid */}
+        {renderHomePageCards(pagesBelowGrid)}
       </main>
     </div>
   );

@@ -175,6 +175,80 @@ export function couponDiscountFor(coupon, subtotal) {
 }
 
 
+export const ECOMMERCE_PAYMENT_MODES = Object.freeze([
+  'full_payment',
+  'advance_cod',
+  'full_cod',
+]);
+
+export function isDigitalOrCourseItem({ productType = '', productCategory = '', courseId = '', itemType = '' } = {}) {
+  const type = String(productType || '').trim().toLowerCase();
+  const cat = String(productCategory || '').trim().toLowerCase();
+  const item = String(itemType || '').trim().toLowerCase();
+  if (type === 'digital' || type.startsWith('digital_') || type === 'course' || type.startsWith('course_')) return true;
+  if (item === 'course' || item === 'digital') return true;
+  if (String(courseId || '').trim()) return true;
+  if (cat === 'edtech' && !type.startsWith('physical_')) return true;
+  return false;
+}
+
+export function legacyTypeToPaymentMode(productType = '') {
+  const type = String(productType || '').trim().toLowerCase();
+  if (type === 'physical_cod') return 'full_cod';
+  if (type === 'physical_advance') return 'advance_cod';
+  return 'full_payment';
+}
+
+export function paymentModeToProductType(mode = '', isDigital = false) {
+  if (isDigital) return 'digital';
+  const m = String(mode || '').trim().toLowerCase();
+  if (m === 'full_cod') return 'physical_cod';
+  if (m === 'advance_cod') return 'physical_advance';
+  return 'physical_full_payment';
+}
+
+export function normalizePaymentModes(rawModes, { productType = 'digital', productCategory = 'ecommerce', courseId = '', itemType = '' } = {}) {
+  if (isDigitalOrCourseItem({ productType, productCategory, courseId, itemType })) {
+    return ['full_payment'];
+  }
+  if (Array.isArray(rawModes) && rawModes.length > 0) {
+    const out = [];
+    for (const entry of rawModes) {
+      const m = String(entry || '').trim().toLowerCase();
+      const mapped = m === 'full_advance' ? 'full_payment'
+        : m === 'partial_advance' ? 'advance_cod'
+          : m;
+      if (ECOMMERCE_PAYMENT_MODES.includes(mapped) && !out.includes(mapped)) out.push(mapped);
+    }
+    if (out.length > 0) return out;
+  }
+  return [legacyTypeToPaymentMode(productType)];
+}
+
+export function resolveAdvanceAmount({ total = 0, advanceType = 'fixed', advanceValue = 0, advanceAmount = 0 } = {}) {
+  const net = roundMoney(total);
+  const mode = String(advanceType || 'fixed').trim().toLowerCase() === 'percent' ? 'percent' : 'fixed';
+  const rawVal = Number(advanceValue) > 0 ? Number(advanceValue) : Number(advanceAmount || 0);
+  if (!Number.isFinite(rawVal) || rawVal <= 0) {
+    return { ok: false, amount: 0, error: 'advance_must_be_positive', advance_type: mode };
+  }
+  if (mode === 'percent') {
+    if (rawVal >= 100) {
+      return { ok: false, amount: 0, error: 'advance_percent_must_be_less_than_100', advance_type: mode };
+    }
+    const calc = roundMoney((net * rawVal) / 100);
+    if (net > 0 && (calc <= 0 || calc >= net)) {
+      return { ok: false, amount: calc, error: 'advance_must_be_between_0_and_total', advance_type: mode };
+    }
+    return { ok: true, amount: calc, error: '', advance_type: mode };
+  }
+  const fixed = roundMoney(rawVal);
+  if (net > 0 && fixed >= net) {
+    return { ok: false, amount: fixed, error: 'advance_must_be_less_than_total', advance_type: mode };
+  }
+  return { ok: true, amount: fixed, error: '', advance_type: mode };
+}
+
 // The single source of truth for every amount shown to a customer or signed
 // into a checkout URL. `directAmount` keeps the paylink behaviour (the merchant
 // already chose the amount the customer pays now).
@@ -187,13 +261,39 @@ export function computeOrderBreakdown({
   deliveryFees = DEFAULT_DELIVERY_FEES,
   customZones = null,
   advanceAmount = 0,
+  advanceType = 'fixed',
+  advanceValue = 0,
+  paymentModes = null,
+  selectedPaymentMode = '',
+  courseId = '',
+  itemType = '',
   directAmount = null,
   coupon = null,
 } = {}) {
   const category = normalizeProductCategory(productCategory);
-  const type = normalizeProductType(productType);
+  const rawType = normalizeProductType(productType);
+  const isDigital = isDigitalOrCourseItem({ productType: rawType, productCategory: category, courseId, itemType });
+  const allowedModes = normalizePaymentModes(paymentModes, {
+    productType: rawType,
+    productCategory: category,
+    courseId,
+    itemType,
+  });
+  const requestedModeRaw = String(selectedPaymentMode || '').trim().toLowerCase();
+  const normalizedRequested = requestedModeRaw === 'full_advance' ? 'full_payment'
+    : requestedModeRaw === 'partial_advance' ? 'advance_cod'
+      : requestedModeRaw;
+  const activeMode = isDigital
+    ? 'full_payment'
+    : (normalizedRequested && allowedModes.includes(normalizedRequested)
+        ? normalizedRequested
+        : (allowedModes.length > 0 ? allowedModes[0] : legacyTypeToPaymentMode(rawType)));
+  const type = isDigital
+    ? 'digital'
+    : (normalizedRequested && allowedModes.includes(normalizedRequested)
+        ? paymentModeToProductType(activeMode, false)
+        : rawType);
   const price = roundMoney(productPrice || 0);
-  const isDigital = type === 'digital';
   const resolvedCustomZones = normalizeCustomZones(customZones !== null ? customZones : deliveryFees?.custom_zones);
   const zone = isDigital ? '' : normalizeDeliveryZone(deliveryZone, resolvedCustomZones);
   const fee = deliveryFeeFor({ productType: type, deliveryZone: zone, deliveryFees, customZones: resolvedCustomZones, courierCharge });
@@ -213,7 +313,13 @@ export function computeOrderBreakdown({
     total = payable;
     codDue = 0;
   } else if (type === 'physical_advance') {
-    const advance = roundMoney(advanceAmount ?? directAmount ?? 0);
+    const hasTypedAdv = Number(advanceValue) > 0;
+    const advResolved = hasTypedAdv
+      ? resolveAdvanceAmount({ total: net, advanceType, advanceValue, advanceAmount })
+      : null;
+    const advance = advResolved && advResolved.ok
+      ? advResolved.amount
+      : roundMoney(advanceAmount ?? directAmount ?? 0);
     payable = roundMoney(Math.min(Math.max(advance, 0), net));
     codDue = roundMoney(net - payable);
   } else if (type === 'physical_full_payment') {
@@ -246,6 +352,8 @@ export function computeOrderBreakdown({
   return {
     product_category: category,
     product_type: type,
+    payment_mode: activeMode,
+    payment_modes: allowedModes,
     product_price: price,
     delivery_zone: zone,
     delivery_zone_label: zoneLabel,
@@ -258,6 +366,7 @@ export function computeOrderBreakdown({
     total_amount: total,
     payable_amount: payable,
     cod_due: codDue,
+    remaining_cod: codDue,
     requires_payment: payable > 0,
     lines,
   };

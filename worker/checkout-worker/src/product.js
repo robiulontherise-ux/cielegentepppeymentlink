@@ -8,12 +8,18 @@ export {
   PRODUCT_CATEGORY_LABELS,
   PRODUCT_TYPES,
   PRODUCT_TYPE_LABELS,
+  ECOMMERCE_PAYMENT_MODES,
   DELIVERY_ZONES,
   DELIVERY_ZONE_LABELS,
   DEFAULT_DELIVERY_FEES,
   roundMoney,
   normalizeProductCategory,
   normalizeProductType,
+  isDigitalOrCourseItem,
+  normalizePaymentModes,
+  legacyTypeToPaymentMode,
+  paymentModeToProductType,
+  resolveAdvanceAmount,
   normalizeDeliveryZone,
   normalizeDeliveryFees,
   deliveryFeeFor,
@@ -45,29 +51,39 @@ export function isDigitalOrder(record) {
 export function describePayable({ productType, payableAmount }) {
   const amount = roundMoney(payableAmount);
   if (normalizeProductType(productType) === 'physical_cod' || amount <= 0) {
-    return { payable: 0, cod_due: null, requires_payment: false, note: 'No online payment is required for this order.' };
+    return { payable: 0, cod_due: null, remaining_cod: null, requires_payment: false, note: 'No online payment is required for this order.' };
   }
   if (normalizeProductType(productType) === 'physical_advance') {
     return {
       payable: amount,
       cod_due: null,
+      remaining_cod: null,
       requires_payment: true,
       note: 'This is the advance payment; the remaining amount is due on delivery (COD).',
     };
   }
-  return { payable: amount, cod_due: 0, requires_payment: true, note: '' };
+  return { payable: amount, cod_due: 0, remaining_cod: 0, requires_payment: true, note: '' };
 }
 
-// Paylink quote: the merchant's amount is the product price and, for
-// physical_advance, also the advance the customer pays now.
-export function quotePaylink({ paylink, deliveryZone = '', coupon = null, brand = {} }) {
+// Paylink quote: supports multi-mode E-commerce payment options (full_payment,
+// advance_cod, full_cod) with fixed/% advance and strictly forces full_payment on
+// digital / course items.
+export function quotePaylink({ paylink, deliveryZone = '', selectedPaymentMode = '', coupon = null, brand = {} }) {
   const productType = normalizeProductType(paylink?.product_type);
+  const advanceType = paylink?.advance_type === 'percent' ? 'percent' : 'fixed';
+  const advanceValue = Number(paylink?.advance_value || 0);
   return computeOrderBreakdown({
     productCategory: paylink?.product_category,
     productType,
     productPrice: paylink?.payable_amount,
     directAmount: paylink?.payable_amount,
-    advanceAmount: paylink?.payable_amount,
+    advanceAmount: Number(paylink?.advance_amount) > 0 ? Number(paylink.advance_amount) : paylink?.payable_amount,
+    advanceType,
+    advanceValue,
+    paymentModes: paylink?.payment_modes,
+    selectedPaymentMode,
+    courseId: paylink?.course_id || '',
+    itemType: paylink?.item_type || '',
     deliveryZone: deliveryZone || paylink?.delivery_zone || '',
     deliveryFees: paylink?.delivery_fees || brand?.deliveryFees,
     coupon,

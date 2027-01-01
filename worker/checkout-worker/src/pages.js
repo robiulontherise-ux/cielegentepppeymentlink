@@ -344,6 +344,20 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
          ${customZoneOptions}
        </select>`
     : '';
+  const enabledModes = Array.isArray(paylink.payment_modes) && paylink.product_type !== 'digital'
+    ? paylink.payment_modes.filter((m) => ['full_payment', 'advance_cod', 'full_cod'].includes(m))
+    : [];
+  const MODE_LABELS = {
+    full_payment: 'Full Payment (100% Online)',
+    advance_cod: 'Advance + Cash on Delivery',
+    full_cod: 'Full Cash on Delivery (0% Online)',
+  };
+  const paymentModeHtml = enabledModes.length > 1
+    ? `<fieldset class="payment-modes" style="border:1px solid rgba(255,255,255,.14);border-radius:.65rem;padding:.65rem .8rem;margin:.6rem 0">
+         <legend style="font-size:.82rem;opacity:.85;padding:0 .3rem">Payment Mode</legend>
+         ${enabledModes.map((mode, idx) => `<label style="display:flex;align-items:center;gap:.45rem;margin:.28rem 0;cursor:pointer;font-weight:500"><input type="radio" name="payment_mode" value="${escapeHtml(mode)}"${idx === 0 ? ' checked' : ''} style="width:auto;margin:0" /><span>${escapeHtml(MODE_LABELS[mode] || mode)}</span></label>`).join('')}
+       </fieldset>`
+    : '';
   const data = {
     step: 1,
     initial_step: 'info',
@@ -372,6 +386,7 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
       <div class="amount">${money(paylink.currency, effectiveAmount)}</div>
       <form id="sa-form" novalidate>
         ${zoneHtml}
+        ${paymentModeHtml}
         ${fields.map(renderField).join('')}
         <input type="hidden" name="ref" value="${escapeHtml(ref || '')}" />
         <button id="sa-submit" class="primary" type="submit">Checkout</button>
@@ -404,6 +419,7 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
           button.disabled = true;
           error.hidden = true;
           var zoneEl = document.getElementById('sa-step1-zone');
+          var modeEl = form.querySelector('input[name="payment_mode"]:checked');
           var payload = {
             brand_unique_code: data.brand.brand_unique_code,
             link_id: data.paylink.link_id,
@@ -413,6 +429,7 @@ export function renderStep1Page({ paylink, brand, signature, ref, login, custome
             customer_token: token,
             sctx: sctx,
             delivery_zone: zoneEl ? zoneEl.value : (data.prefill_zone || ''),
+            ...(modeEl ? { payment_mode: modeEl.value } : {}),
             fields: values
           };
           if (Array.isArray(data.prefill_items) && data.prefill_items.length) {

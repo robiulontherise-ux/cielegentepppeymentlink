@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"adBannersEnabled":false,"adBanners":[],"adBannersDirection":"ltr","adBannersIntervalSec":5,"adBannersPauseOnHover":true,"featuredCategoriesEnabled":true,"featuredCategoriesTitle":"Featured Categories","featuredCategoriesAutoSlide":false,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function safeReportUrl(invoice) {\n    var data = invoice || {};\n    var explicit = String(data.report_url || '').trim();\n    if (explicit) {\n      if (/^https:\\/\\//i.test(explicit)) return explicit;\n      if (/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?\\//i.test(explicit)) return explicit;\n    }\n    var inv = String(data.invoice_no || data.invoice_id || '').trim();\n    if (/^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$/.test(inv)) {\n      return 'https://socialagent.site/report?invoice=' + encodeURIComponent(inv);\n    }\n    return 'https://socialagent.site/report';\n  }\n  function escapePdfUri(url) {\n    return ascii(url).replace(/[\\s()\\\\]/g, function (ch) {\n      if (ch === '\\\\') return '\\\\\\\\';\n      if (ch === '(') return '\\\\(';\n      if (ch === ')') return '\\\\)';\n      return '';\n    });\n  }\n  function buildPdf(lines, reportLinkUrl) {\n    var linkLabel = 'Report an Issue / Live Support';\n    var startX = 50;\n    var startY = 800;\n    var lineHeight = 15;\n    var content = 'BT /F1 11 Tf ' + startX + ' ' + startY + ' Td ' + lineHeight + ' TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var hasLink = typeof reportLinkUrl === 'string' && /^https?:\\/\\//i.test(reportLinkUrl);\n    var annotObj = '';\n    if (hasLink) {\n      var linkY = Math.max(40, startY - (lines.length + 1) * lineHeight);\n      var linkW = 240;\n      content += '\\n0.05 0.45 0.65 rg BT /F1 11 Tf ' + startX + ' ' + linkY + ' Td (' + escapeText(linkLabel) + ') Tj ET';\n      content += '\\n0.05 0.45 0.65 RG 0.7 w ' + startX + ' ' + (linkY - 2) + ' m ' + (startX + 165) + ' ' + (linkY - 2) + ' l S';\n      content += '\\n0 g BT /F1 9 Tf ' + startX + ' ' + (linkY - 14) + ' Td (' + escapeText(reportLinkUrl) + ') Tj ET';\n      annotObj = '<< /Type /Annot /Subtype /Link /Rect [' + startX + ' ' + (linkY - 4) + ' ' + (startX + linkW) + ' ' + (linkY + 12) + '] /Border [0 0 0] /A << /Type /Action /S /URI /URI (' + escapePdfUri(reportLinkUrl) + ') >> >>';\n    }\n    var pageObj = hasLink\n      ? '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>'\n      : '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      pageObj,\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    if (hasLink) objects.push(annotObj);\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function isVerifiedInvoice(data) {\n    var d = data || {};\n    var status = String(d.status || '').trim().toLowerCase();\n    if (status === 'paid' || status === 'verified' || status === 'completed' || status === 'free_grant') return true;\n    if (d.free_grant === true || (d.meta && d.meta.free_grant && d.meta.free_grant.active === true)) return true;\n    var payable = Number(d.payable_amount !== undefined ? d.payable_amount : d.amount);\n    if ((status === 'confirmed' || status === 'active' || status === 'free') && isFinite(payable) && payable <= 0) return true;\n    return false;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var verified = isVerifiedInvoice(data);\n    var displayStatus = verified ? String(data.status || 'PAID').toUpperCase() : 'UNPAID';\n    var lines = [\n      verified ? 'INVOICE / PAID RECEIPT' : 'INVOICE (UNPAID)',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + displayStatus,\n      'Date: ' + (verified ? (data.paid_at || data.created_at || '') : (data.created_at || '')),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n    ];\n    if (Array.isArray(data.order_items) && data.order_items.length) {\n      lines.push('Items:');\n      for (var i = 0; i < data.order_items.length; i += 1) {\n        var it = data.order_items[i] || {};\n        var sz = it.size ? (' (' + it.size + ')') : '';\n        var qty = Number(it.qty) || 1;\n        var price = Number(it.unit_price) || 0;\n        var lineTotal = Number(it.line_total);\n        if (!isFinite(lineTotal)) lineTotal = price * qty;\n        lines.push(' - ' + (it.variant_label || it.label || it.variant_id || 'Item') + sz + ' x' + qty + ' = ' + money(data.currency, lineTotal));\n      }\n      lines.push('');\n    }\n    var deliveryLabel = data.delivery_zone ? ('Delivery (' + String(data.delivery_zone).replace(/_/g, ' ') + '): ') : 'Delivery fee: ';\n    lines.push(\n      'Product price: ' + money(data.currency, data.product_price),\n      deliveryLabel + money(data.currency, data.delivery_charge || data.delivery_fee || data.courier_charge),\n    );\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.advance_amount) > 0) {\n      lines.push('Advance paid: ' + money(data.currency, data.advance_amount));\n    }\n    var codDue = Number(data.cod_due);\n    if (!isFinite(codDue) || codDue <= 0) {\n      lines.push('COD Due: ' + money(data.currency, 0) + (verified ? ' (Prepaid)' : ''));\n    } else {\n      lines.push('Due on delivery (COD): ' + money(data.currency, codDue));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    if (data.customer_address) lines.push('Address: ' + data.customer_address);\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saIsInvoiceVerified = isVerifiedInvoice;\n  window.saBuildInvoicePdfString = function (invoice) {\n    var data = invoice || {};\n    return buildPdf(invoiceLines(data), safeReportUrl(data));\n  };\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    if (!isVerifiedInvoice(data)) {\n      return false;\n    }\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([window.saBuildInvoicePdfString(data)], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n    return true;\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -467,6 +467,34 @@ function getThemeDesign(env) {
     categoryMobileMax: (function(v){ var n = Math.trunc(Number(v)); return Number.isFinite(n) && v !== '' && v !== undefined && v !== null ? Math.max(0, Math.min(4, n)) : 3; })(d.categoryMobileMax ?? d.category_mobile_max),
     categoryShowNamesDesktop: parseBool(d.categoryShowNamesDesktop ?? d.category_show_names_desktop, true),
     categoryShowNamesMobile: parseBool(d.categoryShowNamesMobile ?? d.category_show_names_mobile, true),
+    adBannersEnabled: parseBool(d.adBannersEnabled ?? d.ad_banners_enabled, false),
+    adBanners: (function(arr){
+      if (!Array.isArray(arr)) return [];
+      var out = [];
+      for (var i = 0; i < arr.length; i++) {
+        var r = arr[i];
+        if (!r || typeof r !== 'object') continue;
+        var img = '';
+        try { var p = new URL(String(r.image_url ?? r.imageUrl ?? '').trim()); if (p.protocol === 'https:') img = p.toString().slice(0, 500); } catch(e) {}
+        if (!img) continue;
+        var lnk = '';
+        try { var q = new URL(String(r.link_url ?? r.linkUrl ?? '').trim()); if (q.protocol === 'https:') lnk = q.toString().slice(0, 500); } catch(e) {}
+        out.push({
+          id: String(r.id || ('banner_' + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || ('banner_' + (i + 1)),
+          image_url: img,
+          link_url: lnk,
+          alt: String(r.alt || '').trim().slice(0, 120),
+          order_index: Number.isFinite(Number(r.order_index ?? r.order)) && Number(r.order_index ?? r.order) >= 1 ? Math.trunc(Number(r.order_index ?? r.order)) : (i + 1),
+        });
+      }
+      return out.sort(function(a, b){ return a.order_index - b.order_index; });
+    })(d.adBanners ?? d.ad_banners),
+    adBannersDirection: (function(v){ var s = String(v || 'ltr').trim().toLowerCase(); return (s === 'rtl' || s === 'right-to-left' || s === 'right') ? 'rtl' : 'ltr'; })(d.adBannersDirection ?? d.ad_banners_direction),
+    adBannersIntervalSec: (function(v){ var n = Math.trunc(Number(v)); return [3, 5, 7, 10].includes(n) ? n : 5; })(d.adBannersIntervalSec ?? d.ad_banners_interval_sec),
+    adBannersPauseOnHover: parseBool(d.adBannersPauseOnHover ?? d.ad_banners_pause_on_hover, true),
+    featuredCategoriesEnabled: parseBool(d.featuredCategoriesEnabled ?? d.featured_categories_enabled, true),
+    featuredCategoriesTitle: String(d.featuredCategoriesTitle ?? d.featured_categories_title ?? 'Featured Categories').trim().slice(0, 80) || 'Featured Categories',
+    featuredCategoriesAutoSlide: parseBool(d.featuredCategoriesAutoSlide ?? d.featured_categories_auto_slide, false),
     postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     edtechCarousel: parseBool(d.edtechCarousel ?? d.edtech_carousel, false),
     footerNote: d.footerNote || '',
@@ -741,6 +769,7 @@ function sortPosts(posts) {
 function publicPosts(posts) {
   return sortPosts(posts).filter((post) => (
     post
+    && !(post.is_custom_page === true && (post.isHidden === true || post.is_private === true))
     && !(post.isHidden === true && post.is_custom_page !== false)
     && String(post.status || 'published').toLowerCase() !== 'draft'
     && post.show_on_home !== false
@@ -1307,6 +1336,30 @@ function renderLayout(options) {
     + '.hide-dt{display:none}'
     + '@media (min-width:641px){.hide-mb{display:inline}.cat-mob-overflow{display:block}}'
     + '@media (max-width:640px){.hide-dt{display:inline}.hide-mb{display:none}.cat-drawer-btn{display:inline-flex}.cat-arrow,.cat-drop{display:none!important}.cat-mob-overflow{display:none}.cat-bar-shell.mob-zero .cat-scroll-wrap{display:none}}'
+    + '.ad-banner-shell{position:relative;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:var(--radius-card);background:rgba(255,255,255,.04);margin-bottom:22px}'
+    + '.ad-banner-track{display:flex;width:100%;height:100%;transition:transform .45s cubic-bezier(.22,.61,.36,1)}'
+    + '.ad-banner-slide{flex:0 0 100%;width:100%;height:100%;display:block}'
+    + '.ad-banner-slide img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.ad-banner-btn{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.48);color:#fff;font-size:1.35rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;z-index:4}'
+    + '.ad-banner-btn:hover{background:rgba(0,0,0,.72)}'
+    + '.ad-banner-prev{left:12px}.ad-banner-next{right:12px}'
+    + '.ad-banner-dots{position:absolute;left:0;right:0;bottom:10px;display:flex;justify-content:center;gap:7px;z-index:4}'
+    + '.ad-banner-dot{width:8px;height:8px;border-radius:999px;border:0;padding:0;background:rgba(255,255,255,.45);cursor:pointer;transition:transform .2s ease,background .2s ease}'
+    + '.ad-banner-dot.active{background:#fff;transform:scale(1.25)}'
+    + '.feat-cats{margin-bottom:24px;position:relative}'
+    + '.feat-cats-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}'
+    + '.feat-cats-head h2{margin:0;font-size:1.15rem;font-weight:700}'
+    + '.feat-cats-arrows{display:flex;gap:6px}'
+    + '.feat-cats-track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0}'
+    + '.feat-cats-track::-webkit-scrollbar{display:none}'
+    + '.feat-cat-card{flex:0 0 auto;width:118px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 8px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
+    + '.feat-cat-card:hover{border-color:var(--primary);transform:translateY(-2px)}'
+    + '.feat-cat-media{width:64px;height:64px;border-radius:12px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:1.65rem}'
+    + '.feat-cat-media img{width:100%;height:100%;object-fit:cover;display:block}'
+    + '.feat-cat-name{line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+    + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
+    + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
+    + '.home-page-card:hover{border-color:var(--primary)}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
@@ -4010,8 +4063,90 @@ async function handleSiteRequest(request, env, ctx) {
         ? '/api/nc/v1/posts?category=' + encodeURIComponent(selectedCat)
         : '/api/nc/v1/posts';
       const postsRes = await fetchMiddleData(env, postsPath, ctx);
-      let posts = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
+      const isHomeRoot = url.pathname === '/' && !selectedCat && !isShop;
+      const allPublicFeed = publicPosts(postsRes && postsRes.posts ? postsRes.posts : []);
+      const publicHomePages = isHomeRoot
+        ? allPublicFeed.filter((p) => p.is_custom_page === true && p.isHidden !== true && p.is_private !== true && p.show_as_landing !== true && p.show_on_home !== false)
+        : [];
+      const pagesBelowBanner = publicHomePages.filter((p) => p.homepage_placement === 'below_banner');
+      const pagesBelowGrid = publicHomePages.filter((p) => p.homepage_placement !== 'below_banner');
+      let posts = allPublicFeed.filter((p) => p.is_custom_page !== true);
       if (isShop) posts = posts.filter((post) => ['physical', 'digital', 'course', 'just_form'].indexOf(postType(post)) !== -1);
+
+      const adBanners = Array.isArray(design.adBanners) ? design.adBanners.filter((b) => b && /^https:\/\//i.test(String(b.image_url || ''))) : [];
+      const adDir = design.adBannersDirection === 'rtl' ? 'rtl' : 'ltr';
+      const adIntervalMs = ([3, 5, 7, 10].includes(Number(design.adBannersIntervalSec)) ? Number(design.adBannersIntervalSec) : 5) * 1000;
+      const adPauseHover = design.adBannersPauseOnHover !== false;
+      const adBannerHtml = (isHomeRoot && design.adBannersEnabled === true && adBanners.length > 0)
+        ? '<section class="ad-banner-shell" id="ncAdBanner" data-dir="' + adDir + '" data-interval="' + adIntervalMs + '" data-pause="' + (adPauseHover ? '1' : '0') + '" aria-label="Promotional Banners">'
+          + '<div class="ad-banner-track" id="ncAdTrack">'
+          + adBanners.map((b, idx) => {
+            const img = '<img src="' + escHtml(b.image_url) + '" alt="' + escHtml(b.alt || ('Banner ' + (idx + 1))) + '" loading="' + (idx === 0 ? 'eager' : 'lazy') + '" />';
+            return (b.link_url && /^https:\/\//i.test(b.link_url))
+              ? '<a class="ad-banner-slide" href="' + escHtml(b.link_url) + '" rel="noopener noreferrer">' + img + '</a>'
+              : '<div class="ad-banner-slide">' + img + '</div>';
+          }).join('')
+          + '</div>'
+          + (adBanners.length > 1
+            ? '<button type="button" class="ad-banner-btn ad-banner-prev" id="ncAdPrev" aria-label="Previous banner">&#8249;</button>'
+              + '<button type="button" class="ad-banner-btn ad-banner-next" id="ncAdNext" aria-label="Next banner">&#8250;</button>'
+              + '<div class="ad-banner-dots" id="ncAdDots">'
+              + adBanners.map((_, idx) => '<button type="button" class="ad-banner-dot' + (idx === 0 ? ' active' : '') + '" data-idx="' + idx + '" aria-label="Go to banner ' + (idx + 1) + '"></button>').join('')
+              + '</div>'
+            : '')
+          + '</section>'
+          + (adBanners.length > 1
+            ? '<script>(function(){var sh=document.getElementById("ncAdBanner"),tr=document.getElementById("ncAdTrack"),pr=document.getElementById("ncAdPrev"),nx=document.getElementById("ncAdNext"),dots=document.querySelectorAll("#ncAdDots .ad-banner-dot");if(!sh||!tr)return;var n=' + adBanners.length + ',idx=0,dir=sh.getAttribute("data-dir")==="rtl"?-1:1,iv=parseInt(sh.getAttribute("data-interval"),10)||5000,pause=sh.getAttribute("data-pause")==="1",tm=null,sx=0;'
+              + 'function go(i){idx=(i%n+n)%n;tr.style.transform="translateX(-"+(idx*100)+"%)";dots.forEach(function(d,k){d.classList.toggle("active",k===idx);});}'
+              + 'function start(){stop();tm=setInterval(function(){go(idx+dir);},iv);}function stop(){if(tm){clearInterval(tm);tm=null;}}'
+              + 'if(pr)pr.addEventListener("click",function(){go(idx-1);start();});if(nx)nx.addEventListener("click",function(){go(idx+1);start();});'
+              + 'dots.forEach(function(d){d.addEventListener("click",function(){go(parseInt(d.getAttribute("data-idx"),10)||0);start();});});'
+              + 'if(pause){sh.addEventListener("mouseenter",stop);sh.addEventListener("mouseleave",start);}'
+              + 'sh.addEventListener("touchstart",function(e){sx=e.touches[0].clientX;},{passive:true});'
+              + 'sh.addEventListener("touchend",function(e){var dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>40){go(idx+(dx<0?1:-1));start();}},{passive:true});'
+              + 'start();})();</script>'
+            : '')
+        : '';
+
+      const featuredCats = isHomeRoot && design.featuredCategoriesEnabled !== false
+        ? (Array.isArray(design.categories) ? design.categories : [])
+          .filter((c) => c && c.featured === true)
+          .slice()
+          .sort((a, b) => (Number(a.featured_order) || 99) - (Number(b.featured_order) || 99))
+        : [];
+      const featTitle = String(design.featuredCategoriesTitle || 'Featured Categories').trim() || 'Featured Categories';
+      const featHtml = (isHomeRoot && design.featuredCategoriesEnabled !== false && featuredCats.length > 0)
+        ? '<section class="feat-cats" id="ncFeatCats" data-auto="' + (design.featuredCategoriesAutoSlide === true ? '1' : '0') + '" aria-label="' + escHtml(featTitle) + '">'
+          + '<div class="feat-cats-head"><h2>' + escHtml(featTitle) + '</h2>'
+          + '<div class="feat-cats-arrows"><button type="button" class="cat-arrow" id="ncFeatPrev" aria-label="Scroll featured categories left">&#8249;</button><button type="button" class="cat-arrow" id="ncFeatNext" aria-label="Scroll featured categories right">&#8250;</button></div></div>'
+          + '<div class="feat-cats-track" id="ncFeatTrack">'
+          + featuredCats.map((cat) => {
+            const img = safeUrl(cat.featured_image || cat.icon_image || '');
+            const ico = String(cat.icon_name || '').trim();
+            const fSize = cat.featured_text_size === 'small' ? '0.78rem' : (cat.featured_text_size === 'large' ? '1.02rem' : '0.88rem');
+            const fColor = /^#[0-9a-fA-F]{3,8}$/.test(String(cat.featured_text_color || '')) ? cat.featured_text_color : '';
+            const fWeight = cat.featured_text_bold === true ? '700' : '500';
+            const media = img ? '<img src="' + escHtml(img) + '" alt="' + escHtml(cat.name) + '" loading="lazy" />' : escHtml(ico || cat.name.charAt(0).toUpperCase());
+            return '<a class="feat-cat-card" href="/category/' + encodeURIComponent(cat.id) + '">'
+              + '<div class="feat-cat-media">' + media + '</div>'
+              + (cat.featured_show_name !== false
+                ? '<span class="feat-cat-name" style="font-size:' + fSize + ';font-weight:' + fWeight + (fColor ? ';color:' + fColor : '') + '">' + escHtml(cat.name) + '</span>'
+                : '')
+              + '</a>';
+          }).join('')
+          + '</div></section>'
+          + '<script>(function(){var sec=document.getElementById("ncFeatCats"),tr=document.getElementById("ncFeatTrack"),pr=document.getElementById("ncFeatPrev"),nx=document.getElementById("ncFeatNext");if(!sec||!tr)return;if(pr)pr.addEventListener("click",function(){tr.scrollBy({left:-260,behavior:"smooth"});});if(nx)nx.addEventListener("click",function(){tr.scrollBy({left:260,behavior:"smooth"});});if(sec.getAttribute("data-auto")==="1"){setInterval(function(){if(tr.scrollLeft+tr.clientWidth>=tr.scrollWidth-4){tr.scrollTo({left:0,behavior:"smooth"});}else{tr.scrollBy({left:160,behavior:"smooth"});}},3500);}})();</script>'
+        : '';
+
+      const renderHomePageSlot = (list) => (list.length
+        ? '<section class="home-page-slot">' + list.map((pg) => (
+          '<a class="home-page-card" href="/category/' + encodeURIComponent(pg.category || 'general') + '/' + encodeURIComponent(pg.slug) + '">'
+          + '<strong>' + escHtml(pg.title || pg.slug) + '</strong>'
+          + (pg.seoDescription ? '<p class="muted" style="margin:6px 0 0">' + escHtml(pg.seoDescription) + '</p>' : '')
+          + '</a>'
+        )).join('') + '</section>'
+        : '');
+
       const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
       const trimmedSite = String(design.siteName || '').trim();
       const trimmedTag = String(design.tagline || '').trim();
@@ -4038,7 +4173,7 @@ async function handleSiteRequest(request, env, ctx) {
         activeCat: selectedCat,
         siteType: siteType,
         canonical: publicOrigin + url.pathname,
-        body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design),
+        body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design) + renderHomePageSlot(pagesBelowGrid),
       }));
     }
 

@@ -1445,9 +1445,15 @@ export function postSummary(record, serial) {
     type: record.product_type || 'digital',
     product_category: record.product_category || 'ecommerce',
     price: Number(record.price) || 0,
-    isHidden: record.isHidden === true,
+    isHidden: record.isHidden === true || record.is_private === true,
+    is_private: record.is_custom_page === true ? (record.isHidden === true || record.is_private === true) : false,
+    ...(record.is_custom_page === true ? { is_custom_page: true } : {}),
+    homepage_placement: record.homepage_placement === 'below_banner' ? 'below_banner' : 'below_grid',
+    ...(record.show_as_landing === true ? { show_as_landing: true } : {}),
     status: normalizePostStatus(record.status),
-    show_on_home: record.show_on_home !== false,
+    show_on_home: (record.is_custom_page === true && (record.isHidden === true || record.is_private === true))
+      ? false
+      : (record.show_on_home !== false),
     show_views: record.show_views !== false,
     ...(Number.isFinite(Number(record.views_count)) && Number(record.views_count) >= 0 ? { views_count: Math.floor(Number(record.views_count)) } : {}),
     course_id: record.course_id || '',
@@ -1541,7 +1547,11 @@ export function normalizePostStatus(value, fallback = 'published') {
 
 export function filterPublicPosts(list) {
   return (Array.isArray(list) ? list : []).filter(
-    (item) => item && !(item.isHidden === true && item.is_custom_page !== false) && normalizePostStatus(item.status) !== 'draft' && item.show_on_home !== false,
+    (item) => item
+      && !(item.is_custom_page === true && (item.isHidden === true || item.is_private === true))
+      && !(item.isHidden === true && item.is_custom_page !== false)
+      && normalizePostStatus(item.status) !== 'draft'
+      && item.show_on_home !== false,
   );
 }
 
@@ -3730,9 +3740,20 @@ function parsePostFields(body, existing, siteType = '') {
     : (normalizeSiteType(siteType) || DEFAULT_SITE_TYPE);
   const hasExplicitCustomPage = body.is_custom_page !== undefined ? body.is_custom_page : base.is_custom_page;
   const isCustomPageFlag = hasExplicitCustomPage === true || hasExplicitCustomPage === 'true' || hasExplicitCustomPage === 1 || hasExplicitCustomPage === '1';
-  const hiddenInput = body.isHidden !== undefined ? body.isHidden : base.isHidden;
+  const hiddenInput = body.is_private !== undefined
+    ? body.is_private
+    : (body.isHidden !== undefined ? body.isHidden : (base.is_private !== undefined ? base.is_private : base.isHidden));
   const rawIsHidden = hiddenInput === true || hiddenInput === 'true' || hiddenInput === 1 || hiddenInput === '1';
-  const isHidden = hasExplicitCustomPage === false ? false : rawIsHidden;
+  const isHidden = isCustomPageFlag ? rawIsHidden : (hasExplicitCustomPage === false ? false : rawIsHidden);
+  const rawShowAsLanding = body.show_as_landing !== undefined ? body.show_as_landing : base.show_as_landing;
+  const showAsLandingFlag = rawShowAsLanding === true || rawShowAsLanding === 'true' || rawShowAsLanding === 1 || rawShowAsLanding === '1';
+  const placementRaw = String(body.homepage_placement !== undefined ? body.homepage_placement : (base.homepage_placement || 'below_grid')).trim().toLowerCase();
+  const homepagePlacement = placementRaw === 'below_banner' ? 'below_banner' : 'below_grid';
+  const requestedShowOnHome = body.show_on_home !== undefined
+    ? !(body.show_on_home === false || body.show_on_home === 'false' || body.show_on_home === 0 || body.show_on_home === '0')
+    : (base.show_on_home !== false);
+  // Strict server-side lock: private pages or standalone landing pages NEVER appear on Home.
+  const effectiveShowOnHome = (isCustomPageFlag && (isHidden || showAsLandingFlag)) ? false : requestedShowOnHome;
   // Inventory: -1 means "unlimited". `stock_auto_decrement` / `stock_block_when_zero`
   // are the automation flags consumed by /api/nc/v1/internal/inventory/order-paid.
   const stockInput = body.stock !== undefined ? body.stock : base.stock;
@@ -3842,11 +3863,12 @@ function parsePostFields(body, existing, siteType = '') {
     variants: variantCfg.variants,
     customer_fields: variantCfg.customer_fields,
     isHidden,
+    is_private: isCustomPageFlag ? isHidden : false,
     ...(hasExplicitCustomPage !== undefined ? { is_custom_page: isCustomPageFlag } : {}),
+    show_as_landing: showAsLandingFlag,
+    homepage_placement: homepagePlacement,
     status: normalizePostStatus(body.status !== undefined ? body.status : base.status, 'published'),
-    show_on_home: body.show_on_home !== undefined
-      ? !(body.show_on_home === false || body.show_on_home === 'false' || body.show_on_home === 0 || body.show_on_home === '0')
-      : (base.show_on_home !== false),
+    show_on_home: effectiveShowOnHome,
     show_views: body.show_views !== undefined
       ? !(body.show_views === false || body.show_views === 'false' || body.show_views === 0 || body.show_views === '0')
       : (base.show_views !== false),

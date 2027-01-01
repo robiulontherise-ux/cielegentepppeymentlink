@@ -142,6 +142,8 @@ export function applyBreakdown(invoice, breakdown) {
     total_amount: breakdown.total_amount,
     payable_amount: breakdown.payable_amount,
     cod_due: breakdown.cod_due,
+    remaining_cod: breakdown.remaining_cod ?? breakdown.cod_due,
+    ...(breakdown.payment_mode ? { payment_mode: breakdown.payment_mode } : {}),
     requires_payment: breakdown.requires_payment,
     breakdown_lines: breakdown.lines,
     updated_at: new Date().toISOString(),

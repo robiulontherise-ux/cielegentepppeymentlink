@@ -57,6 +57,9 @@ export default function PaymentLinks({ brands, sharedContext }) {
   const [paymentNote, setPaymentNote] = useState("");
   const [productType, setProductType] = useState("digital");
   const [productCategory, setProductCategory] = useState("ecommerce");
+  const [paymentModes, setPaymentModes] = useState(["full_payment"]);
+  const [advanceType, setAdvanceType] = useState("fixed");
+  const [advanceValue, setAdvanceValue] = useState("");
   const [courseId, setCourseId] = useState("");
   const [requireLogin, setRequireLogin] = useState(false);
   const [verifyPhone, setVerifyPhone] = useState(false);
@@ -102,10 +105,28 @@ export default function PaymentLinks({ brands, sharedContext }) {
     void fetchLinks();
   }, [brands, sharedContext?.clientId, sharedContext?.brandId]);
   const handleCreateOrUpdate = async () => {
-    const isCodOnly = productType === "physical_cod";
+    const isDigitalOrCourse = productType === "digital" || (productCategory === "edtech" && !productType.startsWith("physical_")) || Boolean(courseId.trim());
+    const activeModes = isDigitalOrCourse ? ["full_payment"] : (paymentModes.length > 0 ? paymentModes : ["full_payment"]);
+    const isCodOnly = !isDigitalOrCourse && activeModes.length === 1 && activeModes[0] === "full_cod";
     if (!title || (!isCodOnly && !amount) || !selectedBrandId) {
       showToast(isCodOnly ? "Please enter a product name and select a brand!" : "Please fill all fields!", "error");
       return;
+    }
+    const priceNum = parseFloat(amount) || 0;
+    const advNum = parseFloat(advanceValue) || 0;
+    if (!isDigitalOrCourse && activeModes.includes("advance_cod")) {
+      if (!(advNum > 0)) {
+        showToast("Advance amount / percentage must be greater than 0.", "error");
+        return;
+      }
+      if (advanceType === "percent" && advNum >= 100) {
+        showToast("Advance percentage must be less than 100%.", "error");
+        return;
+      }
+      if (advanceType === "fixed" && priceNum > 0 && advNum >= priceNum) {
+        showToast("Fixed advance must be less than the total product price.", "error");
+        return;
+      }
     }
     if (sharedContext && selectedBrandId !== sharedContext.brandId) {
       showToast("Only the shared brand can be used for Payment Links.", "error");
@@ -141,7 +162,11 @@ export default function PaymentLinks({ brands, sharedContext }) {
         success_url: redirectLink,
         payment_note: paymentNote,
         description: paymentNote,
-        product_type: productType,
+        product_type: isDigitalOrCourse ? "digital" : (activeModes.includes("full_payment") ? "physical_full_payment" : (activeModes.includes("advance_cod") ? "physical_advance" : "physical_cod")),
+        payment_modes: activeModes,
+        advance_type: !isDigitalOrCourse && activeModes.includes("advance_cod") ? advanceType : "fixed",
+        advance_value: !isDigitalOrCourse && activeModes.includes("advance_cod") ? advNum : 0,
+        advance_amount: !isDigitalOrCourse && activeModes.includes("advance_cod") && advanceType === "fixed" ? advNum : 0,
         product_category: productCategory,
         course_id: courseId.trim(),
         require_login: requireLogin,
@@ -208,8 +233,21 @@ export default function PaymentLinks({ brands, sharedContext }) {
     setSelectedBrandId(link.brand_id);
     setRedirectLink(link.redirect_link || link.success_url || "");
     setPaymentNote(link.payment_note || link.description || "");
-    setProductType(link.product_type || "digital");
-    setProductCategory(link.product_category || "ecommerce");
+    const nextType = link.product_type || "digital";
+    const nextCat = link.product_category || "ecommerce";
+    setProductType(nextType);
+    setProductCategory(nextCat);
+    if (Array.isArray(link.payment_modes) && link.payment_modes.length > 0 && nextType !== "digital") {
+      setPaymentModes(link.payment_modes);
+    } else if (nextType === "physical_cod") {
+      setPaymentModes(["full_cod"]);
+    } else if (nextType === "physical_advance") {
+      setPaymentModes(["advance_cod"]);
+    } else {
+      setPaymentModes(["full_payment"]);
+    }
+    setAdvanceType(link.advance_type === "percent" ? "percent" : "fixed");
+    setAdvanceValue(String(link.advance_value ?? link.advance_amount ?? ""));
     setCourseId(link.course_id || "");
     setRequireLogin(Boolean(link.require_login));
     setVerifyPhone(Boolean(link.verify_phone));
@@ -497,20 +535,33 @@ export default function PaymentLinks({ brands, sharedContext }) {
                     <label className="block text-sm text-slate-300 mb-1">Payment Mode / Product Type</label>
                     <select
     value={productType}
-    onChange={(e) => setProductType(e.target.value)}
+    onChange={(e) => {
+      const next = e.target.value;
+      setProductType(next);
+      if (next === "digital") setPaymentModes(["full_payment"]);
+      else if (next === "physical_cod") setPaymentModes(["full_cod"]);
+      else if (next === "physical_advance") setPaymentModes(["advance_cod"]);
+      else setPaymentModes(["full_payment"]);
+    }}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
   >
-                      <option value="digital">Digital / Course (Full Payment)</option>
-                      <option value="physical_advance">Advance Payment (+ COD)</option>
-                      <option value="physical_full_payment">Full Payment (Prepaid)</option>
-                      <option value="physical_cod">Full COD / Collect Details Only</option>
+                      <option value="digital">Digital / Course (Full Payment Only)</option>
+                      <option value="physical_full_payment">Physical · Full Payment (Prepaid)</option>
+                      <option value="physical_advance">Physical · Advance Payment (+ COD)</option>
+                      <option value="physical_cod">Physical · Full COD / Collect Details Only</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-sm text-slate-300 mb-1">Category</label>
                     <select
     value={productCategory}
-    onChange={(e) => setProductCategory(e.target.value)}
+    onChange={(e) => {
+      const nextCat = e.target.value;
+      setProductCategory(nextCat);
+      if (nextCat === "edtech" && !productType.startsWith("physical_")) {
+        setPaymentModes(["full_payment"]);
+      }
+    }}
     className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-4 py-2.5 focus:border-blue-500 focus:outline-none"
   >
                       <option value="ecommerce">E-commerce</option>
@@ -518,6 +569,77 @@ export default function PaymentLinks({ brands, sharedContext }) {
                     </select>
                   </div>
                 </div>
+                {productType.startsWith("physical_") && !courseId.trim() ? (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                        Enabled E-commerce Payment Modes (select 1, 2, or all 3)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-3">
+                      {[
+                        { id: "full_payment", label: "Full Payment (100% Online)" },
+                        { id: "advance_cod", label: "Advance COD (Partial Online)" },
+                        { id: "full_cod", label: "Full COD (100% on Delivery)" },
+                      ].map((mode) => {
+                        const checked = paymentModes.includes(mode.id);
+                        return (
+                          <label key={mode.id} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${checked ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-200" : "border-slate-700 bg-slate-900 text-slate-300"}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setPaymentModes([...new Set([...paymentModes, mode.id])]);
+                                } else if (paymentModes.length > 1) {
+                                  setPaymentModes(paymentModes.filter((m) => m !== mode.id));
+                                } else {
+                                  showToast("Keep at least one payment mode enabled.", "error");
+                                }
+                              }}
+                              className="accent-emerald-500 rounded"
+                            />
+                            {mode.label}
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {paymentModes.includes("advance_cod") && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-emerald-500/20">
+                        <div>
+                          <label className="block text-[11px] text-slate-300 mb-1">Advance Type</label>
+                          <select
+                            value={advanceType}
+                            onChange={(e) => setAdvanceType(e.target.value === "percent" ? "percent" : "fixed")}
+                            className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs"
+                          >
+                            <option value="fixed">Fixed Amount</option>
+                            <option value="percent">Percentage (%)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-slate-300 mb-1">
+                            {advanceType === "percent" ? "Advance % (1–99)" : "Advance Amount (> 0 and < total)"}
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            max={advanceType === "percent" ? "99" : undefined}
+                            step="any"
+                            value={advanceValue}
+                            onChange={(e) => setAdvanceValue(e.target.value)}
+                            placeholder={advanceType === "percent" ? "e.g. 20" : "e.g. 200"}
+                            className="w-full bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-2 text-xs"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400">
+                    Digital and course products are locked to <strong className="text-slate-200">Full Payment</strong> only (COD and Advance COD are disabled).
+                  </p>
+                )}
                 {productCategory === "edtech" && <div>
                     <label className="block text-sm text-slate-300 mb-1">Course ID (optional)</label>
                     <input

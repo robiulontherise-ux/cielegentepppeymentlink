@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Editor, { Toolbar, BtnBold, BtnItalic, BtnUnderline, BtnStrikeThrough, Separator, BtnNumberedList, BtnBulletList, BtnLink, BtnClearFormatting, BtnStyles } from 'react-simple-wysiwyg';
 import ReactMarkdown from 'react-markdown';
-import { Category, CustomerFieldConfig, DeliveryZonesConfig, Post, ProductVariant, SiteSettings } from '../types';
+import { AdBanner, Category, CustomerFieldConfig, DeliveryZonesConfig, Post, ProductVariant, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import { ncGetSite, ncIsSiteConfigured, ncListCourses, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
@@ -417,6 +417,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [categoryShowNamesMobile, setCategoryShowNamesMobile] = useState<boolean>(
     siteSettings?.category_show_names_mobile !== false
   );
+  const [adBannersEnabled, setAdBannersEnabled] = useState<boolean>(
+    siteSettings?.ad_banners_enabled === true
+  );
+  const [adBanners, setAdBanners] = useState<AdBanner[]>(
+    Array.isArray(siteSettings?.ad_banners) ? siteSettings!.ad_banners! : []
+  );
+  const [adBannersDirection, setAdBannersDirection] = useState<'ltr' | 'rtl'>(
+    siteSettings?.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr'
+  );
+  const [adBannersIntervalSec, setAdBannersIntervalSec] = useState<3 | 5 | 7 | 10>(
+    ([3, 5, 7, 10].includes(Number(siteSettings?.ad_banners_interval_sec))
+      ? Number(siteSettings!.ad_banners_interval_sec)
+      : 5) as 3 | 5 | 7 | 10
+  );
+  const [adBannersPauseOnHover, setAdBannersPauseOnHover] = useState<boolean>(
+    siteSettings?.ad_banners_pause_on_hover !== false
+  );
+  const [featuredCategoriesEnabled, setFeaturedCategoriesEnabled] = useState<boolean>(
+    siteSettings?.featured_categories_enabled !== false
+  );
+  const [featuredCategoriesTitle, setFeaturedCategoriesTitle] = useState<string>(
+    siteSettings?.featured_categories_title || 'Featured Categories'
+  );
+  const [featuredCategoriesAutoSlide, setFeaturedCategoriesAutoSlide] = useState<boolean>(
+    siteSettings?.featured_categories_auto_slide === true
+  );
   const [postStyle, setPostStyle] = useState<'seamless' | 'boxed'>(
     siteSettings?.post_style === 'boxed' ? 'boxed' : 'seamless'
   );
@@ -539,6 +565,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [isEditingPage, setIsEditingPage] = useState(false);
   const [postStatus, setPostStatus] = useState<'published' | 'draft'>('published');
   const [showOnHome, setShowOnHome] = useState(true);
+  const [homepagePlacement, setHomepagePlacement] = useState<'below_banner' | 'below_grid'>('below_grid');
   const [showViews, setShowViews] = useState(true);
   const [togglingPostId, setTogglingPostId] = useState<string | null>(null);
   const [availableCourses, setAvailableCourses] = useState<Array<{ course_id: string; title?: string; state?: string; status?: string }>>([]);
@@ -811,6 +838,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       );
       setCategoryShowNamesDesktop(siteSettings.category_show_names_desktop !== false);
       setCategoryShowNamesMobile(siteSettings.category_show_names_mobile !== false);
+      setAdBannersEnabled(siteSettings.ad_banners_enabled === true);
+      setAdBanners(Array.isArray(siteSettings.ad_banners) ? siteSettings.ad_banners : []);
+      setAdBannersDirection(siteSettings.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr');
+      setAdBannersIntervalSec(
+        ([3, 5, 7, 10].includes(Number(siteSettings.ad_banners_interval_sec))
+          ? Number(siteSettings.ad_banners_interval_sec)
+          : 5) as 3 | 5 | 7 | 10
+      );
+      setAdBannersPauseOnHover(siteSettings.ad_banners_pause_on_hover !== false);
+      setFeaturedCategoriesEnabled(siteSettings.featured_categories_enabled !== false);
+      setFeaturedCategoriesTitle(siteSettings.featured_categories_title || 'Featured Categories');
+      setFeaturedCategoriesAutoSlide(siteSettings.featured_categories_auto_slide === true);
       setPostStyle(siteSettings.post_style === 'boxed' ? 'boxed' : 'seamless');
       setEdtechCarousel(siteSettings.edtech_carousel === true);
       setFooterNote(siteSettings.footer_note || '');
@@ -909,6 +948,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       category_mobile_max: Math.max(0, Math.min(4, Math.round(Number(categoryMobileMax)))),
       category_show_names_desktop: categoryShowNamesDesktop,
       category_show_names_mobile: categoryShowNamesMobile,
+      ad_banners_enabled: adBannersEnabled,
+      ad_banners: adBanners
+        .filter((b) => b && /^https:\/\//i.test(String(b.image_url || '').trim()))
+        .map((b, idx) => ({
+          id: b.id || `banner_${idx + 1}`,
+          image_url: String(b.image_url || '').trim(),
+          link_url: /^https:\/\//i.test(String(b.link_url || '').trim()) ? String(b.link_url || '').trim() : '',
+          alt: String(b.alt || '').trim().slice(0, 120),
+          order_index: idx + 1,
+        })),
+      ad_banners_direction: adBannersDirection,
+      ad_banners_interval_sec: adBannersIntervalSec,
+      ad_banners_pause_on_hover: adBannersPauseOnHover,
+      featured_categories_enabled: featuredCategoriesEnabled,
+      featured_categories_title: featuredCategoriesTitle.trim().slice(0, 80) || 'Featured Categories',
+      featured_categories_auto_slide: featuredCategoriesAutoSlide,
       post_style: postStyle,
       edtech_carousel: edtechCarousel,
       primary_color: primaryColor,
@@ -1531,6 +1586,7 @@ ${defaultHomeContent}`
     setIsCustomPage(isPage);
     setPostStatus('published');
     setShowOnHome(!isPage);
+    setHomepagePlacement('below_grid');
     setShowViews(true);
     setCustomCourseIdMode(false);
     setSeoTitle('');
@@ -1633,9 +1689,11 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostContent(p.content);
     const editingAsPage = Boolean(p.is_custom_page) || activeTab === 'pages';
     setIsEditingPage(editingAsPage);
-    setIsCustomPage(editingAsPage ? Boolean((p as any).is_hidden ?? p.is_custom_page ?? true) : false);
+    const loadedPrivate = editingAsPage ? Boolean(p.is_private ?? (p as any).is_hidden ?? true) : false;
+    setIsCustomPage(loadedPrivate);
     setPostStatus(p.status === 'draft' ? 'draft' : 'published');
-    setShowOnHome(p.show_on_home !== false);
+    setShowOnHome(editingAsPage && loadedPrivate ? false : p.show_on_home !== false);
+    setHomepagePlacement(p.homepage_placement === 'below_banner' ? 'below_banner' : 'below_grid');
     setShowViews(p.show_views !== false);
     setCustomCourseIdMode(false);
     setSeoTitle(cleanTitle);
@@ -1885,6 +1943,10 @@ ${effectiveContent}`
       format_type: isLiveCode ? 'code' : 'standard',
       code_language: isLiveCode ? (codeLanguage || 'live_html') : undefined,
       is_custom_page: isEditingPage,
+      is_private: isEditingPage ? isCustomPage : false,
+      is_hidden: isEditingPage ? isCustomPage : false,
+      show_on_home: isEditingPage ? (isCustomPage || showAsLanding ? false : showOnHome) : showOnHome,
+      homepage_placement: homepagePlacement,
       product_type: effectiveProductType,
       product_category_tag: isPhysicalFlow ? productCategoryTag : undefined,
       payment_mode: isPhysicalFlow ? paymentMode : 'full_advance',
@@ -2031,9 +2093,12 @@ ${effectiveContent}`
             seoKeywords: tagsArray,
             og_image: newOrUpdatedPost.thumbnail,
             isHidden: isEditingPage ? isCustomPage : false,
+            is_private: isEditingPage ? isCustomPage : false,
             is_custom_page: isEditingPage,
+            show_as_landing: isEditingPage ? showAsLanding : false,
+            homepage_placement: homepagePlacement,
             status: postStatus,
-            show_on_home: showOnHome,
+            show_on_home: isEditingPage ? (isCustomPage || showAsLanding ? false : showOnHome) : showOnHome,
             show_views: showViews,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim(),
@@ -2814,6 +2879,36 @@ ${effectiveContent}`
                     checked={categoryShowNamesMobile}
                     onChange={(e) => setCategoryShowNamesMobile(e.target.checked)}
                     className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 mt-3 border-t border-slate-800">
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[38px]">
+                  <span className="text-xs text-slate-200">Show Featured Categories Section</span>
+                  <input
+                    type="checkbox"
+                    checked={featuredCategoriesEnabled}
+                    onChange={(e) => setFeaturedCategoriesEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                  />
+                </label>
+                <div>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={featuredCategoriesTitle}
+                    onChange={(e) => setFeaturedCategoriesTitle(e.target.value)}
+                    placeholder="Featured Categories"
+                    className="w-full h-[38px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                  />
+                </div>
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[38px]">
+                  <span className="text-xs text-slate-200">Auto-slide Carousel</span>
+                  <input
+                    type="checkbox"
+                    checked={featuredCategoriesAutoSlide}
+                    onChange={(e) => setFeaturedCategoriesAutoSlide(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-500 cursor-pointer"
                   />
                 </label>
               </div>
@@ -3921,6 +4016,154 @@ ${effectiveContent}`
                 )}
               </div>
 
+              {/* 4b. UNLIMITED 16:9 AD BANNER SLIDER */}
+              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-bold text-white block">4b. 16:9 Ad Banner Slider (Below Category Bar)</span>
+                    <span className="text-[11px] text-slate-400">Add unlimited 16:9 promotional banners. Auto-hidden when OFF or empty.</span>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={adBannersEnabled}
+                      onChange={(e) => setAdBannersEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                    <span>Enabled</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Slide Direction</label>
+                    <select
+                      value={adBannersDirection}
+                      onChange={(e) => setAdBannersDirection(e.target.value === 'rtl' ? 'rtl' : 'ltr')}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                    >
+                      <option value="ltr">Left to Right</option>
+                      <option value="rtl">Right to Left</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Auto-Slide Interval</label>
+                    <select
+                      value={adBannersIntervalSec}
+                      onChange={(e) => setAdBannersIntervalSec(Number(e.target.value) as 3 | 5 | 7 | 10)}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                    >
+                      <option value={3}>3 seconds</option>
+                      <option value={5}>5 seconds</option>
+                      <option value={7}>7 seconds</option>
+                      <option value={10}>10 seconds</option>
+                    </select>
+                  </div>
+                  <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px]">
+                    <span className="text-xs text-slate-200">Pause on Hover</span>
+                    <input
+                      type="checkbox"
+                      checked={adBannersPauseOnHover}
+                      onChange={(e) => setAdBannersPauseOnHover(e.target.checked)}
+                      className="w-4 h-4 accent-emerald-500"
+                    />
+                  </label>
+                </div>
+                <div className="space-y-2">
+                  {adBanners.map((banner, idx) => (
+                    <div key={banner.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg bg-slate-900 border border-slate-800 items-center">
+                      <div className="sm:col-span-5">
+                        <input
+                          type="url"
+                          value={banner.image_url}
+                          onChange={(e) => {
+                            const next = adBanners.slice();
+                            next[idx] = { ...banner, image_url: e.target.value };
+                            setAdBanners(next);
+                          }}
+                          placeholder="https://... (16:9 image URL)"
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <input
+                          type="url"
+                          value={banner.link_url || ''}
+                          onChange={(e) => {
+                            const next = adBanners.slice();
+                            next[idx] = { ...banner, link_url: e.target.value };
+                            setAdBanners(next);
+                          }}
+                          placeholder="Optional link (https://...)"
+                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                        />
+                      </div>
+                      <div className="sm:col-span-3 flex items-center justify-end gap-1">
+                        <label className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">
+                          Upload
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file || !ncIsSiteConfigured(ncSite)) return;
+                              const res = await ncUploadFile(ncSite, file);
+                              if (res.ok && res.url) {
+                                const next = adBanners.slice();
+                                next[idx] = { ...banner, image_url: res.url };
+                                setAdBanners(next);
+                              }
+                            }}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const next = adBanners.slice();
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            setAdBanners(next);
+                          }}
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40"
+                          title="Move Up"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === adBanners.length - 1}
+                          onClick={() => {
+                            const next = adBanners.slice();
+                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                            setAdBanners(next);
+                          }}
+                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40"
+                          title="Move Down"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdBanners(adBanners.filter((_, i) => i !== idx))}
+                          className="px-2 py-1 rounded bg-rose-900/50 hover:bg-rose-800 text-[11px] text-rose-200"
+                          title="Remove Banner"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setAdBanners([...adBanners, { id: `banner_${Date.now()}_${adBanners.length + 1}`, image_url: '', link_url: '', alt: '', order_index: adBanners.length + 1 }])}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200"
+                  >
+                    + Add 16:9 Banner
+                  </button>
+                </div>
+              </div>
+
               {/* 5. LAYOUT & THEME */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
                 <div className="text-xs font-bold text-white">5. Layout &amp; Theme</div>
@@ -4568,15 +4811,16 @@ ${effectiveContent}`
                     <option value="draft">Draft (Unpublished)</option>
                   </select>
                 </div>
-                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cyan-500/10 border border-cyan-500/25 cursor-pointer">
+                <label className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${isEditingPage && isCustomPage ? 'bg-slate-900/50 border-slate-700/60 opacity-50 cursor-not-allowed' : 'bg-cyan-500/10 border-cyan-500/25 cursor-pointer'}`}>
                   <input
                     type="checkbox"
-                    checked={showOnHome}
+                    disabled={isEditingPage && isCustomPage}
+                    checked={isEditingPage && isCustomPage ? false : showOnHome}
                     onChange={(e) => setShowOnHome(e.target.checked)}
                     className="w-4 h-4 accent-cyan-500 rounded"
                   />
                   <span className="text-xs font-semibold text-cyan-200 whitespace-nowrap">
-                    Show Card on Home ({showOnHome ? 'Card Mode' : 'Direct Post / Category List Only'})
+                    Show Card on Home ({!(isEditingPage && isCustomPage) && showOnHome ? 'Card Mode' : 'Hidden from Home'})
                   </span>
                 </label>
                 <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700 cursor-pointer">
@@ -4590,9 +4834,56 @@ ${effectiveContent}`
                     Show Views Counter
                   </span>
                 </label>
-                {!showOnHome && (
-                  <span className="text-[11px] text-cyan-300/85">
-                    Direct Post / Category List Only — skipped on the Home card grid, still accessible via category or direct URL.
+                {isEditingPage && (
+                  <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-500/40 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isCustomPage}
+                      onChange={(e) => {
+                        const nextPrivate = e.target.checked;
+                        setIsCustomPage(nextPrivate);
+                        if (nextPrivate) setShowOnHome(false);
+                      }}
+                      className="w-4 h-4 accent-indigo-500 rounded"
+                    />
+                    <span className="text-xs font-semibold text-indigo-200 whitespace-nowrap">
+                      Make it Private
+                    </span>
+                  </label>
+                )}
+                {isEditingPage && (
+                  <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showAsLanding}
+                      onChange={(e) => {
+                        const nextLanding = e.target.checked;
+                        setShowAsLanding(nextLanding);
+                        if (nextLanding) setShowOnHome(false);
+                      }}
+                      className="w-4 h-4 accent-cyan-500 rounded"
+                    />
+                    <span className="text-xs font-semibold text-cyan-200 whitespace-nowrap">
+                      Standalone Landing Page (Full-Width, Hidden from Home)
+                    </span>
+                  </label>
+                )}
+                {isEditingPage && !isCustomPage && showOnHome && !showAsLanding && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Homepage Placement:</label>
+                    <select
+                      value={homepagePlacement}
+                      onChange={(e) => setHomepagePlacement(e.target.value === 'below_banner' ? 'below_banner' : 'below_grid')}
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-emerald-500/40 text-xs text-slate-100"
+                    >
+                      <option value="below_banner">Below Ad Banner</option>
+                      <option value="below_grid">Below Products Grid</option>
+                    </select>
+                  </div>
+                )}
+                {isEditingPage && isCustomPage && (
+                  <span className="text-[11px] text-indigo-300/90">
+                    Private page — direct URL only; never shown on Home or navigation.
                   </span>
                 )}
                 {postStatus === 'draft' && (
@@ -4711,60 +5002,6 @@ ${effectiveContent}`
                 <p className="text-[11px] text-indigo-200/75">
                   Keep enabled so Social Agent / Web Agent uses this automatically as your catalog item — no duplicate Payment Link needed.
                 </p>
-              )}
-            </div>
-            
-            {/* POST DISPLAY SETTINGS - Collapsible */}
-            <div className="bg-slate-800/50 rounded-xl border border-slate-700/50 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setShowSettingsPanel(!showSettingsPanel)}
-                className="w-full flex items-center justify-between p-4 bg-slate-800/80 hover:bg-slate-750 transition-colors cursor-pointer text-left focus:outline-none"
-              >
-                <div className="flex items-center gap-2">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-indigo-400"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-                  <span className="text-sm font-bold text-slate-200">Display & Privacy Settings</span>
-                </div>
-                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`text-slate-400 transition-transform ${showSettingsPanel ? 'rotate-180' : ''}`}><polyline points="6 9 12 15 18 9"></polyline></svg>
-              </button>
-              
-              {showSettingsPanel && (
-                <div className="p-4 pt-2 border-t border-slate-700/50 space-y-3 bg-slate-900/50">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={showDetailsBtn} onChange={(e) => setShowDetailsBtn(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                      <span className="text-xs text-slate-300">Show "View Details" Button</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={showShareBtn} onChange={(e) => setShowShareBtn(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                      <span className="text-xs text-slate-300">Show "Share" Button</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={showThumbnail} onChange={(e) => setShowThumbnail(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                      <span className="text-xs text-slate-300">Show Thumbnail Image</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={showFullPost} onChange={(e) => setShowFullPost(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                      <span className="text-xs text-slate-300">Show Full Content in List</span>
-                    </label>
-                    <label className="flex items-center gap-2.5 cursor-pointer sm:col-span-2 p-2.5 bg-cyan-500/10 rounded-xl border border-cyan-500/20">
-                      <input type="checkbox" checked={showAsLanding} onChange={(e) => setShowAsLanding(e.target.checked)} className="text-cyan-500 bg-slate-900 border-slate-700 rounded w-4 h-4" />
-                      <div>
-                        <span className="text-xs font-bold text-cyan-300 block">সরাসরি ফুল পেজ / ল্যান্ডিং পেজ হিসেবে দেখাবে (Direct Full-Width Display)</span>
-                        <span className="text-[10px] text-slate-400">ছোট ৩-কলামের কার্ডে বন্দি না হয়ে সরাসরি পুরো পেজ জুড়ে লাইভ কোড বা কন্টেন্ট সেন্টারে বড় আকারে প্রদর্শিত হবে।</span>
-                      </div>
-                    </label>
-                    {isEditingPage && (
-                      <label className="flex items-center gap-2 cursor-pointer sm:col-span-2 mt-1 p-2 bg-indigo-500/10 rounded-lg border border-indigo-500/20">
-                        <input type="checkbox" checked={isCustomPage} onChange={(e) => setIsCustomPage(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                        <div>
-                          <span className="text-xs font-bold text-indigo-300 block">Hidden / Link-Only Page (Private)</span>
-                          <span className="text-[10px] text-slate-400">If checked, this page will NOT show on the website feed or search engines. It can only be accessed directly via its link.</span>
-                        </div>
-                      </label>
-                    )}
-                  </div>
-                </div>
               )}
             </div>
 
