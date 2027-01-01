@@ -717,6 +717,26 @@ export default function Dashboard() {
                         'Our interconnected global edge network delivers millisecond response times worldwide (typically 10–50 ms from nearby regions and generally under 200 ms globally) with smooth, low-latency reliability for real-time chat, live voice/video classes, and instant updates everywhere.',
                       )}
                     </span>
+                    <ul className="profile-server-highlights">
+                      <li>
+                        <strong>Unlimited Traffic &amp; Auto-Scaling</strong>
+                        <span dir={guideDir}>
+                          {t(
+                            'profile.unlimitedTrafficDesc',
+                            'No fixed visitor cap — our global edge network automatically absorbs massive traffic spikes (even up to millions of requests per second across the network) with no server-down worries or manual scaling needed.',
+                          )}
+                        </span>
+                      </li>
+                      <li>
+                        <strong>Built-in CDN &amp; DDoS Protection</strong>
+                        <span dir={guideDir}>
+                          {t(
+                            'profile.cdnDdosDesc',
+                            'Automatic edge caching (CDN) and always-on DDoS protection defend your site against malicious traffic floods and keep pages fast and online 24/7.',
+                          )}
+                        </span>
+                      </li>
+                    </ul>
                   </div>
                   <div className="profile-server-note">
                     <strong>Server locations</strong>

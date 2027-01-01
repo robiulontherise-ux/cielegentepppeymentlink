@@ -146,10 +146,35 @@ test('Profile settings remove Bangladesh-only phone UI and show white-labeled gl
     'Tokyo',
     'Hong Kong',
     'All server locations are interconnected on one unified global edge network and work together seamlessly.',
+    'Unlimited Traffic &amp; Auto-Scaling',
+    'Built-in CDN &amp; DDoS Protection',
+    'profile.unlimitedTrafficDesc',
+    'profile.cdnDdosDesc',
   ];
   for (const phrase of requiredPhrases) {
     assert.ok(dashboardSrc.includes(phrase), `Dashboard.jsx missing expected phrase: ${phrase}`);
   }
+});
+
+test('reliability highlight keys exist for all 19 languages with zero vendor names', () => {
+  const vendorRe = /\b(cloudflare|workers|r2|d1|aws|amazon|gcp|google cloud|azure|fastly|akamai)\b/i;
+  const translationsSrc = readFileSync(new URL('../../src/context/translations.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(translationsSrc, vendorRe);
+
+  for (const key of ['profile.unlimitedTrafficDesc', 'profile.cdnDdosDesc']) {
+    const enVal = createTranslator('en')(key, '');
+    assert.ok(enVal.length > 40, `Expected non-empty English copy for ${key}`);
+    for (const { code } of LANGUAGE_OPTIONS) {
+      const translated = createTranslator(code)(key, '');
+      assert.ok(translated && translated.trim().length > 10, `Missing ${code} translation for ${key}`);
+      assert.doesNotMatch(translated, vendorRe, `Vendor name found in ${key}.${code}`);
+      if (code !== 'en') {
+        assert.notEqual(translated, enVal, `Expected localized ${code} translation for ${key}`);
+      }
+    }
+  }
+  assert.match(createTranslator('en')('profile.unlimitedTrafficDesc', ''), /millions of requests per second/i);
+  assert.match(createTranslator('en')('profile.cdnDdosDesc', ''), /DDoS protection/i);
 });
 
 test('Profile save endpoint allows omitting removed phone fields', () => {

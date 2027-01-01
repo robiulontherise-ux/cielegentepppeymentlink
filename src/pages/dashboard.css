@@ -211,6 +211,9 @@
 .profile-server-headline { color: #f1f5f9; font-size: 12.5px; font-weight: 700; }
 .profile-server-list { margin: 2px 0 0; padding-left: 16px; display: grid; gap: 3px; }
 .profile-server-list li span { color: #e2e8f0; font-weight: 700; }
+.profile-server-highlights { margin: 4px 0 0; padding: 8px 0 0; list-style: none; border-top: 1px solid rgba(52, 211, 153, .16); display: grid; gap: 8px; }
+.profile-server-highlights li { display: grid; gap: 2px; }
+.profile-server-highlights li strong { color: #e2e8f0; font-size: 11.5px; font-weight: 700; }
 .profile-server-footer { margin-top: 4px; padding-top: 6px; border-top: 1px solid rgba(52, 211, 153, .16); color: #94a3b8; font-size: 11px; }
 @media (max-width: 720px) {
   .profile-topbar { flex-wrap: wrap; gap: 12px; padding: 12px 15px; }
