@@ -14,6 +14,7 @@ import {
   matchEmailToSession,
   matchSmsToSession,
   normalizeSenderPhone,
+  normalizeTrxId,
   paymentSessionView,
   sessionIsActive,
 } from './payment-core.js';
@@ -185,4 +186,71 @@ export async function matchEmailPayment(kv, { method, from, amount, now = Date.n
   if (!session) return { matched: false, reason: 'no_active_session', session: null };
   const result = matchEmailToSession(session, { from, amount, now, env });
   return { ...result, session };
+}
+
+// ---------- Replay-safe backup TrxID verification (fail-closed) ----------
+
+export const VERIFIED_SMS_TTL_SECONDS = 24 * 60 * 60;
+export const USED_TRX_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+export function verifiedSmsKey(trxId) {
+  const id = normalizeTrxId(trxId);
+  return id ? `pay_sms_verified:${id}` : '';
+}
+
+export function usedTrxKey(trxId) {
+  const id = normalizeTrxId(trxId);
+  return id ? `pay_trx_used:${id}` : '';
+}
+
+export async function isTrxUsed(kv, trxId) {
+  const key = usedTrxKey(trxId);
+  if (!kv || !key) return false;
+  const existing = await readPaymentJson(kv, key);
+  return Boolean(existing);
+}
+
+export async function markTrxUsed(kv, trxId, { invoiceNo = '', method = 'nagad', now = Date.now() } = {}) {
+  const key = usedTrxKey(trxId);
+  if (!kv || !key) return false;
+  return writePaymentJson(kv, key, {
+    trx_id: normalizeTrxId(trxId),
+    invoice_no: String(invoiceNo || '').slice(0, 128),
+    method: String(method || '').slice(0, 24),
+    used_at: new Date(now).toISOString(),
+  }, USED_TRX_TTL_SECONDS);
+}
+
+export async function recordIncomingSms(kv, { provider = 'nagad', senderPhone = '', amount = 0, trxId = '', now = Date.now() } = {}) {
+  const normalizedTrx = normalizeTrxId(trxId);
+  const key = verifiedSmsKey(normalizedTrx);
+  if (!kv || !key || !(Number(amount) > 0)) return false;
+  if (await isTrxUsed(kv, normalizedTrx)) return false;
+  return writePaymentJson(kv, key, {
+    provider: String(provider || 'nagad').trim().toLowerCase(),
+    sender_phone: normalizeSenderPhone(senderPhone),
+    amount: Math.round(Number(amount) * 100) / 100,
+    trx_id: normalizedTrx,
+    received_at: now,
+  }, VERIFIED_SMS_TTL_SECONDS);
+}
+
+// Fail-closed backup TrxID lookup: ONLY matches a real HMAC-verified incoming SMS
+// stored by the SMS webhook, with exact amount and unused TrxID.
+export async function matchBackupTrx(kv, { session, trxId, now = Date.now() } = {}) {
+  if (!session || session.method !== 'nagad') return { matched: false, reason: 'wrong_method', sms: null };
+  const normalizedTrx = normalizeTrxId(trxId);
+  if (!normalizedTrx) return { matched: false, reason: 'invalid_trx_id', sms: null };
+  if (await isTrxUsed(kv, normalizedTrx)) return { matched: false, reason: 'trx_already_used', sms: null };
+  const sms = await readPaymentJson(kv, verifiedSmsKey(normalizedTrx));
+  if (!sms || sms.provider !== 'nagad') return { matched: false, reason: 'trx_not_found', sms: null };
+  if (now - Number(sms.received_at || 0) > VERIFIED_SMS_TTL_SECONDS * 1000) {
+    return { matched: false, reason: 'trx_expired', sms: null };
+  }
+  const received = Math.round(Number(sms.amount || 0) * 100);
+  const expected = Math.round(Number(session.amount || session.base_amount || 0) * 100);
+  if (!(received > 0) || received !== expected) {
+    return { matched: false, reason: 'amount_mismatch', sms: null };
+  }
+  return { matched: true, reason: '', sms };
 }

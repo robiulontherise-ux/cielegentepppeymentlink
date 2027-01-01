@@ -11,6 +11,8 @@ import {
   fetchAdminDomainDiagnostic,
   fetchAdminEdtechQuota,
   fetchAdminEdtechQuotaBrands,
+  fetchAdminPaymentEmailStatus,
+  fetchAdminServicesSummary,
   fetchBaileysAdmin,
   fetchBillingSettings,
   fetchEmailInboxAttachment,
@@ -37,6 +39,7 @@ import {
   deleteAdminCoupon,
   grantFreeAccess,
   markInfluencerPaymentDone,
+  overrideAdminService,
   pauseBrandPayments,
   paymentReportProofUrl,
   reconcileBaileysShards,
@@ -46,6 +49,7 @@ import {
   sendInfluencerPayoutMessage,
   setEmailInboxRead,
   setSupportPresence,
+  toggleServiceGlobal,
   unpauseBrandPayments,
   updateBaileysSettings,
   updateBillingSettings,
@@ -178,7 +182,19 @@ export default function SuperAdminPanel() {
   const [freeGrantForm, setFreeGrantForm] = useState({
     target_type: 'brand',
     target_id: '',
+    discount_pct: '100',
+    duration_type: 'lifetime',
+    duration_months: '1',
     note: '',
+  });
+  const [paymentEmailStatus, setPaymentEmailStatus] = useState(null);
+  const [serviceSummaryClient, setServiceSummaryClient] = useState('');
+  const [serviceSummary, setServiceSummary] = useState(null);
+  const [overrideForm, setOverrideForm] = useState({
+    client_id: '',
+    service_id: 'courier',
+    action: 'extend',
+    days: '30',
   });
   // Editable Bangla QR guide (`platform:pay-methods` -> `bangla_qr_guide_text`).
   const [banglaGuide, setBanglaGuide] = useState('');
@@ -321,6 +337,19 @@ export default function SuperAdminPanel() {
     setFreeGrants(Array.isArray(result.data.grants) ? result.data.grants : []);
   }, []);
 
+  const loadPaymentEmailStatus = useCallback(async () => {
+    const result = await fetchAdminPaymentEmailStatus();
+    if (!result.ok) return;
+    setPaymentEmailStatus(result.data?.status || result.data || null);
+  }, []);
+
+  const loadServicesSummary = useCallback(async (explicitClientId) => {
+    const cid = String(explicitClientId ?? serviceSummaryClient).trim();
+    const result = await fetchAdminServicesSummary(cid);
+    if (!result.ok) return;
+    setServiceSummary(result.data || null);
+  }, [serviceSummaryClient]);
+
   const loadSubAdmins = useCallback(async () => {
     const result = await fetchSubAdmins();
     if (!result.ok) return;
@@ -398,15 +427,18 @@ export default function SuperAdminPanel() {
     if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
     if (can('influencers.manage') || can('pricing.edit')) void loadBillingSettings();
-    if (me?.role === 'super_admin') {
+    if (isSuper) {
       void loadAdminCoupons();
       void loadFreeGrants();
+      void loadPaymentEmailStatus();
+      void loadServicesSummary('');
     }
     if (can('influencers.manage') || can('support_calls.manage')) void loadPayoutThreads();
     if (can('invoices.view') || can('invoices.audit') || can('support_calls.manage')) void loadReports();
     if (can('subadmins.manage')) void loadSubAdmins();
   }, [
     me,
+    isSuper,
     loadPricing,
     loadPayMethods,
     loadMfsProviders,
@@ -415,6 +447,8 @@ export default function SuperAdminPanel() {
     loadBillingSettings,
     loadAdminCoupons,
     loadFreeGrants,
+    loadPaymentEmailStatus,
+    loadServicesSummary,
     loadPayoutThreads,
     loadReports,
     loadSubAdmins,
@@ -499,6 +533,44 @@ export default function SuperAdminPanel() {
     }
     setPricing(result.data.pricing);
     showToast(service.visible === false ? 'Service is now visible.' : 'Service hidden from the client catalogue.', 'success');
+  }
+
+  async function toggleGlobalService(service) {
+    const nextEnabled = service.global_enabled === false;
+    setBusy(`global-${service.id}`);
+    const result = await toggleServiceGlobal(service.id, nextEnabled);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || result.data?.error || 'Could not update global service state.', 'error');
+      return;
+    }
+    if (result.data?.pricing) setPricing(result.data.pricing);
+    else await loadPricing();
+    await loadServicesSummary();
+    showToast(`${service.name} is now globally ${nextEnabled ? 'ON' : 'OFF'}.`, 'success');
+  }
+
+  async function submitServiceOverride() {
+    const clientId = String(overrideForm.client_id || serviceSummaryClient || '').trim();
+    if (!clientId) {
+      showToast('Enter a client account ID first.', 'error');
+      return;
+    }
+    setBusy('service-override');
+    const result = await overrideAdminService({
+      client_id: clientId,
+      service_id: overrideForm.service_id,
+      action: overrideForm.action,
+      days: Number(overrideForm.days) || 30,
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || result.data?.error || 'Could not apply service update.', 'error');
+      return;
+    }
+    setServiceSummaryClient(clientId);
+    await loadServicesSummary(clientId);
+    showToast(`Updated ${overrideForm.service_id} (${overrideForm.action}) for ${clientId}.`, 'success');
   }
 
   async function savePayMethod(method, patch) {
@@ -694,20 +766,24 @@ export default function SuperAdminPanel() {
       showToast('Enter a brand code or account email/ID.', 'error');
       return;
     }
+    const pct = Math.min(100, Math.max(1, Math.round(Number(freeGrantForm.discount_pct) || 100)));
     setBusy('free-grant-save');
     const result = await grantFreeAccess({
       target_type: freeGrantForm.target_type,
       target_id: targetId,
+      discount_pct: pct,
+      duration_type: freeGrantForm.duration_type || 'lifetime',
+      duration_months: freeGrantForm.duration_type === 'n_months' ? Math.max(1, Math.round(Number(freeGrantForm.duration_months) || 1)) : undefined,
       note: String(freeGrantForm.note || '').trim(),
     });
     setBusy('');
     if (!result.ok) {
-      showToast(result.data?.message || result.data?.error || 'Could not grant free access.', 'error');
+      showToast(result.data?.message || result.data?.error || 'Could not save brand grant.', 'error');
       return;
     }
     setFreeGrantForm((current) => ({ ...current, target_id: '', note: '' }));
     await loadFreeGrants();
-    showToast(`Free (৳0 / lifetime) granted to ${targetId}.`, 'success');
+    showToast(`${pct === 100 ? '100% Free' : `${pct}% discount`} grant saved for ${targetId}.`, 'success');
   }
 
   async function removeFreeGrantItem(grant) {
@@ -1240,44 +1316,172 @@ export default function SuperAdminPanel() {
             </button>
           </div>
           <p className="text-sm text-slate-400">
-            PDF prices (BDT / month). Saving recomputes the HMAC `pricing_signature`. “Show OFF” hides a service from the
-            client catalogue and blocks checkout.
+            Unified service prices (BDT / month or unit). <strong>Global ON/OFF</strong> blocks purchases &amp; automated execution globally (separate from brand grants &amp; expiry). <strong>Show ON/OFF</strong> controls catalog visibility.
           </p>
-          <div className="mt-3 space-y-2">
-            {(pricing?.services || []).map((service) => (
-              <div key={service.id} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
+
+          {isSuper && (
+            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <p className="font-semibold text-white">{service.name}</p>
-                  <p className="text-xs text-slate-500">{service.id} · {service.category} · {service.visible === false ? 'hidden' : 'visible'}</p>
+                  <p className="text-sm font-bold text-white">Service Status Summary &amp; Manual Control</p>
+                  <p className="text-xs text-slate-400">Track active, expiring (≤7 days), expired, lifetime, and disabled services. Renew/extend adds from future expiry date.</p>
                 </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={serviceSummaryClient}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setServiceSummaryClient(val);
+                      setOverrideForm((current) => ({ ...current, client_id: val }));
+                    }}
+                    placeholder="Client ID (optional)"
+                    className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadServicesSummary()}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200"
+                  >
+                    Load
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                {[
+                  ['Active', serviceSummary?.summary?.active ?? 0, 'text-emerald-300 border-emerald-500/20 bg-emerald-500/5'],
+                  ['Expiring (≤7d)', serviceSummary?.summary?.expiring_soon ?? 0, 'text-amber-300 border-amber-500/20 bg-amber-500/5'],
+                  ['Expired', serviceSummary?.summary?.expired ?? 0, 'text-rose-300 border-rose-500/20 bg-rose-500/5'],
+                  ['Lifetime', serviceSummary?.summary?.lifetime ?? 0, 'text-cyan-300 border-cyan-500/20 bg-cyan-500/5'],
+                  ['Disabled', serviceSummary?.summary?.disabled ?? 0, 'text-slate-300 border-slate-600/40 bg-slate-800/40'],
+                ].map(([label, count, tone]) => (
+                  <div key={label} className={`rounded-lg border px-3 py-2 ${tone}`}>
+                    <p className="text-[11px] opacity-80">{label}</p>
+                    <p className="text-lg font-bold">{count}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="grid gap-2 sm:grid-cols-[1.2fr_1.2fr_1fr_0.7fr_auto]">
+                <input
+                  value={overrideForm.client_id}
+                  onChange={(event) => setOverrideForm((current) => ({ ...current, client_id: event.target.value }))}
+                  placeholder="Client account ID"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+                <select
+                  value={overrideForm.service_id}
+                  onChange={(event) => setOverrideForm((current) => ({ ...current, service_id: event.target.value }))}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                >
+                  {(pricing?.services || []).map((svc) => (
+                    <option key={svc.id} value={svc.id}>{svc.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={overrideForm.action}
+                  onChange={(event) => setOverrideForm((current) => ({ ...current, action: event.target.value }))}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                >
+                  <option value="renew">Renew (+30d / custom)</option>
+                  <option value="extend">Extend (+days)</option>
+                  <option value="lifetime">Set Lifetime</option>
+                  <option value="expire">Expire Now</option>
+                </select>
                 <input
                   type="number"
-                  min="0"
-                  step="1"
-                  value={prices[service.id] ?? service.price}
-                  onChange={(event) => setPrices((current) => ({ ...current, [service.id]: event.target.value }))}
-                  disabled={!can('pricing.edit')}
-                  className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50"
+                  min="1"
+                  max="3650"
+                  value={overrideForm.days}
+                  onChange={(event) => setOverrideForm((current) => ({ ...current, days: event.target.value }))}
+                  disabled={overrideForm.action === 'lifetime' || overrideForm.action === 'expire'}
+                  placeholder="Days"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white disabled:opacity-40"
                 />
                 <button
                   type="button"
-                  onClick={() => void savePrice(service)}
-                  disabled={!can('pricing.edit') || busy === `price-${service.id}`}
+                  onClick={() => void submitServiceOverride()}
+                  disabled={busy === 'service-override'}
                   className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
                 >
-                  {busy === `price-${service.id}` ? 'Saving…' : 'Save price'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void toggleVisibility(service)}
-                  disabled={!can('pricing.visibility') || busy === `visible-${service.id}`}
-                  className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
-                >
-                  {service.visible === false ? 'Show ON' : 'Show OFF'}
+                  {busy === 'service-override' ? 'Applying…' : 'Apply'}
                 </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
+
+          {[
+            ['E-commerce & Automation', (s) => !String(s.category || '').toLowerCase().includes('edtech') && !String(s.id || '').startsWith('edtech_')],
+            ['EdTech Exams & Courses', (s) => String(s.category || '').toLowerCase().includes('edtech') || String(s.id || '').startsWith('edtech_')],
+          ].map(([groupTitle, matcher]) => {
+            const groupServices = (pricing?.services || []).filter(matcher);
+            if (groupServices.length === 0) return null;
+            return (
+              <div key={groupTitle} className="mt-5">
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-cyan-300">{groupTitle}</h3>
+                <div className="space-y-2">
+                  {groupServices.map((service) => {
+                    const isGlobalOn = service.global_enabled !== false;
+                    return (
+                      <div key={service.id} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-semibold text-white">{service.name}</p>
+                            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${isGlobalOn ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
+                              {isGlobalOn ? 'Global ON' : 'Global OFF'}
+                            </span>
+                            {service.free_quota > 0 && (
+                              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                                {service.free_quota} free/mo
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500">
+                            {service.id} · {service.billing_unit || 'month'} · {service.visible === false ? 'hidden' : 'visible'}
+                          </p>
+                        </div>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={prices[service.id] ?? service.price}
+                          onChange={(event) => setPrices((current) => ({ ...current, [service.id]: event.target.value }))}
+                          disabled={!can('pricing.edit')}
+                          className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void savePrice(service)}
+                          disabled={!can('pricing.edit') || busy === `price-${service.id}`}
+                          className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                        >
+                          {busy === `price-${service.id}` ? 'Saving…' : 'Save price'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleGlobalService(service)}
+                          disabled={!can('pricing.edit') || busy === `global-${service.id}`}
+                          className={`rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40 ${
+                            isGlobalOn
+                              ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                              : 'border border-rose-500/40 bg-rose-500/10 text-rose-200'
+                          }`}
+                        >
+                          {isGlobalOn ? 'Global OFF' : 'Global ON'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void toggleVisibility(service)}
+                          disabled={!can('pricing.visibility') || busy === `visible-${service.id}`}
+                          className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                        >
+                          {service.visible === false ? 'Show ON' : 'Show OFF'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
           {pricing?.combos?.length > 0 && (
             <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-sm text-slate-300">
               <p className="font-semibold text-white">Recommended combos (no lock-in)</p>
@@ -1293,6 +1497,30 @@ export default function SuperAdminPanel() {
 
       {tab === 'payments' && (
         <div className="mt-5 space-y-3">
+          {isSuper && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-slate-900/70 px-4 py-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-300">Payment Email Security Status</p>
+                <p className="text-[11px] text-slate-500">Read-only verification mode flags (no addresses or credentials exposed).</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                <span className={`rounded-md border px-2.5 py-1 ${
+                  paymentEmailStatus?.admin_payment_test_email_active
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    : 'border-slate-700 bg-slate-950 text-slate-300'
+                }`}>
+                  ADMIN_PAYMENT_TEST_EMAIL: {paymentEmailStatus ? (paymentEmailStatus.admin_payment_test_email_active ? 'active' : 'off') : 'checking…'}
+                </span>
+                <span className={`rounded-md border px-2.5 py-1 ${
+                  paymentEmailStatus?.require_email_auth !== false
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                    : 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                }`}>
+                  REQUIRE_EMAIL_AUTH: {paymentEmailStatus ? (paymentEmailStatus.require_email_auth ? 'enabled (true)' : 'disabled (false)') : 'checking…'}
+                </span>
+              </div>
+            </div>
+          )}
           <p className="text-sm text-slate-400">
             Bangla QR / Nagad show the QR + Download only (no address copy). Rizon / RedotPay also show the address/ID
             with Copy Address and the unique-cent Copy Amount. Every method has its own ON/OFF switch; a switched-OFF
@@ -1560,7 +1788,7 @@ export default function SuperAdminPanel() {
             </div>
           </div>
 
-          {me?.role === 'super_admin' && (
+          {isSuper && (
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="space-y-3 rounded-xl border border-cyan-500/25 bg-slate-900/60 p-4">
                 <div>
@@ -1681,8 +1909,8 @@ export default function SuperAdminPanel() {
 
               <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-slate-900/60 p-4">
                 <div>
-                  <p className="text-sm font-bold text-emerald-100">Grant Free (৳0 / lifetime)</p>
-                  <p className="text-xs text-slate-400">নির্দিষ্ট ব্র্যান্ড কোড বা একাউন্টের জন্য আজীবন ৳০ অ্যাক্সেস।</p>
+                  <p className="text-sm font-bold text-emerald-100">Brand-Code Free / Discount Grant</p>
+                  <p className="text-xs text-slate-400">Grant 100% Free (Lifetime) or a custom % discount (1–100%) directly to a brand code or account.</p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <select
@@ -1700,6 +1928,41 @@ export default function SuperAdminPanel() {
                     className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white sm:col-span-2"
                   />
                 </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={freeGrantForm.discount_pct}
+                    onChange={(event) => setFreeGrantForm((current) => ({ ...current, discount_pct: event.target.value }))}
+                    placeholder="Discount % (100 = Free)"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  />
+                  <select
+                    value={freeGrantForm.duration_type}
+                    onChange={(event) => setFreeGrantForm((current) => ({ ...current, duration_type: event.target.value }))}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  >
+                    <option value="lifetime">Lifetime</option>
+                    <option value="1_month">1 Month</option>
+                    <option value="n_months">N Months</option>
+                  </select>
+                  {freeGrantForm.duration_type === 'n_months' ? (
+                    <input
+                      type="number"
+                      min="1"
+                      max="120"
+                      value={freeGrantForm.duration_months}
+                      onChange={(event) => setFreeGrantForm((current) => ({ ...current, duration_months: event.target.value }))}
+                      placeholder="Months"
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  ) : (
+                    <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-400">
+                      {Number(freeGrantForm.discount_pct) >= 100 ? '৳0 payable' : `${freeGrantForm.discount_pct || 0}% off`}
+                    </div>
+                  )}
+                </div>
                 <input
                   value={freeGrantForm.note}
                   onChange={(event) => setFreeGrantForm((current) => ({ ...current, note: event.target.value }))}
@@ -1712,29 +1975,41 @@ export default function SuperAdminPanel() {
                   disabled={busy === 'free-grant-save'}
                   className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40"
                 >
-                  {busy === 'free-grant-save' ? 'Granting…' : 'Grant Free (৳0 / lifetime)'}
+                  {busy === 'free-grant-save'
+                    ? 'Saving…'
+                    : (Number(freeGrantForm.discount_pct) >= 100 ? 'Grant 100% Free' : `Grant ${freeGrantForm.discount_pct || 0}% Discount`)}
                 </button>
                 <div className="space-y-2">
-                  {freeGrants.map((grant) => (
-                    <div key={`${grant.target_type}:${grant.target_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-                      <div>
-                        <p className="font-mono text-sm font-bold text-emerald-200">
-                          [{grant.target_type}] {grant.target_id}
-                        </p>
-                        <p className="text-xs text-slate-400">৳0 / lifetime{grant.note ? ` · ${grant.note}` : ''}</p>
+                  {freeGrants.map((grant) => {
+                    const pct = Number(grant.discount_pct ?? (grant.is_free === false ? 0 : 100));
+                    const durLabel = grant.duration_type === '1_month'
+                      ? '1 month'
+                      : grant.duration_type === 'n_months'
+                        ? `${grant.duration_months || 1} months`
+                        : 'lifetime';
+                    return (
+                      <div key={`${grant.target_type}:${grant.target_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                        <div>
+                          <p className="font-mono text-sm font-bold text-emerald-200">
+                            [{grant.target_type}] {grant.target_id}
+                          </p>
+                          <p className="text-xs text-slate-400">
+                            {pct >= 100 ? '100% Free (৳0)' : `${pct}% off`} · {durLabel}{grant.note ? ` · ${grant.note}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void removeFreeGrantItem(grant)}
+                          disabled={busy === `free-grant-del-${grant.target_type}-${grant.target_id}`}
+                          className="rounded border border-rose-500/40 px-2 py-1 text-xs font-semibold text-rose-300"
+                        >
+                          Revoke
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void removeFreeGrantItem(grant)}
-                        disabled={busy === `free-grant-del-${grant.target_type}-${grant.target_id}`}
-                        className="rounded border border-rose-500/40 px-2 py-1 text-xs font-semibold text-rose-300"
-                      >
-                        Revoke
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {freeGrants.length === 0 && (
-                    <p className="text-xs text-slate-500">No active free grants.</p>
+                    <p className="text-xs text-slate-500">No active brand or account grants.</p>
                   )}
                 </div>
               </div>

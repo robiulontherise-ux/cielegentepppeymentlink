@@ -13,18 +13,23 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import {
+  acquireQrLock as acquireQrLockInState,
   addPendingInvoice as addPendingInvoiceToState,
   consumeSms,
   createClientMfsState,
   normalizeMethodGroup,
   personalMfsView,
   publicBrandStatus,
+  readQrLock as readQrLockInState,
   recordHeartbeat,
   recordPersonalMfsPayment as recordPersonalMfsPaymentInState,
   registerDevice as registerDeviceInState,
+  releaseQrLock as releaseQrLockInState,
   removeDevice as removeDeviceFromState,
   sanitizeClientMfsState,
+  submitTrxId as submitTrxIdInState,
   MAX_DEVICES_PER_BRAND,
+  PHONE_VERIFY_WINDOW_MS,
 } from './client-mfs-core.js';
 import {
   heartbeatSigningText,
@@ -279,6 +284,84 @@ export class ClientMfsObject extends DurableObject {
 
     const paid = await this.settleMatch(result.matched, invoice);
     return { ok: true, matched: true, ...paid };
+  }
+
+  async startPhoneSession({
+    clientId = '',
+    brandId = '',
+    invoiceNo = '',
+    provider = '',
+    senderPhone = '',
+    payableAmount = 0,
+    methodGroup = 'personal',
+    now = Date.now(),
+  } = {}) {
+    const state = await this.loadState();
+    const result = addPendingInvoiceToState(state, {
+      brand_id: brandId,
+      invoice_no: invoiceNo,
+      payable_amount: payableAmount,
+      created_at: now,
+      verify_phone: true,
+      verify_trx_id: false,
+      provider,
+      sender_phone: senderPhone,
+      method_group: methodGroup,
+    }, now);
+    if (!result.ok) {
+      return { ok: false, error: result.error || 'session_start_failed' };
+    }
+    await this.saveState(result.state);
+    await this.rememberClient(clientId);
+    if (result.matched) {
+      const paid = await this.settleMatch(result.matched, {
+        brand_id: brandId,
+        sender_phone: senderPhone,
+        client_id: clientId,
+        method_group: methodGroup,
+      });
+      return { ok: true, matched: true, expires_at: now + PHONE_VERIFY_WINDOW_MS, ...paid };
+    }
+    return {
+      ok: true,
+      matched: false,
+      expires_at: now + PHONE_VERIFY_WINDOW_MS,
+      window_seconds: Math.round(PHONE_VERIFY_WINDOW_MS / 1000),
+    };
+  }
+
+  async submitTrxId({
+    clientId = '',
+    brandId = '',
+    invoiceNo = '',
+    trxId = '',
+    payableAmount = null,
+    methodGroup = 'personal',
+    now = Date.now(),
+  } = {}) {
+    const state = await this.loadState();
+    const result = submitTrxIdInState(state, {
+      brandId,
+      invoiceNo,
+      trxId,
+      payableAmount,
+      methodGroup,
+      now,
+    });
+    if (result.state !== state) {
+      await this.saveState(result.state);
+    }
+    await this.rememberClient(clientId);
+    if (!result.ok || !result.matched) {
+      return { ok: false, verified: false, matched: false, error: result.error || 'trx_not_found' };
+    }
+    const paid = await this.settleMatch(result, {
+      brand_id: brandId,
+      sender_phone: result.sender_phone || '',
+      client_id: clientId,
+      method_group: methodGroup,
+    });
+    return { ok: true, verified: true, matched: true, ...paid };
   }
 
   async handleSms({ clientId = '', brandId = '', deviceId = '', sms = {}, signature = '', timestamp = 0, token = '' }) {

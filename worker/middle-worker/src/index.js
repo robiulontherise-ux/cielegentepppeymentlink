@@ -28,6 +28,16 @@ import {
 import { resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
 import { generateWebAgentProxySecret } from '../../shared/webAgentKey.js';
 import {
+  readExamWalletState,
+  creditExamWallet,
+  chargeOnlineMcqCreation,
+  countSubmissionPages,
+  chargeOfflineSubmission,
+  sanitizeCourseDeliverables,
+  issueCourseTelegramInvite,
+  isStrictHttpsUrl,
+} from '../../shared/edtechBilling.js';
+import {
   addQuotaUsage,
   addR2Bytes,
   applyLessonProgressUpdate,
@@ -134,6 +144,8 @@ import {
 import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../shared/checkoutSignature.js';
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from '../../shared/coupons.js';
 import { withSecretCompat } from '../../shared/secretCompat.js';
+import { isNonShippableOrder } from '../../shared/canonicalSchema.js';
+import { checkServiceActive } from '../../shared/serviceAccess.js';
 import {
   applyExamReportReview,
   buildAnalytics,
@@ -1697,6 +1709,7 @@ export function normalizeCourseRecord(body = {}, existing = null) {
       member_limit: 1,
       tg_used: telegramBase.tg_used === true,
     },
+    deliverables: sanitizeCourseDeliverables(body.deliverables, base.deliverables, { strict: false }).deliverables,
     updated_at: new Date().toISOString(),
     created_at: base.created_at || new Date().toISOString(),
   };
@@ -2389,6 +2402,56 @@ export async function handleInternalEdtechTopupCredit(request, env) {
   });
   const packages = await readEdtechTopupPackages(env);
   return json({ ok: true, already: false, quota: quotaView(updated, packages) }, 200, request, env);
+}
+
+// GET /api/nc/v1/admin/edtech/exam-wallet -> Exam Credits balance, monthly MCQ quota, canonical rates & ledger.
+export async function handleAdminExamWallet(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const wallet = await readExamWalletState(env, check.brandCode);
+  return json({ ok: true, ...wallet }, 200, request, env);
+}
+
+// billingworker -> Middle Worker: credit prepaid Exam Wallet USD balance (HMAC verified, idempotent by reference).
+export async function handleInternalExamWalletCredit(request, env) {
+  const body = await readJson(request);
+  const brand = String(body.brand_unique_code || '').trim();
+  const amountNum = Number(body.amount_usd);
+  const reference = String(body.reference || body.invoice_no || '').trim().slice(0, 120);
+  const note = String(body.note || 'Exam credit top-up').trim().slice(0, 200);
+  const ts = String(body.ts || '');
+  const signature = String(body.signature || '');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!BRAND_CODE_RE.test(brand) || !reference || !Number.isFinite(amountNum) || amountNum <= 0 || !secret) {
+    return json({ message: 'brand_unique_code, amount_usd, reference and HMAC_SECRET are required.' }, 400, request, env);
+  }
+  const amountStr = amountNum.toFixed(2);
+  const expected = await hmacSha256Hex(secret, `exam-wallet-credit|${brand}|${amountStr}|${reference}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return json({ message: 'The exam wallet credit signature is not valid.' }, 401, request, env);
+  }
+  const stampSec = Number(ts);
+  if (!Number.isInteger(stampSec) || Math.abs(Math.floor(Date.now() / 1000) - stampSec) > 900) {
+    return json({ message: 'The exam wallet credit signature has expired.' }, 401, request, env);
+  }
+  const idemKey = `edtech_exam_topup_ref:${brand}:${reference}`;
+  const existingRef = await readBrandKv(env, idemKey, null);
+  if (existingRef && existingRef.status === 'credited') {
+    const wallet = await readExamWalletState(env, brand);
+    return json({ ok: true, already: true, wallet }, 200, request, env);
+  }
+  const credited = await creditExamWallet(env, { brandCode: brand, amountUsd: Number(amountStr), note, reference });
+  if (!credited.ok) {
+    return json({ message: credited.error || 'Could not credit exam wallet.' }, 400, request, env);
+  }
+  await writeBrandKv(env, idemKey, {
+    reference,
+    amount_usd: Number(amountStr),
+    status: 'credited',
+    credited_at: new Date().toISOString(),
+  });
+  const wallet = await readExamWalletState(env, brand);
+  return json({ ok: true, already: false, wallet }, 200, request, env);
 }
 
 // ---------- Coupons (shared with checkoutworker / apiworker) ----------
@@ -5623,6 +5686,14 @@ export async function handleAdminSaveCourse(request, env, courseIdParam) {
   const body = await readJson(request);
   const courseId = normalizeCourseId(courseIdParam || body.course_id || body.title);
   if (!courseId) return json({ message: 'A valid course_id or title is required.' }, 400, request, env);
+  if (body.deliverables !== undefined) {
+    const existing = await readBrandKv(env, courseKeys.course(check.brandCode, courseId), null);
+    const validated = sanitizeCourseDeliverables(body.deliverables, existing?.deliverables, { strict: true });
+    if (!validated.ok) {
+      return json({ ok: false, error: validated.error, message: validated.message }, 400, request, env);
+    }
+    body.deliverables = validated.deliverables;
+  }
   const record = await ensureCourseRecord(env, check.brandCode, courseId, body);
   await purgeClientWorkerCache(check.site, env);
   return json({ ok: true, id: record.course_id, course_id: record.course_id, course: record }, 200, request, env);
@@ -5835,6 +5906,26 @@ export async function handleAccountCourse(request, env, courseIdParam) {
         has_pdf: Boolean(group.pdf_key || group.pdf_url),
         questions_count: Array.isArray(group.questions) ? group.questions.length : 0,
       })),
+    deliverables: (() => {
+      const cleanDel = sanitizeCourseDeliverables(course.deliverables, null, { strict: false }).deliverables;
+      const safeFiles = cleanDel.study_files.map((f) => ({
+        id: f.id,
+        label: f.label,
+        content_type: f.content_type || 'application/pdf',
+        ...(f.key
+          ? { download_url: `/account/api/course/${encodeURIComponent(courseId)}/deliverable-file?key=${encodeURIComponent(f.key)}` }
+          : {}),
+        ...(f.url && isStrictHttpsUrl(f.url) ? { url: f.url } : {}),
+        ...(isAdmin ? { key: f.key || '' } : {}),
+      }));
+      const safeLinks = cleanDel.resource_links.filter((l) => isStrictHttpsUrl(l.url));
+      return {
+        has_telegram_group: Boolean(cleanDel.telegram_group_id || course.telegram?.invite_link),
+        ...(isAdmin ? { telegram_group_id: cleanDel.telegram_group_id } : {}),
+        study_files: safeFiles,
+        resource_links: safeLinks,
+      };
+    })(),
   });
 
   // Attach short-lived RS256 Cloudflare Stream playback tokens only when signing secrets
@@ -5968,6 +6059,30 @@ export async function handleAccountCourseTelegram(request, env, courseIdParam) {
   const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
   if (!course) return json({ message: 'Course not found.' }, 404, request, env);
 
+  // Preferred path: Course Access Deliverables Telegram Group ID -> idempotent 1-use (`member_limit: 1`) invite link.
+  const delGroupId = sanitizeCourseDeliverables(course.deliverables, null, { strict: false }).deliverables.telegram_group_id;
+  if (delGroupId) {
+    const access = await requireCourseAccess(request, env, courseId);
+    if (access.error) return access.error;
+    const studentId = String(access.auth.email || access.auth.telegramChatId || '').trim();
+    const invited = await issueCourseTelegramInvite(env, {
+      brandCode: access.brandCode,
+      courseId,
+      studentId,
+      chatId: delGroupId,
+    });
+    if (!invited.ok) {
+      return json({ ok: false, error: invited.error, message: 'Personal invite link is temporarily unavailable.' }, invited.http_status || 502, request, env);
+    }
+    return json({
+      ok: true,
+      invite_link: invited.invite_link,
+      member_limit: 1,
+      reused: invited.reused,
+      tg_used: true,
+    }, 200, request, env);
+  }
+
   const claim = await callAuthworkerAccess(request, env, brandCode, courseId, 'telegram');
   if (!claim) return json({ message: 'Access service unavailable.' }, 503, request, env);
   if (!claim.ok) return json({ message: claim.data.message || 'Invite unavailable.' }, claim.status || 403, request, env);
@@ -5977,6 +6092,37 @@ export async function handleAccountCourseTelegram(request, env, courseIdParam) {
     member_limit: 1,
     tg_used: true,
   }, 200, request, env);
+}
+
+// GET /api/nc/v1/account/course/:course_id/deliverable-file?key= -> enrollment-gated private PDF/study file download.
+export async function handleAccountCourseDeliverableFile(request, env, courseIdParam, url) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const access = await requireCourseAccess(request, env, courseId);
+  if (access.error) return access.error;
+  const rawKey = String(url?.searchParams?.get('key') || '').trim();
+  const expectedPrefix = `${access.brandCode}/${courseId}/deliverables/`;
+  if (!rawKey || !rawKey.startsWith(expectedPrefix) || rawKey.includes('..')) {
+    return json({ message: 'Invalid file reference.' }, 400, request, env);
+  }
+  const course = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+  const cleanDel = sanitizeCourseDeliverables(course?.deliverables, null, { strict: false }).deliverables;
+  const entry = cleanDel.study_files.find((f) => f.key === rawKey);
+  if (!entry && !access.admin) {
+    return json({ message: 'Study file not found.' }, 404, request, env);
+  }
+  if (!env?.EXAM_FILES || typeof env.EXAM_FILES.get !== 'function') {
+    return json({ message: 'File storage is unavailable.' }, 503, request, env);
+  }
+  const obj = await env.EXAM_FILES.get(rawKey);
+  if (!obj) return json({ message: 'Study file not found.' }, 404, request, env);
+  const filename = String(entry?.label || rawKey.split('/').pop() || 'study-file.pdf').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 100);
+  const headers = new Headers();
+  headers.set('content-type', obj.httpMetadata?.contentType || entry?.content_type || 'application/pdf');
+  headers.set('content-disposition', `attachment; filename="${filename}"`);
+  headers.set('cache-control', 'private, no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  return new Response(obj.body, { status: 200, headers });
 }
 
 // ---------- I. EdTech media: signed Teacher Join Link, 30s room ping, Auto-Record ----------
@@ -6831,9 +6977,31 @@ export async function handleInternalCourierAutoBook(request, env) {
   const valid = await verifyCourierAuto(secret, { brand, orderId, productType, ts }, signature);
   if (!valid) return json({ message: 'The courier signature is not valid.' }, 401, request, env);
 
+  if (isNonShippableOrder({ product_type: productType, items: body.items })) {
+    return json({ ok: true, status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' }, 200, request, env);
+  }
+
   const decision = shouldAutoBook(productType, body.courier_auto);
   if (!decision.auto) {
     return json({ ok: true, status: 'pending_courier', reason: decision.reason, switch: decision.switch }, 200, request, env);
+  }
+
+  const access = await checkServiceActive(env, {
+    serviceId: 'courier',
+    clientId: String(body.client_id || '').trim(),
+  });
+  if (!access.allowed) {
+    return json({
+      ok: false,
+      status: 'pending_courier',
+      reason: access.reason,
+      error: access.reason,
+      state: access.state,
+      switch: decision.switch,
+      message: access.reason === 'service_disabled'
+        ? 'Courier automation is currently paused globally. Physical orders stay in the manual booking queue.'
+        : 'Courier automation subscription is inactive or expired. Renew monthly to resume auto-booking.',
+    }, access.http_status, request, env);
   }
   const config = await readCourierConfig(env, brand);
   const status = courierStatusView(config);
@@ -7379,13 +7547,36 @@ export async function handleAdminExams(request, env) {
   const group = incoming.groups[0];
   if (!group) return json({ message: 'A valid exam group is required.' }, 400, request, env);
   const index = current.groups.findIndex((item) => item.id === group.id);
+  const isNewExam = index < 0;
+  let examCharge = null;
+  if (isNewExam && String(group.exam_type || '').toLowerCase() === 'online_mcq') {
+    examCharge = await chargeOnlineMcqCreation(env, {
+      brandCode: check.brandCode,
+      courseId,
+      examId: group.id,
+      isUpdate: false,
+    });
+    if (!examCharge.ok) {
+      return json({
+        ok: false,
+        error: examCharge.error,
+        message: examCharge.message || 'Exam Wallet balance is insufficient for extra online MCQ exams.',
+        free_used: examCharge.free_used,
+        free_quota: examCharge.free_quota,
+        rate_usd: examCharge.rate_usd,
+        required_usd: examCharge.required_usd,
+        balance_usd: examCharge.balance_usd,
+      }, examCharge.http_status || 402, request, env);
+    }
+  }
   if (index >= 0) current.groups[index] = { ...group, updated_at: new Date().toISOString() };
   else current.groups.push({ ...group, updated_at: new Date().toISOString() });
   current.course_id = courseId;
   current.updated_at = new Date().toISOString();
   const saved = await writeBrandKv(env, key, current);
   if (!saved) return json({ message: 'The exam could not be saved.' }, 503, request, env);
-  return json({ ok: true, course_id: courseId, exam: group, groups: current.groups }, 200, request, env);
+  const examWallet = await readExamWalletState(env, check.brandCode);
+  return json({ ok: true, course_id: courseId, exam: group, groups: current.groups, exam_charge: examCharge, exam_wallet: examWallet }, 200, request, env);
 }
 
 // POST /api/nc/v1/admin/exams/override -> teacher Manual Override / Recheck of one attempt.
@@ -7564,13 +7755,56 @@ export async function handleExamSubmit(request, env) {
     }, 200, request, env);
   }
 
-  // Offline PDF + OMR / CQ written: store the private images, then queue the Vision eval.
+  // Offline PDF + OMR / CQ written: parse & count REAL pages first, deduct Exam Credits atomically
+  // (fail-closed HTTP 402), THEN store files & enqueue automated evaluation.
   const images = Array.isArray(body.image_base64) ? body.image_base64 : [];
+  if (images.length === 0) {
+    return json({ ok: false, error: 'no_files_submitted', message: 'Submit at least one image or PDF page.' }, 400, request, env);
+  }
+  const parsedFiles = [];
+  for (let i = 0; i < images.length && i < 10; i += 1) {
+    const parsed = parseAnswerImage(images[i]);
+    if (!parsed) {
+      return json({
+        ok: false,
+        error: 'invalid_submission_file',
+        failed_file: i + 1,
+        message: `Submitted file #${i + 1} is invalid, unsupported, or exceeds the upload size limit.`,
+      }, 400, request, env);
+    }
+    parsedFiles.push(parsed);
+  }
+  const pageCount = countSubmissionPages(parsedFiles);
+  if (!pageCount.ok) {
+    return json({
+      ok: false,
+      error: pageCount.error,
+      message: pageCount.message,
+    }, pageCount.http_status || 400, request, env);
+  }
+  const offlineCharge = await chargeOfflineSubmission(env, {
+    brandCode: access.brandCode,
+    courseId,
+    examId,
+    examType: exam.exam_type,
+    pages: pageCount.pages,
+    studentId,
+  });
+  if (!offlineCharge.ok) {
+    return json({
+      ok: false,
+      error: offlineCharge.error,
+      message: offlineCharge.message,
+      pages: offlineCharge.pages,
+      rate: offlineCharge.rate,
+      required: offlineCharge.required,
+      balance: offlineCharge.balance,
+    }, offlineCharge.http_status || 402, request, env);
+  }
   const imageKeys = [];
   if (env?.EXAM_FILES && typeof env.EXAM_FILES.put === 'function') {
-    for (let i = 0; i < images.length && i < 10; i += 1) {
-      const parsed = parseAnswerImage(images[i]);
-      if (!parsed) continue;
+    for (let i = 0; i < parsedFiles.length; i += 1) {
+      const parsed = parsedFiles[i];
       const key = `${access.brandCode}/${courseId}/exams/${examId}/${encodeURIComponent(studentId)}/${Date.now()}-${i}.${parsed.extension}`;
       try {
         await env.EXAM_FILES.put(key, parsed.bytes, { httpMetadata: { contentType: parsed.contentType } });
@@ -7631,6 +7865,9 @@ export async function handleExamSubmit(request, env) {
     ai_eval_queued: queuedForEval,
     attempt_id: queued.attempt_id,
     images: imageKeys.length,
+    pages: pageCount.pages,
+    wallet_charged_usd: offlineCharge.charged_usd,
+    wallet_balance_usd: offlineCharge.balance_usd,
   }, 200, request, env);
 }
 
@@ -8085,6 +8322,10 @@ export default {
       if (accountCourseExamPdfMatch && method === 'GET') {
         return await handleAccountCourseExamPdf(request, env, decodeURIComponent(accountCourseExamPdfMatch[1]), url);
       }
+      const accountCourseDeliverableMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/deliverable-file$/);
+      if (accountCourseDeliverableMatch && method === 'GET') {
+        return await handleAccountCourseDeliverableFile(request, env, decodeURIComponent(accountCourseDeliverableMatch[1]), url);
+      }
       const accountCourseMediaMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/media$/);
       if (accountCourseMediaMatch && (method === 'GET' || method === 'HEAD')) {
         return await handleAccountCourseMedia(request, env, decodeURIComponent(accountCourseMediaMatch[1]), url);
@@ -8134,6 +8375,7 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/access') return await handleAdminGrantAccess(request, env);
       // EdTech: quota wallet, top-up, Stream, RealtimeKit and curriculum reorder.
       if (method === 'GET' && pathname === '/api/nc/v1/admin/edtech/quota') return await handleAdminEdtechQuota(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/edtech/exam-wallet') return await handleAdminExamWallet(request, env);
       if (method === 'GET' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminListCoupons(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/coupons') return await handleAdminSaveCoupon(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/edtech/topup') return await handleAdminEdtechTopup(request, env);
@@ -8152,6 +8394,9 @@ export default {
       }
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/topup/credit') {
         return await handleInternalEdtechTopupCredit(request, env);
+      }
+      if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/exam-wallet/credit') {
+        return await handleInternalExamWalletCredit(request, env);
       }
       // EdTech media: signed Teacher Join Link, room presence and Auto-Record.
       if (method === 'POST' && pathname === '/api/nc/v1/admin/live/teacher-link') return await handleAdminTeacherJoinLink(request, env);

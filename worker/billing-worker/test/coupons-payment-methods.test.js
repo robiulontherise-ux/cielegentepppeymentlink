@@ -171,7 +171,7 @@ test('an invalid coupon is rejected and no invoice is created', async () => {
   assert.equal((await response.json()).error, 'coupon_not_found');
 });
 
-test('PAID redeems the coupon once with a 40% commission payload', async () => {
+test('PAID via verified SMS redeems the coupon once with a 40% commission payload (direct /pay returns 402)', async () => {
   const { env, redeemCalls } = makeEnv();
   const created = await handleRequest(post('/api/invoices', {
     token: authToken(),
@@ -181,14 +181,44 @@ test('PAID redeems the coupon once with a 40% commission payload', async () => {
   const createdJson = await created.json();
   const invoiceNo = createdJson.invoice.invoice_no;
 
-  const paid = await handleRequest(
+  const blocked = await handleRequest(
     post(`/api/invoices/${encodeURIComponent(invoiceNo)}/pay?sig=${createdJson.sig}&ts=${createdJson.ts}`),
     env,
   );
+  assert.equal(blocked.status, 402);
+  assert.equal((await blocked.json()).error, 'payment_verification_required');
+
+  const sessionRes = await handleRequest(post('/api/pay/sessions', {
+    body: {
+      invoice_no: invoiceNo,
+      sig: createdJson.sig,
+      ts: createdJson.ts,
+      method: 'nagad',
+      sender_phone: '01700000088',
+    },
+  }), env);
+  assert.equal(sessionRes.status, 201);
+  const exactAmount = (await sessionRes.json()).session.amount;
+
+  const ts = String(Math.floor(Date.now() / 1000));
+  const { createHmac } = await import('node:crypto');
+  const signature = createHmac('sha256', HMAC_SECRET)
+    .update(`pay-sms|nagad|01700000088|${exactAmount}|TRXSAVE10|${ts}`)
+    .digest('hex');
+  const paid = await handleRequest(post('/internal/pay/sms', {
+    body: {
+      provider: 'nagad',
+      sender_phone: '01700000088',
+      amount: exactAmount,
+      trx_id: 'TRXSAVE10',
+      ts,
+      signature,
+    },
+  }), env);
   assert.equal(paid.status, 200);
   const paidJson = await paid.json();
-  assert.equal(paidJson.invoice.status, 'paid');
-  assert.equal(paidJson.coupon.ok, true);
+  assert.equal(paidJson.matched, true);
+  assert.equal(paidJson.paid, true);
   assert.equal(redeemCalls.length, 1);
   assert.equal(redeemCalls[0].gross_amount, 1000);
   assert.equal(redeemCalls[0].net_paid_amount, 900);
@@ -210,8 +240,8 @@ test('GET /api/pay-methods exposes QR images but never an address copy for Nagad
   assert.equal(rizon.address, 'rizon@socialagent.site');
 });
 
-test('the invoice page renders Download QR, no Nagad address copy, and Rizon address copy', () => {
-  const html = invoicePage({
+test('the redesigned invoice page renders 3 method cards, dynamic Rizon copy, RedotPay/Bangla QR download, no Nagad copy, text-only coupon, and gates Download Invoice', () => {
+  const unpaidHtml = invoicePage({
     invoice: {
       invoice_no: 'BIL-1',
       status: 'pending',
@@ -224,17 +254,38 @@ test('the invoice page renders Download QR, no Nagad address copy, and Rizon add
     },
     payMethods: [
       { method: 'nagad', label: 'Nagad', qr_image_url: 'https://site-assets.socialagent.site/pay-methods/nagad/qr.png', address: '', copy_address: false },
-      { method: 'rizon', label: 'Rizon', qr_image_url: 'https://site-assets.socialagent.site/pay-methods/rizon/qr.png', address: 'rizon@socialagent.site', copy_address: true },
+      { method: 'rizon', label: 'Rizon', qr_image_url: 'https://site-assets.socialagent.site/pay-methods/rizon/qr.png', address: 'custom-rizon@example.org', copy_address: true },
+      { method: 'redotpay', label: 'RedotPay', qr_image_url: 'https://site-assets.socialagent.site/pay-methods/redotpay/qr.png', address: '', copy_address: false },
     ],
     payUrl: '/api/invoices/BIL-1/pay',
     cancelUrl: '/api/invoices/BIL-1/cancel',
   });
-  assert.match(html, /id="nagadQr"[^>]*src="https:\/\/site-assets\.socialagent\.site\/pay-methods\/nagad\/qr\.png"/);
-  assert.match(html, /id="nagadDownload"/);
-  assert.equal(html.includes('id="nagadCopyAddress"'), false);
-  assert.match(html, /id="emailCopyAddress"/);
-  assert.match(html, /id="emailCopy"/);
-  assert.match(html, /id="emailDownload"/);
-  assert.match(html, /Coupon SAVE10/);
-  assert.match(html, /BDT 900/);
+  assert.match(unpaidHtml, /Start 10-Minute Live Session/);
+  assert.match(unpaidHtml, /custom-rizon@example\.org/);
+  assert.match(unpaidHtml, /Copy Address/);
+  assert.match(unpaidHtml, /Download QR/);
+  assert.equal(unpaidHtml.includes('rizon@socialagent.site'), false);
+  assert.equal(unpaidHtml.includes('nagadCopyAddress'), false);
+  assert.equal(unpaidHtml.includes('Download Invoice'), false);
+  assert.match(unpaidHtml, /SAVE10/);
+  assert.match(unpaidHtml, /BDT 900/);
+  assert.match(unpaidHtml, /id="nagadBackupBox"[^>]*hidden/);
+
+  const paidHtml = invoicePage({
+    invoice: {
+      invoice_no: 'BIL-1',
+      status: 'paid',
+      currency: 'BDT',
+      amount: 900,
+      items: [{ service_id: 'social_bot_base', name: 'Social Bot Base', price: 1000 }],
+      created_at: new Date().toISOString(),
+      paid_at: new Date().toISOString(),
+    },
+    payMethods: [],
+    payUrl: '/api/invoices/BIL-1/pay',
+    cancelUrl: '/api/invoices/BIL-1/cancel',
+    receiptUrl: '/api/invoices/BIL-1/receipt',
+  });
+  assert.match(paidHtml, /Download Invoice/);
+  assert.match(paidHtml, /saDownloadInvoicePdf/);
 });

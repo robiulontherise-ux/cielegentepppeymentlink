@@ -634,7 +634,8 @@ test('/account/course/:id is Locked (403) without an active access entry and ope
     assert.match(html, /View Exam PDF/);
     assert.doesNotMatch(html, /Open Exam PDF/);
     assert.match(html, /iframe\.videodelivery\.net\/stream-uid/);
-    assert.match(html, /Get Telegram Invite \(1-time\)/);
+    assert.match(html, /Get My One-Time Invite Link/);
+    assert.match(html, /Single-use personal link/);
     assert.match(html, /<meta name="robots" content="noindex, nofollow" \/>/);
   });
 });

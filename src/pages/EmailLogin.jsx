@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 import EdTechMediaPricing from '../components/EdTechMediaPricing.jsx';
 import {
+  EDTECH_EXAM_RATES,
   EXTRA_CHANNEL_PRICE_USD,
   NOCODE_WEBSITE_FEATURES,
   SOCIAL_AGENT_PLANS,
@@ -617,11 +618,63 @@ export default function EmailLogin() {
               {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
             </div>
             <div className="builder-section"><h3>Site Section</h3>{activeCatalog.options.slice(1, -1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} features={key === 'nocodeWebsite' ? NOCODE_WEBSITE_FEATURES : undefined} />)}</div>
+            <div className="builder-section">
+              <h3>Automation Add-ons</h3>
+              <div className="builder-row">
+                <span className="tick">+</span>
+                <div>
+                  <strong>Courier Automation</strong>
+                  <small>Auto-books confirmed physical orders on both E-commerce &amp; EdTech sites (digital &amp; courses excluded).</small>
+                </div>
+                <b>{money(livePriceUsd('courier', 2.0))} <small>({formatUsd(livePriceUsd('courier', 2.0))}/mo)</small></b>
+              </div>
+              <div className="builder-row">
+                <span className="tick">+</span>
+                <div>
+                  <strong>Order &amp; Alert Notifications</strong>
+                  <small>WhatsApp / Telegram / Messenger / IG DM alerts. Free Email receipts stay active always.</small>
+                </div>
+                <b>{money(livePriceUsd('notifications', 2.0))} <small>({formatUsd(livePriceUsd('notifications', 2.0))}/mo)</small></b>
+              </div>
+            </div>
             <div className="dashboard-strip"><strong>One Dashboard</strong><span>Catalog & Agent Sales</span><span>Payment / Invoice / Report</span><span>Inventory</span><span>TeleSales</span><small>Modules can be turned on/off as your operation grows.</small></div>
             <button type="button" className="continue-button" onClick={() => { try { window.localStorage.setItem(PENDING_BILLING_KEY, '1'); } catch { /* ignore */ } openAuth('signup'); }}>এই setup দিয়ে শুরু করুন · {formatBdt(totalBdt)} ({formatUsd(totalUsd)}) / মাস</button>
           </div>
 
-          {category === 'digital' && <EdTechMediaPricing variant="landing" />}
+          {category === 'digital' && (
+            <>
+              <div className="builder-shell mt-4">
+                <div className="builder-section">
+                  <h3>EdTech Exams &amp; Courses</h3>
+                  <div className="builder-row">
+                    <span className="tick checked">✓</span>
+                    <div>
+                      <strong>Online MCQ Quota</strong>
+                      <small>{Number(serverPricing.edtech_mcq_extra_exam?.free_quota ?? EDTECH_EXAM_RATES.mcqFreeExamsPerMonth)} free exams / month · Unlimited students · extra exam starting #11</small>
+                    </div>
+                    <b>{formatUsd(livePriceUsd('edtech_mcq_extra_exam', EDTECH_EXAM_RATES.mcqExtraExamUsd))} <small>/ extra</small></b>
+                  </div>
+                  <div className="builder-row">
+                    <span className="tick">+</span>
+                    <div>
+                      <strong>Offline OMR Evaluation</strong>
+                      <small>Automated bubble-sheet grading per submitted page</small>
+                    </div>
+                    <b>{formatUsd(livePriceUsd('edtech_omr_page', EDTECH_EXAM_RATES.omrPerPageUsd))} <small>/ page</small></b>
+                  </div>
+                  <div className="builder-row">
+                    <span className="tick">+</span>
+                    <div>
+                      <strong>Offline CQ / Written Evaluation</strong>
+                      <small>Written script grading per submitted page</small>
+                    </div>
+                    <b>{formatUsd(livePriceUsd('edtech_cq_page', EDTECH_EXAM_RATES.cqPerPageUsd))} <small>/ page</small></b>
+                  </div>
+                </div>
+              </div>
+              <EdTechMediaPricing variant="landing" />
+            </>
+          )}
 
           <div className="hero-actions bottom-actions"><button type="button" className="why-button" onClick={() => setShowWhy((value) => !value)}>{showWhy ? 'সংক্ষেপে বন্ধ করুন' : 'কেন আমাদের বেছে নেবেন?'}</button><span>আপনার প্রয়োজন অনুযায়ী feature অন করুন</span></div>
           {showWhy && <div className="why-panel"><strong>একটি fixed plan নয়—আপনার business-এর প্রয়োজন অনুযায়ী builder।</strong><p>Social Agent catalog ও sales conversation থেকে payment confirmation, invoice/report, inventory এবং TeleSales follow-up পর্যন্ত workflow এক dashboard-এ সাজায়। আপনি যে feature চান শুধু সেটি অন করবেন, আর monthly total সঙ্গে সঙ্গে দেখবেন।</p><div className="why-points"><span>Catalog & sales close</span><span>Payment & reports</span><span>Inventory & TeleSales</span></div></div>}

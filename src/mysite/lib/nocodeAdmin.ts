@@ -843,6 +843,45 @@ export function ncGetEdtechQuota(site: NcSiteRef | null) {
   );
 }
 
+export interface NcExamWalletLedgerEntry {
+  id: string;
+  kind: string;
+  exam_type: string;
+  course_id?: string;
+  exam_id?: string;
+  pages?: number;
+  rate_usd?: number;
+  amount_usd: number;
+  balance_after_usd: number;
+  note?: string;
+  created_at: string;
+}
+
+export interface NcExamWallet {
+  brand_unique_code?: string;
+  month: string;
+  balance_usd: number;
+  balance_display: number;
+  free_quota: number;
+  free_used: number;
+  free_remaining: number;
+  rates: {
+    mcqFreeExamsPerMonth: number;
+    mcqExtraExamUsd: number;
+    omrPerPageUsd: number;
+    cqPerPageUsd: number;
+  };
+  ledger: NcExamWalletLedgerEntry[];
+  updated_at?: string;
+}
+
+export function ncGetExamWallet(site: NcSiteRef | null) {
+  return ncRequest<{ ok?: boolean; message?: string } & Partial<NcExamWallet>>(
+    '/api/nc/v1/admin/edtech/exam-wallet',
+    { method: 'GET', site },
+  );
+}
+
 export function ncDeleteEdtechMedia(
   site: NcSiteRef | null,
   key: string,
@@ -1001,6 +1040,7 @@ export default {
   ncDeleteEdtechMedia,
   ncMintLiveJoinLink,
   ncGetEdtechQuota,
+  ncGetExamWallet,
   ncStreamDirectUpload,
   ncUploadToDirectUrl,
   ncFetchCourseMediaUrl,

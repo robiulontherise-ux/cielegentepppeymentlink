@@ -166,9 +166,9 @@ test('?step=gateways is refresh-safe and performs zero extra KV reads', async ()
   assert.ok(gatewaysBody.includes('data-step="gateways"'));
   assert.ok(gatewaysBody.includes('id="sa-gateways">'));
   assert.equal(gatewaysReads, summaryReads, 'Continue must not add API/KV calls');
-  // Budget: brand record (2 KV) + invoice + pause state + `platform:mfs-providers`.
+  // Budget: brand record (2 KV) + invoice + pause state + `platform:mfs-providers` + `bangla_qr`.
   // The invariant that matters is `gatewaysReads === summaryReads` above.
-  assert.ok(summaryReads <= 5, `summaryReads=${summaryReads}`);
+  assert.ok(summaryReads <= 6, `summaryReads=${summaryReads}`);
 });
 
 test('Step 2 rejects a tampered signature with 403', async () => {

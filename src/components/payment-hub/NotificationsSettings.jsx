@@ -11,6 +11,7 @@ import {
   isBrandProcessing,
   pickReadyBrandId,
 } from '../../lib/brandSelection';
+import ServiceSubscriptionStrip from './ServiceSubscriptionStrip';
 
 // Notifications has THREE channels: WhatsApp (shared brand Baileys session), Email, and Telegram.
 // Legacy WhatsApp Cloud API / Domestic SMS / Global SMS remain permanently OFF.
@@ -295,6 +296,21 @@ export default function NotificationsSettings({
             </option>
           ))}
         </select>
+      </div>
+
+      <ServiceSubscriptionStrip
+        serviceId="notifications"
+        title="Order & Alert Notifications Subscription"
+        brandCode={selectedBrandCode}
+        inactiveNote="Paid automated alerts (WhatsApp / Telegram / Messenger / IG DM) pause when inactive or expired. Free Email receipts always remain active."
+      />
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-xs text-slate-300 flex items-start gap-2.5">
+        <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+        <span>
+          When your monthly Notifications plan is <strong className="text-emerald-300">Active</strong>, automated alerts dispatch over WhatsApp, Telegram, Messenger &amp; IG DM.
+          If paused or expired, paid automated alerts stop safely without breaking checkout — and <strong className="text-white">free Email order receipts</strong> stay active.
+        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

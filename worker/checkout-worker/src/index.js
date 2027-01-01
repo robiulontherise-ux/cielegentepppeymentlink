@@ -760,6 +760,124 @@ async function handleInvoiceCancel(request, env) {
   return jsonResponse({ ok: closed.ok, status: closed.invoice?.status || 'cancelled' });
 }
 
+function normalizePhoneDigits(raw) {
+  const digits = String(raw || '').replace(/[^0-9]/g, '');
+  if (digits.length === 11 && digits.startsWith('01')) return digits;
+  if (digits.length === 13 && digits.startsWith('8801')) return digits.slice(2);
+  return '';
+}
+
+function normalizeCustomerTrxId(raw) {
+  const cleaned = String(raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').trim();
+  if (cleaned.length < 6 || cleaned.length > 40) return '';
+  return cleaned;
+}
+
+async function handleInvoiceStartPhoneSession(request, env) {
+  const segments = new URL(request.url).pathname.replace(/^\/+/, '').split('/');
+  const loaded = await loadSignedInvoice(request, env, segments);
+  if (loaded.error) return loaded.error;
+  const { invoice, brandCode, body } = loaded;
+  if (invoice.status === 'paid') {
+    return jsonResponse({ ok: true, already: true, status: 'paid', verified: true });
+  }
+  if (invoice.status !== 'pending') {
+    return jsonError(409, 'invoice_closed', 'This invoice is no longer open for payment.');
+  }
+  const senderPhone = normalizePhoneDigits(body?.sender_phone || body?.sender_number || body?.phone || '');
+  if (!senderPhone) {
+    return jsonError(400, 'invalid_phone', 'Enter a valid 11-digit mobile number starting with 01.');
+  }
+  const provider = sanitizeText(String(body?.provider || 'nagad').toLowerCase(), 24) || 'nagad';
+  const methodGroup = normalizeMethodGroup(body?.method_group || invoice.method_group || 'personal');
+  const brand = await readBrandRecord(env, brandCode);
+  const clientId = brand.clientId || brandCode;
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.startPhoneSession !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'Live payment verification is temporarily unavailable.');
+  }
+  const result = await stub.startPhoneSession({
+    clientId,
+    brandId: brandCode,
+    invoiceNo: invoice.invoice_no,
+    provider,
+    senderPhone,
+    payableAmount: Number(invoice.payable_amount || 0),
+    methodGroup,
+    now: Date.now(),
+  });
+  if (!result?.ok) {
+    const status = result?.error === 'phone_verify_collision' ? 409 : 400;
+    const message = result?.error === 'phone_verify_collision'
+      ? 'This sender number already has an active 10-minute session for the same amount.'
+      : 'Could not start the 10-minute live verification session.';
+    return jsonError(status, result?.error || 'session_start_failed', message);
+  }
+  return jsonResponse({
+    ok: true,
+    matched: result.matched === true,
+    verified: result.matched === true,
+    status: result.matched === true ? 'paid' : 'pending',
+    expires_at: result.expires_at,
+    window_seconds: result.window_seconds || 600,
+    payable_amount: Number(invoice.payable_amount || 0),
+    sender_phone: senderPhone,
+    provider,
+    method_group: methodGroup,
+  });
+}
+
+async function handleInvoiceVerifyTrx(request, env) {
+  const segments = new URL(request.url).pathname.replace(/^\/+/, '').split('/');
+  const loaded = await loadSignedInvoice(request, env, segments);
+  if (loaded.error) return loaded.error;
+  const { invoice, brandCode, body } = loaded;
+  if (invoice.status === 'paid') {
+    return jsonResponse({ ok: true, already: true, verified: true, status: 'paid' });
+  }
+  if (invoice.status !== 'pending') {
+    return jsonError(409, 'invoice_closed', 'This invoice is no longer open for payment.');
+  }
+  const trxId = normalizeCustomerTrxId(body?.trx_id || body?.trxId || '');
+  if (!trxId) {
+    return jsonError(400, 'invalid_trx_id', 'Enter a valid Transaction ID (6–40 letters or numbers).');
+  }
+  const methodGroup = normalizeMethodGroup(body?.method_group || invoice.method_group || 'personal');
+  const brand = await readBrandRecord(env, brandCode);
+  const clientId = brand.clientId || brandCode;
+  const stub = clientMfsStub(env, clientId);
+  if (!stub || typeof stub.submitTrxId !== 'function') {
+    return jsonError(503, 'mfs_object_unavailable', 'Payment verification is temporarily unavailable.');
+  }
+  const result = await stub.submitTrxId({
+    clientId,
+    brandId: brandCode,
+    invoiceNo: invoice.invoice_no,
+    trxId,
+    payableAmount: Number(invoice.payable_amount || 0),
+    methodGroup,
+    now: Date.now(),
+  });
+  if (!result?.ok || !result?.verified) {
+    const code = result?.error || 'trx_not_found';
+    const status = code === 'duplicate_trx' ? 409 : code === 'amount_mismatch' ? 400 : 404;
+    const message = code === 'duplicate_trx'
+      ? 'This Transaction ID has already been used.'
+      : code === 'amount_mismatch'
+        ? 'The received amount is less than the amount due.'
+        : 'Transaction ID not found yet. Payment remains unpaid until verified.';
+    return jsonResponse({ ok: false, verified: false, status: 'pending', error: code, message }, status);
+  }
+  return jsonResponse({
+    ok: true,
+    verified: true,
+    matched: true,
+    status: 'paid',
+    trx_id: result.trx_id || trxId,
+    amount: result.amount,
+  });
+}
+
 // ---------- GET /pay, /web, /social ----------
 
 async function handleCheckoutPage(request, env, parsed) {
@@ -978,7 +1096,7 @@ async function handleCheckoutPage(request, env, parsed) {
     });
   }
 
-  const [mfs, web, social, payMethodDoc] = await Promise.all([
+  const [mfs, web, social, payMethodDoc, banglaQrRaw] = await Promise.all([
     readMfsStatus(env, brand.brandUniqueCode, Date.now(), brand.clientId),
     buildWebUrl(env, env.HMAC_SECRET, {
       brandUniqueCode: brand.brandUniqueCode,
@@ -993,12 +1111,17 @@ async function handleCheckoutPage(request, env, parsed) {
       ts: invoice.social_ts || currentTimestamp(),
     }),
     readPayMethodConfig(env),
+    readBrandKvJson(env, `${BANGLA_QR_KV_PREFIX}${brand.brandUniqueCode}`),
   ]);
+  const banglaQr = publicBanglaQrConfig(banglaQrRaw, {
+    mfsProviders: publicMfsProviders(mfs?.providers),
+  });
 
   const body = renderStep2Page({
     invoice: { ...invoice, public: publicInvoice(invoice) },
     brand: brandCtx,
     mfs,
+    banglaQr,
     webUrl: web.url,
     socialUrl: social.url,
     initialStep: signature.step,
@@ -2103,6 +2226,8 @@ export async function handleRequest(request, env = {}, ctx = null) {
     if (path === '/api/invoices') return handleInvoiceCreate(request, env);
     if (path.startsWith('/api/invoices/') && path.endsWith('/quote')) return handleInvoiceQuote(request, env);
     if (path.startsWith('/api/invoices/') && path.endsWith('/cancel')) return handleInvoiceCancel(request, env);
+    if (path.startsWith('/api/invoices/') && path.endsWith('/start-phone-session')) return handleInvoiceStartPhoneSession(request, env);
+    if (path.startsWith('/api/invoices/') && path.endsWith('/verify-trx')) return handleInvoiceVerifyTrx(request, env);
     if (path === '/api/internal/brand-invoices/sync') return handleInternalInvoiceSync(request, env);
     if (path === '/api/mfs/token') return handleMfsToken();
     if (path === '/api/sms-forwarder') return handleSmsForwarder(request, env);

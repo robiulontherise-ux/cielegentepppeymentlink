@@ -20,6 +20,7 @@ import {
   TOPUP_KV_KEY,
   SERVICE_PERIOD_DAYS,
   activeServiceIds,
+  applyManualServiceAction,
   applyServiceStateToKvs,
   buildPendingInvoice,
   checkServiceRequirements,
@@ -31,6 +32,7 @@ import {
   roundMoney,
   signBillingLink,
   signPricing,
+  summarizeServiceStates,
   verifyBillingLink,
 } from './pricing-core.js';
 import {
@@ -42,7 +44,9 @@ import {
   matchEmailToSession,
   matchSmsToSession,
   normalizePaymentMethod,
+  normalizeTrxId,
   parseEmailAuthResults,
+  paymentEmailSecurityStatus,
   paymentSessionView,
   signPaymentSessionRequest,
   signPaymentWebhook,
@@ -52,9 +56,13 @@ import {
   findPaymentSessionByAmount,
   findPaymentSessionByPhone,
   getPaymentSession,
+  isTrxUsed,
   markPaymentSessionPaid,
+  markTrxUsed,
+  matchBackupTrx,
   matchEmailPayment,
   matchSmsPayment,
+  recordIncomingSms,
   releasePaymentSession,
   savePaymentSession,
   startPaymentSession,
@@ -67,6 +75,7 @@ import { normalizeAlertEmail, resolveAlertTarget, sendTelegramAlert } from '../.
 import { couponRedeemText, couponValidateText, signCouponRequest } from '../../shared/couponSignature.js';
 import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
 import {
+  applyBrandGrantDiscount,
   incrementAdminCouponUsage,
   readAdminCoupon,
   readBillingSettings,
@@ -396,12 +405,31 @@ async function handleServices(request, env) {
   const { pricing } = await readPricing(env);
   const stub = billingStub(env, session.clientId);
   if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
-  const state = await stub.getServices();
+  const brandCode = String(url.searchParams.get('brand_code') || url.searchParams.get('brand_unique_code') || '').trim();
+  const [state, grant] = await Promise.all([
+    stub.getServices(),
+    readFreeGrantFor(env, {
+      clientId: session.clientId,
+      brandCode,
+      email: session.payload?.sub || session.payload?.email || '',
+    }),
+  ]);
+  const services = publicServiceList(state, pricing);
+  const grantSummary = grant && grant.active === true
+    ? {
+      active: true,
+      discount_pct: Number.isFinite(Number(grant.discount_pct)) ? Number(grant.discount_pct) : 100,
+      is_free: grant.is_free === true || Number(grant.discount_pct ?? 100) >= 100,
+      duration_type: grant.duration_type || 'lifetime',
+    }
+    : null;
   return jsonResponse({
     ok: true,
     client_id: session.clientId,
     currency: pricing.currency,
-    services: publicServiceList(state, pricing),
+    services,
+    summary: summarizeServiceStates(services),
+    brand_grant: grantSummary,
   });
 }
 
@@ -455,7 +483,17 @@ async function handleCreateInvoice(request, env) {
     ? body.value.service_ids
     : (Array.isArray(body.value.services) ? body.value.services : []);
   const totals = computeInvoiceTotals({ serviceIds, pricing });
-  if (!totals.ok) return jsonError(400, totals.error, 'Select at least one available service.');
+  if (!totals.ok) {
+    if (totals.error === 'service_disabled') {
+      return jsonError(
+        403,
+        'service_disabled',
+        'This service is currently disabled globally by the administrator.',
+        { service_id: totals.service_id || '' },
+      );
+    }
+    return jsonError(400, totals.error, 'Select at least one available service.');
+  }
 
   // PDF rule, server-side (the browser cannot bypass it): buying/enabling `site_capi`
   // requires `cname_edge_cache` — either on this invoice or already active for the
@@ -474,7 +512,7 @@ async function handleCreateInvoice(request, env) {
     );
   }
 
-  // Free Grant (৳0 / lifetime) check takes precedence before coupons.
+  // Brand/account direct grant (100% Free lifetime OR custom % discount override).
   const brandCode = String(body.value.brand_unique_code || body.value.brand || '').trim();
   const freeGrant = await readFreeGrantFor(env, {
     clientId: session.clientId,
@@ -486,8 +524,16 @@ async function handleCreateInvoice(request, env) {
   let amount = totals.total;
   const meta = brandCode ? { brand_unique_code: brandCode } : {};
   if (freeGrant) {
-    amount = 0;
-    meta.free_grant = freeGrant;
+    const appliedGrant = applyBrandGrantDiscount(freeGrant, totals.total);
+    amount = appliedGrant.payable_amount;
+    meta.free_grant = {
+      ...freeGrant,
+      discount_pct: appliedGrant.discount_pct,
+      discount_amount: appliedGrant.discount_amount,
+      is_free: appliedGrant.is_free,
+      gross_amount: totals.total,
+      payable_amount: appliedGrant.payable_amount,
+    };
   } else if (couponCode) {
     const validation = await validateCoupon(env, {
       code: couponCode,
@@ -619,9 +665,55 @@ async function handleInvoicePage(request, env, invoiceNo) {
     applyCouponUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/apply-coupon?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     payUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/pay?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     cancelUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/cancel?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+    receiptUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/receipt?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     sig,
     ts,
   }));
+}
+
+function isInvoiceVerifiedPaid(invoice) {
+  if (!invoice || typeof invoice !== 'object') return false;
+  const status = String(invoice.status || '').trim().toLowerCase();
+  if (status === 'paid' || status === 'verified' || status === 'free_grant') return true;
+  if (invoice?.meta?.free_grant?.active === true && status === 'paid') return true;
+  return false;
+}
+
+// GET /api/invoices/:no/receipt?sig=&ts=
+// Strict server-side gate: returns HTTP 403 while invoice is unpaid/pending/awaiting_verification.
+async function handleInvoiceReceipt(request, env, invoiceNo) {
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return resolved.error;
+  const { invoice, clientId } = resolved;
+  const token = extractToken(request);
+  let authorised = false;
+  if (token) {
+    const payload = await verifyJwt(token, env?.JWT_Secret);
+    authorised = Boolean(payload) && clientIdFromPayload(payload) === clientId;
+  }
+  if (!authorised) authorised = await verifyInvoiceSignature(request, env, invoice);
+  if (!authorised) return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+  if (!isInvoiceVerifiedPaid(invoice)) {
+    return jsonError(403, 'invoice_unpaid', 'A paid receipt is only available after real payment verification.');
+  }
+  return jsonResponse({
+    ok: true,
+    receipt: {
+      invoice_no: invoice.invoice_no,
+      status: invoice.status,
+      currency: invoice.currency,
+      amount: roundMoney(invoice.amount),
+      paid_amount: roundMoney(invoice.paid_amount ?? invoice.amount),
+      paid_via: invoice.paid_via || '',
+      trx_id: invoice.trx_id || '',
+      sender_number: invoice.sender_number || '',
+      items: Array.isArray(invoice.items) ? invoice.items : [],
+      coupon: invoice?.meta?.coupon || null,
+      free_grant: invoice?.meta?.free_grant?.active === true,
+      created_at: invoice.created_at || '',
+      paid_at: invoice.paid_at || '',
+    },
+  });
 }
 
 async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
@@ -762,12 +854,27 @@ async function handlePayInvoice(request, env, invoiceNo) {
     );
   }
 
-  const freeGrant = !invoice?.meta?.free_grant?.active && Number(invoice.amount) > 0
+  const existingGrant = invoice?.meta?.free_grant?.active === true ? invoice.meta.free_grant : null;
+  const lookupGrant = !existingGrant && Number(invoice.amount) > 0
     ? await readFreeGrantFor(env, { clientId, brandCode: invoice?.meta?.brand_unique_code || '' })
     : null;
+  const grantCalc = lookupGrant ? applyBrandGrantDiscount(lookupGrant, invoice.amount) : null;
+  const freeGrant = lookupGrant && grantCalc?.is_free ? { ...lookupGrant, ...grantCalc } : null;
+  const effectiveAmount = freeGrant ? 0 : (grantCalc ? grantCalc.payable_amount : roundMoney(invoice.amount));
+
+  // CRITICAL: Never flip a non-zero pending invoice to PAID without real server-side
+  // payment verification (signed SMS/email webhook) or explicit 100% free grant / 100% coupon.
+  if (effectiveAmount > 0) {
+    return jsonError(
+      402,
+      'payment_verification_required',
+      'Payment has not been verified yet. Please complete payment with Rizon, RedotPay, or Bangla QR (Nagad Business).',
+    );
+  }
+
   const paidPatch = freeGrant
-    ? { amount: 0, meta: { ...(invoice.meta || {}), free_grant: freeGrant } }
-    : {};
+    ? { amount: 0, meta: { ...(invoice.meta || {}), free_grant: freeGrant }, paid_via: 'free_grant' }
+    : { paid_via: invoice?.meta?.coupon ? 'coupon_100' : 'free_grant' };
   const paid = await stub.markPaid({ invoice_no: invoiceNo, patch: paidPatch });
   if (!paid.ok) return jsonError(400, paid.error, 'The payment could not be confirmed.');
 
@@ -920,6 +1027,46 @@ async function handleInternalExpire(request, env) {
   return jsonResponse({ ok: result.ok === true, service_id: serviceId, kv: result.results || {} });
 }
 
+// ---------- safe read-only Payment Email Security Status ----------
+// Returns booleans/modes ONLY — never exposes raw email addresses or secrets.
+async function handlePaymentEmailSecurityStatus(request, env) {
+  return jsonResponse({
+    ok: true,
+    ...paymentEmailSecurityStatus(env),
+  });
+}
+
+// HMAC-signed internal service override (manual Renew/Extend/Expire/Lifetime from SuperAdmin).
+async function handleInternalServiceOverride(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+  const clientId = String(body.value.client_id || '').trim();
+  const serviceId = String(body.value.service_id || '').trim().toLowerCase();
+  const action = String(body.value.action || 'extend').trim().toLowerCase();
+  const days = Math.min(Math.max(Math.trunc(Number(body.value.days) || SERVICE_PERIOD_DAYS), 1), 3650);
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || '');
+  if (!clientId || !serviceId || !signature) {
+    return jsonError(400, 'missing_fields', 'client_id, service_id and signature are required.');
+  }
+  const expected = await hmacSha256Hex(secret, `service-override|${clientId}|${serviceId}|${action}|${days}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The override signature is not valid.');
+  }
+  const stub = billingStub(env, clientId);
+  if (stub && typeof stub.overrideService === 'function') {
+    const res = await stub.overrideService({ service_id: serviceId, action, days });
+    if (!res?.ok) return jsonError(400, res?.error || 'override_failed', 'Could not update service state.');
+    return jsonResponse({ ok: true, client_id: clientId, service_id: serviceId, action, entry: res.entry, kv: res.kv || {} });
+  }
+  const applied = applyManualServiceAction({}, { serviceId, action, days });
+  if (!applied.ok) return jsonError(400, applied.error, 'Invalid service override.');
+  const kvRes = await applyServiceStateToKvs(env, clientId, [applied.entry]);
+  return jsonResponse({ ok: kvRes.ok === true, client_id: clientId, service_id: serviceId, action, entry: applied.entry, kv: kvRes.results || {} });
+}
+
 // ---------- direct payment sessions (Nagad QR / Rizon / RedotPay) ----------
 
 function paymentKv(env) {
@@ -1004,17 +1151,18 @@ async function handleStartPaymentSession(request, env) {
     }, status);
   }
 
-  const view = paymentSessionView(result.session, now);
   const config = await readPayMethods(env);
-  const methodConfig = config.methods[method] || {};
+  const methodConfig = (method === 'nagad' ? (config.methods.nagad || config.methods.bangla_qr) : config.methods[method]) || {};
+  const address = method === 'nagad' ? '' : (methodConfig.address || methodConfig.account_id || '');
+  const view = paymentSessionView(result.session, now, { address });
   const qrImage = methodConfig.qr_image_url || (method === 'nagad' ? qrImageUrl(env, view.qr_payload) : '');
   return jsonResponse({
     ok: true,
     session: view,
     qr_image_url: qrImage,
-    address: methodConfig.address || '',
-    account_id: methodConfig.account_id || '',
-    copy_address: Boolean(methodConfig.address || methodConfig.account_id),
+    address: method === 'nagad' ? '' : (methodConfig.address || ''),
+    account_id: method === 'nagad' ? '' : (methodConfig.account_id || ''),
+    copy_address: method !== 'nagad' && Boolean(methodConfig.address || methodConfig.account_id),
     copy_amount: true,
     download_qr: method !== 'rizon',
     method_label: methodConfig.label || method,
@@ -1026,20 +1174,75 @@ async function handlePaymentSessionStatus(request, env, sessionId) {
   if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
   const session = await getPaymentSession(kv, sessionId);
   if (!session) return jsonError(404, 'session_not_found', 'This payment session does not exist.');
-  const view = paymentSessionView(session);
   const config = await readPayMethods(env);
-  const methodConfig = config.methods[session.method] || {};
+  const methodConfig = (session.method === 'nagad' ? (config.methods.nagad || config.methods.bangla_qr) : config.methods[session.method]) || {};
+  const address = session.method === 'nagad' ? '' : (methodConfig.address || methodConfig.account_id || '');
+  const view = paymentSessionView(session, Date.now(), { address });
   return jsonResponse({
     ok: true,
     session: view,
     qr_image_url: methodConfig.qr_image_url || (session.method === 'nagad' ? qrImageUrl(env, view.qr_payload) : ''),
-    address: methodConfig.address || '',
-    account_id: methodConfig.account_id || '',
-    copy_address: Boolean(methodConfig.address || methodConfig.account_id),
+    address: session.method === 'nagad' ? '' : (methodConfig.address || ''),
+    account_id: session.method === 'nagad' ? '' : (methodConfig.account_id || ''),
+    copy_address: session.method !== 'nagad' && Boolean(methodConfig.address || methodConfig.account_id),
     copy_amount: true,
     download_qr: session.method !== 'rizon',
     method_label: methodConfig.label || session.method,
   });
+}
+
+// POST /api/pay/sessions/:id/verify-trx — Fail-closed backup TrxID verification
+// (only used after the 10-minute Bangla QR session expires or mismatches).
+async function handleVerifySessionTrx(request, env, sessionId) {
+  const kv = paymentKv(env);
+  if (!kv) return jsonError(503, 'kv_not_configured', 'The payment store is not configured.');
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const trxId = normalizeTrxId(body.value.trx_id || body.value.trxId || '');
+  if (!trxId) {
+    return jsonError(400, 'invalid_trx_id', 'Enter a valid Transaction ID (6 to 40 letters or digits).');
+  }
+  const session = await getPaymentSession(kv, sessionId);
+  if (!session) return jsonError(404, 'session_not_found', 'This payment session does not exist.');
+  const resolved = await resolveInvoice(env, session.invoice_no);
+  if (resolved.error) return resolved.error;
+  if (!(await authorizeInvoiceAccess(request, env, resolved.invoice, body.value))) {
+    return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+  }
+  if (session.status === 'paid' || resolved.invoice.status === 'paid') {
+    return jsonResponse({ ok: true, already: true, paid: true, status: 'paid', invoice_no: session.invoice_no });
+  }
+  if (session.method !== 'nagad') {
+    return jsonError(400, 'trx_not_supported', 'Manual TrxID fallback is only available for Bangla QR (Nagad Business).');
+  }
+  const matched = await matchBackupTrx(kv, { session, trxId });
+  if (!matched.matched) {
+    const status = matched.reason === 'trx_already_used'
+      ? 409
+      : (matched.reason === 'amount_mismatch' ? 400 : 404);
+    const messages = {
+      trx_already_used: 'This Transaction ID has already been used.',
+      amount_mismatch: 'The payment amount for this Transaction ID does not match the invoice total.',
+      trx_expired: 'This Transaction ID has expired.',
+      trx_not_found: 'No verified payment matched this Transaction ID yet. Please double-check or try again shortly.',
+      invalid_trx_id: 'Enter a valid Transaction ID.',
+    };
+    return jsonResponse({
+      ok: false,
+      verified: false,
+      paid: false,
+      error: matched.reason || 'trx_not_found',
+      message: messages[matched.reason] || 'Transaction ID could not be verified.',
+    }, status);
+  }
+  const settled = await settleSessionPayment(env, session, {
+    trxId: matched.sms.trx_id,
+    amount: matched.sms.amount,
+    method: 'nagad',
+  });
+  if (!settled.ok) return jsonError(502, settled.error, 'The payment could not be confirmed.');
+  await markTrxUsed(kv, matched.sms.trx_id, { invoiceNo: session.invoice_no, method: 'nagad' });
+  return jsonResponse({ ok: true, verified: true, matched: true, ...settled });
 }
 
 // Shared settlement for the SMS + email webhooks. The invoice amount stays the server
@@ -1114,12 +1317,21 @@ async function handleSmsWebhook(request, env) {
     return jsonError(401, 'invalid_signature', 'The SMS webhook signature is not valid.');
   }
 
+  if (trxId && await isTrxUsed(kv, trxId)) {
+    return jsonResponse({ ok: true, matched: false, reason: 'duplicate_trx', trx_id: trxId });
+  }
   const match = await matchSmsPayment(kv, { senderPhone, amount });
   if (!match.matched) {
+    if (trxId) {
+      await recordIncomingSms(kv, { provider, senderPhone, amount, trxId });
+    }
     return jsonResponse({ ok: true, matched: false, reason: match.reason, trx_id: trxId });
   }
   const settled = await settleSessionPayment(env, match.session, { trxId, amount, method: 'nagad' });
   if (!settled.ok) return jsonError(502, settled.error, 'The payment could not be confirmed.');
+  if (trxId) {
+    await markTrxUsed(kv, trxId, { invoiceNo: match.session.invoice_no, method: 'nagad' });
+  }
   return jsonResponse({ ok: true, matched: true, ...settled });
 }
 
@@ -1301,8 +1513,17 @@ async function handleBillingSmsMatch(request, env) {
     return jsonError(403, 'not_platform_billing_brand', 'This brand is not the platform billing brand.');
   }
 
+  const kv = paymentKv(env);
+  if (kv && await isTrxUsed(kv, trxId)) {
+    return jsonResponse({ ok: true, matched: false, reason: 'duplicate_trx', trx_id: trxId });
+  }
   const invoice = await findPendingInvoiceByAmount(env, amount);
-  if (!invoice) return jsonResponse({ ok: true, matched: false, reason: 'no_pending_invoice', trx_id: trxId });
+  if (!invoice) {
+    if (kv) {
+      await recordIncomingSms(kv, { provider: 'nagad', senderPhone, amount, trxId });
+    }
+    return jsonResponse({ ok: true, matched: false, reason: 'no_pending_invoice', trx_id: trxId });
+  }
   const stub = billingStub(env, invoice.client_id);
   if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
   const paid = await stub.markPaid({
@@ -1315,6 +1536,9 @@ async function handleBillingSmsMatch(request, env) {
     },
   });
   if (!paid?.ok) return jsonError(400, paid?.error || 'pay_failed', 'The invoice could not be marked paid.');
+  if (kv) {
+    await markTrxUsed(kv, trxId, { invoiceNo: invoice.invoice_no, method: 'nagad' });
+  }
 
   // A plan invoice enables its services for +30 days (existing markPaid). An AI credits
   // invoice adds +3,000 credits through the AI worker.
@@ -1370,6 +1594,9 @@ export async function handleRequest(request, env = {}) {
     response = await handleTopupInvoice(request, env);
   } else if (method === 'POST' && path === '/api/pay/sessions') {
     response = await handleStartPaymentSession(request, env);
+  } else if (method === 'POST' && path.match(/^\/api\/pay\/sessions\/([^/]+)\/verify-trx$/)) {
+    const match = path.match(/^\/api\/pay\/sessions\/([^/]+)\/verify-trx$/);
+    response = await handleVerifySessionTrx(request, env, decodeURIComponent(match[1]));
   } else if (method === 'GET' && path.startsWith('/api/pay/sessions/')) {
     response = await handlePaymentSessionStatus(request, env, decodeURIComponent(path.slice('/api/pay/sessions/'.length)));
   } else if (method === 'POST' && path === '/internal/pay/sms') {
@@ -1380,9 +1607,16 @@ export async function handleRequest(request, env = {}) {
     response = await handleEmailWebhook(request, env);
   } else if (method === 'POST' && path === '/internal/services/expire') {
     response = await handleInternalExpire(request, env);
+  } else if (method === 'POST' && path === '/internal/services/override') {
+    response = await handleInternalServiceOverride(request, env);
+  } else if (method === 'GET' && path === '/internal/payment-email-status') {
+    response = await handlePaymentEmailSecurityStatus(request, env);
   } else {
+    const receiptMatch = path.match(/^\/api\/invoices\/([^/]+)\/receipt$/);
     const invoiceMatch = path.match(/^\/api\/invoices\/([^/]+)\/(cancel|pay|apply-coupon)$/);
-    if (invoiceMatch && method === 'POST') {
+    if (receiptMatch && method === 'GET') {
+      response = await handleInvoiceReceipt(request, env, decodeURIComponent(receiptMatch[1]));
+    } else if (invoiceMatch && method === 'POST') {
       const invoiceNo = decodeURIComponent(invoiceMatch[1]);
       if (invoiceMatch[2] === 'cancel') {
         response = await handleCancelInvoice(request, env, invoiceNo);

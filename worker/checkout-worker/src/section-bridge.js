@@ -168,6 +168,55 @@ async function handleInvoiceStatus(env, session, body) {
   ));
   if (!record) return json({ ok: false, error: 'invoice_not_found' }, 404);
 
+  const PAID_TARGET = new Set(['paid', 'verified', 'completed']);
+  const ALREADY_VERIFIED = new Set(['paid', 'verified', 'completed', 'free_grant']);
+  const currentStatus = text(record.status, 24).toLowerCase();
+  if (PAID_TARGET.has(status) && !ALREADY_VERIFIED.has(currentStatus)) {
+    const candidateTrx = text(body.trx_id || body.patch?.trx_id || record.trx_id || '', 64);
+    const brandCode = text(record.brand_unique_code || body.brand_id || record.brand_id, 80);
+    const namespace = env?.CLIENT_MFS_OBJECT;
+    if (!candidateTrx || !namespace || typeof namespace.idFromName !== 'function') {
+      return json({
+        ok: false,
+        error: 'verification_required',
+        message: 'Cannot mark an invoice paid without real server-side payment verification.',
+      }, 403);
+    }
+    const stub = namespace.get(namespace.idFromName(session.clientId));
+    if (typeof stub?.submitTrxId !== 'function') {
+      return json({
+        ok: false,
+        error: 'verification_required',
+        message: 'Payment verification service is unavailable.',
+      }, 403);
+    }
+    const verifyRes = await stub.submitTrxId({
+      clientId: session.clientId,
+      brandId: brandCode,
+      invoiceNo: text(record.invoice_no || record.id, 128),
+      trxId: candidateTrx,
+      payableAmount: Number(record.payable_amount ?? record.amount ?? 0),
+      methodGroup: record.method_group || 'personal',
+    });
+    if (!verifyRes?.ok || !verifyRes?.verified) {
+      return json({
+        ok: false,
+        error: verifyRes?.error || 'verification_failed',
+        message: 'Payment TrxID could not be verified against received payment records.',
+      }, 403);
+    }
+    return json({
+      ok: true,
+      invoice: {
+        ...record,
+        status: 'paid',
+        trx_id: verifyRes.trx_id || candidateTrx,
+        updated_at: new Date().toISOString(),
+      },
+      verified: true,
+    });
+  }
+
   const sync = await syncInvoiceStatus(env, {
     clientId: session.clientId,
     brandId: text(body.brand_id || record.brand_id, 120),

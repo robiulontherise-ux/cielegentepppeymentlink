@@ -24,11 +24,13 @@ import {
   Trash2,
   UploadCloud,
   Video,
+  Wallet,
   X,
 } from 'lucide-react';
 import { SiteSettings } from '../types';
 import {
   NcEdtechQuota,
+  NcExamWallet,
   NcSiteRef,
   ncCreateLiveRoom,
   ncDeleteCourse,
@@ -37,6 +39,7 @@ import {
   ncFetchCourseMediaUrl,
   ncGetEdtechQuota,
   ncGetExamAnalytics,
+  ncGetExamWallet,
   ncImportCourseContent,
   ncIsSiteConfigured,
   ncListCourses,
@@ -134,6 +137,12 @@ interface EdTechCourse {
     total_watched_seconds: number;
     total_watched_minutes: number;
     total_completions: number;
+  };
+  deliverables?: {
+    telegram_group_id?: string;
+    has_telegram_group?: boolean;
+    study_files?: Array<{ id?: string; label: string; key?: string; url?: string; content_type?: string }>;
+    resource_links?: Array<{ id?: string; label: string; url: string }>;
   };
   updated_at?: string;
   created_at?: string;
@@ -421,10 +430,13 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [liveSuccess, setLiveSuccess] = useState<string | null>(null);
   const [liveNowTick, setLiveNowTick] = useState(() => Date.now());
 
-  // Course Info tab state
+  // Course Info & Course Access Deliverables state
   const [infoTitle, setInfoTitle] = useState('');
   const [infoDescription, setInfoDescription] = useState('');
   const [infoThumbUrl, setInfoThumbUrl] = useState('');
+  const [infoTgGroupId, setInfoTgGroupId] = useState('');
+  const [infoStudyFiles, setInfoStudyFiles] = useState<Array<{ id: string; label: string; key: string; url: string }>>([]);
+  const [infoResourceLinks, setInfoResourceLinks] = useState<Array<{ id: string; label: string; url: string }>>([]);
   const [savingInfo, setSavingInfo] = useState(false);
   const [infoError, setInfoError] = useState<string | null>(null);
   const [infoSuccess, setInfoSuccess] = useState<string | null>(null);
@@ -434,6 +446,10 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [loadingExams, setLoadingExams] = useState(false);
   const [examAnalytics, setExamAnalytics] = useState<ExamAnalyticsData | null>(null);
   const [loadingAnalytics, setLoadingAnalytics] = useState(false);
+  const [examWallet, setExamWallet] = useState<NcExamWallet | null>(null);
+  const [loadingExamWallet, setLoadingExamWallet] = useState(false);
+  const [showExamLedger, setShowExamLedger] = useState(false);
+  const [examsNeedsTopup, setExamsNeedsTopup] = useState(false);
   const [examsError, setExamsError] = useState<string | null>(null);
   const [examsSuccess, setExamsSuccess] = useState<string | null>(null);
   const [savingExam, setSavingExam] = useState(false);
@@ -648,6 +664,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setInfoTitle('');
       setInfoDescription('');
       setInfoThumbUrl('');
+      setInfoTgGroupId('');
+      setInfoStudyFiles([]);
+      setInfoResourceLinks([]);
       setExams([]);
       return;
     }
@@ -683,6 +702,27 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setInfoTitle(selectedCourse.title || '');
     setInfoDescription(selectedCourse.description || '');
     setInfoThumbUrl(selectedCourse.thumb_url || '');
+    const del = selectedCourse.deliverables;
+    setInfoTgGroupId(typeof del?.telegram_group_id === 'string' ? del.telegram_group_id : '');
+    setInfoStudyFiles(
+      Array.isArray(del?.study_files)
+        ? del.study_files.map((f, idx) => ({
+            id: f.id || `file-${idx + 1}`,
+            label: f.label || '',
+            key: f.key || '',
+            url: f.url || '',
+          }))
+        : [],
+    );
+    setInfoResourceLinks(
+      Array.isArray(del?.resource_links)
+        ? del.resource_links.map((l, idx) => ({
+            id: l.id || `res-${idx + 1}`,
+            label: l.label || '',
+            url: l.url || '',
+          }))
+        : [],
+    );
     setLiveError(null);
     setLiveSuccess(null);
     setInfoError(null);
@@ -697,12 +737,26 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     }
     setLoadingExams(true);
     setLoadingAnalytics(true);
+    setLoadingExamWallet(true);
     setExamsError(null);
     try {
-      const [res, aRes] = await Promise.all([
+      const [res, aRes, wRes] = await Promise.all([
         ncListExams(siteRef, courseId),
         ncGetExamAnalytics(siteRef, courseId).catch(() => null),
+        ncGetExamWallet(siteRef).catch(() => null),
       ]);
+      if (wRes && wRes.ok && wRes.data) {
+        setExamWallet({
+          month: wRes.data.month || '',
+          balance_usd: Number(wRes.data.balance_usd) || 0,
+          balance_display: Number(wRes.data.balance_display) || 0,
+          free_quota: Number(wRes.data.free_quota ?? 10),
+          free_used: Number(wRes.data.free_used) || 0,
+          free_remaining: Number(wRes.data.free_remaining ?? 10),
+          rates: wRes.data.rates || { mcqFreeExamsPerMonth: 10, mcqExtraExamUsd: 1.0, omrPerPageUsd: 0.02, cqPerPageUsd: 0.05 },
+          ledger: Array.isArray(wRes.data.ledger) ? wRes.data.ledger : [],
+        });
+      }
       if (!res.ok) {
         setExamsError(mapUploadError(res.status, res.data?.message));
         return;
@@ -727,6 +781,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     } finally {
       setLoadingExams(false);
       setLoadingAnalytics(false);
+      setLoadingExamWallet(false);
     }
   }, [siteConfigured, siteRef]);
 
@@ -1766,15 +1821,43 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setInfoError('Thumbnail URL must start with https://');
       return;
     }
+    const cleanLinks: Array<{ id: string; label: string; url: string }> = [];
+    for (let i = 0; i < infoResourceLinks.length; i += 1) {
+      const row = infoResourceLinks[i];
+      const u = row.url.trim();
+      if (!u) continue;
+      if (!/^https:\/\//i.test(u) || !safeHttpsUrl(u)) {
+        setInfoError(`Resource link #${i + 1} must start with https:// (unsafe protocols are not allowed).`);
+        return;
+      }
+      cleanLinks.push({ id: row.id || `res-${i + 1}`, label: row.label.trim() || `Resource ${i + 1}`, url: u });
+    }
+    const cleanFiles: Array<{ id: string; label: string; key: string; url: string }> = [];
+    for (let i = 0; i < infoStudyFiles.length; i += 1) {
+      const row = infoStudyFiles[i];
+      const k = row.key.trim();
+      const u = row.url.trim();
+      if (!k && !u) continue;
+      if (u && (!/^https:\/\//i.test(u) || !safeHttpsUrl(u))) {
+        setInfoError(`Study file #${i + 1} URL must start with https://.`);
+        return;
+      }
+      cleanFiles.push({ id: row.id || `file-${i + 1}`, label: row.label.trim() || `Study File ${i + 1}`, key: k, url: u });
+    }
     setSavingInfo(true);
     try {
       const res = await ncSaveCourse(siteRef, selectedCourse.course_id, {
         title,
         description: infoDescription.trim(),
         thumb_url: thumbClean ? safeHttpsUrl(thumbClean) : '',
+        deliverables: {
+          telegram_group_id: infoTgGroupId.trim(),
+          study_files: cleanFiles,
+          resource_links: cleanLinks,
+        },
       });
       if (!res.ok) {
-        setInfoError(mapUploadError(res.status, res.data?.message));
+        setInfoError(res.data?.message || mapUploadError(res.status, res.data?.message));
         return;
       }
       const updated = res.data?.course as EdTechCourse;
@@ -2016,8 +2099,16 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         ideal_answer_name: examMode === 'offline' ? examIdealFilename.trim() : '',
       });
       if (!res.ok) {
-        setExamsError(mapUploadError(res.status, res.data?.message));
+        const isTopup = res.status === 402 || res.data?.error === 'exam_quota_exceeded_topup_required' || res.data?.error === 'insufficient_exam_credits';
+        setExamsNeedsTopup(isTopup);
+        setExamsError(isTopup
+          ? (res.data?.message || 'Insufficient Exam Wallet balance. Top up your wallet to continue.')
+          : mapUploadError(res.status, res.data?.message));
         return;
+      }
+      setExamsNeedsTopup(false);
+      if (res.data?.exam_wallet) {
+        setExamWallet(res.data.exam_wallet as NcExamWallet);
       }
       if (Array.isArray(res.data?.groups)) {
         setExams(res.data.groups as CourseExamGroup[]);
@@ -2180,7 +2271,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     // keep course id synced via placeholder
                   }
                 }}
-                placeholder="HSC Physics Batch 2026"
+                placeholder="Course title"
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -2190,17 +2281,17 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                 type="text"
                 value={newCourseId}
                 onChange={(e) => setNewCourseId(e.target.value)}
-                placeholder={slugifyId(newCourseTitle) || 'physics-101'}
+                placeholder={slugifyId(newCourseTitle) || 'course-slug'}
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-emerald-500"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">Class / Batch (optional)</label>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">Category / Batch (optional)</label>
               <input
                 type="text"
                 value={newCourseClass}
                 onChange={(e) => setNewCourseClass(e.target.value)}
-                placeholder="HSC / Class 12"
+                placeholder="e.g. SSC, HSC, Admission"
                 className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -2439,7 +2530,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
               >
                 {[
                   { id: 'videos' as CourseBuilderTab, label: 'Videos & Lessons', count: totalLessonsCount, icon: Film, activeCls: 'bg-emerald-600 text-white border-emerald-500' },
-                  { id: 'live' as CourseBuilderTab, label: 'Live Classes', count: selectedCourse.live_class?.join_url || selectedCourse.live_class?.title ? 1 : 0, icon: CalendarClock, activeCls: 'bg-sky-600 text-white border-sky-500' },
+                  { id: 'live' as CourseBuilderTab, label: 'Live Classes', count: Array.isArray(selectedCourse.live_classes) && selectedCourse.live_classes.length > 0 ? selectedCourse.live_classes.length : (selectedCourse.live_class?.join_url || selectedCourse.live_class?.title ? 1 : 0), icon: CalendarClock, activeCls: 'bg-sky-600 text-white border-sky-500' },
                   { id: 'exams' as CourseBuilderTab, label: 'Exams & Quizzes', count: exams.length, icon: ClipboardCheck, activeCls: 'bg-violet-600 text-white border-violet-500' },
                   { id: 'info' as CourseBuilderTab, label: 'Course Info', count: null, icon: Info, activeCls: 'bg-indigo-600 text-white border-indigo-500' },
                 ].map((tab) => {
@@ -3343,7 +3434,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         No live classes scheduled for this course yet.
                       </div>
                     ) : (
-                      <div className="space-y-2">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {liveClasses.map((entry) => {
                           const subjName = entry.subject_id
                             ? (selectedSubjects.find((s) => s.id === entry.subject_id)?.name || entry.subject_id)
@@ -3354,8 +3445,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           const activeNow = Number(att?.currently_active || 0);
                           const totalMins = Number(att?.total_participant_minutes || 0);
                           return (
-                            <div key={entry.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                              <div className="min-w-0 space-y-1">
+                            <div key={entry.id} className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 flex flex-col h-full gap-3">
+                              <div className="min-w-0 space-y-1.5">
                                 <div className="text-xs font-bold text-white truncate">{entry.title}</div>
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                                   <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold">{subjName}</span>
@@ -3385,7 +3476,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                   </span>
                                 </div>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mt-auto pt-2 border-t border-slate-800/80">
                                 {(() => {
                                   const existingUrl = safeHttpsUrl(entry.join_url);
                                   const isInternalLive = existingUrl.includes('/api/nc/v1/live/join') || existingUrl.includes('/live/join');
@@ -3471,6 +3562,91 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
               {/* EXAMS & QUIZZES TAB */}
               {courseTab === 'exams' && (
                 <div className="space-y-4">
+                  {/* Exam Credits & Monthly Quota Strip */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0">
+                          <Wallet className="w-4 h-4 text-violet-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-bold text-white leading-tight">Exam Credits &amp; Monthly Quota</h4>
+                          <p className="text-[11px] text-slate-400">
+                            First {examWallet?.free_quota ?? 10} Online MCQ exams/month are free (unlimited students).
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => setShowExamLedger((prev) => !prev)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
+                        >
+                          {showExamLedger ? 'Hide Ledger' : 'Recent Ledger'}
+                        </button>
+                        <a
+                          href="/dashboard?section=payment&sub=Service%20%26%20Billing"
+                          className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Top Up Exam Credits</span>
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Online MCQ ({examWallet?.month || 'this month'})</span>
+                        <span className="text-lg font-bold text-white tabular-nums mt-0.5">
+                          {loadingExamWallet && !examWallet ? '...' : `${examWallet?.free_used ?? 0}/${examWallet?.free_quota ?? 10} free used`}
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-auto pt-1 tabular-nums">
+                          Extra exams: ${(examWallet?.rates?.mcqExtraExamUsd ?? 1).toFixed(2)} / exam
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Exam Wallet Balance</span>
+                        <span className={`text-lg font-bold tabular-nums mt-0.5 ${(examWallet?.balance_usd ?? 0) > 0 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                          {loadingExamWallet && !examWallet ? '...' : `$${(examWallet?.balance_usd ?? 0).toFixed(2)}`}
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-auto pt-1">
+                          Prepaid USD credits
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Offline Page Rates</span>
+                        <span className="text-sm font-bold text-sky-300 tabular-nums mt-1">
+                          OMR ${(examWallet?.rates?.omrPerPageUsd ?? 0.02).toFixed(2)}/pg · Written ${(examWallet?.rates?.cqPerPageUsd ?? 0.05).toFixed(2)}/pg
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-auto pt-1">
+                          Counted per real submitted page
+                        </span>
+                      </div>
+                    </div>
+
+                    {showExamLedger && (
+                      <div className="border-t border-slate-800 pt-3">
+                        {!examWallet?.ledger?.length ? (
+                          <p className="text-[11px] text-slate-400">No exam wallet transactions yet.</p>
+                        ) : (
+                          <div className="max-h-44 overflow-y-auto divide-y divide-slate-800/80 rounded-xl border border-slate-800 bg-slate-950">
+                            {examWallet.ledger.slice(0, 10).map((entry) => (
+                              <div key={entry.id} className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                                <div className="min-w-0">
+                                  <div className="text-slate-200 font-medium truncate">{entry.note || entry.kind}</div>
+                                  <div className="text-[10px] text-slate-500">{new Date(entry.created_at).toLocaleString()}</div>
+                                </div>
+                                <div className={`font-bold tabular-nums shrink-0 ${entry.amount_usd >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                                  {entry.amount_usd >= 0 ? `+$${entry.amount_usd.toFixed(2)}` : `-$${Math.abs(entry.amount_usd).toFixed(2)}`}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   {/* Course Exam Analytics Summary */}
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4027,9 +4203,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     )}
 
                     {examsError && (
-                      <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex items-start gap-2">
-                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-                        <span>{examsError}</span>
+                      <div role="alert" className="p-3 rounded-xl bg-red-500/15 border border-red-500/40 text-red-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0 flex-1">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+                          <span>{examsError}</span>
+                        </div>
+                        {examsNeedsTopup && (
+                          <a
+                            href="/dashboard?section=payment&sub=Service%20%26%20Billing"
+                            className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold shrink-0"
+                          >
+                            Top Up Wallet
+                          </a>
+                        )}
                       </div>
                     )}
                     {examsSuccess && (
@@ -4075,19 +4261,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         No exams created for this course yet.
                       </div>
                     ) : (
-                      <div className="space-y-2">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {exams.map((group) => {
                           const eType = group.exam_type || (group.mode === 'offline' ? 'offline_cq' : 'online_mcq');
                           const typeBadge = eType === 'offline_omr' ? 'Offline OMR' : (eType === 'offline_cq' ? 'Offline CQ' : 'Online MCQ');
                           return (
                             <div
                               key={group.id}
-                              className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                              className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 flex flex-col h-full gap-3"
                             >
-                              <div className="min-w-0 space-y-1">
-                                <div className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-2">
-                                  <span>{group.title}</span>
-                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                              <div className="min-w-0 space-y-1.5">
+                                <div className="text-xs font-bold text-white flex flex-wrap items-center gap-2">
+                                  <span className="truncate">{group.title}</span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase shrink-0 ${
                                     group.status === 'draft'
                                       ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300'
                                       : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
@@ -4095,19 +4281,19 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     {group.status === 'draft' ? 'Draft' : 'Published'}
                                   </span>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 tabular-nums">
                                   <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
                                     {typeBadge}
                                   </span>
-                                  <span className="tabular-nums">{group.duration_mins} mins</span>
+                                  <span>{group.duration_mins} mins</span>
                                   {group.mode === 'offline' && (
-                                    <span>· +{group.upload_grace_min ?? group.grace_mins ?? 10}m upload grace</span>
+                                    <span>· +{group.upload_grace_min ?? group.grace_mins ?? 10}m grace</span>
                                   )}
                                   {group.mode === 'offline' && group.pdf_key && (
                                     <span className="text-emerald-300">· Question PDF</span>
                                   )}
                                   {group.mode === 'offline' && group.ideal_answer_key && (
-                                    <span className="text-sky-300">· Ideal Answer PDF</span>
+                                    <span className="text-sky-300">· Answer Key</span>
                                   )}
                                   {group.negative_rule_label && group.negative_rule_label !== 'None' && (
                                     <span className="text-rose-300">· Neg: {group.negative_rule_label}</span>
@@ -4118,7 +4304,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                   {group.chapter && <span>· {group.chapter}</span>}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center justify-end gap-1.5 mt-auto pt-2 border-t border-slate-800/80">
                                 <button
                                   type="button"
                                   onClick={() => handleEditExam(group)}
@@ -4199,6 +4385,113 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         className="mt-2 h-24 w-40 rounded-lg object-cover border border-slate-700 bg-slate-950"
                       />
                     )}
+                  </div>
+
+                  {/* Optional Course Access Deliverables */}
+                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-4">
+                    <div>
+                      <h5 className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Course Access Deliverables (Optional)</span>
+                      </h5>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Shown inside enrolled students&apos; <span className="text-slate-200 font-medium">Access</span> page. Leave blank if not needed.
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-300 mb-1">Private Telegram Group / Channel ID</label>
+                      <input
+                        type="text"
+                        value={infoTgGroupId}
+                        onChange={(e) => setInfoTgGroupId(e.target.value)}
+                        placeholder="-1001234567890"
+                        className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
+                      />
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        Enrolled students receive a personal single-use invite link (member_limit: 1).
+                      </p>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-medium text-slate-300">Private PDF / Study Files</label>
+                        <button
+                          type="button"
+                          onClick={() => setInfoStudyFiles((prev) => [...prev, { id: `file-${Date.now().toString(36)}`, label: '', key: '', url: '' }])}
+                          className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Study File</span>
+                        </button>
+                      </div>
+                      {infoStudyFiles.map((row, idx) => (
+                        <div key={row.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <input
+                            type="text"
+                            value={row.label}
+                            onChange={(e) => setInfoStudyFiles((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))}
+                            placeholder="Label (e.g. Lecture Sheet 1)"
+                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={row.url}
+                            onChange={(e) => setInfoStudyFiles((prev) => prev.map((it, i) => (i === idx ? { ...it, url: e.target.value } : it)))}
+                            placeholder="https://... (PDF link)"
+                            className="sm:col-span-7 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove study file"
+                            onClick={() => setInfoStudyFiles((prev) => prev.filter((_, i) => i !== idx))}
+                            className="sm:col-span-1 h-8 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-medium text-slate-300">Extra Resource Links (https:// only)</label>
+                        <button
+                          type="button"
+                          onClick={() => setInfoResourceLinks((prev) => [...prev, { id: `res-${Date.now().toString(36)}`, label: '', url: '' }])}
+                          className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Add Link</span>
+                        </button>
+                      </div>
+                      {infoResourceLinks.map((row, idx) => (
+                        <div key={row.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <input
+                            type="text"
+                            value={row.label}
+                            onChange={(e) => setInfoResourceLinks((prev) => prev.map((it, i) => (i === idx ? { ...it, label: e.target.value } : it)))}
+                            placeholder="Label (e.g. Formula Sheet)"
+                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs"
+                          />
+                          <input
+                            type="url"
+                            value={row.url}
+                            onChange={(e) => setInfoResourceLinks((prev) => prev.map((it, i) => (i === idx ? { ...it, url: e.target.value } : it)))}
+                            placeholder="https://..."
+                            className="sm:col-span-7 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs"
+                          />
+                          <button
+                            type="button"
+                            aria-label="Remove resource link"
+                            onClick={() => setInfoResourceLinks((prev) => prev.filter((_, i) => i !== idx))}
+                            className="sm:col-span-1 h-8 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
 
                   {infoError && (

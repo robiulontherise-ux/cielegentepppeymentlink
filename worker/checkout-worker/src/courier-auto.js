@@ -16,6 +16,7 @@ import { currentTimestamp } from '../../shared/checkoutSignature.js';
 import { shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
 import { formatOrderItemsNote, sanitizeStoredOrderItems } from '../../shared/productVariants.js';
 import { extractCanonicalOrderFields, isNonShippableOrder } from '../../shared/canonicalSchema.js';
+import { checkServiceActive } from '../../shared/serviceAccess.js';
 
 export const PENDING_COURIER = 'pending_courier';
 export const COURIER_BOOKED = 'courier_booked';
@@ -154,6 +155,21 @@ export async function maybeAutoBookCourier(env, invoice) {
   const decision = shouldAutoBook(invoice.product_type, invoice.courier_auto);
   if (!decision.auto) {
     return { status: PENDING_COURIER, reason: decision.reason, switch: decision.switch };
+  }
+
+  const access = await checkServiceActive(env, {
+    serviceId: 'courier',
+    clientId: String(invoice.client_id || '').trim(),
+  });
+  if (!access.allowed) {
+    return {
+      status: PENDING_COURIER,
+      reason: access.reason,
+      error: access.reason,
+      http_status: access.http_status,
+      state: access.state,
+      switch: decision.switch,
+    };
   }
 
   const worker = env?.NC_MIDDLE_WORKER;

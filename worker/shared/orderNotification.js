@@ -20,6 +20,7 @@ import {
 import { resolveAlertTarget, sendTelegramAlert } from './alertTarget.js';
 import { AI_ACTIONS, signedAiHeaders } from './aiSignature.js';
 import { isNonShippableOrder } from './canonicalSchema.js';
+import { checkServiceActive } from './serviceAccess.js';
 
 export const SUPPORT_PAGE_DEFAULT = 'https://socialagent.site/api/support-call/page';
 // Customer ORDER receipts are sent from the payments mailbox. OTP mail keeps
@@ -323,6 +324,12 @@ export async function sendOrderNotification(env, {
 
   const vars = buildTemplateVars(invoice, payload);
   const routing = resolveChannelPriority(source);
+  const notifyAccess = (whatsappEnabled || switches.order_notification_telegram)
+    ? await checkServiceActive(env, {
+      serviceId: 'notifications',
+      clientId: String(brand?.clientId || '').trim(),
+    })
+    : { ok: true, allowed: true, state: 'active', reason: 'email_only', http_status: 200 };
   const customerPhone = String(invoice?.customer_phone || '').trim();
   const customerEmail = String(invoice?.customer_email || '').trim();
   // Strictly separate from merchant alert_telegram_chat_id.
@@ -334,6 +341,12 @@ export async function sendOrderNotification(env, {
     whatsapp: null,
     strategy: routing.strategy,
     order: routing.order,
+    ...(notifyAccess.allowed ? {} : {
+      notifications_blocked: true,
+      notifications_reason: notifyAccess.reason,
+      notifications_http_status: notifyAccess.http_status,
+      notifications_state: notifyAccess.state,
+    }),
   };
 
   const attemptEmail = async () => {
@@ -364,6 +377,15 @@ export async function sendOrderNotification(env, {
   };
 
   const attemptWhatsApp = async () => {
+    if (!notifyAccess.allowed) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: notifyAccess.reason,
+        http_status: notifyAccess.http_status,
+        state: notifyAccess.state,
+      };
+    }
     const credit = await consumeNotificationCredit(env, brandCode, 'whatsapp', { requireCredits });
     if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits };
     const text = pickTemplateText(source, productType, payload, vars, invoice);
@@ -376,6 +398,15 @@ export async function sendOrderNotification(env, {
   };
 
   const attemptTelegramCustomerOrMerchant = async () => {
+    if (!notifyAccess.allowed) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: notifyAccess.reason,
+        http_status: notifyAccess.http_status,
+        state: notifyAccess.state,
+      };
+    }
     const text = pickTemplateText(source, productType, payload, vars, invoice);
     if (customerChatId) {
       const credit = await consumeNotificationCredit(env, brandCode, 'telegram', { requireCredits });

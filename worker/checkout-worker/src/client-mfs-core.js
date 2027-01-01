@@ -255,6 +255,8 @@ function sanitizePending(raw) {
     sender_phone: normalizePhone(raw.sender_phone),
     // 'personal' | 'business_qr' — decides the yearly bucket + the permanent-disable rule.
     method_group: normalizeMethodGroup(raw.method_group),
+    // When a customer explicitly submits a TrxID, only that exact TrxID may match.
+    submitted_trx_id: normalizeTrxId(raw.submitted_trx_id),
   };
 }
 
@@ -796,6 +798,7 @@ export function addPendingInvoice(state, invoice, now = Date.now()) {
     provider: invoice?.provider,
     sender_phone: invoice?.sender_phone,
     method_group: invoice?.method_group,
+    submitted_trx_id: invoice?.submitted_trx_id,
   });
   if (!brandId || !pending) return { ok: false, error: 'invalid_invoice', state: current, matched: null };
 
@@ -844,7 +847,9 @@ function matchBufferedSms(state, { brandId, invoiceNo, now }) {
   if (!invoice || !invoice.verify_trx_id) return null;
   const fresh = brand.sms_buffer.filter((sms) => now - sms.received_at <= TRX_VERIFY_WINDOW_MS);
   const match = fresh
-    .filter((sms) => sms.amount >= invoice.payable_amount && !brand.used_trx.includes(sms.trx_id))
+    .filter((sms) => sms.amount >= invoice.payable_amount
+      && !brand.used_trx.includes(sms.trx_id)
+      && (!invoice.submitted_trx_id || sms.trx_id === invoice.submitted_trx_id))
     .sort((a, b) => a.received_at - b.received_at)[0];
   if (!match) return null;
   const nextBrand = {
@@ -1070,7 +1075,8 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
     .filter((item) => item.verify_trx_id
       && groupAllowed(item)
       && now - item.created_at <= TRX_VERIFY_WINDOW_MS
-      && item.payable_amount <= parsed.amount)
+      && item.payable_amount <= parsed.amount
+      && (!item.submitted_trx_id || item.submitted_trx_id === parsed.trx_id))
     .sort((a, b) => a.created_at - b.created_at)[0];
   if (trxMatch) {
     return matchedResult(current, brand, workingBrand, { invoice: trxMatch, sms: parsed, verifyMode: 'verify_trx_id', alerts });
@@ -1084,6 +1090,81 @@ export function consumeSms(state, { brandId, deviceId, sms, providers = null }, 
     reason: 'no_matching_invoice',
     alerts,
     state: withBrand(current, brand, { ...workingBrand, sms_buffer: buffer }),
+  };
+}
+
+// Fail-closed customer TrxID submission.
+// Only matches an authentic, unused SMS inside the 24-hour buffer whose exact trx_id
+// equals the submitted TrxID and whose amount >= payable_amount. Rejects empty,
+// malformed, reused, missing, or underpaid TrxIDs without ever settling the invoice.
+export function submitTrxId(state, {
+  brandId = '',
+  invoiceNo = '',
+  trxId = '',
+  payableAmount = null,
+  methodGroup = 'personal',
+  now = Date.now(),
+} = {}) {
+  const { brandId: brand, state: current, brand: currentBrand } = ensureBrand(state, brandId);
+  const invNo = normalizeId(invoiceNo, 128);
+  const normalizedTrx = normalizeTrxId(trxId);
+  if (!brand || !invNo) return { ok: false, matched: false, error: 'invalid_invoice', state: current };
+  if (!normalizedTrx) return { ok: false, matched: false, error: 'invalid_trx_id', state: current };
+  if (currentBrand.used_trx.includes(normalizedTrx)) {
+    return { ok: false, matched: false, error: 'duplicate_trx', state: current };
+  }
+
+  const existingPending = currentBrand.pending.find((item) => item.invoice_no === invNo) || null;
+  const requiredAmount = payableAmount !== null && payableAmount !== undefined
+    ? normalizeAmountValue(payableAmount)
+    : (existingPending ? existingPending.payable_amount : null);
+  if (requiredAmount === null) {
+    return { ok: false, matched: false, error: 'invalid_amount', state: current };
+  }
+  const group = normalizeMethodGroup(existingPending?.method_group || methodGroup);
+  if (isPersonalMfsDisabled(currentBrand) && group === 'personal') {
+    return { ok: false, matched: false, error: 'personal_mfs_disabled', state: current };
+  }
+
+  const fresh = currentBrand.sms_buffer.filter((sms) => now - sms.received_at <= TRX_VERIFY_WINDOW_MS);
+  const exact = fresh.find((sms) => sms.trx_id === normalizedTrx) || null;
+  if (!exact) {
+    // Bind the pending invoice to this exact TrxID so a later unrelated SMS can never match it.
+    if (existingPending) {
+      const nextPending = currentBrand.pending.map((item) => (
+        item.invoice_no === invNo
+          ? { ...item, verify_trx_id: true, submitted_trx_id: normalizedTrx }
+          : item
+      ));
+      return {
+        ok: false,
+        matched: false,
+        error: 'trx_not_found',
+        state: withBrand(current, brand, { ...currentBrand, pending: nextPending, sms_buffer: fresh }),
+      };
+    }
+    return { ok: false, matched: false, error: 'trx_not_found', state: current };
+  }
+  if (exact.amount < requiredAmount) {
+    return { ok: false, matched: false, error: 'amount_mismatch', state: current };
+  }
+
+  const nextBrand = {
+    ...currentBrand,
+    pending: removePending(currentBrand, invNo),
+    sms_buffer: fresh.filter((sms) => sms.trx_id !== normalizedTrx),
+    used_trx: [...currentBrand.used_trx, normalizedTrx].slice(-MAX_USED_TRX),
+  };
+  return {
+    ok: true,
+    matched: true,
+    reason: 'matched',
+    invoice_no: invNo,
+    amount: exact.amount,
+    trx_id: exact.trx_id,
+    sender_phone: exact.sender_phone || '',
+    verify_mode: 'verify_trx_id',
+    state: withBrand(current, brand, nextBrand),
   };
 }
 

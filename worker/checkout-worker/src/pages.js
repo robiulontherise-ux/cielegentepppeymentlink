@@ -168,6 +168,22 @@ const STYLES = `
         .order-item-name, .order-item-price, .breakdown-row strong { color:#000; }
         .order-item-sub, p, dt { color:#334155; }
       }
+      .mfs-form { display:grid; gap:.55rem; margin-top:.65rem; }
+      .mfs-form label { font-size:.76rem; color:var(--sa-muted); display:block; margin-bottom:.2rem; }
+      .mfs-form input { width:100%; border:1px solid var(--sa-line); border-radius:10px; background:rgba(2,6,23,.65); color:var(--sa-text); padding:.62rem .75rem; font-size:.9rem; outline:none; }
+      .mfs-form input:focus { border-color:var(--sa-accent); }
+      .mfs-timer { display:inline-block; padding:.18rem .55rem; border-radius:999px; background:rgba(59,130,246,.16); border:1px solid rgba(59,130,246,.4); color:#93c5fd; font-size:.76rem; font-weight:700; font-variant-numeric:tabular-nums; }
+      .mfs-timer.expired { background:rgba(244,63,94,.16); border-color:rgba(244,63,94,.4); color:#fda4af; }
+      .mfs-msg { font-size:.82rem; margin:.4rem 0 0; padding:.5rem .65rem; border-radius:9px; border:1px solid var(--sa-line); background:rgba(15,23,42,.7); color:var(--sa-text); }
+      .mfs-msg.err { border-color:rgba(244,63,94,.45); background:rgba(136,19,55,.22); color:#fecdd3; }
+      .mfs-msg.ok { border-color:rgba(16,185,129,.45); background:rgba(6,78,59,.25); color:#a7f3d0; }
+      .bqr-card { margin-top:.9rem; padding:.9rem; border:1px solid var(--sa-line); border-radius:12px; background:rgba(2,6,23,.48); }
+      .bqr-card h3 { margin:0 0 .35rem; font-size:.92rem; color:var(--sa-text); display:flex; align-items:center; justify-content:space-between; gap:.5rem; flex-wrap:wrap; }
+      .bqr-qr-wrap { margin-top:.7rem; text-align:center; padding:.75rem; border-radius:12px; background:#fff; max-width:260px; margin-left:auto; margin-right:auto; }
+      .bqr-qr-wrap img { display:block; width:100%; max-width:230px; height:auto; margin:0 auto; border-radius:8px; }
+      .bqr-actions { display:flex; flex-wrap:wrap; gap:.5rem; justify-content:center; margin-top:.65rem; }
+      .bqr-hint { font-size:.8rem; color:var(--sa-muted); margin:.55rem 0 0; line-height:1.45; }
+      .bqr-backup { margin-top:.75rem; padding-top:.7rem; border-top:1px dashed var(--sa-line); }
       footer { margin-top:1.1rem; font-size:.7rem; color:var(--sa-muted); }
       [hidden] { display:none !important; }
 `;
@@ -508,7 +524,7 @@ function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs = nu
 // active gateways and the Personal MFS status. "Continue" performs ZERO API/KV calls
 // and only flips ?step=gateways. The single `GET /api/mfs/status` call happens the
 // first time the customer selects a Personal MFS gateway.
-export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initialStep, assetsBase, action = {}, guides = {}, support = {} }) {
+export function renderStep2Page({ invoice, brand, mfs, banglaQr = null, webUrl, socialUrl, initialStep, assetsBase, action = {}, guides = {}, support = {} }) {
   const publicData = invoice.public;
   const gateways = brand.public?.active_gateways || [];
   const personalMfsOnline = mfs?.online === true;
@@ -523,6 +539,17 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
   const cancelUrl = publicData.brand_unique_code && publicData.invoice_no
     ? `/api/invoices/${encodeURIComponent(publicData.brand_unique_code)}/${encodeURIComponent(publicData.invoice_no)}/cancel`
     : '';
+  const startPhoneUrl = publicData.brand_unique_code && publicData.invoice_no
+    ? `/api/invoices/${encodeURIComponent(publicData.brand_unique_code)}/${encodeURIComponent(publicData.invoice_no)}/start-phone-session`
+    : '';
+  const verifyTrxUrl = publicData.brand_unique_code && publicData.invoice_no
+    ? `/api/invoices/${encodeURIComponent(publicData.brand_unique_code)}/${encodeURIComponent(publicData.invoice_no)}/verify-trx`
+    : '';
+  const businessQrRaw = banglaQr?.business_bangla_qr && banglaQr.business_bangla_qr.enabled && banglaQr.business_bangla_qr.qr_image_url
+    ? banglaQr.business_bangla_qr
+    : null;
+  const businessQrUrl = businessQrRaw ? safeHttpsImg(businessQrRaw.qr_image_url) : '';
+  const businessQr = businessQrUrl ? { enabled: true, qr_image_url: businessQrUrl } : null;
   const zoneOptions = DELIVERY_ZONES.map((zone) => ({
     id: zone,
     label: `${DELIVERY_ZONE_LABELS[zone]} (${Number(deliveryFees[zone] ?? DEFAULT_DELIVERY_FEES[zone])})`,
@@ -571,10 +598,13 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
     actions: {
       quote_url: quoteUrl,
       cancel_url: cancelUrl,
+      start_phone_url: startPhoneUrl,
+      verify_trx_url: verifyTrxUrl,
       channel: actionChannel,
       sig: action.sig || '',
       ts: action.ts || '',
     },
+    business_bangla_qr: businessQr,
     active_gateways: gateways,
     personal_mfs: {
       online: personalMfsOnline,
@@ -675,6 +705,32 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
           </div>
         </div>
         <div id="sa-mfs-panel" class="report-panel" hidden></div>
+        ${businessQr ? `<div class="bqr-card" id="sa-bqr-card">
+          <h3><span>Business Bangla QR (Nagad Business)</span><span class="mfs-timer" id="sa-bqr-timer" hidden>10:00</span></h3>
+          <p class="bqr-hint">Scan with Nagad App within 10 minutes, OR click Download QR and upload the QR image in Nagad App to pay.</p>
+          <div class="bqr-qr-wrap">
+            <img id="sa-bqr-img" src="${escapeHtml(businessQr.qr_image_url)}" alt="Business Bangla QR" loading="lazy" />
+          </div>
+          <div class="bqr-actions">
+            <button type="button" id="sa-bqr-download">Download QR</button>
+          </div>
+          <div id="sa-bqr-step1" class="mfs-form">
+            <div>
+              <label for="sa-bqr-phone">Sender mobile number (01XXXXXXXXX)</label>
+              <input id="sa-bqr-phone" type="tel" inputmode="numeric" maxlength="14" placeholder="017XXXXXXXX" />
+            </div>
+            <button type="button" class="primary" id="sa-bqr-start" style="margin-top:0">Start 10-Minute Live Session</button>
+          </div>
+          <div id="sa-bqr-live" class="mfs-msg" hidden></div>
+          <div id="sa-bqr-backup" class="bqr-backup" hidden>
+            <p class="bqr-hint" style="margin-top:0">10-minute session expired or payment did not match automatically. Enter your Nagad TrxID below for backup verification:</p>
+            <div class="mfs-form">
+              <input id="sa-bqr-trx" type="text" maxlength="40" placeholder="Enter TrxID" autocomplete="off" />
+              <button type="button" id="sa-bqr-verify-trx">Verify TrxID</button>
+            </div>
+          </div>
+          <div id="sa-bqr-msg" class="mfs-msg" hidden></div>
+        </div>` : ''}
       </section>
       <p class="links">
         <a href="${escapeHtml(webUrl || '#')}">Web checkout</a> ·
@@ -754,17 +810,299 @@ export function renderStep2Page({ invoice, brand, mfs, webUrl, socialUrl, initia
             // realtime is optional: refreshing the page still shows the paid state
           }
         }
+        var mfsTimerHandle = null;
+        var bqrTimerHandle = null;
+        function formatCountdown(msLeft) {
+          var total = Math.max(0, Math.ceil(msLeft / 1000));
+          var m = Math.floor(total / 60);
+          var s = total % 60;
+          return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+        }
+        function normalizeBdPhone(raw) {
+          var digits = String(raw || '').replace(/[^0-9]/g, '');
+          if (digits.length === 11 && digits.indexOf('01') === 0) return digits;
+          if (digits.length === 13 && digits.indexOf('8801') === 0) return digits.slice(2);
+          return '';
+        }
+        function downloadQrBlob(url, filename, msgEl) {
+          if (!url) return;
+          fetch(url).then(function (r) {
+            if (!r.ok) throw new Error('download_failed');
+            return r.blob();
+          }).then(function (blob) {
+            var blobUrl = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 2000);
+          }).catch(function () {
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            if (msgEl) {
+              msgEl.hidden = false;
+              msgEl.className = 'mfs-msg';
+              msgEl.textContent = 'QR image opened — save it to your gallery to upload in Nagad App.';
+            }
+          });
+        }
+        function showBoxMsg(el, text, cls) {
+          if (!el) return;
+          el.textContent = text;
+          el.className = 'mfs-msg' + (cls ? ' ' + cls : '');
+          el.hidden = false;
+        }
+        function clearEl(el) {
+          while (el.firstChild) el.removeChild(el.firstChild);
+        }
         function selectMode(mode, provider) {
           modesBox.hidden = true;
+          if (mfsTimerHandle) { clearInterval(mfsTimerHandle); mfsTimerHandle = null; }
+          clearEl(mfsPanel);
           var amount = data.invoice.payable_amount + ' ' + (data.invoice.currency || '');
           var number = numberFor(provider);
           var target = number ? (' to ' + number) : '';
-          var text = mode === 'verify_phone'
-            ? 'Phone Number verification (10 minutes): send ' + amount + target + ' from the Personal MFS number. Keep this page open — it confirms automatically the moment the SMS arrives.'
-            : 'TrxID verification (24 hours): send ' + amount + target + ' and keep the TrxID. This page confirms automatically as soon as the SMS arrives.';
-          mfsPanel.textContent = text;
+          var intro = document.createElement('p');
+          intro.style.margin = '0 0 .5rem';
+          intro.textContent = mode === 'verify_phone'
+            ? 'Phone Number verification (10-minute live session): send exactly ' + amount + target + ' from your sender number.'
+            : 'TrxID verification (24-hour Send Money): send exactly ' + amount + target + ' and enter your Transaction ID below.';
+          mfsPanel.appendChild(intro);
+
+          var form = document.createElement('div');
+          form.className = 'mfs-form';
+          var msg = document.createElement('div');
+          msg.className = 'mfs-msg';
+          msg.hidden = true;
+
+          if (mode === 'verify_phone') {
+            var label = document.createElement('label');
+            label.setAttribute('for', 'sa-mfs-sender');
+            label.textContent = 'Your sender mobile number (01XXXXXXXXX)';
+            var input = document.createElement('input');
+            input.id = 'sa-mfs-sender';
+            input.type = 'tel';
+            input.inputMode = 'numeric';
+            input.maxLength = 14;
+            input.placeholder = '017XXXXXXXX';
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'primary';
+            btn.style.marginTop = '0';
+            btn.textContent = 'Start 10-Minute Live Session';
+            var timer = document.createElement('span');
+            timer.className = 'mfs-timer';
+            timer.hidden = true;
+            btn.addEventListener('click', function () {
+              var phone = normalizeBdPhone(input.value);
+              if (!phone) { showBoxMsg(msg, 'Enter a valid 11-digit number starting with 01.', 'err'); return; }
+              btn.disabled = true;
+              postJson(data.actions.start_phone_url, {
+                channel: data.actions.channel,
+                sig: data.actions.sig,
+                ts: data.actions.ts,
+                provider: provider || 'bkash',
+                sender_phone: phone,
+                method_group: 'personal'
+              }).then(function (result) {
+                if (!result.ok || !result.data.ok) {
+                  btn.disabled = false;
+                  showBoxMsg(msg, (result.data && result.data.message) || 'Could not start live session.', 'err');
+                  return;
+                }
+                if (result.data.verified === true) {
+                  window.location.reload();
+                  return;
+                }
+                input.disabled = true;
+                timer.hidden = false;
+                var expiresAt = Number(result.data.expires_at) || (Date.now() + 600000);
+                var tick = function () {
+                  var left = expiresAt - Date.now();
+                  if (left <= 0) {
+                    clearInterval(mfsTimerHandle);
+                    mfsTimerHandle = null;
+                    timer.textContent = '00:00';
+                    timer.className = 'mfs-timer expired';
+                    btn.disabled = false;
+                    input.disabled = false;
+                    showBoxMsg(msg, '10-minute live session expired. You can start a new session or use TrxID verification if enabled.', 'err');
+                    return;
+                  }
+                  timer.textContent = formatCountdown(left);
+                };
+                tick();
+                mfsTimerHandle = setInterval(tick, 1000);
+                showBoxMsg(msg, 'Live session started for ' + phone + '. Keep this page open — payment verifies automatically when received.', 'ok');
+                openCheckoutSocket();
+              }).catch(function () {
+                btn.disabled = false;
+                showBoxMsg(msg, 'Network error. Please try again.', 'err');
+              });
+            });
+            form.appendChild(label);
+            form.appendChild(input);
+            form.appendChild(btn);
+            form.appendChild(timer);
+          } else {
+            var trxLabel = document.createElement('label');
+            trxLabel.setAttribute('for', 'sa-mfs-trx');
+            trxLabel.textContent = 'Transaction ID (TrxID)';
+            var trxInput = document.createElement('input');
+            trxInput.id = 'sa-mfs-trx';
+            trxInput.type = 'text';
+            trxInput.maxLength = 40;
+            trxInput.autocomplete = 'off';
+            trxInput.placeholder = 'Enter your TrxID';
+            var trxBtn = document.createElement('button');
+            trxBtn.type = 'button';
+            trxBtn.className = 'primary';
+            trxBtn.style.marginTop = '0';
+            trxBtn.textContent = 'Verify TrxID';
+            trxBtn.addEventListener('click', function () {
+              var trx = String(trxInput.value || '').trim();
+              if (trx.length < 6) { showBoxMsg(msg, 'Enter a valid Transaction ID (6–40 characters).', 'err'); return; }
+              trxBtn.disabled = true;
+              postJson(data.actions.verify_trx_url, {
+                channel: data.actions.channel,
+                sig: data.actions.sig,
+                ts: data.actions.ts,
+                trx_id: trx,
+                method_group: 'personal'
+              }).then(function (result) {
+                trxBtn.disabled = false;
+                if (result.ok && result.data && result.data.verified === true) {
+                  showBoxMsg(msg, 'Payment verified! Loading receipt...', 'ok');
+                  window.location.reload();
+                  return;
+                }
+                showBoxMsg(msg, (result.data && result.data.message) || 'Transaction ID not verified yet. Status remains unpaid.', 'err');
+              }).catch(function () {
+                trxBtn.disabled = false;
+                showBoxMsg(msg, 'Network error. Status remains unpaid.', 'err');
+              });
+            });
+            form.appendChild(trxLabel);
+            form.appendChild(trxInput);
+            form.appendChild(trxBtn);
+          }
+
+          mfsPanel.appendChild(form);
+          mfsPanel.appendChild(msg);
           mfsPanel.hidden = false;
           openCheckoutSocket();
+        }
+        // Business Bangla QR flow: Step 1 sender phone -> 10-min live session -> auto-verify;
+        // backup TrxID input is revealed ONLY after 10 minutes expire or mismatch.
+        var bqrDl = document.getElementById('sa-bqr-download');
+        if (bqrDl && data.business_bangla_qr && data.business_bangla_qr.qr_image_url) {
+          bqrDl.addEventListener('click', function () {
+            downloadQrBlob(
+              data.business_bangla_qr.qr_image_url,
+              'bangla-qr-' + (data.invoice.brand_unique_code || 'payment') + '.png',
+              document.getElementById('sa-bqr-msg')
+            );
+          });
+        }
+        var bqrStart = document.getElementById('sa-bqr-start');
+        if (bqrStart) {
+          bqrStart.addEventListener('click', function () {
+            var phoneInput = document.getElementById('sa-bqr-phone');
+            var msgEl = document.getElementById('sa-bqr-msg');
+            var liveEl = document.getElementById('sa-bqr-live');
+            var timerEl = document.getElementById('sa-bqr-timer');
+            var backupEl = document.getElementById('sa-bqr-backup');
+            var phone = normalizeBdPhone(phoneInput ? phoneInput.value : '');
+            if (!phone) { showBoxMsg(msgEl, 'Enter a valid 11-digit mobile number starting with 01.', 'err'); return; }
+            bqrStart.disabled = true;
+            if (msgEl) msgEl.hidden = true;
+            postJson('/api/bangla-qr/lock', {
+              brand_unique_code: data.invoice.brand_unique_code,
+              qr_type: 'business_bangla_qr',
+              sender_number: phone,
+              amount: data.invoice.payable_amount
+            }).then(function (lockRes) {
+              if (!lockRes.ok && lockRes.data && lockRes.data.error === 'number_locked') {
+                throw new Error(lockRes.data.message || 'This number already has an active 10-minute QR session.');
+              }
+              return postJson(data.actions.start_phone_url, {
+                channel: data.actions.channel,
+                sig: data.actions.sig,
+                ts: data.actions.ts,
+                provider: 'nagad',
+                sender_phone: phone,
+                method_group: 'business_qr'
+              });
+            }).then(function (res) {
+              if (!res.ok || !res.data || !res.data.ok) {
+                throw new Error((res.data && res.data.message) || 'Could not start 10-minute live session.');
+              }
+              if (res.data.verified === true) {
+                window.location.reload();
+                return;
+              }
+              if (phoneInput) phoneInput.disabled = true;
+              if (backupEl) backupEl.hidden = true;
+              if (timerEl) { timerEl.hidden = false; timerEl.className = 'mfs-timer'; }
+              showBoxMsg(liveEl, '10-minute live session active for ' + phone + '. Scan with Nagad App or download the QR and upload it in Nagad App. No TrxID needed during the live session.', 'ok');
+              openCheckoutSocket();
+              var expiresAt = Number(res.data.expires_at) || (Date.now() + 600000);
+              if (bqrTimerHandle) clearInterval(bqrTimerHandle);
+              var tickBqr = function () {
+                var left = expiresAt - Date.now();
+                if (left <= 0) {
+                  clearInterval(bqrTimerHandle);
+                  bqrTimerHandle = null;
+                  if (timerEl) { timerEl.textContent = '00:00'; timerEl.className = 'mfs-timer expired'; }
+                  if (backupEl) backupEl.hidden = false;
+                  showBoxMsg(liveEl, '10-minute session expired without a match. You can now use backup TrxID verification below.', 'err');
+                  return;
+                }
+                if (timerEl) timerEl.textContent = formatCountdown(left);
+              };
+              tickBqr();
+              bqrTimerHandle = setInterval(tickBqr, 1000);
+            }).catch(function (err) {
+              bqrStart.disabled = false;
+              showBoxMsg(msgEl, (err && err.message) || 'Could not start session.', 'err');
+            });
+          });
+        }
+        var bqrVerifyTrx = document.getElementById('sa-bqr-verify-trx');
+        if (bqrVerifyTrx) {
+          bqrVerifyTrx.addEventListener('click', function () {
+            var trxInput = document.getElementById('sa-bqr-trx');
+            var msgEl = document.getElementById('sa-bqr-msg');
+            var trx = String(trxInput ? trxInput.value : '').trim();
+            if (trx.length < 6) { showBoxMsg(msgEl, 'Enter a valid Transaction ID (6–40 characters).', 'err'); return; }
+            bqrVerifyTrx.disabled = true;
+            postJson(data.actions.verify_trx_url, {
+              channel: data.actions.channel,
+              sig: data.actions.sig,
+              ts: data.actions.ts,
+              trx_id: trx,
+              method_group: 'business_qr'
+            }).then(function (result) {
+              bqrVerifyTrx.disabled = false;
+              if (result.ok && result.data && result.data.verified === true) {
+                showBoxMsg(msgEl, 'Payment verified! Loading receipt...', 'ok');
+                window.location.reload();
+                return;
+              }
+              showBoxMsg(msgEl, (result.data && result.data.message) || 'Transaction ID could not be verified. Order remains unpaid.', 'err');
+            }).catch(function () {
+              bqrVerifyTrx.disabled = false;
+              showBoxMsg(msgEl, 'Network error. Order remains unpaid.', 'err');
+            });
+          });
         }
         function chooseMode(provider) {
           var modes = [];

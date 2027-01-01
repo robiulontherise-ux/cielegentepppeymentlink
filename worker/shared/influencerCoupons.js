@@ -458,19 +458,69 @@ export function freeGrantKey(targetType, targetId) {
   return type === 'brand' ? `${FREE_GRANT_BRAND_PREFIX}${id}` : `${FREE_GRANT_ACCOUNT_PREFIX}${id}`;
 }
 
-export async function saveFreeGrant(env, { target_type: targetType, target_id: targetId, note = '', granted_by: grantedBy = '' } = {}, now = Date.now()) {
+export function applyBrandGrantDiscount(grant, rawAmount) {
+  const gross = roundMoney(rawAmount);
+  if (!grant || grant.active !== true) {
+    return { applied: false, is_free: false, discount_pct: 0, discount_amount: 0, payable_amount: gross };
+  }
+  const parsedPct = Number(grant.discount_pct);
+  const discountPct = Number.isFinite(parsedPct) && parsedPct >= 1 && parsedPct <= 100
+    ? Math.round(parsedPct * 100) / 100
+    : 100;
+  const discountAmount = roundMoney((gross * discountPct) / 100);
+  const payableAmount = roundMoney(Math.max(gross - discountAmount, 0));
+  return {
+    applied: true,
+    is_free: discountPct >= 100 || payableAmount === 0,
+    discount_pct: discountPct,
+    discount_amount: discountAmount,
+    payable_amount: payableAmount,
+  };
+}
+
+export async function saveFreeGrant(
+  env,
+  {
+    target_type: targetType,
+    target_id: targetId,
+    discount_pct: rawDiscountPct = 100,
+    duration_type: rawDurationType = 'lifetime',
+    duration_months: rawDurationMonths = null,
+    note = '',
+    granted_by: grantedBy = '',
+  } = {},
+  now = Date.now(),
+) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   if (!kv || typeof kv.put !== 'function') return { ok: false, error: 'kv_not_configured', grant: null };
   const type = normalizeGrantTargetType(targetType);
   const id = normalizeGrantTargetId(targetId);
   const key = freeGrantKey(type, id);
   if (!key) return { ok: false, error: 'invalid_grant_target', grant: null };
+
+  const parsedPct = rawDiscountPct === '' || rawDiscountPct === null || rawDiscountPct === undefined
+    ? 100
+    : Number(rawDiscountPct);
+  if (!Number.isFinite(parsedPct) || parsedPct < 1 || parsedPct > 100) {
+    return { ok: false, error: 'invalid_discount_pct', grant: null };
+  }
+  const discountPct = Math.round(parsedPct * 100) / 100;
+  const normDuration = ADMIN_COUPON_DURATIONS.includes(String(rawDurationType || '').trim().toLowerCase())
+    ? String(rawDurationType).trim().toLowerCase()
+    : 'lifetime';
+  const durationMonths = normDuration === 'n_months'
+    ? Math.min(Math.max(Math.trunc(Number(rawDurationMonths) || 1), 1), 120)
+    : (normDuration === '1_month' ? 1 : null);
+
   const grant = {
     active: true,
     target_type: type,
     target_id: id,
-    amount: 0,
-    duration_type: 'lifetime',
+    discount_pct: discountPct,
+    is_free: discountPct >= 100,
+    amount: discountPct >= 100 ? 0 : null,
+    duration_type: normDuration,
+    duration_months: durationMonths,
     note: String(note || '').trim().slice(0, 160),
     granted_by: String(grantedBy || '').trim().toLowerCase().slice(0, 160),
     granted_at: new Date(now).toISOString(),

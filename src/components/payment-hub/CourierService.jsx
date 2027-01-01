@@ -32,6 +32,7 @@ import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import { payApi } from "../../lib/sectionApi";
 import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
 import { useLanguage } from "../../context/LanguageContext.jsx";
+import ServiceSubscriptionStrip from "./ServiceSubscriptionStrip";
 // Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
 // no Neon. Provider credentials never come back to the browser (has_api_key only).
 const BULK_PRINT_MAX_ORDERS = 100;
@@ -1108,6 +1109,13 @@ export default function CourierService({
         </div>
       </div>
 
+      <ServiceSubscriptionStrip
+        serviceId="courier"
+        title="Courier Automation Subscription"
+        brandCode={brandCodeOf(selectedBrand, selectedBrandId)}
+        inactiveNote="Auto-booking is paused while inactive or expired. Confirmed physical orders still enter the Manual Booking Queue."
+      />
+
       {
     /* Tabs */
   }
@@ -1132,11 +1140,20 @@ export default function CourierService({
     /* Tab Content: Parcels */
   }
       {activeTab === "parcels" && <div className="space-y-4">
-          <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-2xl flex items-start gap-3">
+          <div className="p-4 bg-slate-900/50 border border-emerald-500/20 rounded-2xl flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="text-xs text-slate-300 leading-relaxed">
-              <span className="font-bold text-white block mb-0.5">Physical Orders Fulfillment Queue:</span>
-              Only physical E-Commerce orders (full paid, advance, and COD) appear here. Digital products, courses, and invite/Drive links are excluded automatically.
+            <div className="text-xs text-slate-300 leading-relaxed space-y-1">
+              <span className="font-bold text-white block">How It Works (Identical Rules for E-commerce &amp; EdTech):</span>
+              <p>
+                Courier rules follow <strong className="text-white">product_type</strong> identically on both E-commerce and EdTech sites:
+                only <strong className="text-emerald-300">physical</strong> orders (including physical books or kits sold on an EdTech site) enter Courier.
+                <strong className="text-white"> digital</strong> and <strong className="text-white">course</strong> items never enter Courier.
+              </p>
+              <p>
+                When Automation is <strong className="text-emerald-300">ON (Active)</strong>, confirmed physical orders auto-book to your courier.
+                When <strong className="text-amber-300">OFF / Expired</strong>, auto-booking pauses while confirmed physical orders still appear in the <strong className="text-white">Manual Booking Queue</strong>.
+                Free digital/course one-time Telegram group invite links and PDFs stay completely unaffected.
+              </p>
             </div>
           </div>
 

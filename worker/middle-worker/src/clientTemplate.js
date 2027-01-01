@@ -3540,11 +3540,46 @@ function renderCoursePage(options) {
           + '</article>';
       }).join('') + '</div>'
     : '<p class="row">' + schedule + joinHtml + '</p><p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p>';
-  const telegramHtml = admin
-    ? '<span class="pill">member_limit: ' + Number(telegram.member_limit || 1) + ' · tg_used: ' + (telegram.tg_used === true ? 'true' : 'false') + '</span>'
-    : (telegram.tg_used === true
-      ? '<span class="pill">Invite already used</span>'
-      : '<button class="btn-primary" type="button" id="tgBtn">Get Telegram Invite (1-time)</button><div class="hint" id="tgMsg"></div>');
+  const deliv = course.deliverables && typeof course.deliverables === 'object' ? course.deliverables : {};
+  const delivHasTg = Boolean(deliv.has_telegram_group || deliv.telegram_group_id || telegram.invite_link);
+  const delivFiles = Array.isArray(deliv.study_files) ? deliv.study_files.filter((f) => f && (f.download_url || (f.url && /^https:\/\//i.test(String(f.url))))) : [];
+  const delivLinks = Array.isArray(deliv.resource_links) ? deliv.resource_links.filter((l) => l && /^https:\/\//i.test(String(l.url || ''))) : [];
+  const telegramBlock = delivHasTg
+    ? '<div class="ed-card" style="padding:14px">'
+      + '<h3 style="margin:0 0 4px;font-size:.95rem">Private Telegram Group</h3>'
+      + '<p class="hint" style="margin:0 0 8px">Single-use personal link — do not share.</p>'
+      + (admin
+        ? '<span class="pill">member_limit: 1 · ' + (deliv.telegram_group_id ? 'Auto-invite active' : 'Manual link') + '</span>'
+        : (telegram.tg_used === true && !deliv.has_telegram_group
+          ? '<span class="pill">Invite already used</span>'
+          : '<div class="ed-card-foot" style="padding-top:0"><button class="btn-primary" type="button" id="tgBtn">Get My One-Time Invite Link</button></div><div class="hint" id="tgMsg" style="margin-top:6px"></div>'))
+      + '</div>'
+    : '';
+  const filesBlock = delivFiles.length
+    ? '<div class="ed-card" style="padding:14px">'
+      + '<h3 style="margin:0 0 6px;font-size:.95rem">Private PDF &amp; Study Files</h3>'
+      + '<div style="display:flex;flex-direction:column;gap:8px">'
+      + delivFiles.map((f) => {
+          const href = f.download_url ? String(f.download_url) : safeUrl(f.url);
+          return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">'
+            + '<span style="font-size:.88rem;min-width:0;overflow-wrap:anywhere">' + escHtml(f.label || 'Study File') + '</span>'
+            + '<a class="btn-ghost" href="' + escHtml(href) + '"' + (f.download_url ? '' : ' target="_blank" rel="noopener noreferrer"') + '>Download</a>'
+            + '</div>';
+        }).join('')
+      + '</div></div>'
+    : '';
+  const linksBlock = delivLinks.length
+    ? '<div class="ed-card" style="padding:14px">'
+      + '<h3 style="margin:0 0 6px;font-size:.95rem">Resource Links</h3>'
+      + '<div style="display:flex;flex-direction:column;gap:8px">'
+      + delivLinks.map((l) => (
+          '<a class="btn-ghost" style="justify-content:flex-start" href="' + escHtml(safeUrl(l.url)) + '" target="_blank" rel="noopener noreferrer">' + escHtml(l.label || l.url) + '</a>'
+        )).join('')
+      + '</div></div>'
+    : '';
+  const deliverablesHtml = (telegramBlock || filesBlock || linksBlock)
+    ? '<div class="ed-grid">' + telegramBlock + filesBlock + linksBlock + '</div>'
+    : '<p class="hint">No extra access deliverables configured for this course yet.</p>';
 
   const progressMap = options.progress && typeof options.progress === 'object' ? options.progress : {};
   const progressSummary = options.progressSummary && typeof options.progressSummary === 'object' ? options.progressSummary : {};
@@ -3557,7 +3592,7 @@ function renderCoursePage(options) {
     + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course, progressMap) + '</div>'
     + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
     + renderExamPanel(course, stateView)
-    + '<div class="panel"><h2>Private Telegram</h2><p class="row">' + telegramHtml + '</p></div>'
+    + '<div class="panel"><h2>Course Access Deliverables</h2>' + deliverablesHtml + '</div>'
     + (admin ? renderCourseAdminPanel(course) : '')
     + buildCourseScript(course, progressMap);
 
@@ -3610,10 +3645,11 @@ function buildCourseScript(course, progressMap) {
     + 'joinBtns.forEach(function(btn){btn.addEventListener("click",function(){var lid=btn.getAttribute("data-live-id")||"live-1";activeLiveId=lid;pingLive(lid,"join",true);if(!liveBeatTimer){liveBeatTimer=setInterval(function(){if(!document.hidden&&activeLiveId)pingLive(activeLiveId,"heartbeat",false);},45000);}btn.textContent="Opening live class...";btn.disabled=true;var qs=lid?"?live_id="+encodeURIComponent(lid):"";window.location.href="/account/api/course/"+encodeURIComponent(COURSE_ID)+"/live-join"+qs;});});'
     + 'window.addEventListener("pagehide",function(){if(activeLiveId)pingLive(activeLiveId,"leave",true);});'
     + 'var tg=document.getElementById("tgBtn");'
-    + 'if(tg){tg.addEventListener("click",function(){say("tgMsg","Loading invite...");'
+    + 'if(tg){tg.addEventListener("click",function(){tg.disabled=true;say("tgMsg","Generating your personal one-time link...");'
     + 'postJson("/account/api/course/"+encodeURIComponent(COURSE_ID)+"/telegram",{}).then(function(r){'
-    + 'if(r.ok&&r.data.invite_link){say("tgMsg","Opening your 1-time invite...");window.location.href=r.data.invite_link;}'
-    + 'else{say("tgMsg",r.data.message||"Invite unavailable.");}});});}'
+    + 'tg.disabled=false;var link=r.ok&&r.data&&typeof r.data.invite_link==="string"?r.data.invite_link:"";'
+    + 'if(link&&link.indexOf("https://")===0){var m=el("tgMsg");if(m){m.innerHTML="Single-use personal link — do not share: <a class=\\"btn-ghost\\" style=\\"margin-left:6px\\" href=\\""+esc2(link)+"\\" target=\\"_blank\\" rel=\\"noopener noreferrer\\">Open Telegram Invite</a>";}}'
+    + 'else{say("tgMsg",(r.data&&r.data.message)||"Invite unavailable right now.");}}).catch(function(){tg.disabled=false;say("tgMsg","Could not reach the server. Please try again.");});});}'
     + 'var form=document.querySelector("[data-course-form]");'
     + 'if(form){form.addEventListener("submit",function(event){event.preventDefault();'
     + 'var payload={course_id:COURSE_ID,'
@@ -4192,8 +4228,8 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
-    // Protected exam PDF (in-page viewer), private lesson media/PDF/notes, + gated live-join redirect.
-    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join') || url.pathname.endsWith('/media'))) {
+    // Protected exam PDF (in-page viewer), private lesson media/PDF/notes, deliverable study files, + gated live-join redirect.
+    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join') || url.pathname.endsWith('/media') || url.pathname.endsWith('/deliverable-file'))) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       const subPath = url.pathname.replace('/account/api/course/', '/api/nc/v1/account/course/') + url.search;
       const upstreamHeaders = {

@@ -352,7 +352,22 @@ export const PLATFORM_SERVICES = [
   { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, priceUsd: 3.0, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, priceUsd: 5.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'courier', name: 'Courier Automation', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
+  { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
+  { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', billingUnit: 'per_extra_exam', freeQuota: 10, visible: true },
+  { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, priceUsd: 0.02, exactBdt: 2.5, currency: 'BDT', category: 'edtech', billingUnit: 'per_page', visible: true },
+  { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, priceUsd: 0.05, exactBdt: 6.25, currency: 'BDT', category: 'edtech', billingUnit: 'per_page', visible: true },
 ];
+
+export const EDTECH_EXAM_RATES = Object.freeze({
+  mcqFreeExamsPerMonth: 10,
+  mcqExtraExamUsd: 1.0,
+  mcqExtraExamBdt: 125,
+  omrPerPageUsd: 0.02,
+  omrPerPageBdt: 5,
+  cqPerPageUsd: 0.05,
+  cqPerPageBdt: 10,
+});
 
 // 4 recommended combos (no lock-in). Plain multiples of 5 aligned to 1 USD = 125 BDT.
 export const PLATFORM_COMBOS = [
@@ -412,6 +427,7 @@ export default {
   PLATFORM_COMBOS,
   NOCODE_WEBSITE_FEATURES,
   EDTECH_R2_STORAGE_PLANS,
+  EDTECH_EXAM_RATES,
   SERVICE_REQUIREMENTS,
   visibleServices,
   findService,

@@ -91,13 +91,24 @@ export const INVOICE_PDF_SCRIPT = String.raw`(function () {
     pdf += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF';
     return pdf;
   }
+  function isVerifiedInvoice(data) {
+    var d = data || {};
+    var status = String(d.status || '').trim().toLowerCase();
+    if (status === 'paid' || status === 'verified' || status === 'completed' || status === 'free_grant') return true;
+    if (d.free_grant === true || (d.meta && d.meta.free_grant && d.meta.free_grant.active === true)) return true;
+    var payable = Number(d.payable_amount !== undefined ? d.payable_amount : d.amount);
+    if ((status === 'confirmed' || status === 'active' || status === 'free') && isFinite(payable) && payable <= 0) return true;
+    return false;
+  }
   function invoiceLines(invoice) {
     var data = invoice || {};
+    var verified = isVerifiedInvoice(data);
+    var displayStatus = verified ? String(data.status || 'PAID').toUpperCase() : 'UNPAID';
     var lines = [
-      'INVOICE',
+      verified ? 'INVOICE / PAID RECEIPT' : 'INVOICE (UNPAID)',
       'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),
-      'Status: ' + String(data.status || 'pending').toUpperCase(),
-      'Date: ' + (data.paid_at || data.created_at || ''),
+      'Status: ' + displayStatus,
+      'Date: ' + (verified ? (data.paid_at || data.created_at || '') : (data.created_at || '')),
       'Brand: ' + (data.brand_unique_code || ''),
       'Product: ' + (data.product_name || ''),
       '',
@@ -129,7 +140,7 @@ export const INVOICE_PDF_SCRIPT = String.raw`(function () {
     }
     var codDue = Number(data.cod_due);
     if (!isFinite(codDue) || codDue <= 0) {
-      lines.push('COD Due: ' + money(data.currency, 0) + ' (Prepaid)');
+      lines.push('COD Due: ' + money(data.currency, 0) + (verified ? ' (Prepaid)' : ''));
     } else {
       lines.push('Due on delivery (COD): ' + money(data.currency, codDue));
     }
@@ -138,12 +149,16 @@ export const INVOICE_PDF_SCRIPT = String.raw`(function () {
     lines.push('', 'Thank you. Secured by Social Agent.');
     return lines;
   }
+  window.saIsInvoiceVerified = isVerifiedInvoice;
   window.saBuildInvoicePdfString = function (invoice) {
     var data = invoice || {};
     return buildPdf(invoiceLines(data), safeReportUrl(data));
   };
   window.saDownloadInvoicePdf = function (invoice) {
     var data = invoice || {};
+    if (!isVerifiedInvoice(data)) {
+      return false;
+    }
     var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');
     var blob = new Blob([window.saBuildInvoicePdfString(data)], { type: 'application/pdf' });
     var url = URL.createObjectURL(blob);
@@ -154,6 +169,7 @@ export const INVOICE_PDF_SCRIPT = String.raw`(function () {
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    return true;
   };
 })();`;
 

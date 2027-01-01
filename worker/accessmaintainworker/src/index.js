@@ -64,7 +64,9 @@ import {
   validateCouponRecord,
   normalizeAdminCouponInput,
 } from './coupons.js';
-import { readPricing, savePricing, setServicePrice, setServiceVisibility, signPricingCatalog } from './pricing.js';
+import { readPricing, savePricing, setServiceGlobalEnabled, setServicePrice, setServiceVisibility, signPricingCatalog } from './pricing.js';
+import { paymentEmailSecurityStatus } from '../../billing-worker/src/payment-core.js';
+import { classifyServiceExpiry, serviceStateKey } from '../../shared/serviceAccess.js';
 import {
   ADMIN_COUPONS_INDEX_KEY,
   BILLING_SETTINGS_KV_KEY,
@@ -1532,6 +1534,161 @@ async function handlePricingVisibility(request, env) {
   return jsonResponse({ ok: true, pricing: saved.pricing, pricing_signature: saved.pricing.pricing_signature });
 }
 
+// Logical Global Service ON/OFF (strictly separate from `visible` and per-brand grants).
+async function handlePricingToggle(request, env) {
+  const auth = await requirePermission(request, env, 'pricing.edit');
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const { pricing } = await readPricing(env);
+  const enabled = body.global_enabled !== undefined ? body.global_enabled !== false : body.enabled !== false;
+  const result = setServiceGlobalEnabled(pricing, body.service_id, enabled);
+  if (!result.ok) return jsonError(400, result.error, 'This service does not exist.');
+  const saved = await savePricing(env, result.pricing, env.HMAC_SECRET);
+  if (!saved.ok) return jsonError(503, saved.error, 'The pricing catalogue could not be saved.');
+  return jsonResponse({
+    ok: true,
+    service_id: String(body.service_id || '').trim().toLowerCase(),
+    global_enabled: enabled,
+    pricing: saved.pricing,
+    pricing_signature: saved.pricing.pricing_signature,
+  });
+}
+
+// Safe read-only Payment Email Security Status badge (booleans/modes ONLY, zero secrets/raw emails).
+async function handleAdminPaymentEmailStatus(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  if (env?.BILLING_WORKER && typeof env.BILLING_WORKER.fetch === 'function') {
+    try {
+      const res = await env.BILLING_WORKER.fetch(new Request('https://billingworker/internal/payment-email-status', { method: 'GET' }));
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        return jsonResponse({
+          ok: true,
+          admin_payment_test_email_active: Boolean(data.admin_payment_test_email_active),
+          admin_payment_test_email_mode: data.admin_payment_test_email_active ? 'active' : 'off',
+          require_email_auth: Boolean(data.require_email_auth),
+          require_email_auth_mode: data.require_email_auth ? 'enabled' : 'disabled',
+        });
+      }
+    } catch {
+      // Fall through to local env check
+    }
+  }
+  return jsonResponse({ ok: true, ...paymentEmailSecurityStatus(env) });
+}
+
+// Active / Expiring Soon (<=7d) / Expired / Lifetime / Disabled summary across client:{id}:services.
+async function handleAdminServicesSummary(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const brandKv = env?.BRAND_KV || null;
+  const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || null;
+  const filterClientId = String(url.searchParams.get('client_id') || '').trim();
+  const { pricing } = await readPricing(env);
+  const globalMap = new Map(pricing.services.map((s) => [s.id, s.global_enabled !== false]));
+  const clientIds = new Set();
+  if (filterClientId) {
+    clientIds.add(filterClientId);
+  } else {
+    for (const kv of [brandKv, serviceKv]) {
+      if (!kv || typeof kv.list !== 'function') continue;
+      try {
+        const listed = await kv.list({ prefix: 'client:', limit: 200 });
+        for (const entry of listed?.keys || []) {
+          const m = String(entry?.name || '').match(/^client:([^:]+):services$/);
+          if (m && m[1]) clientIds.add(m[1]);
+        }
+      } catch {
+        // ignore list errors
+      }
+    }
+  }
+  const summary = { active: 0, expiring_soon: 0, expired: 0, lifetime: 0, disabled: 0, total: 0 };
+  const rows = [];
+  const now = Date.now();
+  for (const cid of [...clientIds].slice(0, 100)) {
+    const key = serviceStateKey(cid);
+    const [bDoc, sDoc] = await Promise.all([
+      brandKv ? kvGetJson(brandKv, key) : Promise.resolve(null),
+      serviceKv && serviceKv !== brandKv ? kvGetJson(serviceKv, key) : Promise.resolve(null),
+    ]);
+    const merged = { ...(sDoc?.services || {}), ...(bDoc?.services || {}) };
+    for (const [serviceId, entry] of Object.entries(merged)) {
+      const globalEnabled = globalMap.has(serviceId) ? globalMap.get(serviceId) : true;
+      const exp = classifyServiceExpiry(entry, { globalEnabled, now });
+      summary.total += 1;
+      if (summary[exp.state] !== undefined) summary[exp.state] += 1;
+      rows.push({
+        client_id: cid,
+        service_id: serviceId,
+        state: exp.state,
+        status: exp.active ? 'on' : 'off',
+        lifetime: exp.lifetime,
+        days_left: exp.days_left,
+        expires_at: exp.expires_at,
+        global_enabled: globalEnabled,
+      });
+    }
+  }
+  return jsonResponse({ ok: true, summary, services: rows.slice(0, 300) });
+}
+
+// Manual SuperAdmin Renew / Extend / Expire / Lifetime override for a client service.
+async function handleAdminServiceOverride(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const clientId = String(body.client_id || '').trim();
+  const serviceId = String(body.service_id || '').trim().toLowerCase();
+  const action = String(body.action || 'extend').trim().toLowerCase();
+  const days = Math.min(Math.max(Math.trunc(Number(body.days) || 30), 1), 3650);
+  if (!clientId || !serviceId || !['renew', 'extend', 'expire', 'off', 'lifetime'].includes(action)) {
+    return jsonError(400, 'invalid_override', 'Provide client_id, service_id, and action (renew|extend|expire|lifetime).');
+  }
+  if (env?.BILLING_WORKER && typeof env.BILLING_WORKER.fetch === 'function' && env?.HMAC_SECRET) {
+    try {
+      const ts = currentTimestamp();
+      const signature = await hmacSha256Hex(env.HMAC_SECRET, `service-override|${clientId}|${serviceId}|${action}|${days}|${ts}`);
+      const res = await env.BILLING_WORKER.fetch(new Request('https://billingworker/internal/services/override', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client_id: clientId, service_id: serviceId, action, days, ts, signature }),
+      }));
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) return jsonResponse(data);
+    } catch {
+      // fall through to direct KV update
+    }
+  }
+  const key = serviceStateKey(clientId);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const targetKv = ['nocode_website', 'no-code-website', 'custom-domain', 'capi', 'site_capi', 'extra_capi_events_100k', 'cname_edge_cache', 'web_ai_agent_widget', 'business-email', 'edtech_r2_storage_10gb', 'edtech_r2_storage_50gb', 'edtech_r2_storage_100gb'].includes(serviceId)
+    ? (env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || env?.BRAND_KV)
+    : (env?.BRAND_KV || env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV);
+  if (!targetKv) return jsonError(503, 'kv_not_configured', 'Service KV is not configured.');
+  const doc = (await kvGetJson(targetKv, key)) || { client_id: clientId, services: {} };
+  const services = { ...(doc.services || {}) };
+  const existing = services[serviceId] || null;
+  let nextEntry;
+  if (action === 'expire' || action === 'off') {
+    nextEntry = { status: 'off', expires_at: nowIso, invoice_no: existing?.invoice_no || 'admin_override', updated_at: nowIso };
+  } else if (action === 'lifetime') {
+    nextEntry = { status: 'on', expires_at: new Date(now + 36500 * 24 * 60 * 60 * 1000).toISOString(), invoice_no: existing?.invoice_no || 'admin_lifetime', updated_at: nowIso };
+  } else {
+    const existingMs = Date.parse(existing?.expires_at || '');
+    const base = existing?.status === 'on' && Number.isFinite(existingMs) && existingMs > now ? existingMs : now;
+    nextEntry = { status: 'on', expires_at: new Date(base + days * 24 * 60 * 60 * 1000).toISOString(), invoice_no: existing?.invoice_no || 'admin_extend', updated_at: nowIso };
+  }
+  services[serviceId] = nextEntry;
+  const saved = await kvPutJson(targetKv, key, { client_id: clientId, services, updated_at: nowIso });
+  if (!saved) return jsonError(503, 'kv_write_failed', 'Could not persist service override.');
+  return jsonResponse({ ok: true, client_id: clientId, service_id: serviceId, action, entry: { service_id: serviceId, ...nextEntry } });
+}
+
 // ---------- payment methods (real QR upload + address config) ----------
 
 async function readKvJson(env, key) {
@@ -2047,11 +2204,18 @@ async function handleFreeGrantSave(request, env) {
   const saved = await saveFreeGrant(env, {
     target_type: targetType,
     target_id: targetId,
+    discount_pct: body.discount_pct ?? 100,
+    duration_type: body.duration_type || 'lifetime',
+    duration_months: body.duration_months,
     note: body.note || '',
     granted_by: auth.email || auth.sub || '',
   });
   if (!saved.ok) {
-    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The free grant could not be saved.');
+    const status = saved.error === 'invalid_discount_pct' ? 400 : 503;
+    const msg = saved.error === 'invalid_discount_pct'
+      ? 'Discount percentage must be between 1 and 100.'
+      : 'The grant could not be saved.';
+    return jsonError(status, saved.error || 'kv_write_failed', msg);
   }
   return jsonResponse({ ok: true, grant: saved.grant }, 201);
 }
@@ -3118,6 +3282,14 @@ export async function handleRequest(request, env = {}) {
       response = await handlePricingUpdate(request, env);
     } else if (method === 'PUT' && path === '/api/access/pricing/visibility') {
       response = await handlePricingVisibility(request, env);
+    } else if (method === 'PUT' && path === '/api/access/pricing/toggle') {
+      response = await handlePricingToggle(request, env);
+    } else if (method === 'GET' && path === '/api/access/admin/payment-email-status') {
+      response = await handleAdminPaymentEmailStatus(request, env);
+    } else if (method === 'GET' && path === '/api/access/admin/services/summary') {
+      response = await handleAdminServicesSummary(request, env, url);
+    } else if (method === 'POST' && path === '/api/access/admin/services/override') {
+      response = await handleAdminServiceOverride(request, env);
     } else if (method === 'GET' && path === '/api/access/pay-methods') {
       response = await handlePayMethodsGet(request, env);
     } else if (method === 'GET' && path === '/api/access/sms-rules') {

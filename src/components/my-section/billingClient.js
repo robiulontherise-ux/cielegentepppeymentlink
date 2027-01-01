@@ -76,19 +76,23 @@ export function fetchBillingPricing() {
   return billingRequest('/api/pricing');
 }
 
-export function fetchBillingServices() {
-  return billingRequest('/api/services');
+export function fetchBillingServices(brandCode = '') {
+  const clean = String(brandCode || '').trim();
+  const suffix = clean ? `?brand_code=${encodeURIComponent(clean)}` : '';
+  return billingRequest(`/api/services${suffix}`);
 }
 
 export function fetchBillingInvoices(limit = 100) {
   return billingRequest(`/api/invoices?limit=${limit}`);
 }
 
-export function createServiceInvoice(serviceIds, couponCode = '') {
+export function createServiceInvoice(serviceIds, couponCode = '', opts = {}) {
   const body = { service_ids: serviceIds };
   // The coupon code is the ONLY extra field: the Worker re-validates it against the
   // `coupon:{CODE}` KV mirror and computes the payable amount itself.
   if (couponCode) body.coupon_code = String(couponCode).trim().toUpperCase();
+  const brandCode = String(opts?.brand_code || '').trim();
+  if (brandCode) body.brand_code = brandCode;
   return billingRequest('/api/invoices', { method: 'POST', body });
 }
 

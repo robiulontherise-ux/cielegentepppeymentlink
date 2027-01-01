@@ -34,26 +34,36 @@ export const SERVICE_IDS = Object.freeze([
   'edtech_r2_storage_10gb',
   'edtech_r2_storage_50gb',
   'edtech_r2_storage_100gb',
+  'courier',
+  'notifications',
+  'edtech_mcq_extra_exam',
+  'edtech_omr_page',
+  'edtech_cq_page',
 ]);
 
 export const DEFAULT_SERVICES = Object.freeze([
-  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, available: true, visible: true, category: 'ecommerce', serial: 1 },
-  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, available: true, visible: true, category: 'ecommerce', serial: 2 },
-  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, available: true, visible: true, category: 'ecommerce', serial: 3 },
-  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, available: true, visible: true, category: 'ecommerce', days: 30, serial: 4 },
-  { id: 'extra_channel', name: 'Extra Channel', price: 200, available: true, visible: true, category: 'ecommerce', serial: 5 },
-  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, available: true, visible: true, category: 'ecommerce', serial: 6 },
-  { id: 'site_payment', name: 'Site Payment', price: 500, available: true, visible: true, category: 'ecommerce', serial: 7 },
-  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, available: true, visible: true, category: 'ecommerce', serial: 8 },
-  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, available: true, visible: true, category: 'ecommerce', serial: 9 },
-  { id: 'site_capi', name: 'Site CAPI (100K events / 30 days, requires CNAME Edge Cache)', price: 600, available: true, visible: true, category: 'ecommerce', days: 30, serial: 10 },
-  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, available: true, visible: true, category: 'ecommerce', days: 30, serial: 11 },
-  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, available: true, visible: true, category: 'ecommerce', serial: 12 },
-  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, available: true, visible: true, category: 'edtech', serial: 13 },
-  { id: 'nocode_website', name: 'No-Code Website', price: 500, available: true, visible: true, category: 'ecommerce', serial: 14 },
-  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, available: true, visible: true, category: 'edtech', days: 30, serial: 15 },
-  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, available: true, visible: true, category: 'edtech', days: 30, serial: 16 },
-  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, available: true, visible: true, category: 'edtech', days: 30, serial: 17 },
+  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 1 },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 2 },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 3 },
+  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, available: true, visible: true, global_enabled: true, category: 'ecommerce', days: 30, serial: 4 },
+  { id: 'extra_channel', name: 'Extra Channel', price: 200, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 5 },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 6 },
+  { id: 'site_payment', name: 'Site Payment', price: 500, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 7 },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 8 },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 9 },
+  { id: 'site_capi', name: 'Site CAPI (100K events / 30 days, requires CNAME Edge Cache)', price: 600, available: true, visible: true, global_enabled: true, category: 'ecommerce', days: 30, serial: 10 },
+  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, available: true, visible: true, global_enabled: true, category: 'ecommerce', days: 30, serial: 11 },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 12 },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, available: true, visible: true, global_enabled: true, category: 'edtech', serial: 13 },
+  { id: 'nocode_website', name: 'No-Code Website', price: 500, available: true, visible: true, global_enabled: true, category: 'ecommerce', serial: 14 },
+  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, available: true, visible: true, global_enabled: true, category: 'edtech', days: 30, serial: 15 },
+  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, available: true, visible: true, global_enabled: true, category: 'edtech', days: 30, serial: 16 },
+  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, available: true, visible: true, global_enabled: true, category: 'edtech', days: 30, serial: 17 },
+  { id: 'courier', name: 'Courier Automation', price: 250, available: true, visible: true, global_enabled: true, category: 'ecommerce', billing_unit: 'monthly', days: 30, serial: 18 },
+  { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, available: true, visible: true, global_enabled: true, category: 'ecommerce', billing_unit: 'monthly', days: 30, serial: 19 },
+  { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, days: 30, serial: 20 },
+  { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_page', exact_bdt: 2.5, days: 30, serial: 21 },
+  { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_page', exact_bdt: 6.25, days: 30, serial: 22 },
 ]);
 
 export const DEFAULT_COMBOS = Object.freeze([
@@ -105,14 +115,20 @@ function normalizeService(entry, index) {
   if (!entry || typeof entry !== 'object') return null;
   const id = text(entry.id || entry.service_id || entry.key, 64).toLowerCase();
   if (!SERVICE_ID_RE.test(id)) return null;
+  const globalEnabled = entry.global_enabled === false ? false : true;
   return {
     id,
     name: text(entry.name || entry.title, 120) || id,
     price: roundMoney(entry.price ?? entry.amount ?? 0),
-    available: entry.available === false ? false : true,
+    available: !globalEnabled || entry.available === false ? false : true,
     // Hidden services are never shown in the client catalogue / checkout.
     visible: entry.visible === false ? false : true,
+    // Logical global ON/OFF (separate from `visible` and per-brand grants).
+    global_enabled: globalEnabled,
     category: text(entry.category, 32).toLowerCase() || 'ecommerce',
+    billing_unit: text(entry.billing_unit, 32).toLowerCase() || 'monthly',
+    ...(entry.free_quota !== undefined && Number.isFinite(Number(entry.free_quota)) ? { free_quota: Math.max(Math.trunc(Number(entry.free_quota)), 0) } : {}),
+    ...(entry.exact_bdt !== undefined && Number.isFinite(Number(entry.exact_bdt)) ? { exact_bdt: roundMoney(entry.exact_bdt) } : {}),
     days: Math.min(Math.max(Math.trunc(Number(entry.days) || DEFAULT_PERIOD_DAYS), 1), 365),
     serial: Number.isFinite(Number(entry.serial)) ? Number(entry.serial) : index + 1,
   };
@@ -214,12 +230,26 @@ export function setServiceVisibility(pricing, serviceId, visible) {
   return { ok: true, error: '', pricing: { ...catalogue, services } };
 }
 
+export function setServiceGlobalEnabled(pricing, serviceId, enabled) {
+  const catalogue = normalizePricing(pricing);
+  const id = text(serviceId, 64).toLowerCase();
+  const next = enabled !== false;
+  let found = false;
+  const services = catalogue.services.map((entry) => {
+    if (entry.id !== id) return entry;
+    found = true;
+    return { ...entry, global_enabled: next, available: next ? true : false };
+  });
+  if (!found) return { ok: false, error: 'unknown_service', pricing: catalogue };
+  return { ok: true, error: '', pricing: { ...catalogue, services } };
+}
+
 // ---------- signature + KV sync ----------
 
 export function pricingCanonical(pricing) {
   const catalogue = normalizePricing(pricing);
   const services = catalogue.services
-    .map((entry) => `${entry.id}:${entry.price}:${entry.visible ? 1 : 0}:${entry.available ? 1 : 0}:${entry.days}`)
+    .map((entry) => `${entry.id}:${entry.price}:${entry.visible ? 1 : 0}:${entry.available ? 1 : 0}:${entry.global_enabled === false ? 0 : 1}:${entry.days}`)
     .join(',');
   const combos = catalogue.combos.map((entry) => `${entry.id}:${entry.price}`).join(',');
   return `pricing|${catalogue.currency}|${catalogue.period_days}|${services}|${combos}`;
@@ -266,6 +296,7 @@ export default {
   publicPricing,
   setServicePrice,
   setServiceVisibility,
+  setServiceGlobalEnabled,
   signPricingCatalog,
   readPricing,
   savePricing,

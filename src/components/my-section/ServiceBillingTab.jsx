@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import EdTechMediaPricing from '../EdTechMediaPricing.jsx';
 import {
+  EDTECH_EXAM_RATES,
   NOCODE_WEBSITE_FEATURES,
   PLATFORM_SERVICES,
   SOCIAL_AGENT_PLANS,
@@ -59,19 +60,21 @@ const SERVICE_ICONS = {
   cname_edge_cache: Globe,
   site_capi: TrendingUp,
   extra_capi_events_100k: TrendingUp,
+  courier: ShieldCheck,
+  notifications: Zap,
 };
 
 const CATEGORY_ADDONS = {
   ecommerce: {
     baseId: 'social_bot_base',
     orderModeIds: ['order_mode_full_cod', 'order_mode_payment_link'],
-    socialAddonIds: ['social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    socialAddonIds: ['courier', 'notifications', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
     siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
   digital: {
     baseId: 'digital_social_base',
     orderModeIds: [],
-    socialAddonIds: ['order_mode_payment_link', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    socialAddonIds: ['order_mode_payment_link', 'courier', 'notifications', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
     siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
 };
@@ -132,6 +135,14 @@ const SERVICE_COPY = {
   extra_capi_events_100k: {
     bn: 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events / 30 days',
     en: '+100,000 extra CAPI events per 30 days',
+  },
+  courier: {
+    bn: 'মাসিক অটো-বুকিং (E-commerce ও EdTech উভয়ের physical অর্ডারের জন্য; digital/course কখনোই যায় না)',
+    en: 'Monthly courier auto-booking for physical orders on both E-commerce & EdTech sites (digital & courses excluded)',
+  },
+  notifications: {
+    bn: 'WhatsApp / Telegram / Messenger / IG DM অ্যালার্ট (মেয়াদ শেষ হলেও ফ্রি Email রিসিট চালু থাকে)',
+    en: 'Automated WhatsApp / Telegram / Messenger / IG DM order alerts (free Email receipts stay active)',
   },
 };
 
@@ -1067,6 +1078,57 @@ export default function ServiceBillingTab({
               </p>
             </aside>
           </div>
+
+          <section className="rounded-2xl border border-cyan-500/20 bg-slate-900/65 p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="m-0 text-base font-bold text-white">EdTech Exams &amp; Courses — Evaluation Rates</h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Live rates synced with platform pricing. Unlimited students on every online MCQ exam.
+                </p>
+              </div>
+              <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-200">
+                {Number(serverPricingMap.edtech_mcq_extra_exam?.free_quota ?? EDTECH_EXAM_RATES.mcqFreeExamsPerMonth)} Free Exams / Month
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                {
+                  id: 'edtech_mcq_extra_exam',
+                  label: 'Online MCQ Quota',
+                  detail: 'First 10 exams/mo free · Unlimited students · per extra exam starting #11',
+                  usd: Number(serverPricingMap.edtech_mcq_extra_exam?.price_usd ?? EDTECH_EXAM_RATES.mcqExtraExamUsd),
+                  bdt: roundPlainBdt(serverPricingMap.edtech_mcq_extra_exam?.price ?? EDTECH_EXAM_RATES.mcqExtraExamBdt),
+                  unit: 'extra exam',
+                },
+                {
+                  id: 'edtech_omr_page',
+                  label: 'Offline OMR Evaluation',
+                  detail: 'Per submitted sheet/page evaluated automatically',
+                  usd: Number(serverPricingMap.edtech_omr_page?.price_usd ?? EDTECH_EXAM_RATES.omrPerPageUsd),
+                  bdt: roundPlainBdt(serverPricingMap.edtech_omr_page?.price ?? EDTECH_EXAM_RATES.omrPerPageBdt),
+                  unit: 'page',
+                },
+                {
+                  id: 'edtech_cq_page',
+                  label: 'Offline CQ / Written Evaluation',
+                  detail: 'Per submitted written page evaluated',
+                  usd: Number(serverPricingMap.edtech_cq_page?.price_usd ?? EDTECH_EXAM_RATES.cqPerPageUsd),
+                  bdt: roundPlainBdt(serverPricingMap.edtech_cq_page?.price ?? EDTECH_EXAM_RATES.cqPerPageBdt),
+                  unit: 'page',
+                },
+              ].map((item) => (
+                <div key={item.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <p className="text-xs font-bold text-cyan-200">{item.label}</p>
+                  <p className="mt-1 text-lg font-extrabold text-white">
+                    {formatUsd(item.usd)} <span className="text-xs font-normal text-slate-400">/ {item.unit}</span>
+                  </p>
+                  <p className="text-[11px] font-semibold text-emerald-300">{formatBdt(item.bdt)} / {item.unit}</p>
+                  <p className="mt-1.5 text-[11px] text-slate-400">{item.detail}</p>
+                </div>
+              ))}
+            </div>
+          </section>
 
           <EdTechMediaPricing
             variant="billing"

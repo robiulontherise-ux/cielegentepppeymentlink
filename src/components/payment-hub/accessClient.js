@@ -67,6 +67,18 @@ export const updateServiceVisibility = (serviceId, visible) => accessRequest('/p
   method: 'PUT',
   body: { service_id: serviceId, visible },
 });
+export const toggleServiceGlobal = (serviceId, globalEnabled) => accessRequest('/pricing/toggle', {
+  method: 'PUT',
+  body: { service_id: serviceId, global_enabled: Boolean(globalEnabled) },
+});
+export const fetchAdminPaymentEmailStatus = () => accessRequest('/admin/payment-email-status');
+export const fetchAdminServicesSummary = (clientId = '') => accessRequest(
+  `/admin/services/summary${clientId ? `?client_id=${encodeURIComponent(String(clientId).trim())}` : ''}`,
+);
+export const overrideAdminService = (payload) => accessRequest('/admin/services/override', {
+  method: 'POST',
+  body: payload,
+});
 export const fetchPayMethodConfig = () => accessRequest('/pay-methods');
 export const updatePayMethodConfig = (payload) => accessRequest('/pay-methods', { method: 'PUT', body: payload });
 export const uploadPayMethodQr = (payload) => accessRequest('/pay-methods/qr', { method: 'POST', body: payload });
@@ -417,6 +429,10 @@ export default {
   fetchPlatformPricing,
   updateServicePrice,
   updateServiceVisibility,
+  toggleServiceGlobal,
+  fetchAdminPaymentEmailStatus,
+  fetchAdminServicesSummary,
+  overrideAdminService,
   fetchPayMethodConfig,
   updatePayMethodConfig,
   uploadPayMethodQr,

@@ -58,6 +58,9 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   edtech_r2_storage_10gb: 'service',
   edtech_r2_storage_50gb: 'service',
   edtech_r2_storage_100gb: 'service',
+  edtech_mcq_extra_exam: 'brand',
+  edtech_omr_page: 'brand',
+  edtech_cq_page: 'brand',
 });
 
 // PDF rule (enforced server-side, never in the browser):
@@ -168,7 +171,12 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
   { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', available: true, visible: true },
   { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, price_usd: 3.0, price_bdt: 375, currency: 'BDT', category: 'edtech', available: true, visible: true },
-  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, price_usd: 5.0, price_bdt: 625, currency: 'BDT', category: 'edtech', available: true, visible: true },
+  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, price_usd: 5.0, price_bdt: 625, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
+  { id: 'courier', name: 'Courier Automation', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
+  { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
+  { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, available: true, visible: true, global_enabled: true },
+  { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, price_usd: 0.02, price_bdt: 5, exact_bdt: 2.5, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
+  { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, price_usd: 0.05, price_bdt: 10, exact_bdt: 6.25, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
 ]);
 
 // Legacy service keys retained strictly for backward-compatibility with existing
@@ -181,8 +189,6 @@ export const LEGACY_PLATFORM_SERVICES = Object.freeze([
   { id: 'personal-mfs', name: 'Personal MFS Automation (APK)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
   { id: 'local-gateway', name: 'Local Payment Gateway', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
   { id: 'international-gateway', name: 'International Gateway', price: 3, price_usd: 3, price_bdt: 375, currency: 'USD', available: true, visible: true },
-  { id: 'notifications', name: 'Notification (Telegram + Email)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
-  { id: 'courier', name: 'Courier Auto-Book', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
   { id: 'inventory', name: 'Inventory Automation (Stock Hook)', price: 2, price_usd: 2, price_bdt: 250, currency: 'USD', available: true, visible: true },
   { id: 'business-email', name: 'Business Email (Custom Domain)', price: 1, price_usd: 1, price_bdt: 125, currency: 'USD', available: true, visible: true },
 ]);
@@ -245,6 +251,8 @@ function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
     price = targetCurrency === 'USD' ? priceUsd : priceBdt;
   }
 
+  // Logical global ON/OFF toggle (strictly separate from `visible` and per-brand grants).
+  const globalEnabled = entry.global_enabled === false ? false : true;
   return {
     id,
     name: text(entry.name || entry.title, 120) || id,
@@ -253,7 +261,12 @@ function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
     base_currency: entryCurrency,
     price_usd: priceUsd,
     price_bdt: priceBdt,
-    available: entry.available === false || !visible ? false : true,
+    ...(entry.exact_bdt !== undefined && Number.isFinite(Number(entry.exact_bdt)) ? { exact_bdt: roundMoney(entry.exact_bdt) } : {}),
+    category: text(entry.category, 32).toLowerCase() || (id.startsWith('edtech_') || id === 'digital_social_base' ? 'edtech' : 'ecommerce'),
+    billing_unit: text(entry.billing_unit, 32).toLowerCase() || 'monthly',
+    ...(entry.free_quota !== undefined && Number.isFinite(Number(entry.free_quota)) ? { free_quota: Math.max(Math.trunc(Number(entry.free_quota)), 0) } : {}),
+    global_enabled: globalEnabled,
+    available: !globalEnabled || entry.available === false || !visible ? false : true,
     visible,
     days: Math.min(Math.max(Math.trunc(Number(entry.days) || SERVICE_PERIOD_DAYS), 1), 365),
     serial: Number.isFinite(Number(entry.serial)) ? Number(entry.serial) : index + 1,
@@ -340,8 +353,11 @@ export function computeInvoiceTotals({ serviceIds = [], pricing } = {}) {
   for (const id of wanted) {
     const service = catalogue.services.find((entry) => entry.id === id);
     if (!service) return { ok: false, error: 'unknown_service', items: [], total: 0, currency: catalogue.currency };
+    if (service.global_enabled === false) {
+      return { ok: false, error: 'service_disabled', service_id: service.id, items: [], total: 0, currency: catalogue.currency };
+    }
     if (!service.available || service.visible === false) {
-      return { ok: false, error: 'service_unavailable', items: [], total: 0, currency: catalogue.currency };
+      return { ok: false, error: 'service_unavailable', service_id: service.id, items: [], total: 0, currency: catalogue.currency };
     }
     items.push({
       service_id: service.id,
@@ -672,6 +688,107 @@ export function listBillingInvoices(state, { status = '', limit = 100 } = {}) {
     .slice(0, max);
 }
 
+export const LIFETIME_THRESHOLD_MS = 50 * 365 * 24 * 60 * 60 * 1000;
+export const EXPIRING_SOON_DAYS = 7;
+
+// Standardized expiry state helper:
+// 'active' | 'expiring_soon' (<= 7d) | 'expired' | 'lifetime' | 'disabled'
+export function serviceExpiryState(entry, { globalEnabled = true, now = Date.now() } = {}) {
+  if (globalEnabled === false) {
+    return { state: 'disabled', active: false, lifetime: false, days_left: 0, expires_at: '', warning: true };
+  }
+  if (!entry || typeof entry !== 'object') {
+    return { state: 'expired', active: false, lifetime: false, days_left: 0, expires_at: '', warning: false };
+  }
+  const expiresAt = String(entry.expires_at || '').trim();
+  const expiresMs = Date.parse(expiresAt);
+  const isOn = entry.status === 'on';
+  const isLifetimeFlag = entry.lifetime === true || String(entry.duration_type || '').toLowerCase() === 'lifetime';
+  if (isOn && (isLifetimeFlag || (Number.isFinite(expiresMs) && expiresMs - now >= LIFETIME_THRESHOLD_MS))) {
+    return { state: 'lifetime', active: true, lifetime: true, days_left: null, expires_at: expiresAt, warning: false };
+  }
+  if (isOn && Number.isFinite(expiresMs) && expiresMs > now) {
+    const daysLeft = Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000));
+    const expiringSoon = daysLeft <= EXPIRING_SOON_DAYS;
+    return {
+      state: expiringSoon ? 'expiring_soon' : 'active',
+      active: true,
+      lifetime: false,
+      days_left: daysLeft,
+      expires_at: expiresAt,
+      warning: expiringSoon,
+    };
+  }
+  return { state: 'expired', active: false, lifetime: false, days_left: 0, expires_at: expiresAt, warning: true };
+}
+
+export function summarizeServiceStates(services = []) {
+  const summary = { active: 0, expiring_soon: 0, expired: 0, lifetime: 0, disabled: 0, total: 0 };
+  for (const svc of Array.isArray(services) ? services : []) {
+    summary.total += 1;
+    const st = String(svc?.state || '').toLowerCase();
+    if (st === 'active' || st === 'expiring_soon' || st === 'expired' || st === 'lifetime' || st === 'disabled') {
+      summary[st] += 1;
+    } else if (svc?.status === 'on') {
+      summary.active += 1;
+    } else {
+      summary.expired += 1;
+    }
+  }
+  return summary;
+}
+
+// Manual SuperAdmin Renew / Extend / Expire / Lifetime override for one service.
+// Extending an active service adds days onto its future `expires_at` (never shortens).
+export function applyManualServiceAction(state, { serviceId = '', action = 'extend', days = SERVICE_PERIOD_DAYS, now = Date.now() } = {}) {
+  const current = sanitizeBillingState(state);
+  const id = text(serviceId, 64).toLowerCase();
+  if (!SERVICE_ID_RE.test(id)) return { ok: false, error: 'invalid_service_id', state: current, entry: null };
+  const services = { ...current.services };
+  const existing = services[id] || null;
+  const act = String(action || 'extend').trim().toLowerCase();
+  const safeDays = Math.min(Math.max(Math.trunc(Number(days) || SERVICE_PERIOD_DAYS), 1), 3650);
+  const nowIso = new Date(now).toISOString();
+
+  if (act === 'expire' || act === 'off') {
+    const entry = {
+      status: 'off',
+      expires_at: nowIso,
+      invoice_no: existing?.invoice_no || 'admin_override',
+      updated_at: nowIso,
+    };
+    services[id] = entry;
+    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry } };
+  }
+
+  if (act === 'lifetime') {
+    const expiresAt = new Date(now + 36500 * 24 * 60 * 60 * 1000).toISOString();
+    const entry = {
+      status: 'on',
+      expires_at: expiresAt,
+      invoice_no: existing?.invoice_no || 'admin_lifetime',
+      updated_at: nowIso,
+    };
+    services[id] = entry;
+    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry, lifetime: true } };
+  }
+
+  // renew / extend: always extend from future expires_at when currently active.
+  const existingExpiry = Date.parse(existing?.expires_at || '');
+  const base = existing?.status === 'on' && Number.isFinite(existingExpiry) && existingExpiry > now
+    ? existingExpiry
+    : now;
+  const expiresAt = new Date(base + safeDays * 24 * 60 * 60 * 1000).toISOString();
+  const entry = {
+    status: 'on',
+    expires_at: expiresAt,
+    invoice_no: existing?.invoice_no || 'admin_extend',
+    updated_at: nowIso,
+  };
+  services[id] = entry;
+  return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry } };
+}
+
 // Dashboard view: which services are ON/OFF and when each one expires.
 // Preserves any already-active or expired legacy subscription even if absent from
 // the current `platform:pricing` override list.
@@ -683,47 +800,53 @@ export function publicServiceList(state, pricing, now = Date.now()) {
   );
   const rows = catalogue.services.filter((service) => service.visible !== false).map((service) => {
     const entry = current.services[service.id] || null;
-    const expiresAt = entry?.expires_at || '';
-    const expiresMs = Date.parse(expiresAt);
-    const active = entry?.status === 'on' && Number.isFinite(expiresMs) && expiresMs > now;
-    const daysLeft = active ? Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000)) : 0;
+    const globalEnabled = service.global_enabled !== false;
+    const exp = serviceExpiryState(entry, { globalEnabled, now });
+    const daysLeft = exp.lifetime ? null : exp.days_left;
     return {
       service_id: service.id,
       name: service.name,
+      category: service.category || 'ecommerce',
+      billing_unit: service.billing_unit || 'monthly',
       price: service.price,
       currency: service.currency,
       base_currency: service.base_currency,
       price_usd: service.price_usd,
       price_bdt: service.price_bdt,
-      status: active ? 'on' : 'off',
-      expires_at: active ? expiresAt : '',
+      global_enabled: globalEnabled,
+      status: exp.active ? 'on' : 'off',
+      state: exp.state,
+      lifetime: exp.lifetime,
+      expires_at: exp.active ? exp.expires_at : '',
       days_left: daysLeft,
-      // The dashboard shows a warning banner near expiry / after expiry.
-      warning: Boolean(entry) && (!active || daysLeft <= 3),
+      // The dashboard shows a warning banner near expiry (<= 7d), after expiry, or if disabled.
+      warning: Boolean(entry) ? exp.warning : (!globalEnabled),
       invoice_no: entry?.invoice_no || '',
     };
   });
   const seen = new Set(rows.map((row) => row.service_id));
   for (const [serviceId, entry] of Object.entries(current.services)) {
     if (seen.has(serviceId) || hiddenIds.has(serviceId) || !entry) continue;
-    const expiresAt = entry.expires_at || '';
-    const expiresMs = Date.parse(expiresAt);
-    const active = entry.status === 'on' && Number.isFinite(expiresMs) && expiresMs > now;
-    const daysLeft = active ? Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000)) : 0;
+    const exp = serviceExpiryState(entry, { globalEnabled: true, now });
     const rawFallback = DEFAULT_PLATFORM_PRICING.services.find((item) => item.id === serviceId);
     const fallback = rawFallback ? normalizeServiceEntry(rawFallback, 0, catalogue.currency) : null;
     rows.push({
       service_id: serviceId,
       name: fallback?.name || serviceId,
+      category: fallback?.category || 'ecommerce',
+      billing_unit: fallback?.billing_unit || 'monthly',
       price: fallback ? fallback.price : 0,
       currency: catalogue.currency,
       base_currency: fallback?.base_currency || catalogue.currency,
       price_usd: fallback ? fallback.price_usd : 0,
       price_bdt: fallback ? fallback.price_bdt : 0,
-      status: active ? 'on' : 'off',
-      expires_at: active ? expiresAt : '',
-      days_left: daysLeft,
-      warning: !active || daysLeft <= 3,
+      global_enabled: true,
+      status: exp.active ? 'on' : 'off',
+      state: exp.state,
+      lifetime: exp.lifetime,
+      expires_at: exp.active ? exp.expires_at : '',
+      days_left: exp.lifetime ? null : exp.days_left,
+      warning: exp.warning,
       invoice_no: entry.invoice_no || '',
       legacy: true,
     });

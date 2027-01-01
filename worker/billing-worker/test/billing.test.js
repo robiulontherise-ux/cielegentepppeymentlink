@@ -199,7 +199,7 @@ test('an unavailable service is rejected', async () => {
   assert.equal((await response.json()).error, 'service_unavailable');
 });
 
-test('invoice page shows the 15-minute Cancel button and the PDF download', async () => {
+test('invoice page shows Cancel button and hides Download Invoice while unpaid', async () => {
   const { env } = makeEnv();
   grantCnameEdgeCache(env);
   const created = await (await handleRequest(post('/api/invoices', {
@@ -210,8 +210,16 @@ test('invoice page shows the 15-minute Cancel button and the PDF download', asyn
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Cancel invoice/);
-  assert.match(html, /Download Invoice PDF/);
-  assert.match(html, /saDownloadInvoicePdf/);
+  assert.equal(html.includes('Download Invoice'), false);
+  assert.equal(html.includes('saDownloadInvoicePdf'), false);
+
+  const url = new URL(`${BASE}${created.pay_url}`);
+  const receiptRes = await handleRequest(
+    new Request(`${BASE}/api/invoices/${created.invoice.invoice_no}/receipt?sig=${url.searchParams.get('sig')}&ts=${url.searchParams.get('ts')}`),
+    env,
+  );
+  assert.equal(receiptRes.status, 403);
+  assert.equal((await receiptRes.json()).error, 'invoice_unpaid');
 });
 
 test('a pending invoice can be cancelled inside 15 minutes, then is already cancelled', async () => {
@@ -229,23 +237,65 @@ test('a pending invoice can be cancelled inside 15 minutes, then is already canc
   assert.equal((await second.json()).already, true);
 });
 
-test('paying an invoice turns ONLY the purchased services ON in KV', async () => {
+test('direct /pay is rejected (402) for non-zero invoices and verified SMS webhook turns ONLY purchased services ON', async () => {
   const { env, kv } = makeEnv();
   grantCnameEdgeCache(env);
+  await kv.put('platform:pay-methods', JSON.stringify({
+    platform_billing_brand_id: '12-000001',
+    methods: { nagad: { enabled: true, qr_image_url: 'https://cdn.example/qr.png' } },
+  }));
   const created = await (await handleRequest(post('/api/invoices', {
     token: authToken(),
     body: { service_ids: ['no-code-website', 'capi'] },
   }), env)).json();
   const url = new URL(`${BASE}${created.pay_url}`);
   const payPath = `/api/invoices/${created.invoice.invoice_no}/pay?sig=${url.searchParams.get('sig')}&ts=${url.searchParams.get('ts')}`;
-  const response = await handleRequest(post(payPath, { body: {} }), env);
-  assert.equal(response.status, 200);
-  const json = await response.json();
+  const blocked = await handleRequest(post(payPath, { body: {} }), env);
+  assert.equal(blocked.status, 402);
+  assert.equal((await blocked.json()).error, 'payment_verification_required');
+
+  const sessionRes = await handleRequest(post('/api/pay/sessions', {
+    body: {
+      invoice_no: created.invoice.invoice_no,
+      sig: url.searchParams.get('sig'),
+      ts: url.searchParams.get('ts'),
+      method: 'nagad',
+      sender_phone: '01700000099',
+    },
+  }), env);
+  assert.equal(sessionRes.status, 201);
+  const sessionJson = await sessionRes.json();
+  const exactAmount = sessionJson.session.amount;
+
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', HMAC_SECRET)
+    .update(`pay-sms|nagad|01700000099|${exactAmount}|TRXBIL100|${ts}`)
+    .digest('hex');
+  const webhook = await handleRequest(post('/internal/pay/sms', {
+    body: {
+      provider: 'nagad',
+      sender_phone: '01700000099',
+      amount: exactAmount,
+      trx_id: 'TRXBIL100',
+      ts,
+      signature,
+    },
+  }), env);
+  assert.equal(webhook.status, 200);
+  const json = await webhook.json();
   assert.equal(json.ok, true);
+  assert.equal(json.matched, true);
+  assert.equal(json.paid, true);
   const stored = JSON.parse(await kv.get(`client:${CLIENT_ID}:services`));
   assert.equal(stored.services['no-code-website'].status, 'on');
   assert.equal(stored.services.capi.status, 'on');
   assert.ok(Date.parse(stored.services.capi.expires_at) > Date.now() + 29 * 24 * 60 * 60 * 1000);
+
+  const receiptRes = await handleRequest(
+    new Request(`${BASE}/api/invoices/${created.invoice.invoice_no}/receipt?sig=${url.searchParams.get('sig')}&ts=${url.searchParams.get('ts')}`),
+    env,
+  );
+  assert.equal(receiptRes.status, 200);
 });
 
 test('the DO alarm expiry call turns only the expired service OFF', async () => {

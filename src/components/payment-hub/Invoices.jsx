@@ -176,27 +176,33 @@ export default function Invoices({
       await verifySharedAccess("edit");
       const target = invoices.find((inv) => inv.id === invoiceId) || selectedInvoice;
       const brandId = sharedContext?.brandId || target?.brand_id || activeBrandId;
+      let serverStatus = newStatus;
       if (newStatus.toLowerCase() === "cancelled") {
-        await payApi.cancelInvoice({
+        const res = await payApi.cancelInvoice({
           brandId,
           id: invoiceId,
           invoiceNo: target?.invoice_no || invoiceId,
           reason: "merchant_cancelled",
         });
+        serverStatus = res?.status || res?.invoice?.status || "cancelled";
       } else {
-        await payApi.setInvoiceStatus({
+        const res = await payApi.setInvoiceStatus({
           brandId,
           id: invoiceId,
           invoiceNo: target?.invoice_no || invoiceId,
           status: newStatus,
         });
+        if (!res?.ok) {
+          throw new Error(res?.message || "Invoice status could not be verified or updated.");
+        }
+        serverStatus = res?.invoice?.status || res?.status || newStatus;
       }
-      setInvoices((prev) => prev.map((inv) => inv.id === invoiceId ? { ...inv, status: newStatus } : inv));
+      setInvoices((prev) => prev.map((inv) => inv.id === invoiceId ? { ...inv, status: serverStatus } : inv));
       if (selectedInvoice && selectedInvoice.id === invoiceId) {
-        setSelectedInvoice({ ...selectedInvoice, status: newStatus });
+        setSelectedInvoice({ ...selectedInvoice, status: serverStatus });
       }
-      showToast(`Status updated to ${newStatus}!`, "success");
-      if (!sharedContext && newStatus.toLowerCase() === "completed") {
+      showToast(`Status updated to ${serverStatus}!`, "success");
+      if (!sharedContext && ["completed", "paid", "verified"].includes(String(serverStatus).toLowerCase())) {
         const targetInv = invoices.find((i) => i.id === invoiceId) || selectedInvoice;
         if (targetInv) {
           try {
@@ -287,23 +293,38 @@ export default function Invoices({
       showToast("Fullscreen is not available in this browser.", "error");
     }
   };
+  const isInvoicePaidVerified = (inv) => {
+    const s = String(inv?.status || "").trim().toLowerCase();
+    return s === "paid" || s === "verified" || s === "completed" || s === "free_grant";
+  };
+  const escapeInvoiceHtml = (val) => String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
   const handleDownload = (inv) => {
+    if (!isInvoicePaidVerified(inv)) {
+      showToast("Paid receipt download unlocks only after verified payment.", "error");
+      return;
+    }
     const downloadInvoiceHtml = (contentHtml) => {
       const blob = new Blob([contentHtml], { type: "text/html;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `invoice-${inv.id}.html`;
+      link.download = `invoice-${String(inv.id || "receipt").replace(/[^a-zA-Z0-9_-]/g, "")}.html`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
       showToast("Invoice downloaded!", "success");
     };
+    const safeStatus = escapeInvoiceHtml(String(inv.status || "PAID").toUpperCase());
     const html = `
       <html>
         <head>
-          <title>Invoice - ${inv.id}</title>
+          <title>Invoice - ${escapeInvoiceHtml(inv.id)}</title>
           <style>
             body { font-family: system-ui, sans-serif; color: #333; line-height: 1.5; padding: 40px; max-width: 800px; margin: 0 auto; }
             .header { border-bottom: 2px solid #0ea5e9; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; }
@@ -313,39 +334,37 @@ export default function Invoices({
             .col { flex: 1; }
             .label { font-size: 12px; color: #666; text-transform: uppercase; margin-bottom: 4px; }
             .value { font-size: 16px; font-weight: 500; }
-            .table { w-full; border-collapse: collapse; margin-top: 30px; width: 100%; }
+            .table { border-collapse: collapse; margin-top: 30px; width: 100%; }
             .table th, .table td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; }
             .table th { background: #f8fafc; font-weight: 600; color: #333; }
             .total { font-size: 20px; font-weight: bold; color: #0ea5e9; text-align: right; margin-top: 20px; }
-            .badge { display: inline-block; padding: 4px 12px; border-radius: 100px; font-size: 12px; font-weight: bold; text-transform: uppercase; }
-            .badge-completed { background: #dcfce7; color: #166534; }
-            .badge-pending { background: #fee2e2; color: #991b1b; }
+            .badge { display: inline-block; padding: 4px 12px; border-radius: 100px; font-size: 12px; font-weight: bold; text-transform: uppercase; background: #dcfce7; color: #166534; }
           </style>
         </head>
         <body>
           <div class="header">
             <div>
-              <h1 class="title">${inv.brand?.name || "Social Agent Merchant"}</h1>
-              <div class="subtitle">Invoice #${inv.id}</div>
+              <h1 class="title">${escapeInvoiceHtml(inv.brand?.name || "Social Agent Merchant")}</h1>
+              <div class="subtitle">Invoice #${escapeInvoiceHtml(inv.id)}</div>
             </div>
             <div style="text-align: right;">
-              <div class="badge ${inv.status?.toLowerCase() === "completed" ? "badge-completed" : "badge-pending"}">${inv.status || "PENDING"}</div>
-              <div class="subtitle" style="margin-top: 8px;">${new Date(inv.created_at).toLocaleString()}</div>
+              <div class="badge">${safeStatus}</div>
+              <div class="subtitle" style="margin-top: 8px;">${escapeInvoiceHtml(new Date(inv.created_at).toLocaleString())}</div>
             </div>
           </div>
           
           <div class="row">
             <div class="col">
               <div class="label">Bill To</div>
-              <div class="value">${inv.customer_name || "N/A"}</div>
-              <div class="value">${inv.customer_email || ""}</div>
-              <div class="value">${inv.customer_phone || ""}</div>
+              <div class="value">${escapeInvoiceHtml(inv.customer_name || "N/A")}</div>
+              <div class="value">${escapeInvoiceHtml(inv.customer_email || "")}</div>
+              <div class="value">${escapeInvoiceHtml(inv.customer_phone || "")}</div>
             </div>
             <div class="col">
               <div class="label">Payment Details</div>
-              <div class="value">Method: ${inv.gateway_used || "N/A"}</div>
-              <div class="value">Sender: ${inv.sender_number || "N/A"}</div>
-              <div class="value">Txn ID: ${inv.trx_id || "N/A"}</div>
+              <div class="value">Method: ${escapeInvoiceHtml(inv.gateway_used || "N/A")}</div>
+              <div class="value">Sender: ${escapeInvoiceHtml(inv.sender_number || "N/A")}</div>
+              <div class="value">Txn ID: ${escapeInvoiceHtml(inv.trx_id || "N/A")}</div>
             </div>
           </div>
           
@@ -358,26 +377,21 @@ export default function Invoices({
             </thead>
             <tbody>
               <tr>
-                <td>${inv.product_name || "Payment for Order/Service"}</td>
-                <td style="text-align: right;">BDT ${inv.amount}</td>
+                <td>${escapeInvoiceHtml(inv.product_name || "Payment for Order/Service")}</td>
+                <td style="text-align: right;">BDT ${escapeInvoiceHtml(inv.amount)}</td>
               </tr>
             </tbody>
           </table>
           
-          <div class="total">Total: BDT ${inv.amount}</div>
+          <div class="total">Total: BDT ${escapeInvoiceHtml(inv.amount)}</div>
           
           <div style="margin-top: 60px; font-size: 12px; color: #999; text-align: center;">
-            This computer-generated invoice is valid without signature. Please keep it for payment reconciliation.
+            This computer-generated receipt is valid without signature. Please keep it for payment reconciliation.
           </div>
         </body>
       </html>
     `;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 500);
+    downloadInvoiceHtml(html);
   };
   return <div ref={invoiceRootRef} className={`max-w-6xl mx-auto space-y-6 ${isFullscreen ? "min-h-screen max-w-none overflow-auto bg-slate-950 p-4 sm:p-6" : ""}`}>
       <div className="flex items-center justify-between gap-3">
@@ -514,12 +528,12 @@ export default function Invoices({
     title="Copy Link"
   ><Copy className="w-4 h-4" />
                         </button>
-                        <button
+                        {isInvoicePaidVerified(inv) && <button
     onClick={() => handleDownload(inv)}
     className="text-emerald-400 hover:text-emerald-300"
-    title="Download"
+    title="Download Paid Invoice"
   ><Download className="w-4 h-4" />
-                        </button>
+                        </button>}
                         <button
     onClick={() => handleViewInvoice(inv)}
     className="text-blue-400 hover:text-blue-300 flex items-center gap-1 font-bold text-xs"
@@ -712,9 +726,9 @@ export default function Invoices({
                 {!isSharedReadOnly && selectedInvoice.status?.toLowerCase() === "pending" && selectedInvoice.trx_id && <button onClick={() => updateInvoiceStatus(selectedInvoice.id, "Completed")} className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg transition-colors shadow-lg">
                     Verify Manually
                   </button>}
-                <button onClick={() => handleDownload(selectedInvoice)} className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg transition-colors flex items-center gap-2 shadow-lg">
-                  <Download className="w-4 h-4" /> Download
-                </button>
+                {isInvoicePaidVerified(selectedInvoice) && <button onClick={() => handleDownload(selectedInvoice)} className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg transition-colors flex items-center gap-2 shadow-lg">
+                  <Download className="w-4 h-4" /> Download Invoice
+                </button>}
               </div>
             </div>
           </div>

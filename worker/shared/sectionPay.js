@@ -683,12 +683,19 @@ export const PAY_WRITE_ROUTES = [
             id: body?.id || '',
             invoice_no: body?.invoice_no || '',
             status,
+            trx_id: String(body?.trx_id || body?.patch?.trx_id || '').trim(),
             patch: body?.patch && typeof body.patch === 'object' ? body.patch : {},
             cancel_reason: String(body?.cancel_reason || 'merchant_cancelled'),
           },
         });
-        if (!result.ok) return jsonError(result.status || 502, result.error || 'invoice_status_failed', 'The invoice status could not be updated.');
-        return { ok: true, invoice: result.data?.invoice || null, status };
+        if (!result.ok) {
+          return jsonError(
+            result.status || 502,
+            result.error || 'invoice_status_failed',
+            result.data?.message || 'The invoice status could not be updated.',
+          );
+        }
+        return { ok: true, invoice: result.data?.invoice || null, status: result.data?.invoice?.status || status };
       }
       const record = normalizeInvoiceRecord({ ...(body?.row || body), brand_id: brandId, client_id: clientId });
       if (!record.invoice_no) return jsonError(400, 'missing_invoice_no', 'An invoice number is required.');
@@ -1223,6 +1230,16 @@ export const PAY_BRAND_SETTINGS_ROUTE = {
     if (!Object.keys(patch).length) return jsonError(400, 'no_settings', 'No supported brand setting was sent.');
     if (patch.merchant_config && patch.merchant_api === undefined) {
       patch.merchant_api = Object.keys(patch.merchant_config).some((id) => patch.merchant_config[id]?.active !== false);
+    }
+    // Mutual exclusion rule: client enables EITHER Local Gateway (merchant_api) OR Personal MFS (personal_api).
+    // Business Bangla QR is configured separately via /bangla-qr and may run alongside Personal MFS.
+    if (patch.merchant_api === true && patch.personal_api === true) {
+      return jsonError(409, 'gateway_mutual_exclusion', 'Enable either Local Gateway or Personal MFS, not both at the same time.');
+    }
+    if (patch.merchant_api === true) {
+      patch.personal_api = false;
+    } else if (patch.personal_api === true) {
+      patch.merchant_api = false;
     }
     const stamp = new Date().toISOString();
     const next = { ...owned.brand, ...patch, updated_at: stamp };

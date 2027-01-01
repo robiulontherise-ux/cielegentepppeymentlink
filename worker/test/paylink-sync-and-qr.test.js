@@ -81,7 +81,7 @@ test('payMethods sets download_qr false for rizon and true for redotpay, bangla_
   assert.equal(byKey.nagad.copy_address, false);
 });
 
-test('billing invoice page hides #emailDownload by default and guards rizon in JS', () => {
+test('billing invoice page gives Rizon Copy Address (no Download QR) and RedotPay/Nagad Download QR', () => {
   const html = invoicePage({
     invoice: {
       invoice_no: 'INV-1001',
@@ -97,8 +97,11 @@ test('billing invoice page hides #emailDownload by default and guards rizon in J
     sig: 'sig_test',
     ts: '1700000000',
   });
-  assert.match(html, /<button id="emailDownload" type="button" hidden>Download QR<\/button>/);
-  assert.match(html, /method !== 'rizon' && json\.download_qr !== false/);
+  assert.match(html, /id="rizonCopyAddress"/);
+  assert.equal(html.includes('id="rizonDownload"'), false);
+  assert.match(html, /id="redotDownload"/);
+  assert.match(html, /id="nagadDownload"/);
+  assert.equal(html.includes('id="nagadCopyAddress"'), false);
 });
 
 test('wrangler configs and payMethods unify R2 public asset domain to brand-assets.socialagent.site', () => {

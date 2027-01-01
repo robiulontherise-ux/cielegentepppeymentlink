@@ -142,11 +142,16 @@ export function normalizeGateways(record = {}) {
     }
   }
 
+  const explicitMerchant = record.merchant_api === true || record.merchant_api_active === true;
+  const explicitPersonal = record.personal_api === true || record.personal_api_active === true;
+  const merchantExcludesPersonal = explicitMerchant && record.personal_api === false;
+  const personalExcludesMerchant = explicitPersonal && record.merchant_api === false;
+
   const mfsProviders = Array.isArray(record?.mfs?.providers) ? record.mfs.providers : [];
-  if (truthy(record.personal_api) || truthy(record.personal_api_active) || mfsProviders.length > 0) {
+  if (!merchantExcludesPersonal && (explicitPersonal || mfsProviders.length > 0)) {
     for (const id of (mfsProviders.length ? mfsProviders : ['bkash', 'nagad'])) addGateway(out, 'personal_mfs', id);
   }
-  if (truthy(record.merchant_api) || truthy(record.merchant_api_active)) {
+  if (!personalExcludesMerchant && explicitMerchant) {
     const rawMerchant = String(record.merchant_provider || '').trim().toLowerCase();
     if (['sslcommerz', 'shurjopay', 'aamarpay'].includes(rawMerchant)) {
       if (configuredLocalGatewayIds(record.merchant_config).includes(rawMerchant)) {
@@ -159,8 +164,10 @@ export function normalizeGateways(record = {}) {
       addGateway(out, 'local_merchant', merchantGatewayId);
     }
   }
-  for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
-    addGateway(out, 'local_merchant', pgwId);
+  if (!personalExcludesMerchant) {
+    for (const pgwId of configuredLocalGatewayIds(record.merchant_config)) {
+      addGateway(out, 'local_merchant', pgwId);
+    }
   }
   for (const intlId of configuredInternationalGatewayIds(record.merchant_config)) {
     addGateway(out, 'international', intlId);
@@ -169,7 +176,11 @@ export function normalizeGateways(record = {}) {
     for (const id of ['stripe', 'paypal']) addGateway(out, 'international', id);
   }
 
-  return out;
+  return merchantExcludesPersonal
+    ? out.filter((item) => item.category !== 'personal_mfs')
+    : personalExcludesMerchant
+      ? out.filter((item) => item.category !== 'local_merchant')
+      : out;
 }
 
 function readHostFrom(record) {

@@ -622,7 +622,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       howToWrite: 'প্রধান কি-ওয়ার্ড দিয়ে শুরু করুন। ৫০ থেকে ৬০ অক্ষরের মধ্যে রাখুন যাতে গুগলের সার্চ রেজাল্টে টাইটেল কেটে না যায় (ডট ডট না হয়)। ব্র্যান্ডের নাম শেষে যুক্ত করুন।',
       examples: [
         'T500 Smart Watch - 40% Discount in BD | Social Agent Store',
-        'BUET Admission Math Solution Guide 2026',
+        'Complete Science Course - Structured Lessons & Mock Exams',
         'Organic Honey 500g - 100% Pure & Lab Tested'
       ],
       tips: 'টাইটেল ফাঁকা রাখলে স্বয়ংক্রিয়ভাবে পোস্টের সাধারণ টাইটেলটিই গুগল ব্যবহার করবে।'
@@ -634,7 +634,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       howToWrite: '১২০ থেকে ১৬০ অক্ষরের মধ্যে লিখুন। প্রোডাক্টের অফার, সুবিধা, দাম বা অ্যাকশন নেওয়ার আহ্বান (Call to Action যেমন: এখনই অর্ডার করুন) লিখুন।',
       examples: [
         'মাত্র ৯৯০ টাকায় পান অরিজিনাল ওয়াটারপ্রুফ স্মার্ট ওয়াচ। সাথে ৭ দিনের গ্যারান্টি ও ফ্রি ক্যাশ অন ডেলিভারি সুবিধা। স্টক সীমিত, এখনই অর্ডার করুন!',
-        'এইচএসসি ও বুয়েট ভর্তি পরীক্ষার জন্য সম্পূর্ণ গণিত প্রশ্নব্যাংক ও সমাধান। সহজে শিখতে আজই রেজিস্টার করুন।'
+        'সম্পূর্ণ সিলেবাস, লাইভ ক্লাস ও মক এক্সামসহ আপনার পছন্দের কোর্সটি শুরু করতে আজই এনরোল করুন।'
       ],
       tips: '💡 অটো-স্নাইপেট সুবিধা: আপনি যদি ব্যস্ত থাকেন এবং এই ফিল্ডটি ফাঁকা রেখে পোস্ট পাবলিশ করেন, আমাদের সিস্টেম স্বয়ংক্রিয়ভাবে আপনার পোস্টের কন্টেন্টের প্রথম ১০০-১২০টি ফ্রেশ অক্ষর নিয়ে গুগলের উপযোগী ডেসক্রিপশন তৈরি করে দেবে!'
     },
@@ -2553,7 +2553,7 @@ ${effectiveContent}`
                   <input
                     type="text"
                     required
-                    placeholder="e.g. BUET Math Solutions"
+                    placeholder="e.g. SSC, HSC, Admission"
                     value={catName}
                     onChange={(e) => {
                       setCatName(e.target.value);
@@ -2570,7 +2570,7 @@ ${effectiveContent}`
                   <input
                     type="text"
                     required
-                    placeholder="e.g. buet-math"
+                    placeholder="e.g. science-batch"
                     value={catSlug}
                     onChange={(e) => setCatSlug(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
@@ -5323,7 +5323,7 @@ ${effectiveContent}`
                       value={designerPrompt}
                       onChange={(e) => setDesignerPrompt(e.target.value)}
                       rows={3}
-                      placeholder="Describe the post you want — e.g. “A product page for waterproof smart watch with price, features and FAQ” or “BUET admission math course page with syllabus and enrollment CTA”…"
+                      placeholder="Describe the post you want — e.g. “A product page for a waterproof smart watch with price, features and FAQ” or “An online course page with syllabus and enrollment button”…"
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                     <div className="flex items-center gap-2 flex-wrap">
@@ -5943,7 +5943,7 @@ ${effectiveContent}`
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
                     <input
                       type="text"
-                      placeholder="CODE (e.g. HSC20)"
+                      placeholder="CODE (e.g. SAVE20)"
                       value={postCouponCode}
                       onChange={(e) => setPostCouponCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
                       className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 font-mono"

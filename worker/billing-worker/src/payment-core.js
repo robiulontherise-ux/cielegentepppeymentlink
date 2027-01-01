@@ -79,6 +79,19 @@ export function isAdminPaymentTestSender(value, env = {}) {
   return Boolean(email && allowed && email === allowed);
 }
 
+// Read-only security posture summary for SuperAdmin UI badge.
+// NEVER returns raw email addresses, secrets, or tokens.
+export function paymentEmailSecurityStatus(env = {}) {
+  const adminTestActive = Boolean(resolveAdminPaymentTestEmail(env));
+  const requireEmailAuth = String(env?.REQUIRE_EMAIL_AUTH || '').trim().toLowerCase() === 'true';
+  return {
+    admin_payment_test_email_active: adminTestActive,
+    admin_payment_test_email_mode: adminTestActive ? 'active' : 'off',
+    require_email_auth: requireEmailAuth,
+    require_email_auth_mode: requireEmailAuth ? 'enabled' : 'disabled',
+  };
+}
+
 // Strict allow-list: `rizon.com`, `*.rizon.com`, `redotpay.com`, `*.redotpay.com`,
 // plus the exact configured `ADMIN_PAYMENT_TEST_EMAIL` (disabled when 'none'/'off').
 export function isAllowedEmailSender(value, env = {}) {
@@ -197,13 +210,20 @@ export function buildQrPayload(session) {
   return `nagad://pay?${params.join('&')}`;
 }
 
-export function paymentNote(session) {
+export function normalizeTrxId(value) {
+  const clean = String(value === null || value === undefined ? '' : value).trim().toUpperCase().replace(/\s+/g, '');
+  return /^[A-Z0-9_-]{6,40}$/.test(clean) ? clean : '';
+}
+
+export function paymentNote(session, { address = '' } = {}) {
   if (!session) return '';
   if (session.method === 'nagad') {
-    return `Send exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} from Nagad number ${session.sender_phone}. The SMS from that number confirms the payment.`;
+    return `Scan with Nagad App within 10 minutes, or click Download QR and upload the QR image in Nagad App to pay exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} from ${session.sender_phone}.`;
   }
   const label = session.method === 'rizon' ? 'Rizon' : 'RedotPay';
-  return `Send exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} to ${label} (rizon@socialagent.site). The extra ${session.unique_cents} cent(s) identify invoice ${session.invoice_no}.`;
+  const target = text(address, 200);
+  const destination = target ? `${label} (${target})` : `${label}`;
+  return `Send exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} to ${destination}. The extra ${session.unique_cents} cent(s) uniquely identify invoice ${session.invoice_no}.`;
 }
 
 
@@ -214,21 +234,25 @@ export function copyAmountText(session) {
 
 // Public view returned to the invoice page / dashboard. `client_id` is intentionally
 // omitted: the session id is the capability.
-export function paymentSessionView(session, now = Date.now()) {
+export function paymentSessionView(session, now = Date.now(), { address = '' } = {}) {
   if (!session) return null;
   const active = sessionIsActive(session, now);
+  const isPaid = session.status === 'paid';
+  const status = active ? 'pending' : (isPaid ? 'paid' : 'expired');
+  const displayStatus = isPaid ? 'paid' : (active ? 'verifying' : 'expired');
   return {
     ok: true,
     session_id: session.session_id,
     invoice_no: session.invoice_no,
     method: session.method,
-    status: active ? 'pending' : (session.status === 'paid' ? 'paid' : 'expired'),
+    status,
+    display_status: displayStatus,
     currency: session.currency,
     amount: roundMoney(session.amount),
     base_amount: roundMoney(session.base_amount),
     unique_cents: Number(session.unique_cents) || 0,
     sender_phone: session.sender_phone || '',
-    note: paymentNote(session),
+    note: paymentNote(session, { address }),
     copy_amount: copyAmountText(session),
     qr_payload: session.qr_payload || buildQrPayload(session),
     created_at: session.created_at,
@@ -236,7 +260,8 @@ export function paymentSessionView(session, now = Date.now()) {
     paid_at: session.paid_at || '',
     trx_id: session.trx_id || '',
     seconds_left: active ? countdownSeconds(session, now) : 0,
-    paid: session.status === 'paid',
+    paid: isPaid,
+    can_backup_trx: session.method === 'nagad' && !active && !isPaid,
   };
 }
 

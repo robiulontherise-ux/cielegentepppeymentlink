@@ -11,6 +11,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import {
+  applyManualServiceAction,
   applyServiceStateToKvs,
   cancelBillingInvoice,
   createBillingState,
@@ -157,6 +158,15 @@ export class ClientBillingObject extends DurableObject {
   async getServices() {
     const state = await this.loadState();
     return { ok: true, client_id: this.clientId, services: state.services };
+  }
+
+  async overrideService({ service_id, action = 'extend', days = 30 } = {}) {
+    const state = await this.loadState();
+    const applied = applyManualServiceAction(state, { serviceId: service_id, action, days });
+    if (!applied.ok) return { ok: false, error: applied.error };
+    const saved = await this.saveState(applied.state);
+    const kv = await applyServiceStateToKvs(this.env, this.clientId, [applied.entry]).catch(() => ({ ok: false }));
+    return { ok: true, entry: applied.entry, services: saved.services, kv };
   }
 
   // ---------- alarm: pending expiry + per-service 30-day expiry ----------
