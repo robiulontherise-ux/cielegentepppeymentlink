@@ -22,6 +22,7 @@ import {
   activeServiceIds,
   applyManualServiceAction,
   applyServiceStateToKvs,
+  bdtToUsd,
   buildPendingInvoice,
   checkServiceRequirements,
   computeInvoiceTotals,
@@ -85,6 +86,7 @@ import {
   validateMirrorCoupon,
 } from '../../shared/influencerCoupons.js';
 import { signedAiHeaders } from '../../shared/aiSignature.js';
+import { hasPriorPaidSubscriptionCycle } from '../../shared/subscriptionAnalytics.js';
 // Platform billing activation receipt: ALWAYS ON, sent through `billing-notify-queue`
 // (DLQ `notify-dlq`) so a slow mail API can never block or undo a verified payment.
 import { enqueueBillingActivation } from './notify-queue.js';
@@ -313,6 +315,18 @@ async function validateCoupon(env, { code, clientId, amount, currency }) {
   };
 }
 
+// Strict server-side 1st-month-only gate for influencer coupon codes.
+// Returns `{ eligible: true, cycle_number: 1 }` on a brand's initial paid cycle,
+// and `{ eligible: false, error: 'influencer_first_month_only', cycle_number: N }` on Month 2+.
+async function checkInfluencerFirstMonthEligibility(stub, { clientId = '', brandCode = '', excludeInvoiceNo = '' } = {}) {
+  if (!stub || typeof stub.listInvoices !== 'function') {
+    return { eligible: true, cycle_number: 1, reason: '', message: '' };
+  }
+  const listed = await stub.listInvoices({ status: 'paid', limit: 200 }).catch(() => null);
+  const invoices = Array.isArray(listed?.invoices) ? listed.invoices : [];
+  return hasPriorPaidSubscriptionCycle(invoices, { brandCode, clientId, excludeInvoiceNo });
+}
+
 // Idempotent on both admin KV marker and accessmaintainworker (unique invoice_no).
 async function redeemCoupon(env, invoice, buyerEmail = '') {
   const coupon = invoice?.meta?.coupon;
@@ -519,10 +533,18 @@ async function handleCreateInvoice(request, env) {
     brandCode,
     email: session.payload?.sub || session.payload?.email || '',
   });
+  const cycleCheck = await checkInfluencerFirstMonthEligibility(stub, {
+    clientId: session.clientId,
+    brandCode,
+  });
   const couponCode = String(body.value.coupon_code || body.value.coupon || '').trim();
   let coupon = null;
   let amount = totals.total;
-  const meta = brandCode ? { brand_unique_code: brandCode } : {};
+  const meta = {
+    ...(brandCode ? { brand_unique_code: brandCode } : {}),
+    cycle_number: cycleCheck.cycle_number || 1,
+    is_renewal: cycleCheck.cycle_number >= 2,
+  };
   if (freeGrant) {
     const appliedGrant = applyBrandGrantDiscount(freeGrant, totals.total);
     amount = appliedGrant.payable_amount;
@@ -543,6 +565,13 @@ async function handleCreateInvoice(request, env) {
     });
     if (!validation.valid) {
       return jsonError(400, validation.error || 'coupon_invalid', 'This coupon cannot be used for this invoice.');
+    }
+    if ((validation.data.kind || 'influencer') === 'influencer' && !cycleCheck.eligible) {
+      return jsonError(
+        400,
+        'influencer_first_month_only',
+        'Influencer discount applies to first month only. Renewal cycles are billed at full regular price.',
+      );
     }
     coupon = {
       kind: validation.data.kind || 'influencer',
@@ -598,12 +627,43 @@ function invoiceIndexKey(invoiceNo) {
 async function rememberInvoice(env, invoice) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   if (!kv || !invoice?.invoice_no) return;
+  const couponObj = invoice?.meta?.coupon || null;
+  const grantObj = invoice?.meta?.free_grant?.active === true ? invoice.meta.free_grant : null;
+  const grossAmount = roundMoney(
+    couponObj?.gross_amount ?? grantObj?.gross_amount ?? invoice.amount ?? 0,
+  );
+  const serviceNames = Array.isArray(invoice?.items)
+    ? invoice.items.map((item) => String(item?.name || item?.service_id || item?.id || '').trim().slice(0, 64)).filter(Boolean)
+    : [];
+  // Safe, non-secret snapshot (NO tokens, secrets, TrxIDs, sender numbers, or PINs)
+  // retained for 90 days so SuperAdmin MoM subscription analytics always has both months.
   await kv.put(invoiceIndexKey(invoice.invoice_no), JSON.stringify({
+    invoice_no: invoice.invoice_no,
     client_id: invoice.client_id,
-    amount: invoice.amount,
+    brand_unique_code: String(invoice?.meta?.brand_unique_code || '').trim(),
     kind: invoice.kind || 'services',
-    created_at: invoice.created_at,
-  }), { expirationTtl: 30 * 24 * 60 * 60 }).catch(() => {});
+    status: invoice.status || 'pending',
+    currency: String(invoice.currency || 'BDT').toUpperCase(),
+    amount: roundMoney(invoice.amount),
+    gross_amount: grossAmount,
+    discount_pct: Number(couponObj?.discount_pct ?? (grantObj ? (grantObj.discount_pct ?? 100) : 0)) || 0,
+    coupon_code: couponObj?.code ? String(couponObj.code).trim().toUpperCase() : '',
+    coupon_kind: couponObj?.kind ? String(couponObj.kind).trim().toLowerCase() : '',
+    coupon_duration_type: couponObj?.duration_type || grantObj?.duration_type || '1_month',
+    coupon_duration_months: couponObj?.duration_months ?? grantObj?.duration_months ?? null,
+    free_grant: grantObj ? {
+      active: true,
+      discount_pct: Number(grantObj.discount_pct ?? 100) || 100,
+      duration_type: grantObj.duration_type || 'lifetime',
+      duration_months: grantObj.duration_months ?? null,
+    } : null,
+    paid_via: String(invoice.paid_via || '').trim().toLowerCase(),
+    cycle_number: Number(invoice?.meta?.cycle_number) || 1,
+    is_renewal: Boolean(invoice?.meta?.is_renewal),
+    services: serviceNames,
+    created_at: invoice.created_at || '',
+    paid_at: invoice.paid_at || '',
+  }), { expirationTtl: 90 * 24 * 60 * 60 }).catch(() => {});
 }
 
 async function resolveInvoice(env, invoiceNo) {
@@ -739,6 +799,12 @@ async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
   const code = String(body.value.coupon_code || body.value.coupon || '').trim();
   if (!code) return jsonError(400, 'invalid_code', 'Enter a text coupon code.');
 
+  const stub = billingStub(env, clientId);
+  const cycleCheck = await checkInfluencerFirstMonthEligibility(stub, {
+    clientId,
+    brandCode: String(invoice?.meta?.brand_unique_code || '').trim(),
+    excludeInvoiceNo: invoiceNo,
+  });
   const grossAmount = roundMoney(invoice?.meta?.coupon?.gross_amount ?? invoice.amount);
   const validation = await validateCoupon(env, {
     code,
@@ -748,6 +814,13 @@ async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
   });
   if (!validation.valid) {
     return jsonError(400, validation.error || 'coupon_invalid', 'This coupon cannot be applied to this invoice.');
+  }
+  if ((validation.data.kind || 'influencer') === 'influencer' && !cycleCheck.eligible) {
+    return jsonError(
+      400,
+      'influencer_first_month_only',
+      'Influencer discount applies to first month only. Renewal cycles are billed at full regular price.',
+    );
   }
   const coupon = {
     kind: validation.data.kind || 'influencer',
@@ -762,10 +835,9 @@ async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
     remaining_uses: validation.data.remaining_uses,
   };
   const nextAmount = roundMoney(validation.data.payable_amount);
-  const stub = billingStub(env, clientId);
   const updated = await stub.updateInvoice({
     invoice_no: invoiceNo,
-    patch: { amount: nextAmount, meta: { coupon } },
+    patch: { amount: nextAmount, meta: { coupon, cycle_number: cycleCheck.cycle_number || 1, is_renewal: cycleCheck.cycle_number >= 2 } },
   });
   if (!updated.ok) return jsonError(400, updated.error, 'Could not apply coupon to this invoice.');
   await rememberInvoice(env, updated.invoice);
@@ -877,10 +949,13 @@ async function handlePayInvoice(request, env, invoiceNo) {
     : { paid_via: invoice?.meta?.coupon ? 'coupon_100' : 'free_grant' };
   const paid = await stub.markPaid({ invoice_no: invoiceNo, patch: paidPatch });
   if (!paid.ok) return jsonError(400, paid.error, 'The payment could not be confirmed.');
+  await rememberInvoice(env, paid.invoice);
 
-  // EdTech top-up invoices credit the quota wallet through the Middle Worker.
+  // EdTech video/live or Exam Wallet top-up invoices credit through the Middle Worker.
   let credit = null;
-  if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
+  if (isExamWalletTopupInvoice(paid.invoice) && paid.invoice?.meta?.brand_unique_code) {
+    credit = await creditExamWalletTopup(env, paid.invoice);
+  } else if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
     credit = await creditEdtechTopup(env, paid.invoice);
   }
   // Influencer coupon: idempotent conversion + 40% commission on PAID.
@@ -916,6 +991,64 @@ async function creditEdtechTopup(env, invoice) {
         body,
       }))
       : await fetch('https://nc-middle.socialagent.site/api/nc/v1/internal/edtech/topup/credit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      });
+    const json = await response.json().catch(() => ({}));
+    return { ok: response.ok && json.ok === true, status: response.status, result: json };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
+  }
+}
+
+function isExamWalletTopupInvoice(invoice) {
+  if (!invoice || typeof invoice !== 'object') return false;
+  const kind = String(invoice.kind || invoice?.meta?.kind || '').trim().toLowerCase();
+  if (kind === 'exam_wallet_topup' || invoice?.meta?.exam_wallet === true) return true;
+  if (Array.isArray(invoice.items)) {
+    return invoice.items.some((item) => {
+      const id = String(item?.service_id || item?.id || '').toLowerCase();
+      return id.includes('exam_wallet') || id.includes('exam-wallet');
+    });
+  }
+  return false;
+}
+
+// HMAC-signed credit hook for Exam Wallet Top-Up invoices -> Middle Worker
+// POST /api/nc/v1/internal/edtech/exam-wallet/credit (idempotent by invoice_no).
+async function creditExamWalletTopup(env, invoice) {
+  const meta = invoice?.meta || {};
+  const brand = String(meta.brand_unique_code || '').trim();
+  const secret = String(env?.HMAC_SECRET || '');
+  const rawUsd = Number(meta.amount_usd ?? (String(invoice?.currency || '').toUpperCase() === 'USD' ? invoice.amount : bdtToUsd(invoice?.amount)));
+  if (!brand || !secret || !Number.isFinite(rawUsd) || rawUsd <= 0) {
+    return { ok: false, error: 'missing_exam_wallet_credit_config' };
+  }
+  const amountStr = rawUsd.toFixed(2);
+  const reference = String(invoice.invoice_no || '').trim();
+  const ts = currentTimestamp();
+  const signature = await hmacSha256Hex(
+    secret,
+    `exam-wallet-credit|${brand}|${amountStr}|${reference}|${ts}`,
+  );
+  const body = JSON.stringify({
+    brand_unique_code: brand,
+    amount_usd: Number(amountStr),
+    reference,
+    note: `Exam credit top-up (${reference})`,
+    ts,
+    signature,
+  });
+  const target = env?.EDTECH_WORKER;
+  try {
+    const response = target && typeof target.fetch === 'function'
+      ? await target.fetch(new Request('https://nocode-middle-worker/api/nc/v1/internal/edtech/exam-wallet/credit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }))
+      : await fetch('https://nc-middle.socialagent.site/api/nc/v1/internal/edtech/exam-wallet/credit', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body,
@@ -1269,9 +1402,12 @@ async function settleSessionPayment(env, session, { trxId = '', amount = 0, meth
       },
     });
     if (!paid?.ok) return { ok: false, error: paid?.error || 'payment_failed' };
+    await rememberInvoice(env, paid.invoice);
   }
   let credit = null;
-  if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
+  if (isExamWalletTopupInvoice(paid.invoice) && paid.invoice?.meta?.brand_unique_code) {
+    credit = await creditExamWalletTopup(env, paid.invoice);
+  } else if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
     credit = await creditEdtechTopup(env, paid.invoice);
   }
   const coupon = await redeemCoupon(env, paid.invoice, paid.invoice?.meta?.buyer_email || '');
@@ -1536,18 +1672,30 @@ async function handleBillingSmsMatch(request, env) {
     },
   });
   if (!paid?.ok) return jsonError(400, paid?.error || 'pay_failed', 'The invoice could not be marked paid.');
+  await rememberInvoice(env, paid.invoice);
   if (kv) {
     await markTrxUsed(kv, trxId, { invoiceNo: invoice.invoice_no, method: 'nagad' });
   }
 
-  // A plan invoice enables its services for +30 days (existing markPaid). An AI credits
-  // invoice adds +3,000 credits through the AI worker.
-  const isCredits = invoice?.meta?.ai_credits === true
+  // A plan invoice enables its services for +30 days (existing markPaid). An Exam Wallet
+  // top-up credits USD balance; an AI credits invoice adds +3,000 credits; an EdTech
+  // video/live top-up credits minutes through the Middle Worker.
+  const isExamWallet = isExamWalletTopupInvoice(paid.invoice || invoice);
+  const isCredits = !isExamWallet && (
+    invoice?.meta?.ai_credits === true
     || String(invoice?.meta?.kind || '') === 'ai_credits'
-    || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')));
-  const credit = isCredits ? await topupPlatformAiCredits(env, invoice) : null;
+    || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')))
+  );
+  let credit = null;
+  if (isExamWallet && (paid.invoice?.meta?.brand_unique_code || invoice?.meta?.brand_unique_code)) {
+    credit = await creditExamWalletTopup(env, paid.invoice || invoice);
+  } else if (isCredits) {
+    credit = await topupPlatformAiCredits(env, invoice);
+  } else if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
+    credit = await creditEdtechTopup(env, paid.invoice);
+  }
   const alert = await notifyBillingPaid(env, { ...invoice, ...paid.invoice, trx_id: trxId });
-  const receipt = isCredits ? null : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
+  const receipt = (isCredits || isExamWallet) ? null : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
   return jsonResponse({
     ok: true,
     matched: true,

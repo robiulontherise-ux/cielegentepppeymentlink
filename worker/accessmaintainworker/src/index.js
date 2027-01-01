@@ -85,6 +85,10 @@ import {
   writeCouponMirror,
 } from '../../shared/influencerCoupons.js';
 import {
+  buildSubscriptionsOverview,
+  isValidMonthKey,
+} from '../../shared/subscriptionAnalytics.js';
+import {
   PAY_METHODS_KV_KEY,
   mergePayMethod,
   normalizePayMethods,
@@ -1633,6 +1637,103 @@ async function handleAdminServicesSummary(request, env, url) {
     }
   }
   return jsonResponse({ ok: true, summary, services: rows.slice(0, 300) });
+}
+
+// Read-only SuperAdmin Brand Running Subscriptions overview (4 mutually-exclusive categories
+// + Month-over-Month analytics computed strictly from persisted KV records — ZERO secrets/mock data).
+async function handleAdminSubscriptionsOverview(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+
+  const rawMonth = String(url.searchParams.get('month') || '').trim();
+  if (rawMonth && !isValidMonthKey(rawMonth)) {
+    return jsonError(400, 'invalid_month', 'Use YYYY-MM format for month filter.');
+  }
+
+  const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || null;
+  const brandKv = env?.BRAND_KV || null;
+
+  // 1. Read persisted billing invoice snapshots (90-day TTL covers current & previous month).
+  const invoices = [];
+  if (serviceKv && typeof serviceKv.list === 'function') {
+    try {
+      const listed = await serviceKv.list({ prefix: 'billing_invoice:', limit: 1000 });
+      const keys = (listed?.keys || []).map((k) => k?.name).filter(Boolean).slice(0, 500);
+      for (const key of keys) {
+        const doc = await kvGetJson(serviceKv, key);
+        if (!doc || typeof doc !== 'object') continue;
+        // Strict allow-list copy: never expose tokens, TrxIDs, sender numbers, PINs, or secrets.
+        invoices.push({
+          invoice_no: String(doc.invoice_no || key.slice('billing_invoice:'.length)),
+          client_id: String(doc.client_id || ''),
+          brand_unique_code: String(doc.brand_unique_code || doc.meta?.brand_unique_code || ''),
+          kind: String(doc.kind || 'services'),
+          status: String(doc.status || 'pending'),
+          currency: String(doc.currency || 'BDT').toUpperCase(),
+          amount: Number(doc.amount) || 0,
+          gross_amount: Number(doc.gross_amount ?? doc.meta?.coupon?.gross_amount ?? doc.meta?.free_grant?.gross_amount ?? doc.amount) || 0,
+          discount_pct: Number(doc.discount_pct ?? doc.meta?.coupon?.discount_pct ?? 0) || 0,
+          coupon_code: String(doc.coupon_code || doc.meta?.coupon?.code || '').trim().toUpperCase(),
+          coupon_kind: String(doc.coupon_kind || doc.meta?.coupon?.kind || '').trim().toLowerCase(),
+          coupon_duration_type: String(doc.coupon_duration_type || doc.meta?.coupon?.duration_type || '1_month'),
+          coupon_duration_months: doc.coupon_duration_months ?? doc.meta?.coupon?.duration_months ?? null,
+          free_grant: doc.free_grant?.active === true
+            ? {
+              active: true,
+              discount_pct: Number(doc.free_grant.discount_pct ?? 100) || 100,
+              duration_type: String(doc.free_grant.duration_type || 'lifetime'),
+              duration_months: doc.free_grant.duration_months ?? null,
+            }
+            : null,
+          paid_via: String(doc.paid_via || ''),
+          cycle_number: Number(doc.cycle_number || doc.meta?.cycle_number) || 1,
+          is_renewal: Boolean(doc.is_renewal || doc.meta?.is_renewal),
+          services: Array.isArray(doc.services) ? doc.services.slice(0, 20) : [],
+          created_at: String(doc.created_at || ''),
+          paid_at: String(doc.paid_at || ''),
+        });
+      }
+    } catch {
+      // Return empty real snapshot if KV list fails
+    }
+  }
+
+  // 2. Read active Admin Brand/Account grants (100% Free or partial 1%–99%).
+  const grants = await listFreeGrants(env).catch(() => []);
+
+  // 3. Resolve safe brand display names from BRAND_KV (code + name only, zero secrets).
+  const brands = {};
+  if (brandKv && typeof brandKv.list === 'function') {
+    try {
+      const listed = await brandKv.list({ prefix: 'brand:', limit: 300 });
+      const keys = (listed?.keys || []).map((k) => k?.name).filter(Boolean).slice(0, 200);
+      for (const key of keys) {
+        const doc = await kvGetJson(brandKv, key);
+        if (!doc || typeof doc !== 'object') continue;
+        const code = String(doc.brand_unique_code || '').trim();
+        const name = String(doc.brand_name || doc.name || code).trim();
+        const cid = String(doc.client_id || '').trim();
+        if (code) {
+          const safeMeta = { brand_unique_code: code, name: name || code };
+          brands[code.toLowerCase()] = safeMeta;
+          brands[code] = safeMeta;
+          if (cid && !brands[cid]) brands[cid] = safeMeta;
+        }
+      }
+    } catch {
+      // keep empty lookup
+    }
+  }
+
+  const { pricing } = await readPricing(env);
+  const overview = buildSubscriptionsOverview({
+    invoices,
+    grants,
+    brands,
+    month: rawMonth,
+    currency: pricing?.currency || 'BDT',
+  });
+  return jsonResponse(overview);
 }
 
 // Manual SuperAdmin Renew / Extend / Expire / Lifetime override for a client service.
@@ -3288,6 +3389,8 @@ export async function handleRequest(request, env = {}) {
       response = await handleAdminPaymentEmailStatus(request, env);
     } else if (method === 'GET' && path === '/api/access/admin/services/summary') {
       response = await handleAdminServicesSummary(request, env, url);
+    } else if (method === 'GET' && path === '/api/access/admin/subscriptions/overview') {
+      response = await handleAdminSubscriptionsOverview(request, env, url);
     } else if (method === 'POST' && path === '/api/access/admin/services/override') {
       response = await handleAdminServiceOverride(request, env);
     } else if (method === 'GET' && path === '/api/access/pay-methods') {

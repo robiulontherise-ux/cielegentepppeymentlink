@@ -389,7 +389,7 @@ test('handleExamSubmit strips correct_index and scores when release is delayed',
   assert.equal('correct_index' in body.attempt.per_question[0], false);
 });
 
-test('handleExamSubmit surfaces offline R2 put failure as HTTP 502 naming the failed file', async () => {
+test('handleExamSubmit surfaces offline R2 put failure as HTTP 502 naming the failed file and refunds Exam Credits', async () => {
   const jwt = await signJwt({
     iss: 'social-agent',
     sub: OWNER_EMAIL,
@@ -398,16 +398,18 @@ test('handleExamSubmit surfaces offline R2 put failure as HTTP 502 naming the fa
     client_id: 'c1',
     exp: Math.floor(Date.now() / 1000) + 3600,
   });
-  const env = makeEnv({
-    BRAND_KV: makeKv({
-      [`brand:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'on' }),
-      [`site:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'active' }),
-      [`course:${BRAND}:${COURSE}`]: JSON.stringify({ course_id: COURSE, title: 'Course 1', state: 'active' }),
-      [`course_exam:${BRAND}:${COURSE}`]: JSON.stringify({
-        course_id: COURSE,
-        groups: [{ id: 'ex-off', title: 'Offline Exam', mode: 'offline', status: 'published', duration_mins: 30 }],
-      }),
+  const brandKv = makeKv({
+    [`brand:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'on' }),
+    [`site:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'active' }),
+    [`course:${BRAND}:${COURSE}`]: JSON.stringify({ course_id: COURSE, title: 'Course 1', state: 'active' }),
+    [`course_exam:${BRAND}:${COURSE}`]: JSON.stringify({
+      course_id: COURSE,
+      groups: [{ id: 'ex-off', title: 'Offline Exam', mode: 'offline', status: 'published', duration_mins: 30 }],
     }),
+    [`edtech_exam_wallet:${BRAND}`]: JSON.stringify({ balance_usd: 1.0, updated_at: new Date().toISOString() }),
+  });
+  const env = makeEnv({
+    BRAND_KV: brandKv,
     EXAM_FILES: {
       async put() { throw new Error('R2 write failed'); },
     },
@@ -428,6 +430,44 @@ test('handleExamSubmit surfaces offline R2 put failure as HTTP 502 naming the fa
   assert.equal(body.error, 'upload_failed');
   assert.equal(body.failed_file, 1);
   assert.match(body.message, /file #1/i);
+  assert.ok(body.refunded_usd > 0, 'expected failed upload to refund deducted Exam Credits');
+  const walletAfter = JSON.parse(await brandKv.get(`edtech_exam_wallet:${BRAND}`));
+  assert.equal(walletAfter.balance_usd, 1.0);
+  const ledgerAfter = JSON.parse(await brandKv.get(`edtech_exam_ledger:${BRAND}`));
+  assert.equal(ledgerAfter[0].kind, 'offline_refund');
+});
+
+test('handleExamSubmit still enforces fail-closed 402 insufficient_exam_credits when Exam Wallet is empty', async () => {
+  const jwt = await signJwt({
+    iss: 'social-agent',
+    sub: OWNER_EMAIL,
+    email: OWNER_EMAIL,
+    brand_unique_code: BRAND,
+    client_id: 'c1',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+  });
+  const env = makeEnv({
+    BRAND_KV: makeKv({
+      [`brand:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'on' }),
+      [`site:${BRAND}`]: JSON.stringify({ brand_unique_code: BRAND, owner_email: OWNER_EMAIL, client_id: 'c1', status: 'active' }),
+      [`course:${BRAND}:${COURSE}`]: JSON.stringify({ course_id: COURSE, title: 'Course 1', state: 'active' }),
+      [`course_exam:${BRAND}:${COURSE}`]: JSON.stringify({
+        course_id: COURSE,
+        groups: [{ id: 'ex-off', title: 'Offline Exam', mode: 'offline', status: 'published', duration_mins: 30 }],
+      }),
+    }),
+    EXAM_FILES: { async put() { throw new Error('must not be called without balance'); } },
+    EXAM_SESSION: { idFromName: (name) => name, get: () => ({ async submitOffline() { throw new Error('must not be called'); } }) },
+  });
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/j0oAAAAASUVORK5CYII=';
+  const res = await handleExamSubmit(new Request('https://nc-middle.socialagent.site/api/nc/v1/exams/submit', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${jwt}`, 'x-brand-code': BRAND, 'content-type': 'application/json' },
+    body: JSON.stringify({ course_id: COURSE, exam_id: 'ex-off', image_base64: [tinyPng] }),
+  }), env);
+  assert.equal(res.status, 402);
+  const body = await res.json();
+  assert.equal(body.error, 'insufficient_exam_credits');
 });
 
 test('clientTemplate routes lesson-level live links through live-join instead of raw join_url', () => {

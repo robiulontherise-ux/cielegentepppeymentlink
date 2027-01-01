@@ -75,6 +75,9 @@ export const fetchAdminPaymentEmailStatus = () => accessRequest('/admin/payment-
 export const fetchAdminServicesSummary = (clientId = '') => accessRequest(
   `/admin/services/summary${clientId ? `?client_id=${encodeURIComponent(String(clientId).trim())}` : ''}`,
 );
+export const fetchAdminSubscriptionsOverview = (month = '') => accessRequest(
+  `/admin/subscriptions/overview${month ? `?month=${encodeURIComponent(String(month).trim())}` : ''}`,
+);
 export const overrideAdminService = (payload) => accessRequest('/admin/services/override', {
   method: 'POST',
   body: payload,

@@ -3,6 +3,7 @@ import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, QrCode, RefreshCw, Send, Sh
 import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import SandboxDeploymentTab from './SandboxDeploymentTab';
+import BrandRunningSubscriptionsTab from './BrandRunningSubscriptionsTab';
 import {
   adjustAdminEdtechQuota,
   destroyBaileysShard,
@@ -69,6 +70,7 @@ import {
 
 const TABS = [
   ['pricing', 'PDF Pricing'],
+  ['subscriptions', 'Brand Running Subscriptions'],
   ['payments', 'QR + Address'],
   ['mfs', 'MFS Providers (ON/OFF + Limits)'],
   ['sms', 'SMS Rules (Country-wise)'],
@@ -263,7 +265,7 @@ export default function SuperAdminPanel() {
   // Hide restricted tabs from roles that cannot access them; the server still 403s.
   const visibleTabs = TABS.filter(([key]) => {
     if (key === 'rizonmail' || key === 'inbox') return emailView;
-    if (key === 'baileys' || key === 'deployment' || key === 'edtech_debug') return isSuper;
+    if (key === 'baileys' || key === 'deployment' || key === 'subscriptions' || key === 'edtech_debug') return isSuper;
     if (key === 'categories') return isSuper || permissions.includes('pricing.edit');
     return true;
   });
@@ -2860,6 +2862,10 @@ export default function SuperAdminPanel() {
             )}
           </div>
         </div>
+      )}
+
+      {tab === 'subscriptions' && isSuper && (
+        <BrandRunningSubscriptionsTab />
       )}
 
       {tab === 'deployment' && isSuper && (

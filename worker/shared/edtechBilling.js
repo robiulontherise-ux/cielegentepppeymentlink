@@ -25,6 +25,9 @@ export const examBillingKeys = Object.freeze({
   tgInvite: (brand, courseId, studentKey) => (
     `edtech_tg_invite:${String(brand || '').trim()}:${String(courseId || '').trim()}:${String(studentKey || '').trim()}`
   ),
+  refundRef: (brand, reference) => (
+    `edtech_exam_refund_ref:${String(brand || '').trim()}:${String(reference || '').trim()}`
+  ),
 });
 
 function round4(value) {
@@ -162,6 +165,73 @@ export async function creditExamWallet(env, { brandCode, amountUsd, note = 'Exam
     note: cleanText(note, 200),
   });
   return { ok: true, balance_usd: nextBalance, credited_usd: add, updated_at: nowIso };
+}
+
+// Idempotent refund for failed offline exam uploads or rejected queue submissions.
+export async function refundExamWallet(env, {
+  brandCode,
+  amountUsd,
+  reference = '',
+  courseId = '',
+  examId = '',
+  examType = 'offline_cq',
+  pages = 0,
+  note = 'Auto-refund for failed exam submission',
+} = {}) {
+  const brand = String(brandCode || '').trim();
+  const refund = round4(amountUsd);
+  const safeRef = cleanText(reference, 120);
+  if (!brand || refund <= 0) return { ok: false, error: 'invalid_refund_amount', refunded_usd: 0 };
+  const kv = env?.BRAND_KV;
+  if (!kv) return { ok: false, error: 'wallet_store_unavailable', refunded_usd: 0 };
+
+  if (safeRef) {
+    const markerKey = examBillingKeys.refundRef(brand, safeRef);
+    const seen = await readKvJson(kv, markerKey, null);
+    if (seen && seen.status === 'refunded') {
+      const currentDoc = await readKvJson(kv, examBillingKeys.wallet(brand), null);
+      return {
+        ok: true,
+        already: true,
+        refunded_usd: 0,
+        balance_usd: round4(currentDoc?.balance_usd ?? 0),
+        reference: safeRef,
+      };
+    }
+  }
+
+  const current = await readKvJson(kv, examBillingKeys.wallet(brand), null);
+  const nextBalance = round4((Number(current?.balance_usd) || 0) + refund);
+  const nowIso = new Date().toISOString();
+  await writeKvJson(kv, examBillingKeys.wallet(brand), { balance_usd: nextBalance, updated_at: nowIso });
+  if (safeRef) {
+    await writeKvJson(kv, examBillingKeys.refundRef(brand, safeRef), {
+      status: 'refunded',
+      amount_usd: refund,
+      course_id: cleanText(courseId, 64),
+      exam_id: cleanText(examId, 64),
+      created_at: nowIso,
+    });
+  }
+  await appendExamLedger(env, brand, {
+    kind: 'offline_refund',
+    exam_type: String(examType || 'offline_cq').toLowerCase() === 'offline_omr' ? 'offline_omr' : 'offline_cq',
+    course_id: cleanText(courseId, 64),
+    exam_id: cleanText(examId, 64),
+    pages: Math.max(0, Math.floor(Number(pages) || 0)),
+    amount_usd: refund,
+    balance_after_usd: nextBalance,
+    reference: safeRef,
+    note: cleanText(note, 200),
+  });
+  return {
+    ok: true,
+    already: false,
+    refunded_usd: refund,
+    balance_usd: nextBalance,
+    reference: safeRef,
+    updated_at: nowIso,
+  };
 }
 
 // Tracks monthly Online MCQ exam creation (never charges per student).
@@ -578,6 +648,7 @@ export default {
   readExamWalletState,
   appendExamLedger,
   creditExamWallet,
+  refundExamWallet,
   chargeOnlineMcqCreation,
   parsePdfPageCount,
   countSubmissionPages,

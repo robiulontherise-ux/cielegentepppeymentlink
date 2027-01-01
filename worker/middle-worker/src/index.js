@@ -30,6 +30,7 @@ import { generateWebAgentProxySecret } from '../../shared/webAgentKey.js';
 import {
   readExamWalletState,
   creditExamWallet,
+  refundExamWallet,
   chargeOnlineMcqCreation,
   countSubmissionPages,
   chargeOfflineSubmission,
@@ -7782,6 +7783,7 @@ export async function handleExamSubmit(request, env) {
       message: pageCount.message,
     }, pageCount.http_status || 400, request, env);
   }
+  const chargeRef = `offline:${courseId}:${examId}:${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const offlineCharge = await chargeOfflineSubmission(env, {
     brandCode: access.brandCode,
     courseId,
@@ -7810,17 +7812,41 @@ export async function handleExamSubmit(request, env) {
         await env.EXAM_FILES.put(key, parsed.bytes, { httpMetadata: { contentType: parsed.contentType } });
         imageKeys.push(key);
       } catch (err) {
+        const refund = await refundExamWallet(env, {
+          brandCode: access.brandCode,
+          amountUsd: offlineCharge.charged_usd,
+          reference: chargeRef,
+          courseId,
+          examId,
+          examType: exam.exam_type,
+          pages: pageCount.pages,
+          note: `Auto-refund: failed to store answer file #${i + 1}`,
+        });
         return json({
           ok: false,
           error: 'upload_failed',
           failed_file: i + 1,
-          message: `Failed to store answer image file #${i + 1}. Please try submitting again.`,
+          refunded_usd: refund.ok ? refund.refunded_usd : 0,
+          wallet_balance_usd: refund.ok ? refund.balance_usd : offlineCharge.balance_usd,
+          message: `Failed to store answer image file #${i + 1}. Your Exam Credits were refunded. Please try submitting again.`,
         }, 502, request, env);
       }
     }
   }
   const queued = await stub.submitOffline({ image_keys: imageKeys });
-  if (!queued.ok) return json({ message: queued.error }, 400, request, env);
+  if (!queued.ok) {
+    await refundExamWallet(env, {
+      brandCode: access.brandCode,
+      amountUsd: offlineCharge.charged_usd,
+      reference: chargeRef,
+      courseId,
+      examId,
+      examType: exam.exam_type,
+      pages: pageCount.pages,
+      note: 'Auto-refund: offline submission rejected',
+    });
+    return json({ message: queued.error }, 400, request, env);
+  }
   const job = buildExamEvalJob({
     brand: access.brandCode,
     courseId,
