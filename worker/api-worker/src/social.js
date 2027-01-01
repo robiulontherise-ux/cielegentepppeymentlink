@@ -274,6 +274,7 @@ export async function readAllowedSocialChannels(env, clientId, now = Date.now())
   const kvs = [env?.BRAND_KV, env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV].filter((kv) => kv && typeof kv.get === 'function');
   if (!kvs.length) return BASE_SOCIAL_CHANNELS;
   try {
+    const merged = {};
     for (const kv of kvs) {
       for (const key of keys) {
         const raw = await kv.get(key);
@@ -281,16 +282,28 @@ export async function readAllowedSocialChannels(env, clientId, now = Date.now())
         const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
         if (!doc || typeof doc !== 'object') continue;
         const map = doc.services && typeof doc.services === 'object' ? doc.services : doc;
-        const extra = map.extra_channel;
-        if (!extra || typeof extra !== 'object') continue;
-        if (extra.status !== 'on' && extra.active !== true) continue;
-        const expires = Date.parse(extra.expires_at || '');
-        if (!Number.isFinite(expires) || expires <= now) continue;
-        const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
-        return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
+        for (const [id, entry] of Object.entries(map)) {
+          if (entry && typeof entry === 'object' && !merged[id]) {
+            merged[id] = entry;
+          }
+        }
       }
     }
-    return BASE_SOCIAL_CHANNELS;
+    const isActive = (entry) => {
+      if (!entry || typeof entry !== 'object') return false;
+      if (entry.status !== 'on' && entry.active !== true) return false;
+      const expires = Date.parse(entry.expires_at || '');
+      return Number.isFinite(expires) && expires > now;
+    };
+    // Extra channels pause automatically when Social Bot Base / Digital Social Base expires.
+    const hasBaseEntry = Boolean(merged.social_bot_base || merged.digital_social_base);
+    if (hasBaseEntry && !isActive(merged.social_bot_base) && !isActive(merged.digital_social_base)) {
+      return BASE_SOCIAL_CHANNELS;
+    }
+    const extra = merged.extra_channel;
+    if (!isActive(extra)) return BASE_SOCIAL_CHANNELS;
+    const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
+    return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
   } catch {
     return BASE_SOCIAL_CHANNELS;
   }

@@ -91,9 +91,36 @@ export function createServiceInvoice(serviceIds, couponCode = '', opts = {}) {
   // The coupon code is the ONLY extra field: the Worker re-validates it against the
   // `coupon:{CODE}` KV mirror and computes the payable amount itself.
   if (couponCode) body.coupon_code = String(couponCode).trim().toUpperCase();
-  const brandCode = String(opts?.brand_code || '').trim();
-  if (brandCode) body.brand_code = brandCode;
+  const brandCode = String(opts?.brand_code || opts?.brand_unique_code || '').trim();
+  if (brandCode) {
+    body.brand_code = brandCode;
+    body.brand_unique_code = brandCode;
+  }
   return billingRequest('/api/invoices', { method: 'POST', body });
+}
+
+export function createExamWalletTopupInvoice({ amount_usd, brand_code } = {}) {
+  const brandCode = String(brand_code || '').trim();
+  return billingRequest('/api/invoices/exam-wallet-topup', {
+    method: 'POST',
+    body: {
+      amount_usd: Number(amount_usd),
+      brand_code: brandCode,
+      brand_unique_code: brandCode,
+    },
+  });
+}
+
+export function createLiveTopupInvoice({ package_id, brand_code } = {}) {
+  const brandCode = String(brand_code || '').trim();
+  return billingRequest('/api/invoices/live-topup', {
+    method: 'POST',
+    body: {
+      package_id: String(package_id || 'live-120').trim().toLowerCase(),
+      brand_code: brandCode,
+      brand_unique_code: brandCode,
+    },
+  });
 }
 
 export function cancelBillingInvoice(invoiceNo) {
@@ -109,5 +136,7 @@ export default {
   fetchBillingServices,
   fetchBillingInvoices,
   createServiceInvoice,
+  createExamWalletTopupInvoice,
+  createLiveTopupInvoice,
   cancelBillingInvoice,
 };

@@ -35,6 +35,7 @@ import {
   signBillingLink,
   signPricing,
   summarizeServiceStates,
+  usdToBdt,
   verifyBillingLink,
 } from './pricing-core.js';
 import {
@@ -391,6 +392,8 @@ async function handlePricing(request, env) {
     ok: true,
     source,
     currency: pricing.currency,
+    usd_to_bdt: pricing.usd_to_bdt,
+    live_class_rate: pricing.live_class_rate,
     days: SERVICE_PERIOD_DAYS,
     // Hidden services (Frontend Show OFF) never reach the client catalogue.
     services: pricing.services.filter((service) => service.visible !== false),
@@ -519,16 +522,19 @@ async function handleCreateInvoice(request, env) {
     activeServiceIds(currentServices?.services),
   );
   if (!requirement.ok) {
+    const isBase = requirement.error === 'base_plan_required';
     return jsonError(
-      400,
+      isBase ? 403 : 400,
       requirement.error,
-      'Site CAPI requires the CNAME Edge Cache service. Add it to the same invoice or activate it first.',
+      isBase
+        ? 'An active Social Bot Base (or Digital & Course Social Bot Base) plan is required before adding this service.'
+        : 'Site CAPI requires the CNAME Edge Cache service. Add it to the same invoice or activate it first.',
       { service_id: requirement.service_id, missing: requirement.missing },
     );
   }
 
   // Brand/account direct grant (100% Free lifetime OR custom % discount override).
-  const brandCode = String(body.value.brand_unique_code || body.value.brand || '').trim();
+  const brandCode = String(body.value.brand_unique_code || body.value.brand_code || body.value.brand || '').trim();
   const freeGrant = await readFreeGrantFor(env, {
     clientId: session.clientId,
     brandCode,
@@ -920,10 +926,13 @@ async function handlePayInvoice(request, env, invoiceNo) {
     activeServiceIds(beforePay?.services),
   );
   if (!payRequirement.ok) {
+    const isBase = payRequirement.error === 'base_plan_required';
     return jsonError(
-      400,
+      isBase ? 403 : 400,
       payRequirement.error,
-      'Site CAPI requires the CNAME Edge Cache service. Activate CNAME Edge Cache, then pay this invoice.',
+      isBase
+        ? 'An active Social Bot Base (or Digital & Course Social Bot Base) plan is required before activating this service.'
+        : 'Site CAPI requires the CNAME Edge Cache service. Activate CNAME Edge Cache, then pay this invoice.',
       { service_id: payRequirement.service_id, missing: payRequirement.missing },
     );
   }
@@ -1134,6 +1143,147 @@ async function handleTopupInvoice(request, env) {
     pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${stamp}`,
     sig,
     ts: stamp,
+  }, 201);
+}
+
+// ---------- POST /api/invoices/exam-wallet-topup (Dashboard JWT -> unpaid invoice) ----------
+
+const EXAM_WALLET_MIN_USD = 1;
+const EXAM_WALLET_MAX_USD = 500;
+
+async function handleCreateExamWalletTopupInvoice(request, env) {
+  const session = await requireDashboardSession(request, env);
+  if (session.error) return session.error;
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const brandCode = String(body.value.brand_unique_code || body.value.brand_code || body.value.brand || '').trim();
+  if (!brandCode) {
+    return jsonError(400, 'missing_brand_code', 'Select a brand before creating an Exam Credits top-up invoice.');
+  }
+  const rawUsd = Number(body.value.amount_usd ?? body.value.amount ?? 0);
+  if (!Number.isFinite(rawUsd) || rawUsd < EXAM_WALLET_MIN_USD || rawUsd > EXAM_WALLET_MAX_USD) {
+    return jsonError(
+      400,
+      'invalid_amount',
+      `Exam credit top-up amount must be between $${EXAM_WALLET_MIN_USD} and $${EXAM_WALLET_MAX_USD}.`,
+    );
+  }
+  const amountUsd = roundMoney(rawUsd);
+  const stub = billingStub(env, session.clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+
+  const invoice = buildPendingInvoice({
+    clientId: session.clientId,
+    kind: 'exam_wallet_topup',
+    items: [{
+      service_id: 'exam_wallet_topup',
+      name: `Exam Credits Top-Up ($${amountUsd.toFixed(2)})`,
+      price: amountUsd,
+      price_usd: amountUsd,
+      price_bdt: usdToBdt(amountUsd),
+      currency: 'USD',
+      days: 0,
+    }],
+    amount: amountUsd,
+    currency: 'USD',
+    meta: {
+      kind: 'exam_wallet_topup',
+      exam_wallet: true,
+      brand_unique_code: brandCode,
+      amount_usd: amountUsd,
+    },
+  });
+  const created = await stub.createInvoice(invoice);
+  if (!created.ok) return jsonError(503, created.error, 'The Exam Credits top-up invoice could not be stored.');
+  await rememberInvoice(env, created.invoice || invoice);
+  const ts = currentTimestamp();
+  const sig = await signBillingLink({
+    clientId: session.clientId,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts,
+  }, env.HMAC_SECRET);
+  return jsonResponse({
+    ok: true,
+    invoice: created.invoice || invoice,
+    invoice_no: invoice.invoice_no,
+    amount_usd: amountUsd,
+    amount: invoice.amount,
+    currency: invoice.currency,
+    pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
+    cancel_url: `/api/invoices/${encodeURIComponent(invoice.invoice_no)}/cancel?sig=${sig}&ts=${ts}`,
+    sig,
+    ts,
+  }, 201);
+}
+
+// ---------- POST /api/invoices/live-topup (Dashboard JWT -> unpaid Live Credits invoice) ----------
+
+async function handleCreateLiveTopupInvoice(request, env) {
+  const session = await requireDashboardSession(request, env);
+  if (session.error) return session.error;
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  if (!env?.HMAC_SECRET) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const brandCode = String(body.value.brand_unique_code || body.value.brand_code || body.value.brand || '').trim();
+  if (!brandCode) {
+    return jsonError(400, 'missing_brand_code', 'Select a brand before topping up Live Class credits.');
+  }
+  const packageId = String(body.value.package_id || 'live-120').trim().toLowerCase();
+  const [packages, { pricing }] = await Promise.all([readTopupPackages(env), readPricing(env)]);
+  const pack = findTopupPackage(packages, 'live', packageId);
+  if (!pack) {
+    return jsonError(400, 'unknown_package', 'Selected Live Class credit package does not exist.');
+  }
+  const stub = billingStub(env, session.clientId);
+  if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
+
+  const invoice = buildPendingInvoice({
+    clientId: session.clientId,
+    kind: 'edtech_topup',
+    items: [{
+      service_id: 'edtech-live-topup',
+      name: pack.name,
+      price: pack.price,
+      price_usd: pack.price,
+      price_bdt: usdToBdt(pack.price),
+      currency: pricing.currency,
+      days: 0,
+    }],
+    amount: pack.price,
+    currency: 'USD',
+    meta: {
+      brand_unique_code: brandCode,
+      kind: 'live',
+      minutes: pack.minutes,
+      package_id: pack.id,
+      package_name: pack.name,
+    },
+  });
+  const created = await stub.createInvoice(invoice);
+  if (!created.ok) return jsonError(503, created.error, 'The Live Class top-up invoice could not be stored.');
+  await rememberInvoice(env, created.invoice || invoice);
+  const ts = currentTimestamp();
+  const sig = await signBillingLink({
+    clientId: session.clientId,
+    invoiceNo: invoice.invoice_no,
+    amount: invoice.amount,
+    ts,
+  }, env.HMAC_SECRET);
+  return jsonResponse({
+    ok: true,
+    invoice: created.invoice || invoice,
+    invoice_no: invoice.invoice_no,
+    amount: invoice.amount,
+    currency: invoice.currency,
+    minutes: pack.minutes,
+    pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
+    cancel_url: `/api/invoices/${encodeURIComponent(invoice.invoice_no)}/cancel?sig=${sig}&ts=${ts}`,
+    sig,
+    ts,
   }, 201);
 }
 
@@ -1362,12 +1512,25 @@ async function handleStartPaymentSession(request, env) {
 
   const now = Date.now();
   let result = { ok: false, error: 'session_failed' };
-  for (let attempt = 0; attempt < 16; attempt += 1) {
+  const candidateCents = EMAIL_METHODS.includes(method)
+    ? (() => {
+      const pool = Array.from({ length: 99 }, (_, i) => i + 1);
+      const rand = new Uint8Array(pool.length);
+      crypto.getRandomValues(rand);
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = rand[i] % (i + 1);
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      return pool;
+    })()
+    : [0];
+  for (const cents of candidateCents) {
     const built = buildPaymentSession({
       invoice,
       method,
       senderPhone: body.value.sender_phone || body.value.senderPhone || '',
       now,
+      cents,
     });
     if (!built.ok) {
       return jsonError(400, built.error, 'The payment session could not be created.');
@@ -1843,6 +2006,10 @@ export async function handleRequest(request, env = {}) {
     response = await handleListInvoices(request, env);
   } else if (method === 'POST' && path === '/api/invoices') {
     response = await handleCreateInvoice(request, env);
+  } else if (method === 'POST' && path === '/api/invoices/exam-wallet-topup') {
+    response = await handleCreateExamWalletTopupInvoice(request, env);
+  } else if (method === 'POST' && path === '/api/invoices/live-topup') {
+    response = await handleCreateLiveTopupInvoice(request, env);
   } else if (method === 'POST' && path === '/api/topup/invoices') {
     response = await handleTopupInvoice(request, env);
   } else if (method === 'POST' && path === '/api/pay/sessions') {

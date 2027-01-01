@@ -19,6 +19,7 @@ const CATALOGUE = {
     { id: 'capi', name: 'Site CAPI (legacy id)', price: 2, available: true },
     { id: 'site_capi', name: 'Site CAPI', price: 2, available: true },
     { id: 'social_capi', name: 'Social CAPI', price: 2, available: true },
+    { id: 'social_bot_base', name: 'Social Bot Base', price: 4, available: true },
   ],
 };
 
@@ -47,9 +48,11 @@ test('checkServiceRequirements enforces the CNAME rule for Site CAPI only', () =
   // Already-active CNAME satisfies the rule.
   assert.equal(checkServiceRequirements(['capi'], ['custom-domain']).ok, true);
   assert.equal(checkServiceRequirements(['site_capi'], ['cname_edge_cache']).ok, true);
-  // Social CAPI has no requirement at all.
-  assert.equal(checkServiceRequirements(['social_capi'], []).ok, true);
-  assert.equal(checkServiceRequirements(['social_capi', 'capi'], []).error, 'cname_required');
+  // Social CAPI never needs CNAME, but requires an active Base Plan.
+  assert.equal(checkServiceRequirements(['social_capi'], []).error, 'base_plan_required');
+  assert.equal(checkServiceRequirements(['social_capi'], ['social_bot_base']).ok, true);
+  assert.equal(checkServiceRequirements(['social_capi'], ['digital_social_base']).ok, true);
+  assert.equal(checkServiceRequirements(['social_capi', 'capi'], ['social_bot_base']).error, 'cname_required');
   // Nothing requested -> nothing to enforce.
   assert.equal(checkServiceRequirements([], []).ok, true);
 });
@@ -89,8 +92,18 @@ test('buying Site CAPI with the CNAME edge cache (either id) succeeds', async ()
   }
 });
 
-test('buying Social CAPI never needs a CNAME', async () => {
-  const response = await handleRequest(invoiceRequest(['social_capi']), makeCapiEnv());
+test('buying Social CAPI never needs a CNAME, only an active Base Plan', async () => {
+  const blocked = await handleRequest(invoiceRequest(['social_capi']), makeCapiEnv());
+  assert.equal(blocked.status, 403);
+  assert.equal((await blocked.json()).error, 'base_plan_required');
+
+  const env = makeCapiEnv();
+  const stub = env.CLIENT_BILLING_OBJECT.get(CLIENT_ID);
+  stub.state().services.social_bot_base = {
+    status: 'on',
+    expires_at: new Date(Date.now() + 10 * 86400000).toISOString(),
+  };
+  const response = await handleRequest(invoiceRequest(['social_capi']), env);
   assert.equal(response.status, 201);
   assert.equal((await response.json()).ok, true);
 });

@@ -31,6 +31,8 @@ import {
 import {
   billingUrl,
   cancelBillingInvoice,
+  createExamWalletTopupInvoice,
+  createLiveTopupInvoice,
   createServiceInvoice,
   fetchBillingInvoices,
   fetchBillingPricing,
@@ -97,8 +99,8 @@ const SERVICE_COPY = {
     en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support',
   },
   social_capi: {
-    bn: '100,000 events / 30 days — paid purchase event server-side পাঠায় (CNAME লাগে না)',
-    en: '100,000 events / 30 days — sends paid purchase events server-side (no CNAME required)',
+    bn: 'সক্রিয় Social Bot Automation আবশ্যক · আপনার active AI reply credits-এর সাথেই অন্তর্ভুক্ত',
+    en: 'Requires active Social Bot Automation · Included with your active AI reply credits',
   },
   extra_channel: {
     bn: 'FB বা IG-এর অতিরিক্ত channel',
@@ -261,12 +263,14 @@ export default function ServiceBillingTab({
       return [];
     }
   });
-  const [edTechEstimate, setEdTechEstimate] = useState(null);
+  const [edTechEstimate] = useState(null);
 
   const [billingView, setBillingView] = useState('plans');
   const [invoices, setInvoices] = useState([]);
   const [serviceStates, setServiceStates] = useState([]);
   const [serverPricingMap, setServerPricingMap] = useState({});
+  const [liveClassRate, setLiveClassRate] = useState(null);
+  const [liveTopupPackages, setLiveTopupPackages] = useState(null);
   const [serverCurrency, setServerCurrency] = useState('BDT');
   const [billingSource, setBillingSource] = useState('');
   const [billingLoading, setBillingLoading] = useState(false);
@@ -274,6 +278,10 @@ export default function ServiceBillingTab({
   const [cancellingInvoice, setCancellingInvoice] = useState('');
   const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [renewingServiceId, setRenewingServiceId] = useState('');
+  const [busyLiveTopup, setBusyLiveTopup] = useState(false);
+  const [examTopupAmount, setExamTopupAmount] = useState(10);
+  const [busyExamTopup, setBusyExamTopup] = useState(false);
+  const [lastTopupLink, setLastTopupLink] = useState(null);
 
   // Global coupon box (`platform:billing-settings`). OFF = input is never rendered.
   const [showCouponBox, setShowCouponBox] = useState(false);
@@ -323,6 +331,10 @@ export default function ServiceBillingTab({
           || (data.show_influencer_coupons === undefined && data.show_admin_coupons === undefined && data.show_coupon_box === true);
         setShowCouponBox(anyCouponOn);
         setEdtechStreamEnabled(data.edtech_stream_enabled === true);
+        if (data.live_class_rate) setLiveClassRate(data.live_class_rate);
+        if (Array.isArray(data.topup?.live) && data.topup.live.length > 0) {
+          setLiveTopupPackages(data.topup.live);
+        }
         if (data.currency) setServerCurrency(String(data.currency).toUpperCase());
         if (data.source) setBillingSource(String(data.source));
         if (Array.isArray(data.services)) {
@@ -417,13 +429,25 @@ export default function ServiceBillingTab({
     return serviceStates;
   }, [activeBrandId, serviceStates]);
 
-  // Show real active or previously purchased/expiring subscriptions from GET /api/services.
+  // Show real active, paused, or previously purchased/expiring subscriptions from GET /api/services.
   const myServices = useMemo(
-    () => scopedServiceStates.filter((svc) => svc?.status === 'on' || Boolean(svc?.invoice_no) || svc?.warning === true),
+    () => scopedServiceStates.filter((svc) => (
+      svc?.status === 'on'
+      || svc?.status === 'paused'
+      || svc?.state === 'paused'
+      || Boolean(svc?.invoice_no)
+      || svc?.warning === true
+    )),
     [scopedServiceStates],
   );
   const expiringServices = useMemo(
     () => myServices.filter((svc) => svc.warning === true),
+    [myServices],
+  );
+  const hasActiveBasePlan = useMemo(
+    () => myServices.some(
+      (svc) => (svc.service_id === 'social_bot_base' || svc.service_id === 'digital_social_base') && svc.status === 'on',
+    ),
     [myServices],
   );
 
@@ -453,7 +477,12 @@ export default function ServiceBillingTab({
     if (renewId) setRenewingServiceId(renewId);
     else setCreatingInvoice(true);
     try {
-      const result = await createServiceInvoice(serviceIds, showCouponBox ? couponCode : '');
+      const brandCode = selectedBrand?.unique_code || selectedBrand?.brand_unique_code || '';
+      const result = await createServiceInvoice(
+        serviceIds,
+        showCouponBox ? couponCode : '',
+        brandCode ? { brand_code: brandCode } : {},
+      );
       if (!result.ok || !result.data?.ok) {
         throw new Error(result.data?.message || 'Unable to create the invoice.');
       }
@@ -466,12 +495,14 @@ export default function ServiceBillingTab({
         setCouponInfo('');
       }
       const payUrl = billingUrl(result.data.pay_url);
+      setLastTopupLink({
+        label: renewId ? `Invoice ${result.data?.invoice?.invoice_no || ''}` : 'Open Invoice Payment Page',
+        url: payUrl,
+      });
       showToast(
         renewId
-          ? `Renewal invoice created for ${renewId}. Opening payment page…`
-          : edTechEstimate
-            ? `Invoice created (${formatBdt(planTotalBdt)} plan; EdTech media quote ${formatBdt(mediaMonthlyBdt)}/mo separate). Opening payment page…`
-            : 'Invoice created. Opening the payment page…',
+          ? `Invoice created for ${renewId}. Opening payment page…`
+          : 'Invoice created. Opening the payment page…',
         'success',
       );
       setBillingView('invoices');
@@ -482,6 +513,62 @@ export default function ServiceBillingTab({
     } finally {
       setCreatingInvoice(false);
       setRenewingServiceId('');
+    }
+  }
+
+  async function handleTopUpLiveCredits(packageId) {
+    const brandCode = selectedBrand?.unique_code || selectedBrand?.brand_unique_code || '';
+    if (!brandCode) {
+      showToast('Select a brand first to top up Live Class credits.', 'error');
+      return;
+    }
+    setBusyLiveTopup(true);
+    try {
+      const result = await createLiveTopupInvoice({ package_id: packageId, brand_code: brandCode });
+      if (!result.ok || !result.data?.ok) {
+        throw new Error(result.data?.message || 'Unable to create Live Class top-up invoice.');
+      }
+      const payUrl = billingUrl(result.data.pay_url);
+      setLastTopupLink({
+        label: `Live Credits (${result.data.minutes || ''} min) — ${result.data.invoice_no || ''}`,
+        url: payUrl,
+      });
+      showToast('Live Class top-up invoice created. Opening payment page…', 'success');
+      setBillingView('invoices');
+      await loadBilling();
+      window.open(payUrl, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      showToast(error?.message || 'Unable to create Live Class top-up invoice.', 'error');
+    } finally {
+      setBusyLiveTopup(false);
+    }
+  }
+
+  async function handleTopUpExamCredits() {
+    const brandCode = selectedBrand?.unique_code || selectedBrand?.brand_unique_code || '';
+    if (!brandCode) {
+      showToast('Select a brand first to top up Exam Credits.', 'error');
+      return;
+    }
+    setBusyExamTopup(true);
+    try {
+      const result = await createExamWalletTopupInvoice({ amount_usd: Number(examTopupAmount), brand_code: brandCode });
+      if (!result.ok || !result.data?.ok) {
+        throw new Error(result.data?.message || 'Unable to create Exam Credits top-up invoice.');
+      }
+      const payUrl = billingUrl(result.data.pay_url);
+      setLastTopupLink({
+        label: `Exam Credits ($${Number(examTopupAmount).toFixed(2)}) — ${result.data.invoice_no || ''}`,
+        url: payUrl,
+      });
+      showToast('Exam Credits top-up invoice created. Opening payment page…', 'success');
+      setBillingView('invoices');
+      await loadBilling();
+      window.open(payUrl, '_blank', 'noopener,noreferrer');
+    } catch (error) {
+      showToast(error?.message || 'Unable to create Exam Credits top-up invoice.', 'error');
+    } finally {
+      setBusyExamTopup(false);
     }
   }
 
@@ -681,12 +768,28 @@ export default function ServiceBillingTab({
           <div>
             <strong className="text-amber-300">Service expiry warning:</strong>{' '}
             {expiringServices.map((service) => (
-              service.status === 'on'
-                ? `${service.name} expires in ${service.days_left} day(s)`
-                : `${service.name} has expired`
+              service.status === 'paused' || service.state === 'paused'
+                ? `${service.name} is paused (${service.days_left || 0}d preserved — renew Social Bot Base to resume)`
+                : service.status === 'on'
+                  ? `${service.name} expires in ${service.days_left} day(s)`
+                  : `${service.name} has expired`
             )).join(' · ')}
             {' '}— click Renew below to keep it active.
           </div>
+        </div>
+      )}
+
+      {lastTopupLink && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200">
+          <span>Invoice ready: <strong>{lastTopupLink.label}</strong></span>
+          <a
+            href={lastTopupLink.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-lg bg-sky-400 px-3 py-1 font-bold text-slate-950 transition hover:bg-sky-300"
+          >
+            Open Payment Page
+          </a>
         </div>
       )}
 
@@ -734,23 +837,29 @@ export default function ServiceBillingTab({
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {myServices.map((svc) => {
+                  const isPaused = svc.status === 'paused' || svc.state === 'paused';
                   const isActive = svc.status === 'on';
                   const isWarn = svc.warning === true;
-                  const statusTone = !isActive
-                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
-                    : isWarn
-                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                      : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300';
-                  const badgeLabel = !isActive
-                    ? 'Expired'
-                    : isWarn
-                      ? `${svc.days_left}d left`
-                      : `Active · ${svc.days_left}d`;
+                  const statusTone = isPaused
+                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                    : !isActive
+                      ? 'border-rose-500/35 bg-rose-500/10 text-rose-300'
+                      : isWarn
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300';
+                  const badgeLabel = isPaused
+                    ? `Paused · ${svc.days_left || 0}d saved`
+                    : !isActive
+                      ? 'Expired'
+                      : isWarn
+                        ? `${svc.days_left}d left`
+                        : `Active · ${svc.days_left}d`;
+                  const needsBaseRenew = (svc.service_id === 'extra_channel' || svc.service_id === 'social_capi') && !hasActiveBasePlan;
                   return (
                     <div
                       key={svc.service_id}
                       className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 ${
-                        isWarn
+                        isPaused || isWarn
                           ? 'border-amber-500/40 bg-amber-950/15'
                           : 'border-slate-800 bg-slate-950/65'
                       }`}
@@ -761,7 +870,7 @@ export default function ServiceBillingTab({
                             {isActive && !isWarn ? (
                               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                             ) : (
-                              <AlertTriangle className={`h-4 w-4 shrink-0 ${isWarn ? 'text-amber-400' : 'text-rose-400'}`} />
+                              <AlertTriangle className={`h-4 w-4 shrink-0 ${isPaused || isWarn ? 'text-amber-400' : 'text-rose-400'}`} />
                             )}
                             <strong className="truncate text-sm font-bold text-white">
                               {svc.name || svc.service_id}
@@ -772,17 +881,27 @@ export default function ServiceBillingTab({
                           </span>
                         </div>
                         <p className="mt-1.5 text-[11px] text-slate-400">
-                          {isActive ? `Expires ${formatDate(svc.expires_at)}` : 'Renew to restore access'}
+                          {isPaused
+                            ? `Paused — renew Social Bot Base to auto-resume (${svc.days_left || 0} days & connections preserved)`
+                            : isActive
+                              ? `Expires ${formatDate(svc.expires_at)}`
+                              : needsBaseRenew
+                                ? 'Requires active Social Bot Base before renewing'
+                                : 'Renew to restore access'}
                           {svc.invoice_no ? ` · ${svc.invoice_no}` : ''}
                         </p>
                       </div>
                       <button
                         type="button"
-                        disabled={renewingServiceId === svc.service_id}
+                        disabled={renewingServiceId === svc.service_id || (isPaused || needsBaseRenew)}
                         onClick={() => void submitInvoice([svc.service_id], { renewId: svc.service_id })}
-                        className="w-full cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+                        className="w-full cursor-pointer rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {renewingServiceId === svc.service_id ? 'Creating invoice…' : 'Renew'}
+                        {isPaused
+                          ? 'Renew Base Plan to Resume'
+                          : renewingServiceId === svc.service_id
+                            ? 'Creating invoice…'
+                            : 'Renew'}
                       </button>
                     </div>
                   );
@@ -852,8 +971,18 @@ export default function ServiceBillingTab({
                 </div>
               </div>
 
-              {/* Social Section */}
+              {/* Site Section (ABOVE Social Section) */}
               <div className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950/35">
+                <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
+                  <h4 className="m-0 text-sm font-bold text-sky-200">Site Section</h4>
+                </div>
+                <div className="grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
+                  {activeCategoryConfig.siteAddonIds.map((id) => renderBuilderToggleRow(id))}
+                </div>
+              </div>
+
+              {/* Social Section (BELOW Site Section) */}
+              <div className="mt-4 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/35">
                 <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
                   <h4 className="m-0 text-sm font-bold text-sky-200">Social Section</h4>
                 </div>
@@ -965,16 +1094,6 @@ export default function ServiceBillingTab({
                   </div>
                 </div>
               </div>
-
-              {/* Site Section */}
-              <div className="mt-4 overflow-hidden rounded-xl border border-slate-800 bg-slate-950/35">
-                <div className="border-b border-slate-800 bg-slate-900/90 px-4 py-2.5">
-                  <h4 className="m-0 text-sm font-bold text-sky-200">Site Section</h4>
-                </div>
-                <div className="grid grid-cols-1 gap-3 p-3.5 sm:grid-cols-2">
-                  {activeCategoryConfig.siteAddonIds.map((id) => renderBuilderToggleRow(id))}
-                </div>
-              </div>
             </div>
 
             {/* Right: Sticky Order Summary Panel */}
@@ -985,24 +1104,17 @@ export default function ServiceBillingTab({
               </p>
               <h3 className="m-0 mt-1 text-lg font-extrabold text-white">Order Summary</h3>
               <p className="mt-0.5 text-xs text-slate-400">
-                {selectedServiceItems.length} service{selectedServiceItems.length === 1 ? '' : 's'}
-                {edTechEstimate ? ' + EdTech Media Quote' : ''} · 30-day cycle
+                {selectedServiceItems.length} service{selectedServiceItems.length === 1 ? '' : 's'} · 30-day cycle
               </p>
 
               <div className="my-4 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-400">Estimated Total</span>
-                  <span className="text-xs font-semibold text-sky-300">{formatUsd(combinedUsd)} / 30d</span>
+                  <span className="text-xs font-medium text-slate-400">Plan Total</span>
+                  <span className="text-xs font-semibold text-sky-300">{formatUsd(planTotalUsd)} / 30d</span>
                 </div>
                 <div className="mt-1 text-3xl font-black tracking-tight text-white">
-                  {formatBdt(combinedBdt)}
+                  {formatBdt(planTotalBdt)}
                 </div>
-                {edTechEstimate && (
-                  <p className="mt-2 border-t border-slate-800/80 pt-2 text-[11px] leading-relaxed text-slate-400">
-                    Plan invoice: <strong className="text-slate-200">{formatBdt(planTotalBdt)}</strong> ({formatUsd(planTotalUsd)})
-                    {' · '}EdTech media quote: <strong className="text-slate-200">{formatBdt(mediaMonthlyBdt)}</strong> ({formatUsd(mediaMonthlyUsd)})/mo
-                  </p>
-                )}
               </div>
 
               {/* Selected line items */}
@@ -1020,24 +1132,6 @@ export default function ServiceBillingTab({
                     </span>
                   </div>
                 ))}
-                {edTechEstimate && (
-                  <div className="flex items-start justify-between gap-3 py-2.5 text-xs">
-                    <div className="min-w-0">
-                      <span className="block font-medium text-slate-200">EdTech Video &amp; Live Quote</span>
-                      <button
-                        type="button"
-                        onClick={() => setEdTechEstimate(null)}
-                        className="mt-0.5 cursor-pointer text-[11px] font-semibold text-rose-400 hover:underline"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    <span className="shrink-0 text-right font-semibold">
-                      <span className="block text-white">{formatBdt(mediaMonthlyBdt)}</span>
-                      <span className="block text-[10px] font-normal text-slate-400">{formatUsd(mediaMonthlyUsd)}</span>
-                    </span>
-                  </div>
-                )}
               </div>
 
               {/* Optional server-gated coupon box */}
@@ -1125,18 +1219,45 @@ export default function ServiceBillingTab({
                 </div>
               ))}
             </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-3.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-300">Top up Exam Credits:</span>
+                {[5, 10, 25, 50].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setExamTopupAmount(amt)}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-bold transition ${
+                      Number(examTopupAmount) === amt
+                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    ${amt}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={busyExamTopup}
+                onClick={() => void handleTopUpExamCredits()}
+                className="cursor-pointer rounded-lg bg-cyan-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busyExamTopup ? 'Creating invoice…' : `Top Up Exam Credits ($${Number(examTopupAmount).toFixed(0)})`}
+              </button>
+            </div>
           </section>
 
           <EdTechMediaPricing
             variant="billing"
             streamEnabled={edtechStreamEnabled}
-            onSelectEstimate={(estimate) => {
-              setEdTechEstimate(estimate);
-              showToast(
-                `EdTech Media estimate added: ${formatBdt(estimate.totalClientBdt)}/mo ($${estimate.totalClientUsd.toFixed(2)})`,
-                'success',
-              );
-            }}
+            storagePricingMap={serverPricingMap}
+            liveRate={liveClassRate}
+            livePackages={liveTopupPackages}
+            busyStorageId={renewingServiceId}
+            busyLiveTopup={busyLiveTopup}
+            onBuyStorage={(planId) => void submitInvoice([planId], { renewId: planId })}
+            onTopUpLive={(packId) => void handleTopUpLiveCredits(packId)}
           />
         </>
       ) : (

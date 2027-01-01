@@ -122,6 +122,23 @@ export async function startPaymentSession(kv, session, now = Date.now()) {
   }
   const results = await Promise.all(writes);
   if (results.some((entry) => entry !== true)) return { ok: false, error: 'storage_failed' };
+
+  // Optimistic post-write lock verification prevents two concurrent requests that both
+  // observed an empty lock from overwriting each other's unique amount or phone slot.
+  const lockKey = stored.method === 'nagad'
+    ? paymentPhoneLockKey('nagad', stored.sender_phone)
+    : paymentAmountLockKey(stored.method, stored.amount);
+  const confirmedLock = await readPaymentJson(kv, lockKey);
+  if (confirmedLock && confirmedLock.session_id && confirmedLock.session_id !== stored.session_id) {
+    await Promise.all([
+      deletePaymentKey(kv, paymentSessionKey(stored.session_id)),
+      deletePaymentKey(kv, paymentInvoiceIndexKey(stored.invoice_no)),
+    ]);
+    return {
+      ok: false,
+      error: stored.method === 'nagad' ? 'phone_locked' : 'amount_collision',
+    };
+  }
   return { ok: true, session: stored };
 }
 

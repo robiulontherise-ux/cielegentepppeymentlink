@@ -40,7 +40,7 @@ function getBrandKey(clientId, brandId) {
   return `${BRAND_PREFIX}${clientId}:${brandId}`;
 }
 
-const CUSTOM_DOMAIN_LOCK_MESSAGE = 'Disconnect the custom domain in My Site → Custom Domain before changing the primary URL or deleting this brand.';
+const CUSTOM_DOMAIN_LOCK_MESSAGE = 'Disconnect the custom domain in My Site → Custom Domain before changing the primary URL.';
 
 function getBrandRequestKey(clientId, requestId) {
   return `${BRAND_REQUEST_PREFIX}${clientId}:${requestId}`;
@@ -396,58 +396,20 @@ async function deleteLogoQuietly(env, logoKey) {
   await env.BRAND_LOGOS.delete(logoKey).catch(() => {});
 }
 
-async function deleteBrandRequest(env, clientId, requestId) {
-  if (!env.BRAND_KV || !isUuid(requestId)) return json({ message: 'Brand request not found.' }, 404);
-  const key = getBrandRequestKey(clientId, requestId);
-  const current = await env.BRAND_KV.get(key, 'json');
-  if (!current || current.client_id !== clientId) return json({ message: 'Brand request not found.' }, 404);
-  if (current.status === 'processing') {
-    return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
-  }
-  if (current.status !== 'failed' && current.id) {
-    return json({ message: 'This brand has finished creating. Delete the Brand instead.' }, 409);
-  }
-  // Intentional: KV-only delete (+ optional R2 logo cleanup). Never run destructive Neon SQL here.
-  await env.BRAND_KV.delete(key);
-  await deleteLogoQuietly(env, current.logo_key);
-  return json({ ok: true, deleted_request_id: requestId });
+async function deleteBrandRequest() {
+  return json({
+    ok: false,
+    error: 'delete_disabled',
+    message: 'Brands cannot be deleted; you can update brand details anytime.',
+  }, 403);
 }
 
-async function deleteBrand(env, clientId, brandId) {
-  if (!env.BRAND_KV || !isUuid(brandId)) return json({ message: 'Brand not found.' }, 404);
-  const key = getBrandKey(clientId, brandId);
-  const current = await env.BRAND_KV.get(key, 'json');
-  if (current && current.client_id === clientId) {
-    if (current.status === 'processing') {
-      return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
-    }
-    const connectedDomain = await getConnectedCustomDomain(env, clientId, brandId, current);
-    if (connectedDomain) {
-      return json({
-        message: CUSTOM_DOMAIN_LOCK_MESSAGE,
-        code: 'custom_domain_connected',
-        custom_domain: connectedDomain,
-      }, 409);
-    }
-    // Intentional: KV-only delete (+ optional R2 logo cleanup). Never delete Neon rows here.
-    await env.BRAND_KV.delete(key);
-    await deleteLogoQuietly(env, current.logo_key);
-    return json({ ok: true, deleted_id: brandId });
-  }
-  const requestKey = getBrandRequestKey(clientId, brandId);
-  const reqCurrent = await env.BRAND_KV.get(requestKey, 'json');
-  if (!reqCurrent || reqCurrent.client_id !== clientId) {
-    return json({ message: 'Brand not found.' }, 404);
-  }
-  if (reqCurrent.status === 'processing') {
-    return json({ message: 'Wait for Brand creation to finish before deleting.' }, 409);
-  }
-  if (reqCurrent.status !== 'failed') {
-    return json({ message: 'Brand not found.' }, 404);
-  }
-  await env.BRAND_KV.delete(requestKey);
-  await deleteLogoQuietly(env, reqCurrent.logo_key);
-  return json({ ok: true, deleted_id: brandId });
+async function deleteBrand() {
+  return json({
+    ok: false,
+    error: 'delete_disabled',
+    message: 'Brands cannot be deleted; you can update brand details anytime.',
+  }, 403);
 }
 
 async function getLogo(request, env, clientId, brandId) {

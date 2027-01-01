@@ -56,6 +56,7 @@ import {
 } from '../lib/nocodeAdmin';
 import { resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import { showConfirm } from '../../components/my-site/siteBridge';
+import { billingUrl, createExamWalletTopupInvoice } from '../../components/my-section/billingClient';
 
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
 const THUMB_MAX_BYTES = 3 * 1024 * 1024; // 3 MB
@@ -455,6 +456,10 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [examWallet, setExamWallet] = useState<NcExamWallet | null>(null);
   const [loadingExamWallet, setLoadingExamWallet] = useState(false);
   const [showExamLedger, setShowExamLedger] = useState(false);
+  const [showExamTopupPicker, setShowExamTopupPicker] = useState(false);
+  const [examTopupAmountUsd, setExamTopupAmountUsd] = useState<number>(10);
+  const [creatingExamTopup, setCreatingExamTopup] = useState(false);
+  const [examTopupPayUrl, setExamTopupPayUrl] = useState<string>('');
   const [examsNeedsTopup, setExamsNeedsTopup] = useState(false);
   const [examsError, setExamsError] = useState<string | null>(null);
   const [examsSuccess, setExamsSuccess] = useState<string | null>(null);
@@ -3599,15 +3604,89 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         >
                           {showExamLedger ? 'Hide Ledger' : 'Recent Ledger'}
                         </button>
-                        <a
-                          href="/dashboard?section=payment&sub=Service%20%26%20Billing"
-                          className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowExamTopupPicker((prev) => !prev);
+                            setExamTopupPayUrl('');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>Top Up Exam Credits</span>
-                        </a>
+                        </button>
                       </div>
                     </div>
+
+                    {showExamTopupPicker && (
+                      <div className="rounded-xl border border-violet-500/35 bg-violet-950/20 p-3 flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-violet-200 mr-1">Select USD pack:</span>
+                          {[5, 10, 25, 50].map((amt) => (
+                            <button
+                              key={amt}
+                              type="button"
+                              onClick={() => setExamTopupAmountUsd(amt)}
+                              className={`px-2.5 py-1 rounded-md border text-[11px] font-bold cursor-pointer ${
+                                examTopupAmountUsd === amt
+                                  ? 'border-violet-400 bg-violet-500/30 text-white'
+                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+                              }`}
+                            >
+                              ${amt}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={creatingExamTopup}
+                            onClick={async () => {
+                              const brandCode = String(siteRef?.brand_unique_code || siteSettings?.brand_unique_code || '').trim();
+                              if (!brandCode) {
+                                setExamsError('Select or configure a brand before topping up Exam Credits.');
+                                return;
+                              }
+                              setCreatingExamTopup(true);
+                              setExamsError(null);
+                              setExamTopupPayUrl('');
+                              try {
+                                const res = await createExamWalletTopupInvoice({
+                                  amount_usd: examTopupAmountUsd,
+                                  brand_code: brandCode,
+                                });
+                                if (!res.ok || !res.data?.ok || !res.data?.pay_url) {
+                                  setExamsError(res.data?.message || 'Unable to create Exam Credits invoice.');
+                                  return;
+                                }
+                                const url = billingUrl(res.data.pay_url);
+                                setExamTopupPayUrl(url);
+                                setExamsSuccess(`Invoice ${res.data.invoice_no || ''} created for $${examTopupAmountUsd.toFixed(2)}. Complete payment to credit your Exam Wallet.`);
+                              } catch {
+                                setExamsError('Could not reach billing service. Please try again.');
+                              } finally {
+                                setCreatingExamTopup(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {creatingExamTopup && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            <span>{creatingExamTopup ? 'Creating…' : `Create Invoice ($${examTopupAmountUsd})`}</span>
+                          </button>
+                          {examTopupPayUrl && (
+                            <a
+                              href={examTopupPayUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1"
+                            >
+                              <span>Pay Now</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-col">

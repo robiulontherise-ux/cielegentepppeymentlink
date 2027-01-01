@@ -829,7 +829,7 @@ test('Live classroom permissions (all 3 OFF), layout controls, chat rules, moder
       pip_corner: 'top-left',
       pip_x: 14,
       pip_y: 24,
-      pip_width_pct: 30,
+      pip_width_pct: 24,
       panel_position: 'bottom',
     });
 

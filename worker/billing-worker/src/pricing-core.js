@@ -63,19 +63,30 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   edtech_cq_page: 'brand',
 });
 
-// PDF rule (enforced server-side, never in the browser):
-//   `site_capi`  -> server-side events for the client's OWN website, which is served
-//                   through the CNAME edge cache -> requires `cname_edge_cache`.
-//   `social_capi` -> Social section tracking -> NO CNAME requirement (absent below).
+// PDF / Phase 1 dependency rules (enforced server-side, never in the browser):
+//   `site_capi`     -> server-side events for the client's OWN website, served through
+//                      the CNAME edge cache -> requires `cname_edge_cache` (`cname_required`).
+//   `extra_channel` -> additional social channel slot -> requires active Base Plan
+//                      (`social_bot_base` or `digital_social_base`, `base_plan_required`).
+//   `social_capi`   -> Social section tracking -> NO CNAME requirement, requires active
+//                      Base Plan (`social_bot_base` or `digital_social_base`, `base_plan_required`).
+export const BASE_PLAN_IDS = Object.freeze(['social_bot_base', 'digital_social_base']);
+export const PAUSABLE_WITH_BASE_IDS = Object.freeze(['extra_channel']);
+
 export const SERVICE_REQUIREMENTS = Object.freeze({
   site_capi: Object.freeze(['cname_edge_cache']),
+  extra_channel: Object.freeze(['social_bot_base']),
+  social_capi: Object.freeze(['social_bot_base']),
 });
 
 // The dashboard still sells these under their short catalogue ids, so a requirement is
-// satisfied by either spelling: `capi` == Site CAPI, `custom-domain` == CNAME edge cache.
+// satisfied by either spelling: `capi` == Site CAPI, `custom-domain` == CNAME edge cache,
+// and either `social_bot_base` or `digital_social_base` satisfies the Base Plan requirement.
 export const SERVICE_REQUIREMENT_ALIASES = Object.freeze({
   site_capi: Object.freeze(['site_capi', 'capi']),
   cname_edge_cache: Object.freeze(['cname_edge_cache', 'custom-domain']),
+  social_bot_base: Object.freeze(['social_bot_base', 'digital_social_base']),
+  extra_channel: Object.freeze(['extra_channel']),
   social_capi: Object.freeze(['social_capi']),
 });
 
@@ -94,8 +105,9 @@ function idSet(ids) {
 }
 
 // `requestedIds` = services on the invoice being bought/paid, `activeIds` = services the
-// client already has ON and unexpired. Returns `{ ok:false, error:'cname_required' }`
-// when Site CAPI is requested without the CNAME edge cache.
+// client already has ON and unexpired. Returns `{ ok:false, error:'cname_required' }` for
+// Site CAPI without CNAME, or `{ ok:false, error:'base_plan_required' }` for Extra Channel
+// / Social CAPI without an active Social Bot Base / Digital Social Base plan.
 export function checkServiceRequirements(requestedIds = [], activeIds = []) {
   const requested = idSet(requestedIds);
   const active = idSet(activeIds);
@@ -104,13 +116,14 @@ export function checkServiceRequirements(requestedIds = [], activeIds = []) {
     const missing = required.filter((requiredId) => !requirementAliases(requiredId)
       .some((id) => requested.has(id) || active.has(id)));
     if (missing.length) {
-      return { ok: false, error: 'cname_required', service_id: serviceId, missing };
+      const error = missing.includes('social_bot_base') ? 'base_plan_required' : 'cname_required';
+      return { ok: false, error, service_id: serviceId, missing };
     }
   }
   return { ok: true, error: '', service_id: '', missing: [] };
 }
 
-// Services the client currently has ON and not yet expired (input for the CNAME rule).
+// Services the client currently has ON and not yet expired (paused services excluded).
 export function activeServiceIds(services, now = Date.now()) {
   const source = services && typeof services === 'object' ? services : {};
   const out = [];
@@ -121,6 +134,72 @@ export function activeServiceIds(services, now = Date.now()) {
     out.push(serviceId);
   }
   return out;
+}
+
+export function hasActiveBasePlan(services, now = Date.now()) {
+  const active = new Set(activeServiceIds(services, now));
+  return BASE_PLAN_IDS.some((id) => active.has(id));
+}
+
+function pauseBaseDependentServices(services, now = Date.now()) {
+  const paused = [];
+  if (hasActiveBasePlan(services, now)) return paused;
+  const nowIso = new Date(now).toISOString();
+  for (const serviceId of PAUSABLE_WITH_BASE_IDS) {
+    const entry = services[serviceId];
+    if (!entry || entry.status !== 'on') continue;
+    const expiresMs = Date.parse(entry.expires_at || '');
+    if (!Number.isFinite(expiresMs) || expiresMs <= now) continue;
+    const remainingMs = Math.max(expiresMs - now, 0);
+    services[serviceId] = {
+      ...entry,
+      status: 'paused',
+      paused_at: nowIso,
+      remaining_ms: remainingMs,
+      pause_reason: 'base_plan_expired',
+      updated_at: nowIso,
+    };
+    paused.push({
+      service_id: serviceId,
+      status: 'paused',
+      expires_at: entry.expires_at,
+      paused_at: nowIso,
+      remaining_ms: remainingMs,
+      pause_reason: 'base_plan_expired',
+      invoice_no: entry.invoice_no || '',
+    });
+  }
+  return paused;
+}
+
+function resumeBaseDependentServices(services, now = Date.now()) {
+  const resumed = [];
+  if (!hasActiveBasePlan(services, now)) return resumed;
+  const nowIso = new Date(now).toISOString();
+  for (const serviceId of PAUSABLE_WITH_BASE_IDS) {
+    const entry = services[serviceId];
+    if (!entry || entry.status !== 'paused') continue;
+    const remainingMs = Math.max(Number(entry.remaining_ms) || 0, 0);
+    if (remainingMs <= 0) continue;
+    const expiresAt = new Date(now + remainingMs).toISOString();
+    services[serviceId] = {
+      ...entry,
+      status: 'on',
+      expires_at: expiresAt,
+      paused_at: '',
+      remaining_ms: 0,
+      pause_reason: '',
+      updated_at: nowIso,
+    };
+    resumed.push({
+      service_id: serviceId,
+      status: 'on',
+      expires_at: expiresAt,
+      invoice_no: entry.invoice_no || '',
+      resumed: true,
+    });
+  }
+  return resumed;
 }
 
 export const PRICING_KV_KEY = 'platform:pricing';
@@ -158,7 +237,7 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'social_bot_base', name: 'Social Bot Base', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
-  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
+  { id: 'social_capi', name: 'Social CAPI (Requires active Social Bot Automation)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'extra_channel', name: 'Extra Channel', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'site_payment', name: 'Site Payment', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
@@ -169,9 +248,9 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
-  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', available: true, visible: true },
-  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, price_usd: 3.0, price_bdt: 375, currency: 'BDT', category: 'edtech', available: true, visible: true },
-  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, price_usd: 5.0, price_bdt: 625, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
+  { id: 'edtech_r2_storage_10gb', name: 'Recorded Video Upload Storage (10 GB)', price: 2000, price_usd: 16.0, price_bdt: 2000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
+  { id: 'edtech_r2_storage_50gb', name: 'Recorded Video Upload Storage (50 GB)', price: 10000, price_usd: 80.0, price_bdt: 10000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
+  { id: 'edtech_r2_storage_100gb', name: 'Recorded Video Upload Storage (100 GB)', price: 20000, price_usd: 160.0, price_bdt: 20000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
   { id: 'courier', name: 'Courier Automation', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
   { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, available: true, visible: true, global_enabled: true },
@@ -199,6 +278,35 @@ export const DEFAULT_PLATFORM_PRICING = Object.freeze({
   currency: 'BDT',
   services: [...UNIFIED_PLATFORM_SERVICES, ...LEGACY_PLATFORM_SERVICES],
 });
+
+export const DEFAULT_LIVE_CLASS_RATE = Object.freeze({
+  usd_per_participant_min: 0.004,
+  bdt_per_participant_min: 0.5,
+  max_viewers: 5000,
+  max_speakers: 20,
+});
+
+export function normalizeLiveClassRate(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const bdtCandidate = Number(
+    src?.live_class_rate?.bdt_per_participant_min
+    ?? src?.edtech_media?.rates_bdt_per_min?.live_av
+    ?? DEFAULT_LIVE_CLASS_RATE.bdt_per_participant_min,
+  );
+  const bdtRate = Number.isFinite(bdtCandidate) && bdtCandidate > 0
+    ? Math.round(bdtCandidate * 10000) / 10000
+    : DEFAULT_LIVE_CLASS_RATE.bdt_per_participant_min;
+  const usdCandidate = Number(src?.live_class_rate?.usd_per_participant_min);
+  const usdRate = Number.isFinite(usdCandidate) && usdCandidate > 0
+    ? Math.round(usdCandidate * 10000) / 10000
+    : Math.round((bdtRate / USD_TO_BDT) * 10000) / 10000;
+  return {
+    usd_per_participant_min: usdRate,
+    bdt_per_participant_min: bdtRate,
+    max_viewers: DEFAULT_LIVE_CLASS_RATE.max_viewers,
+    max_speakers: DEFAULT_LIVE_CLASS_RATE.max_speakers,
+  };
+}
 
 export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
   video: [
@@ -301,6 +409,7 @@ export function normalizePricing(raw) {
   return {
     currency,
     usd_to_bdt: USD_TO_BDT,
+    live_class_rate: normalizeLiveClassRate(source),
     services: services.length
       ? services
       : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index, currency)),
@@ -410,11 +519,19 @@ export function sanitizeBillingState(raw) {
   if (raw.services && typeof raw.services === 'object') {
     for (const [serviceId, entry] of Object.entries(raw.services)) {
       if (!entry || typeof entry !== 'object' || !SERVICE_ID_RE.test(serviceId)) continue;
+      const rawStatus = String(entry.status || '').toLowerCase();
+      const status = rawStatus === 'on' ? 'on' : (rawStatus === 'paused' ? 'paused' : 'off');
+      const remainingMs = status === 'paused' ? Math.max(Math.trunc(Number(entry.remaining_ms) || 0), 0) : 0;
       services[serviceId] = {
-        status: entry.status === 'on' ? 'on' : 'off',
+        status,
         expires_at: stamp(entry.expires_at, ''),
         invoice_no: text(entry.invoice_no, 128),
         updated_at: stamp(entry.updated_at, ''),
+        ...(status === 'paused' ? {
+          paused_at: stamp(entry.paused_at, ''),
+          remaining_ms: remainingMs,
+          pause_reason: text(entry.pause_reason, 64) || 'base_plan_expired',
+        } : {}),
       };
     }
   }
@@ -444,10 +561,11 @@ export function buildPendingInvoice({
   now = Date.now(),
 } = {}) {
   const invoiceNo = createInvoiceNo(now);
+  const normalizedKind = kind === 'edtech_topup' || kind === 'exam_wallet_topup' ? kind : 'services';
   return {
     invoice_no: invoiceNo,
     client_id: text(clientId, 120),
-    kind: kind === 'edtech_topup' ? 'edtech_topup' : 'services',
+    kind: normalizedKind,
     status: 'pending',
     currency: text(currency, 8).toUpperCase() || 'USD',
     amount: roundMoney(amount),
@@ -532,13 +650,19 @@ export function enablePurchasedServices(state, invoice, now = Date.now()) {
       ? existingExpiry
       : now;
     const expiresAt = new Date(base + days * 24 * 60 * 60 * 1000).toISOString();
-    services[serviceId] = {
+    const enabledEntry = {
       status: 'on',
       expires_at: expiresAt,
       invoice_no: text(invoice.invoice_no, 128),
       updated_at: new Date(now).toISOString(),
     };
+    services[serviceId] = enabledEntry;
     enabled.push({ service_id: serviceId, expires_at: expiresAt });
+  }
+  // Automatically resume paused Extra Channels when a Base Plan is renewed/enabled.
+  const resumed = resumeBaseDependentServices(services, now);
+  for (const entry of resumed) {
+    enabled.push({ service_id: entry.service_id, expires_at: entry.expires_at, resumed: true, invoice_no: entry.invoice_no });
   }
   return { state: { ...current, services }, enabled };
 }
@@ -559,7 +683,8 @@ export function markBillingInvoicePaid(state, invoiceNo, { now = Date.now(), pat
     updated_at: new Date(now).toISOString(),
   };
   const next = { ...current, invoices: { ...current.invoices, [key]: paid } };
-  const enabled = paid.kind === 'edtech_topup' ? { state: next, enabled: [] } : enablePurchasedServices(next, paid, now);
+  const isTopup = paid.kind === 'edtech_topup' || paid.kind === 'exam_wallet_topup';
+  const enabled = isTopup ? { state: next, enabled: [] } : enablePurchasedServices(next, paid, now);
   return {
     ok: true,
     error: '',
@@ -665,6 +790,8 @@ export function expirePendingInvoices(state, now = Date.now()) {
 }
 
 // Only the service whose own 30 days elapsed is switched off.
+// If a Social Bot Base plan expires (leaving no active base), active Extra Channels
+// are paused with their remaining days preserved until the Base plan is renewed.
 export function expireDueServices(state, now = Date.now()) {
   const current = sanitizeBillingState(state);
   const services = { ...current.services };
@@ -676,7 +803,8 @@ export function expireDueServices(state, now = Date.now()) {
     services[serviceId] = { ...entry, status: 'off', updated_at: new Date(now).toISOString() };
     expired.push({ service_id: serviceId, expires_at: entry.expires_at, invoice_no: entry.invoice_no });
   }
-  return { state: { ...current, services }, expired };
+  const paused = pauseBaseDependentServices(services, now);
+  return { state: { ...current, services }, expired, paused };
 }
 
 // 7 / 3 / 1 day reminders. Each stage fires once per service subscription. The
@@ -750,20 +878,36 @@ export const LIFETIME_THRESHOLD_MS = 50 * 365 * 24 * 60 * 60 * 1000;
 export const EXPIRING_SOON_DAYS = 7;
 
 // Standardized expiry state helper:
-// 'active' | 'expiring_soon' (<= 7d) | 'expired' | 'lifetime' | 'disabled'
+// 'active' | 'expiring_soon' (<= 7d) | 'paused' | 'expired' | 'lifetime' | 'disabled'
 export function serviceExpiryState(entry, { globalEnabled = true, now = Date.now() } = {}) {
   if (globalEnabled === false) {
-    return { state: 'disabled', active: false, lifetime: false, days_left: 0, expires_at: '', warning: true };
+    return { state: 'disabled', active: false, paused: false, lifetime: false, days_left: 0, remaining_ms: 0, expires_at: '', warning: true };
   }
   if (!entry || typeof entry !== 'object') {
-    return { state: 'expired', active: false, lifetime: false, days_left: 0, expires_at: '', warning: false };
+    return { state: 'expired', active: false, paused: false, lifetime: false, days_left: 0, remaining_ms: 0, expires_at: '', warning: false };
+  }
+  if (entry.status === 'paused') {
+    const remainingMs = Math.max(Math.trunc(Number(entry.remaining_ms) || 0), 0);
+    const daysLeft = remainingMs > 0 ? Math.ceil(remainingMs / (24 * 60 * 60 * 1000)) : 0;
+    return {
+      state: 'paused',
+      active: false,
+      paused: true,
+      lifetime: false,
+      days_left: daysLeft,
+      remaining_ms: remainingMs,
+      paused_at: String(entry.paused_at || '').trim(),
+      pause_reason: String(entry.pause_reason || 'base_plan_expired').trim(),
+      expires_at: String(entry.expires_at || '').trim(),
+      warning: true,
+    };
   }
   const expiresAt = String(entry.expires_at || '').trim();
   const expiresMs = Date.parse(expiresAt);
   const isOn = entry.status === 'on';
   const isLifetimeFlag = entry.lifetime === true || String(entry.duration_type || '').toLowerCase() === 'lifetime';
   if (isOn && (isLifetimeFlag || (Number.isFinite(expiresMs) && expiresMs - now >= LIFETIME_THRESHOLD_MS))) {
-    return { state: 'lifetime', active: true, lifetime: true, days_left: null, expires_at: expiresAt, warning: false };
+    return { state: 'lifetime', active: true, paused: false, lifetime: true, days_left: null, remaining_ms: 0, expires_at: expiresAt, warning: false };
   }
   if (isOn && Number.isFinite(expiresMs) && expiresMs > now) {
     const daysLeft = Math.ceil((expiresMs - now) / (24 * 60 * 60 * 1000));
@@ -771,21 +915,23 @@ export function serviceExpiryState(entry, { globalEnabled = true, now = Date.now
     return {
       state: expiringSoon ? 'expiring_soon' : 'active',
       active: true,
+      paused: false,
       lifetime: false,
       days_left: daysLeft,
+      remaining_ms: Math.max(expiresMs - now, 0),
       expires_at: expiresAt,
       warning: expiringSoon,
     };
   }
-  return { state: 'expired', active: false, lifetime: false, days_left: 0, expires_at: expiresAt, warning: true };
+  return { state: 'expired', active: false, paused: false, lifetime: false, days_left: 0, remaining_ms: 0, expires_at: expiresAt, warning: true };
 }
 
 export function summarizeServiceStates(services = []) {
-  const summary = { active: 0, expiring_soon: 0, expired: 0, lifetime: 0, disabled: 0, total: 0 };
+  const summary = { active: 0, expiring_soon: 0, paused: 0, expired: 0, lifetime: 0, disabled: 0, total: 0 };
   for (const svc of Array.isArray(services) ? services : []) {
     summary.total += 1;
     const st = String(svc?.state || '').toLowerCase();
-    if (st === 'active' || st === 'expiring_soon' || st === 'expired' || st === 'lifetime' || st === 'disabled') {
+    if (st === 'active' || st === 'expiring_soon' || st === 'paused' || st === 'expired' || st === 'lifetime' || st === 'disabled') {
       summary[st] += 1;
     } else if (svc?.status === 'on') {
       summary.active += 1;
@@ -816,7 +962,8 @@ export function applyManualServiceAction(state, { serviceId = '', action = 'exte
       updated_at: nowIso,
     };
     services[id] = entry;
-    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry } };
+    const extraUpdates = pauseBaseDependentServices(services, now);
+    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry }, extra_updates: extraUpdates };
   }
 
   if (act === 'lifetime') {
@@ -828,7 +975,8 @@ export function applyManualServiceAction(state, { serviceId = '', action = 'exte
       updated_at: nowIso,
     };
     services[id] = entry;
-    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry, lifetime: true } };
+    const extraUpdates = resumeBaseDependentServices(services, now);
+    return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry, lifetime: true }, extra_updates: extraUpdates };
   }
 
   // renew / extend: always extend from future expires_at when currently active.
@@ -844,7 +992,8 @@ export function applyManualServiceAction(state, { serviceId = '', action = 'exte
     updated_at: nowIso,
   };
   services[id] = entry;
-  return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry } };
+  const extraUpdates = resumeBaseDependentServices(services, now);
+  return { ok: true, error: '', state: { ...current, services }, entry: { service_id: id, ...entry }, extra_updates: extraUpdates };
 }
 
 // Dashboard view: which services are ON/OFF and when each one expires.
@@ -872,12 +1021,15 @@ export function publicServiceList(state, pricing, now = Date.now()) {
       price_usd: service.price_usd,
       price_bdt: service.price_bdt,
       global_enabled: globalEnabled,
-      status: exp.active ? 'on' : 'off',
+      status: exp.paused ? 'paused' : (exp.active ? 'on' : 'off'),
       state: exp.state,
+      paused: exp.paused === true,
+      pause_reason: exp.pause_reason || '',
+      remaining_ms: exp.remaining_ms || 0,
       lifetime: exp.lifetime,
       expires_at: exp.active ? exp.expires_at : '',
       days_left: daysLeft,
-      // The dashboard shows a warning banner near expiry (<= 7d), after expiry, or if disabled.
+      // The dashboard shows a warning banner near expiry (<= 7d), when paused, after expiry, or if disabled.
       warning: Boolean(entry) ? exp.warning : (!globalEnabled),
       invoice_no: entry?.invoice_no || '',
     };
@@ -967,12 +1119,18 @@ export async function applyServiceState(kv, clientId, entries = []) {
   for (const entry of entries) {
     const serviceId = String(entry?.service_id || entry?.id || '').trim().toLowerCase();
     if (!serviceId) continue;
-    const status = entry.status === 'on' ? 'on' : 'off';
+    const rawStatus = String(entry.status || '').toLowerCase();
+    const status = rawStatus === 'on' ? 'on' : (rawStatus === 'paused' ? 'paused' : 'off');
     state.services[serviceId] = {
       status,
-      expires_at: status === 'on' ? String(entry.expires_at || '') : '',
+      expires_at: status === 'on' ? String(entry.expires_at || '') : (status === 'paused' ? String(entry.expires_at || '') : ''),
       invoice_no: String(entry.invoice_no || ''),
       updated_at: now,
+      ...(status === 'paused' ? {
+        paused_at: String(entry.paused_at || now),
+        remaining_ms: Math.max(Math.trunc(Number(entry.remaining_ms) || 0), 0),
+        pause_reason: String(entry.pause_reason || 'base_plan_expired'),
+      } : {}),
     };
   }
   await kv.put(key, JSON.stringify({ client_id: clientId, services: state.services, updated_at: now }));

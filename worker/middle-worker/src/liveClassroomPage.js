@@ -242,7 +242,7 @@ const ROOM_STYLE = `
     align-items: center;
     justify-content: center;
     transform: translate(-50%, -50%);
-    min-width: 72px;
+    min-width: 28px;
     max-width: 44%;
     touch-action: none;
     user-select: none;
@@ -513,6 +513,21 @@ const ROOM_STYLE = `
   }
   .lobby h2 { margin: 0 0 8px; font-size: 1.25rem; color: #f8fafc; }
   .lobby p { margin: 0 0 18px; font-size: 0.86rem; color: var(--muted); line-height: 1.6; }
+  .prejoin-field { text-align: left; margin: 0 auto 14px; max-width: 340px; }
+  .prejoin-label { display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 6px; }
+  .prejoin-input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #09101f;
+    color: #f8fafc;
+    font-size: 0.9rem;
+    outline: none;
+  }
+  .prejoin-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.2); }
+  .prejoin-hint { font-size: 0.71rem; color: var(--muted); margin-top: 5px; }
+  .prejoin-err { font-size: 0.74rem; color: #fda4af; margin-top: 5px; min-height: 16px; }
   .controls {
     display: flex;
     align-items: center;
@@ -621,6 +636,8 @@ const ROOM_SCRIPT = `
 
   var joinBtn = document.getElementById('btn-join');
   var lobbyJoinBtn = document.getElementById('btn-lobby-join');
+  var prejoinNameInput = document.getElementById('prejoin-display-name');
+  var prejoinNameErr = document.getElementById('prejoin-name-error');
   var leaveBtn = document.getElementById('btn-leave');
   var micBtn = document.getElementById('btn-mic');
   var camBtn = document.getElementById('btn-cam');
@@ -632,6 +649,7 @@ const ROOM_SCRIPT = `
   var isHost = currentRole === 'host';
   var canPublish = currentRole === 'host' || currentRole === 'speaker';
   var currentAuthToken = cfg.authToken || '';
+  var currentDisplayName = '';
   var permissions = Object.assign({ allow_self_unmute: false, allow_hand_raise: true, allow_chat: true }, cfg.permissions || {});
   var layout = Object.assign({
     solo_mode: 'rounded',
@@ -640,7 +658,7 @@ const ROOM_SCRIPT = `
     pip_corner: 'bottom-right',
     pip_x: 86,
     pip_y: 80,
-    pip_width_pct: 20,
+    pip_width_pct: 16,
     panel_position: 'right'
   }, cfg.layout || {});
   var hostParticipantId = String(cfg.hostParticipantId || '');
@@ -690,6 +708,43 @@ const ROOM_SCRIPT = `
     return Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
   }
 
+  function validateDisplayName(raw) {
+    var str = String(raw || '');
+    if (/[\\x00-\\x1F\\x7F]/.test(str)) {
+      return { ok: false, message: 'Display name cannot contain control characters.' };
+    }
+    var cleaned = str.replace(/[<>]/g, '').replace(/\\s+/g, ' ').trim();
+    if (!cleaned) {
+      return { ok: false, message: 'Please enter your display name to join.' };
+    }
+    if (cleaned.length > 40) {
+      return { ok: false, message: 'Display name must be 40 characters or fewer.' };
+    }
+    if (cleaned.indexOf('@') >= 0 || /[^\\s@]+@[^\\s@]+\\.[^\\s@]+/.test(cleaned)) {
+      return { ok: false, message: 'Email addresses are not allowed as display names.' };
+    }
+    if (/^(?:tg[:_-]?)?-?\\d{5,}$/i.test(cleaned)) {
+      return { ok: false, message: 'Numeric IDs are not allowed as display names.' };
+    }
+    return { ok: true, value: cleaned };
+  }
+
+  function resolveValidatedDisplayName(focusIfInvalid) {
+    var raw = prejoinNameInput ? prejoinNameInput.value : currentDisplayName;
+    var check = validateDisplayName(raw);
+    if (!check.ok) {
+      if (prejoinNameErr) prejoinNameErr.textContent = check.message;
+      if (focusIfInvalid && prejoinNameInput) {
+        try { prejoinNameInput.focus(); } catch (e) {}
+      }
+      return '';
+    }
+    if (prejoinNameErr) prejoinNameErr.textContent = '';
+    currentDisplayName = check.value;
+    if (prejoinNameInput && prejoinNameInput.value !== check.value) prejoinNameInput.value = check.value;
+    return check.value;
+  }
+
   function resolveTeacherOverlayParticipant() {
     if (!meeting) return null;
     if (isHost && meeting.self) {
@@ -725,7 +780,7 @@ const ROOM_SCRIPT = `
 
     var pipX = clampNum(layout.pip_x, 0, 100, 86);
     var pipY = clampNum(layout.pip_y, 0, 100, 80);
-    var pipW = clampNum(layout.pip_width_pct, 12, 40, 20);
+    var pipW = clampNum(layout.pip_width_pct, 5, 40, 16);
 
     if (pipOverlay) {
       pipOverlay.className = 'pip-overlay pip-shape-' + (layout.pip_shape || 'circle')
@@ -851,7 +906,7 @@ const ROOM_SCRIPT = `
         info.className = 'person-info';
         var nm = document.createElement('div');
         nm.className = 'person-name';
-        nm.textContent = '#' + item.position + ' ' + (item.name || 'Student');
+        nm.textContent = '#' + item.position + ' ' + (item.display_name || item.name || 'Student');
         var meta = document.createElement('div');
         meta.className = 'person-meta';
         meta.textContent = 'Raised hand · ' + item.role;
@@ -891,7 +946,7 @@ const ROOM_SCRIPT = `
       info.className = 'person-info';
       var nm = document.createElement('div');
       nm.className = 'person-name';
-      nm.textContent = (p.name || 'Participant') + (p.participant_id === cfg.participantId ? ' (You)' : '');
+      nm.textContent = (p.display_name || p.name || 'Participant') + (p.participant_id === cfg.participantId ? ' (You)' : '');
       var meta = document.createElement('div');
       meta.className = 'person-meta';
       var tags = [p.role];
@@ -965,7 +1020,7 @@ const ROOM_SCRIPT = `
       head.className = 'chat-head';
       var author = document.createElement('span');
       author.className = 'chat-author';
-      author.textContent = (m.name || 'Member') + (m.is_notice ? ' (Notice)' : (m.role === 'host' ? ' (Teacher)' : ''));
+      author.textContent = (m.display_name || m.name || 'Member') + (m.is_notice ? ' (Notice)' : (m.role === 'host' ? ' (Teacher)' : ''));
       var time = document.createElement('span');
       try {
         var dt = new Date(m.created_at);
@@ -1105,7 +1160,7 @@ const ROOM_SCRIPT = `
     var id = isSelf ? '__self__' : String(p.id || p.customParticipantId || 'remote');
     var preset = String(p.presetName || '').toLowerCase();
     var looksHost = isSelf ? isHost : preset.indexOf('host') >= 0;
-    var entry = getOrCreateTile(id, p.name || cfg.participantName || 'Participant', isSelf, looksHost);
+    var entry = getOrCreateTile(id, isSelf ? (currentDisplayName || 'You') : (p.name || 'Participant'), isSelf, looksHost);
     attachVideo(entry, p.videoTrack || null, Boolean(p.videoEnabled && p.videoTrack));
     entry.micEl.textContent = p.audioEnabled ? 'Mic on' : 'Mic off';
     entry.micEl.className = p.audioEnabled ? 'tile-mic' : 'tile-mic muted';
@@ -1240,7 +1295,9 @@ const ROOM_SCRIPT = `
 
   function sendPing(eventName, useBeacon) {
     if (!cfg.pingUrl) return;
-    var payload = JSON.stringify({ event: eventName });
+    var payloadObj = { event: eventName };
+    if (currentDisplayName) payloadObj.display_name = currentDisplayName;
+    var payload = JSON.stringify(payloadObj);
     if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       try {
         var blob = new Blob([payload], { type: 'application/json' });
@@ -1344,6 +1401,11 @@ const ROOM_SCRIPT = `
 
   async function joinRoom() {
     if (joined || joining) return;
+    var validName = resolveValidatedDisplayName(true);
+    if (!validName) {
+      showBanner('warn', 'Please enter a valid display name (max 40 chars, no email or numeric ID) before joining.');
+      return;
+    }
     if (!cfg.roomReady || !currentAuthToken) {
       showBanner('error', cfg.mediaError || 'This live classroom is not ready right now. Please try again shortly.');
       return;
@@ -1493,6 +1555,11 @@ const ROOM_SCRIPT = `
   if (chatForm) {
     chatForm.addEventListener('submit', function (e) {
       e.preventDefault();
+      var validName = currentDisplayName || resolveValidatedDisplayName(true);
+      if (!validName) {
+        showBanner('warn', 'Please set your display name before sending chat messages.');
+        return;
+      }
       var txt = (chatInput.value || '').trim();
       if (!txt) return;
       if (!isHost && !permissions.allow_chat) {
@@ -1500,7 +1567,7 @@ const ROOM_SCRIPT = `
         return;
       }
       chatInput.value = '';
-      sendAction({ action: 'send_chat', text: txt });
+      sendAction({ action: 'send_chat', text: txt, display_name: validName });
     });
   }
 
@@ -1542,12 +1609,12 @@ const ROOM_SCRIPT = `
   if (pipSizeSlider) {
     pipSizeSlider.addEventListener('input', function () {
       if (!isHost) return;
-      layout.pip_width_pct = clampNum(pipSizeSlider.value, 12, 40, 20);
+      layout.pip_width_pct = clampNum(pipSizeSlider.value, 5, 40, 16);
       applyLayoutClasses();
     });
     pipSizeSlider.addEventListener('change', function () {
       if (!isHost) return;
-      var w = clampNum(pipSizeSlider.value, 12, 40, 20);
+      var w = clampNum(pipSizeSlider.value, 5, 40, 16);
       layout.pip_width_pct = w;
       sendAction({ action: 'update_layout', pip_width_pct: w });
     });
@@ -1575,7 +1642,7 @@ const ROOM_SCRIPT = `
       try { if (e && e.pointerId !== undefined) pipOverlay.releasePointerCapture(e.pointerId); } catch (err) {}
       applyLayoutClasses();
       if (mode === 'resize') {
-        sendAction({ action: 'update_layout', pip_width_pct: clampNum(layout.pip_width_pct, 12, 40, 20) });
+        sendAction({ action: 'update_layout', pip_width_pct: clampNum(layout.pip_width_pct, 5, 40, 16) });
       } else {
         sendAction({
           action: 'update_layout',
@@ -1593,7 +1660,7 @@ const ROOM_SCRIPT = `
       startY = e.clientY;
       startPipX = clampNum(layout.pip_x, 0, 100, 86);
       startPipY = clampNum(layout.pip_y, 0, 100, 80);
-      startPipW = clampNum(layout.pip_width_pct, 12, 40, 20);
+      startPipW = clampNum(layout.pip_width_pct, 5, 40, 16);
       try { pipOverlay.setPointerCapture(e.pointerId); } catch (err) {}
       e.preventDefault();
       e.stopPropagation();
@@ -1608,7 +1675,7 @@ const ROOM_SCRIPT = `
       var dy = e.clientY - startY;
       if (dragMode === 'resize') {
         var deltaPct = (dx / rect.width) * 100;
-        layout.pip_width_pct = clampNum(startPipW + deltaPct, 12, 40, 20);
+        layout.pip_width_pct = clampNum(startPipW + deltaPct, 5, 40, 16);
       } else {
         layout.pip_x = clampNum(startPipX + (dx / rect.width) * 100, 0, 100, 86);
         layout.pip_y = clampNum(startPipY + (dy / rect.height) * 100, 0, 100, 80);
@@ -1635,6 +1702,27 @@ const ROOM_SCRIPT = `
     showBanner('warn', cfg.queueMessage);
   } else if (cfg.downgraded) {
     showBanner('warn', 'Speaker slots are currently full. You joined as a listener.');
+  }
+
+  if (prejoinNameInput) {
+    var seedCheck = validateDisplayName(cfg.participantName || '');
+    if (seedCheck.ok) {
+      prejoinNameInput.value = seedCheck.value;
+      currentDisplayName = seedCheck.value;
+    } else {
+      prejoinNameInput.value = '';
+      currentDisplayName = '';
+    }
+    prejoinNameInput.addEventListener('input', function () {
+      var chk = validateDisplayName(prejoinNameInput.value);
+      if (prejoinNameErr) prejoinNameErr.textContent = prejoinNameInput.value.trim() && !chk.ok ? chk.message : '';
+    });
+    prejoinNameInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        joinRoom();
+      }
+    });
   }
 
   updateRoleBadge();
@@ -1720,16 +1808,20 @@ export function renderLiveClassroomPage({
     pip_corner: 'bottom-right',
     pip_x: 86,
     pip_y: 80,
-    pip_width_pct: 20,
+    pip_width_pct: 16,
     panel_position: 'right',
     ...(layout && typeof layout === 'object' ? layout : {}),
   };
+  const rawInitName = String(participantName || '').replace(/[\x00-\x1F\x7F<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const safeInitName = (rawInitName && !rawInitName.includes('@') && !/^(?:tg[:_-]?)?-?\d{5,}$/i.test(rawInitName))
+    ? rawInitName
+    : '';
   const config = {
     role: safeRole,
     downgraded: Boolean(downgraded),
     queuePosition: Math.max(0, Number(queuePosition) || 0),
     queueMessage: String(queueMessage || '').slice(0, 300),
-    participantName: String(participantName || 'Participant').slice(0, 120),
+    participantName: safeInitName,
     participantId: String(participantId || '').slice(0, 80),
     hostParticipantId: String(hostParticipantId || '').slice(0, 80),
     authToken: roomReady ? String(authToken || '') : '',
@@ -1787,11 +1879,12 @@ ${safeFavicon ? `<link rel="icon" href="${escapeHtml(safeFavicon)}" />\n<link re
       <span class="toolbar-label">Face Overlay (on Screen Share):</span>
       <button type="button" class="chip-btn sel" data-pip-shape="circle">Circle</button>
       <button type="button" class="chip-btn" data-pip-shape="square">Square</button>
-      <button type="button" class="chip-btn" data-pip-size="small">S</button>
-      <button type="button" class="chip-btn sel" data-pip-size="medium">M</button>
-      <button type="button" class="chip-btn" data-pip-size="large">L</button>
-      <input id="pip-size-slider" class="toolbar-range" type="range" min="12" max="40" step="1" value="${Math.round(Number(normalizedInitLayout.pip_width_pct) || 20)}" aria-label="Face overlay size percentage" />
-      <span id="pip-size-label" class="toolbar-val">${Math.round(Number(normalizedInitLayout.pip_width_pct) || 20)}%</span>
+      <button type="button" class="chip-btn" data-pip-size="xsmall">XS (6%)</button>
+      <button type="button" class="chip-btn" data-pip-size="small">S (10%)</button>
+      <button type="button" class="chip-btn sel" data-pip-size="medium">M (16%)</button>
+      <button type="button" class="chip-btn" data-pip-size="large">L (24%)</button>
+      <input id="pip-size-slider" class="toolbar-range" type="range" min="5" max="40" step="1" value="${Math.round(Number(normalizedInitLayout.pip_width_pct) || 16)}" aria-label="Face overlay size percentage" />
+      <span id="pip-size-label" class="toolbar-val">${Math.round(Number(normalizedInitLayout.pip_width_pct) || 16)}%</span>
       <select id="pip-corner-select" class="toolbar-select" aria-label="Face overlay preset position">
         <option value="bottom-right">Bottom-Right</option>
         <option value="bottom-left">Bottom-Left</option>
@@ -1820,6 +1913,12 @@ ${safeFavicon ? `<link rel="icon" href="${escapeHtml(safeFavicon)}" />\n<link re
         <p>${safeRole === 'listener'
           ? 'You will join with microphone and camera off. Watch, listen, chat, or raise your hand to request to speak.'
           : 'You will join with microphone and camera off by default. Turn them on whenever you are ready.'}</p>
+        <div class="prejoin-field">
+          <label for="prejoin-display-name" class="prejoin-label">Display Name</label>
+          <input id="prejoin-display-name" class="prejoin-input" type="text" maxlength="40" autocomplete="nickname" placeholder="Enter your name (e.g. Rahim)" value="${escapeHtml(safeInitName)}" required />
+          <div class="prejoin-hint">Shown to everyone in the class. Do not enter your email or numeric ID.</div>
+          <div id="prejoin-name-error" class="prejoin-err" role="alert"></div>
+        </div>
         <button id="btn-lobby-join" type="button" class="btn primary">Join Live Class</button>
       </section>
 

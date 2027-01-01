@@ -609,6 +609,104 @@ export function normalizeTeacherJoinRole(value) {
   return TEACHER_JOIN_ROLES.includes(role) ? role : '';
 }
 
+export const DISPLAY_NAME_MAX_LENGTH = 40;
+export const PIP_WIDTH_MIN_PCT = 5;
+export const PIP_WIDTH_MAX_PCT = 40;
+
+const EMAIL_IN_TEXT_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const TELEGRAM_ID_RE = /^(?:tg[:_-]?)?-?\d{5,}$/i;
+const CONTROL_CHAR_RE = /[\x00-\x1F\x7F]/;
+
+export function isUnsafeLiveDisplayName(value) {
+  const s = String(value ?? '').trim();
+  if (!s) return true;
+  if (CONTROL_CHAR_RE.test(String(value ?? ''))) return true;
+  if (s.includes('@') || EMAIL_IN_TEXT_RE.test(s)) return true;
+  if (TELEGRAM_ID_RE.test(s)) return true;
+  return false;
+}
+
+export function escapePlainText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeLiveDisplayName(value, fallback = '') {
+  const raw = String(value ?? '');
+  if (!raw.trim() || CONTROL_CHAR_RE.test(raw)) return fallback;
+  const cleaned = raw
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, DISPLAY_NAME_MAX_LENGTH);
+  if (!cleaned || isUnsafeLiveDisplayName(cleaned)) return fallback;
+  return cleaned;
+}
+
+export function validateLiveDisplayName(value) {
+  const raw = String(value ?? '');
+  if (CONTROL_CHAR_RE.test(raw)) {
+    return {
+      ok: false,
+      error: 'invalid_display_name',
+      message: 'Display name cannot contain control characters.',
+    };
+  }
+  const stripped = raw.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+  if (!stripped) {
+    return {
+      ok: false,
+      error: 'display_name_required',
+      message: 'Please enter a display name before joining.',
+    };
+  }
+  if (stripped.length > DISPLAY_NAME_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: 'display_name_too_long',
+      message: `Display name must be ${DISPLAY_NAME_MAX_LENGTH} characters or fewer.`,
+    };
+  }
+  if (stripped.includes('@') || EMAIL_IN_TEXT_RE.test(stripped)) {
+    return {
+      ok: false,
+      error: 'email_not_allowed',
+      message: 'Please enter a display name — email addresses are not allowed.',
+    };
+  }
+  if (TELEGRAM_ID_RE.test(stripped)) {
+    return {
+      ok: false,
+      error: 'telegram_id_not_allowed',
+      message: 'Please enter a display name — numeric IDs are not allowed.',
+    };
+  }
+  return { ok: true, display_name: stripped, escaped: escapePlainText(stripped) };
+}
+
+export function sanitizeLiveChatList(chat) {
+  if (!Array.isArray(chat)) return [];
+  return chat.slice(-ROOM_CHAT_MAX_MESSAGES).map((m) => {
+    const safeRole = normalizeTeacherJoinRole(m?.role) || 'listener';
+    const fallbackName = safeRole === 'host' ? 'Teacher' : 'Participant';
+    const safeName = sanitizeLiveDisplayName(m?.display_name || m?.name, fallbackName);
+    return {
+      id: text(m?.id, 80),
+      participant_id: text(m?.participant_id, 80),
+      display_name: safeName,
+      name: safeName,
+      role: safeRole,
+      text: String(m?.text || '').replace(/[\x00-\x1F\x7F]/g, ' ').trim().slice(0, ROOM_CHAT_MAX_LENGTH),
+      created_at: text(m?.created_at, 40),
+      is_notice: Boolean(m?.is_notice),
+    };
+  });
+}
+
 export function buildTeacherJoinClaims({
   brand,
   courseId,
@@ -628,6 +726,7 @@ export function buildTeacherJoinClaims({
   const ttl = Math.min(Math.max(Math.trunc(Number(ttlMinutes) || TEACHER_JOIN_TTL_MINUTES), 5), 720);
   const cleanMeetingId = text(meetingId, 128);
   const cleanLiveClassId = liveClassId ? normalizeLiveClassId(liveClassId) : '';
+  const safeDisplayName = sanitizeLiveDisplayName(name, '');
   return {
     ok: true,
     claims: {
@@ -635,7 +734,8 @@ export function buildTeacherJoinClaims({
       brand: safeBrand,
       course_id: safeCourse,
       role: safeRole,
-      name: text(name, 120),
+      name: safeDisplayName,
+      display_name: safeDisplayName,
       email: text(email, 200),
       participant_id: text(participantId, 80) || `p-${Math.floor(now / 1000)}-${Math.random().toString(16).slice(2, 10)}`,
       ...(cleanMeetingId ? { meeting_id: cleanMeetingId } : {}),
@@ -693,17 +793,17 @@ export const DEFAULT_ROOM_PERMISSIONS = Object.freeze({
 export const DEFAULT_ROOM_LAYOUT = Object.freeze({
   solo_mode: 'rounded',          // 'circle' | 'rounded' | 'fullscreen'
   pip_shape: 'circle',           // 'circle' | 'square'
-  pip_size: 'medium',            // 'small' | 'medium' | 'large'
+  pip_size: 'medium',            // 'xsmall' | 'small' | 'medium' | 'large'
   pip_corner: 'bottom-right',    // 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center'
   pip_x: 86,                     // normalized center X (0-100%)
   pip_y: 80,                     // normalized center Y (0-100%)
-  pip_width_pct: 20,             // overlay width as % of stage (12-40%)
+  pip_width_pct: 16,             // overlay width as % of stage (5-40%)
   panel_position: 'right',       // 'right' | 'left' | 'bottom' | 'hidden'
 });
 
 const SOLO_MODES = new Set(['circle', 'rounded', 'fullscreen']);
 const PIP_SHAPES = new Set(['circle', 'square']);
-const PIP_SIZES = new Set(['small', 'medium', 'large']);
+const PIP_SIZES = new Set(['xsmall', 'small', 'medium', 'large']);
 const PIP_CORNERS = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center']);
 const PANEL_POSITIONS = new Set(['right', 'left', 'bottom', 'hidden']);
 const PIP_CORNER_COORDS = Object.freeze({
@@ -714,9 +814,10 @@ const PIP_CORNER_COORDS = Object.freeze({
   center: { x: 50, y: 50 },
 });
 const PIP_SIZE_WIDTH_PCT = Object.freeze({
-  small: 14,
-  medium: 20,
-  large: 30,
+  xsmall: 6,
+  small: 10,
+  medium: 16,
+  large: 24,
 });
 export const ROOM_CHAT_MAX_MESSAGES = 100;
 export const ROOM_CHAT_MAX_LENGTH = 500;
@@ -761,7 +862,7 @@ export function normalizeRoomLayout(raw) {
     pip_corner: resolvedCorner,
     pip_x: clampNumber(src.pip_x, 0, 100, cornerDefault.x),
     pip_y: clampNumber(src.pip_y, 0, 100, cornerDefault.y),
-    pip_width_pct: clampNumber(src.pip_width_pct, 12, 40, sizeDefault),
+    pip_width_pct: clampNumber(src.pip_width_pct, PIP_WIDTH_MIN_PCT, PIP_WIDTH_MAX_PCT, sizeDefault),
     panel_position: PANEL_POSITIONS.has(panelPosition) ? panelPosition : DEFAULT_ROOM_LAYOUT.panel_position,
   };
 }
@@ -816,31 +917,43 @@ export function roomPresenceView(state, now = Date.now()) {
     speaker_max: TEACHER_SPEAKER_MAX,
     speaker_full: speakers.length >= TEACHER_SPEAKER_MAX,
     listeners: listeners.length,
-    queue: listeners.map((item, index) => ({
-      position: index + 1,
-      participant_id: item.participant_id,
-      name: item.name || '',
-      joined_at: item.queue_joined_at || item.joined_at || '',
-      hand_raised: Boolean(item.hand_raised),
-    })),
-    hand_queue: handQueue.map((item, index) => ({
-      position: index + 1,
-      participant_id: item.participant_id,
-      name: item.name || '',
-      role: item.role,
-      hand_raised_at: item.hand_raised_at || '',
-    })),
-    participants: active.map((item) => ({
-      participant_id: item.participant_id,
-      name: item.name || 'Participant',
-      role: item.role,
-      hand_raised: Boolean(item.hand_raised),
-      muted_by_host: Boolean(item.muted_by_host),
-      queued: Boolean(item.queued),
-      queue_position: item.role === 'listener'
-        ? (listeners.findIndex((l) => l.participant_id === item.participant_id) + 1)
-        : 0,
-    })),
+    queue: listeners.map((item, index) => {
+      const safeName = sanitizeLiveDisplayName(item.display_name || item.name, 'Participant');
+      return {
+        position: index + 1,
+        participant_id: item.participant_id,
+        display_name: safeName,
+        name: safeName,
+        joined_at: item.queue_joined_at || item.joined_at || '',
+        hand_raised: Boolean(item.hand_raised),
+      };
+    }),
+    hand_queue: handQueue.map((item, index) => {
+      const safeName = sanitizeLiveDisplayName(item.display_name || item.name, 'Participant');
+      return {
+        position: index + 1,
+        participant_id: item.participant_id,
+        display_name: safeName,
+        name: safeName,
+        role: item.role,
+        hand_raised_at: item.hand_raised_at || '',
+      };
+    }),
+    participants: active.map((item) => {
+      const safeName = sanitizeLiveDisplayName(item.display_name || item.name, item.role === 'host' ? 'Host' : 'Participant');
+      return {
+        participant_id: item.participant_id,
+        display_name: safeName,
+        name: safeName,
+        role: item.role,
+        hand_raised: Boolean(item.hand_raised),
+        muted_by_host: Boolean(item.muted_by_host),
+        queued: Boolean(item.queued),
+        queue_position: item.role === 'listener'
+          ? (listeners.findIndex((l) => l.participant_id === item.participant_id) + 1)
+          : 0,
+      };
+    }),
     active: active.length,
     ping_window_seconds: Math.round(ROOM_PING_WINDOW_MS / 1000),
   };
@@ -877,12 +990,14 @@ export function applyRoomEvent(state, { type = 'ping', participantId = '', role 
       : (existing?.role === 'listener' && existing?.demoted_by_host ? 'listener' : wanted);
     const assigned = effectiveWanted === 'speaker' && otherPresence.speaker_full ? 'listener' : effectiveWanted;
     const isQueued = assigned === 'listener';
+    const safeDisplayName = sanitizeLiveDisplayName(name, '') || sanitizeLiveDisplayName(existing?.display_name || existing?.name, '');
     const record = {
       ...(existing || {}),
       participant_id: id,
       role: assigned,
       requested_role: wanted,
-      name: text(name || existing?.name || '', 120),
+      display_name: safeDisplayName,
+      name: safeDisplayName,
       joined_at: existing?.joined_at || stamp,
       queue_joined_at: isQueued ? (existing?.queue_joined_at || stamp) : '',
       last_seen_at: stamp,
@@ -913,8 +1028,12 @@ export function applyRoomEvent(state, { type = 'ping', participantId = '', role 
       queued: false,
     };
   } else {
+    const updatedName = sanitizeLiveDisplayName(name, '')
+      || sanitizeLiveDisplayName(participants[index].display_name || participants[index].name, '');
     participants[index] = {
       ...participants[index],
+      display_name: updatedName,
+      name: updatedName,
       last_seen_at: stamp,
       left_at: '',
     };
@@ -970,11 +1089,13 @@ export function applyRoomHandEvent(state, { participantId = '', raised = true, r
   const stamp = new Date(now).toISOString();
   let index = participants.findIndex((item) => item.participant_id === id);
   if (index < 0) {
+    const safeName = sanitizeLiveDisplayName(name, 'Participant');
     participants.push({
       participant_id: id,
       role: 'listener',
       requested_role: requestSpeaker ? 'speaker' : 'listener',
-      name: text(name, 120),
+      display_name: safeName,
+      name: safeName,
       joined_at: stamp,
       queue_joined_at: stamp,
       last_seen_at: stamp,
@@ -1133,10 +1254,12 @@ export function applyRoomChatMessage(state, {
     return { ok: false, error: 'rate_limited', message: 'Please wait a moment before sending another message.' };
   }
 
+  const safeName = sanitizeLiveDisplayName(name, isHost ? 'Teacher' : 'Participant');
   const msg = {
     id: `m-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     participant_id: id,
-    name: text(name || (isHost ? 'Teacher' : 'Student'), 80),
+    display_name: safeName,
+    name: safeName,
     role: safeRole,
     text: cleanText,
     created_at: new Date(now).toISOString(),

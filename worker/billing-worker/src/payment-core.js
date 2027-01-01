@@ -164,7 +164,7 @@ export function buildPaymentSession({
       session_id: id,
       invoice_no: invoiceNo,
       client_id: text(invoice?.client_id, 120),
-      kind: invoice?.kind === 'edtech_topup' ? 'edtech_topup' : 'services',
+      kind: (invoice?.kind === 'edtech_topup' || invoice?.kind === 'exam_wallet_topup') ? invoice.kind : 'services',
       method: normalizedMethod,
       status: 'pending',
       currency: text(invoice?.currency, 8).toUpperCase() || 'USD',

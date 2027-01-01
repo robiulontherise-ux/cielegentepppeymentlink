@@ -237,116 +237,49 @@ test('server repeats the Personal MFS verification validation', async () => {
   assert.equal(env.queueEvents.length, 0);
 });
 
-test('DELETE /api/brands/requests/:requestId removes a failed request and its R2 logo (KV-only)', async () => {
+test('DELETE /api/brands and /api/brands/requests return 403 delete_disabled and preserve records', async () => {
   const env = makeEnv();
   const created = await handleBrandRoutes(
-    request('/api/brands', 'POST', form('Failed Brand', 'data:image/png;base64,Zm9v')),
-    env,
-    auth,
-  );
-  const { brand } = await created.json();
-  const reqKey = `brand-request:${CLIENT_ID}:${brand.request_id}`;
-  const stored = await env.BRAND_KV.get(reqKey, 'json');
-  await env.BRAND_KV.put(reqKey, JSON.stringify({ ...stored, status: 'failed', error: 'DB timeout' }));
-  assert.equal(env.logoObjects.has('brands/1-000001/logo'), true);
-
-  const response = await handleBrandRoutes(
-    request(`/api/brands/requests/${brand.request_id}`, 'DELETE'),
-    env,
-    auth,
-  );
-  const result = await response.json();
-  assert.equal(response.status, 200);
-  assert.deepEqual(result, { ok: true, deleted_request_id: brand.request_id });
-  assert.equal(await env.BRAND_KV.get(reqKey, 'json'), null);
-  assert.equal(env.logoObjects.has('brands/1-000001/logo'), false);
-});
-
-test('DELETE /api/brands/:brandId removes a completed brand from KV and R2 without touching Neon', async () => {
-  const env = makeEnv();
-  const created = await handleBrandRoutes(
-    request('/api/brands', 'POST', form('Ready Brand', 'data:image/webp;base64,YmFy')),
+    request('/api/brands', 'POST', form('Protected Brand', 'data:image/webp;base64,YmFy')),
     env,
     auth,
   );
   const { brand } = await created.json();
   await completePendingCreate(env, brand);
   const brandKey = `brand:${CLIENT_ID}:${DB_ID}`;
+  const reqKey = `brand-request:${CLIENT_ID}:${brand.request_id}`;
   assert.ok(await env.BRAND_KV.get(brandKey, 'json'));
   assert.equal(env.logoObjects.has('brands/1-000001/logo'), true);
 
-  const response = await handleBrandRoutes(
+  const reqDelete = await handleBrandRoutes(
+    request(`/api/brands/requests/${brand.request_id}`, 'DELETE'),
+    env,
+    auth,
+  );
+  assert.equal(reqDelete.status, 403);
+  const reqBody = await reqDelete.json();
+  assert.equal(reqBody.error, 'delete_disabled');
+  assert.match(reqBody.message, /cannot be deleted/i);
+
+  const brandDelete = await handleBrandRoutes(
     request(`/api/brands/${DB_ID}`, 'DELETE'),
     env,
     auth,
   );
-  const result = await response.json();
-  assert.equal(response.status, 200);
-  assert.deepEqual(result, { ok: true, deleted_id: DB_ID });
-  assert.equal(await env.BRAND_KV.get(brandKey, 'json'), null);
-  assert.equal(env.logoObjects.has('brands/1-000001/logo'), false);
-});
+  assert.equal(brandDelete.status, 403);
+  const brandBody = await brandDelete.json();
+  assert.equal(brandBody.error, 'delete_disabled');
+  assert.match(brandBody.message, /cannot be deleted/i);
 
-test('DELETE /api/brands/:brandId falls back to deleting a failed brand-request record only', async () => {
-  const env = makeEnv();
-  const created = await handleBrandRoutes(
-    request('/api/brands', 'POST', form('Fallback Failed')),
-    env,
-    auth,
-  );
-  const { brand } = await created.json();
-  const reqKey = `brand-request:${CLIENT_ID}:${brand.request_id}`;
-  const stored = await env.BRAND_KV.get(reqKey, 'json');
-  await env.BRAND_KV.put(reqKey, JSON.stringify({ ...stored, status: 'failed' }));
+  assert.ok(await env.BRAND_KV.get(brandKey, 'json'));
+  assert.equal(env.logoObjects.has('brands/1-000001/logo'), true);
 
-  const response = await handleBrandRoutes(
-    request(`/api/brands/${brand.request_id}`, 'DELETE'),
-    env,
-    auth,
-  );
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, deleted_id: brand.request_id });
-  assert.equal(await env.BRAND_KV.get(reqKey, 'json'), null);
-});
-
-test('DELETE returns 409 while brand or request is processing', async () => {
-  const env = makeEnv();
-  const created = await handleBrandRoutes(request('/api/brands', 'POST', form('Busy Brand')), env, auth);
-  const { brand } = await created.json();
-  const reqKey = `brand-request:${CLIENT_ID}:${brand.request_id}`;
-
-  const reqDelete = await handleBrandRoutes(request(`/api/brands/requests/${brand.request_id}`, 'DELETE'), env, auth);
-  assert.equal(reqDelete.status, 409);
-  assert.equal((await reqDelete.json()).message, 'Wait for Brand creation to finish before deleting.');
-  assert.ok(await env.BRAND_KV.get(reqKey, 'json'));
-
-  const idFallbackDelete = await handleBrandRoutes(request(`/api/brands/${brand.request_id}`, 'DELETE'), env, auth);
-  assert.equal(idFallbackDelete.status, 409);
-
-  const stored = await env.BRAND_KV.get(reqKey, 'json');
-  await env.BRAND_KV.put(`brand:${CLIENT_ID}:${DB_ID}`, JSON.stringify({ ...stored, id: DB_ID, status: 'processing' }));
-  const brandDelete = await handleBrandRoutes(request(`/api/brands/${DB_ID}`, 'DELETE'), env, auth);
-  assert.equal(brandDelete.status, 409);
-  assert.ok(await env.BRAND_KV.get(`brand:${CLIENT_ID}:${DB_ID}`, 'json'));
-});
-
-test('DELETE enforces cross-tenant 404 protection and includes DELETE in Allow header', async () => {
-  const env = makeEnv();
+  // Also ensure cross-tenant delete stays blocked with 403 delete_disabled without mutating state
   const otherClient = { payload: { client_id: '00000000-0000-4000-8000-000000000002' } };
-  const created = await handleBrandRoutes(request('/api/brands', 'POST', form('Private Brand')), env, auth);
-  const { brand } = await created.json();
-  const reqKey = `brand-request:${CLIENT_ID}:${brand.request_id}`;
-  const stored = await env.BRAND_KV.get(reqKey, 'json');
-  await env.BRAND_KV.put(reqKey, JSON.stringify({ ...stored, status: 'failed' }));
-  await env.BRAND_KV.put(`brand:${CLIENT_ID}:${DB_ID}`, JSON.stringify({ ...stored, id: DB_ID, status: 'completed' }));
-
-  const crossReq = await handleBrandRoutes(request(`/api/brands/requests/${brand.request_id}`, 'DELETE'), env, otherClient);
-  assert.equal(crossReq.status, 404);
-  assert.ok(await env.BRAND_KV.get(reqKey, 'json'));
-
   const crossBrand = await handleBrandRoutes(request(`/api/brands/${DB_ID}`, 'DELETE'), env, otherClient);
-  assert.equal(crossBrand.status, 404);
-  assert.ok(await env.BRAND_KV.get(`brand:${CLIENT_ID}:${DB_ID}`, 'json'));
+  assert.equal(crossBrand.status, 403);
+  assert.equal((await crossBrand.json()).error, 'delete_disabled');
+  assert.ok(await env.BRAND_KV.get(brandKey, 'json'));
 
   const badMethod = await handleBrandRoutes(request(`/api/brands/${DB_ID}`, 'PATCH'), env, auth);
   assert.equal(badMethod.status, 405);
@@ -355,4 +288,5 @@ test('DELETE enforces cross-tenant 404 protection and includes DELETE in Allow h
   const badReqMethod = await handleBrandRoutes(request(`/api/brands/requests/${brand.request_id}`, 'GET'), env, auth);
   assert.equal(badReqMethod.status, 405);
   assert.match(badReqMethod.headers.get('allow') || '', /\bDELETE\b/);
+  assert.ok(await env.BRAND_KV.get(reqKey, 'json'));
 });

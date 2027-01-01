@@ -448,13 +448,14 @@ test('brand.js blocks website_url change and delete with 409 while custom domain
   }), env, auth);
   assert.equal(putSameUrl.status, 200);
 
-  // Deleting brand while connected -> 409
+  // Deleting brand is disabled globally (Phase 2) -> 403 delete_disabled
   const delBlocked = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
     method: 'DELETE',
   }), env, auth);
-  assert.equal(delBlocked.status, 409);
+  assert.equal(delBlocked.status, 403);
+  assert.equal((await delBlocked.json()).error, 'delete_disabled');
 
-  // Disconnect custom domain in both KV records -> URL change & delete now succeed
+  // Disconnect custom domain in both KV records -> URL change now succeeds, delete remains 403
   await siteKv.put(`section:site:${clientId}:${brandId}:settings`, JSON.stringify({
     brand_id: brandId,
     client_id: clientId,
@@ -471,10 +472,11 @@ test('brand.js blocks website_url change and delete with 409 while custom domain
   }), env, auth);
   assert.equal(putAllowed.status, 200);
 
-  const delAllowed = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
+  const delStillDisabled = await handleBrandRoutes(new Request(`https://socialagent.site/api/brands/${brandId}`, {
     method: 'DELETE',
   }), env, auth);
-  assert.equal(delAllowed.status, 200);
+  assert.equal(delStillDisabled.status, 403);
+  assert.equal((await delStillDisabled.json()).error, 'delete_disabled');
 });
 
 test('SITE_BUILDER_WRITE_ROUTES /nc-admin/custom-hostname forwards auth, cookie, and x-requested-with via NC_MIDDLE_WORKER', async () => {

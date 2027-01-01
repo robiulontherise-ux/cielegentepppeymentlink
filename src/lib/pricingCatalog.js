@@ -4,15 +4,6 @@
  *
  * Conversion rule: 1 USD = 125 BDT. Plain BDT rounding rounds UP to the
  * next multiple of 5 (never decimals, never *99): e.g. 499->500, 125.4->130, 125->125.
- * Cloudflare media rates verified against Cloudflare Stream & RealtimeKit pricing:
- *  - Stream storage: $5.00 / 1,000 mins / month ($0.005 / min). Ingress & encoding FREE.
- *  - Stream delivery (adaptive HLS/DASH): $1.00 / 1,000 mins ($0.001 / min).
- *  - RealtimeKit A/V participant: $0.002 / min (first 10,000 mins/mo free on account).
- *  - RealtimeKit Audio-Only participant: $0.0005 / min (first 10,000 mins/mo free).
- *  - RealtimeKit Recording/HLS Export: $0.010 / min (first 100 mins/mo free).
- *
- * Note: Profit calculations conservatively use post-free-tier Cloudflare rates so
- * margins remain safe even after the monthly free allowance is exceeded.
  */
 
 export const USD_TO_BDT = 125;
@@ -74,7 +65,7 @@ export const SOCIAL_AGENT_PLANS = {
       ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support', 3.2], // ৳400
     ],
     options: [
-      ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — paid purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['socialCapi', 'Social Server-Side CAPI (30 Days)', 'Requires active Social Bot Automation · Included with your active AI reply credits', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Customer Auth · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API checkout, MFS ও local gateway-ready flow, clickable PDF invoice ও /report support', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
@@ -83,8 +74,8 @@ export const SOCIAL_AGENT_PLANS = {
       ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
     ],
     sections: [
-      ['Social Section', 'Social AI Bot, Order Mode (Full COD / Payment Link), Social CAPI, Add Channel ও Extra Credits'],
       ['Site Section', 'No-Code Website, Site Payment (custom-website API checkout), CNAME Edge Cache ও Site CAPI'],
+      ['Social Section', 'Social AI Bot, Order Mode (Full COD / Payment Link), Social CAPI, Add Channel ও Extra Credits'],
     ],
   },
   digital: {
@@ -102,7 +93,7 @@ export const SOCIAL_AGENT_PLANS = {
       ['link', 'Payment Link Mode', 'Payment Link + Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links (included free)', 3.2], // ৳400
     ],
     options: [
-      ['socialCapi', 'Social Server-Side CAPI (30 Days)', '100,000 events / 30 days — course বা digital purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
+      ['socialCapi', 'Social Server-Side CAPI (30 Days)', 'Requires active Social Bot Automation · Included with your active AI reply credits', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
       ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API payment integration — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links included free', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
@@ -111,8 +102,8 @@ export const SOCIAL_AGENT_PLANS = {
       ['extraCredits', 'Extra AI Reply Credits', 'প্রতি pack-এ অতিরিক্ত ৩,০০০ reply credits', 1.6], // ৳200
     ],
     sections: [
-      ['Social Section', 'Digital Social Agent, Payment Link (free digital delivery included), Social CAPI, Add Platform ও Extra Credits'],
       ['Site Section', 'No-Code Website, Site Payment (Payment Link + API integration), Free Digital Delivery (Telegram one-time invites, PDF, Drive, download links), CNAME Edge Cache ও Site CAPI'],
+      ['Social Section', 'Digital Social Agent, Payment Link (free digital delivery included), Social CAPI, Add Platform ও Extra Credits'],
     ],
   },
 };
@@ -149,44 +140,59 @@ export const EDTECH_STORAGE_PACKS = [
   { id: 'scale', label: 'Scale Institute', mins: 10000, hours: '166 hrs', cfUsd: 50.0, clientUsd: 85.0 },
 ];
 
-// Low-cost GB-based private cloud storage plans for direct video & thumbnail uploads.
-// Zero student count limit; 1 USD = 125 BDT rounded to plain multiples of 5.
+// Unified client-facing Live Class rate (editable from SuperAdmin).
+export const LIVE_CLASS_RATE = Object.freeze({
+  usdPerParticipantMin: 0.004,
+  bdtPerParticipantMin: 0.5,
+  maxViewers: 5000,
+  maxSpeakers: 20,
+  defaultStudents: 10,
+  defaultDurationMins: 60,
+});
+
+export const DEFAULT_LIVE_TOPUP_PACKAGES = Object.freeze([
+  { id: 'live-120', name: 'Live class 120 minutes', minutes: 120, price: 4 },
+  { id: 'live-600', name: 'Live class 600 minutes', minutes: 600, price: 15 },
+]);
+
+// Recorded Video Upload Storage plans (GB-based).
+// Unlimited students, unlimited views, no view limit. 1 USD = 125 BDT.
 export const EDTECH_R2_STORAGE_PLANS = [
   {
     id: 'edtech_r2_storage_10gb',
     label: '10 GB',
-    name: 'Private Video & Thumbnail Storage (10 GB)',
+    name: 'Recorded Video Upload Storage (10 GB)',
     storageGb: 10,
-    priceUsd: 1.0,
-    priceBdt: usdToBdt(1.0), // ৳125
+    priceUsd: 16.0,
+    priceBdt: usdToBdt(16.0), // ৳2,000
     currency: 'BDT',
     periodDays: 30,
     studentLimit: null,
-    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+    summary: 'Unlimited Students · Unlimited Views · No View Limit',
   },
   {
     id: 'edtech_r2_storage_50gb',
     label: '50 GB',
-    name: 'Private Video & Thumbnail Storage (50 GB)',
+    name: 'Recorded Video Upload Storage (50 GB)',
     storageGb: 50,
-    priceUsd: 3.0,
-    priceBdt: usdToBdt(3.0), // ৳375
+    priceUsd: 80.0,
+    priceBdt: usdToBdt(80.0), // ৳10,000
     currency: 'BDT',
     periodDays: 30,
     studentLimit: null,
-    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+    summary: 'Unlimited Students · Unlimited Views · No View Limit',
   },
   {
     id: 'edtech_r2_storage_100gb',
     label: '100 GB',
-    name: 'Private Video & Thumbnail Storage (100 GB)',
+    name: 'Recorded Video Upload Storage (100 GB)',
     storageGb: 100,
-    priceUsd: 5.0,
-    priceBdt: usdToBdt(5.0), // ৳625
+    priceUsd: 160.0,
+    priceBdt: usdToBdt(160.0), // ৳20,000
     currency: 'BDT',
     periodDays: 30,
     studentLimit: null,
-    summary: 'Social Agent private cloud storage · Direct video & thumbnail uploads · Unlimited students',
+    summary: 'Unlimited Students · Unlimited Views · No View Limit',
   },
 ];
 
@@ -338,7 +344,7 @@ export const PLATFORM_SERVICES = [
   { id: 'social_bot_base', name: 'Social Bot Base', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, priceUsd: 0, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, priceUsd: 3.2, currency: 'BDT', category: 'ecommerce', visible: true },
-  { id: 'social_capi', name: 'Social CAPI (100K events / 30 days, no CNAME)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true, days: 30, eventQuota: 100000 },
+  { id: 'social_capi', name: 'Social CAPI (Requires active Social Bot Automation)', price: 600, priceUsd: 4.8, currency: 'BDT', category: 'ecommerce', visible: true, days: 30 },
   { id: 'extra_channel', name: 'Extra Channel', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, priceUsd: 1.6, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'site_payment', name: 'Site Payment', price: 500, priceUsd: 4.0, currency: 'BDT', category: 'ecommerce', visible: true },
@@ -349,9 +355,9 @@ export const PLATFORM_SERVICES = [
   { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true, days: 30, eventQuota: 100000 },
   { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, priceUsd: 2.4, currency: 'BDT', category: 'ecommerce', visible: true },
   { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, priceUsd: 6.4, currency: 'BDT', category: 'edtech', visible: true },
-  { id: 'edtech_r2_storage_10gb', name: 'Private Video & Thumbnail Storage (10 GB)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', visible: true },
-  { id: 'edtech_r2_storage_50gb', name: 'Private Video & Thumbnail Storage (50 GB)', price: 375, priceUsd: 3.0, currency: 'BDT', category: 'edtech', visible: true },
-  { id: 'edtech_r2_storage_100gb', name: 'Private Video & Thumbnail Storage (100 GB)', price: 625, priceUsd: 5.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_10gb', name: 'Recorded Video Upload Storage (10 GB)', price: 2000, priceUsd: 16.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_50gb', name: 'Recorded Video Upload Storage (50 GB)', price: 10000, priceUsd: 80.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'edtech_r2_storage_100gb', name: 'Recorded Video Upload Storage (100 GB)', price: 20000, priceUsd: 160.0, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'courier', name: 'Courier Automation', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
   { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', billingUnit: 'per_extra_exam', freeQuota: 10, visible: true },
@@ -401,9 +407,13 @@ export const PLATFORM_COMBOS = [
   },
 ];
 
-// PDF rule: Site CAPI needs the CNAME Edge Cache; Social CAPI never does.
+// Dependency rules (enforced server-side as well):
+//   - Site CAPI requires CNAME Edge Cache.
+//   - Extra Channel & Social CAPI require an active Social Bot Base (or Digital Social Base).
 export const SERVICE_REQUIREMENTS = {
   site_capi: ['cname_edge_cache'],
+  extra_channel: ['social_bot_base'],
+  social_capi: ['social_bot_base'],
 };
 
 export function visibleServices(services = PLATFORM_SERVICES) {
@@ -427,6 +437,8 @@ export default {
   PLATFORM_COMBOS,
   NOCODE_WEBSITE_FEATURES,
   EDTECH_R2_STORAGE_PLANS,
+  LIVE_CLASS_RATE,
+  DEFAULT_LIVE_TOPUP_PACKAGES,
   EDTECH_EXAM_RATES,
   SERVICE_REQUIREMENTS,
   visibleServices,

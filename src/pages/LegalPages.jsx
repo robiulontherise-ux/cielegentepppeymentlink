@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, FileText, Globe, Mail, ShieldCheck, Trash2 } from 'lucide-react';
 
-const UPDATED_DATE_EN = 'December 29, 2026';
-const UPDATED_DATE_BN = '২৯ ডিসেম্বর ২০২৬';
+const UPDATED_DATE_EN = 'January 1, 2027';
+const UPDATED_DATE_BN = '১ জানুয়ারি ২০২৭';
 const CONTACT_EMAIL = 'support@socialagent.site';
 const SITE_DOMAIN = 'socialagent.site';
 
@@ -176,8 +176,13 @@ function PrivacyContentEn() {
             stored session/credential and halts new outbound or automated processing for that connection.
           </li>
           <li>
-            Order, invoice, and active dispute records may be retained temporarily where necessary for audit, fraud
-            prevention, or legal obligations. To request account or data deletion, see our{' '}
+            <strong>Brand &amp; No-Code Website Retention:</strong> To protect order history, invoice integrity, and
+            student course access, Brands and No-Code websites cannot be self-deleted once created. Merchants may update
+            brand/site details or disconnect a custom domain anytime from the dashboard.
+          </li>
+          <li>
+            Order, invoice, and active dispute records are retained where necessary for audit, fraud prevention, or
+            legal/tax compliance. To request manual account or personal data deletion, see our{' '}
             <Link to="/data-deletion" className="font-medium text-emerald-700 underline hover:text-emerald-800">
               Refund &amp; Data Deletion page
             </Link>
@@ -353,8 +358,13 @@ function PrivacyContentBn() {
             এবং ওই সংযোগে স্বয়ংক্রিয় কার্যক্রম বন্ধ হয়।
           </li>
           <li>
-            অডিট, জালিয়াতি প্রতিরোধ বা আইনি প্রয়োজনে অর্ডার, ইনভয়েস ও চলমান ডিসপিউট রেকর্ড সাময়িকভাবে সংরক্ষিত থাকতে পারে।
-            ডেটা মুছে ফেলার অনুরোধ করতে{' '}
+            <strong>ব্র্যান্ড ও No-Code ওয়েবসাইট সংরক্ষণ:</strong> অর্ডার ইতিহাস, ইনভয়েস নিরাপত্তা ও শিক্ষার্থীর কোর্স
+            অ্যাক্সেস অক্ষুণ্ণ রাখতে তৈরি হওয়ার পর ব্র্যান্ড ও No-Code ওয়েবসাইট স্বয়ংক্রিয়ভাবে (self-service) মুছে ফেলা
+            যায় না। তবে মার্চেন্টরা ড্যাশবোর্ড থেকে যেকোনো সময় তথ্য আপডেট বা কাস্টম ডোমেইন ডিসকানেক্ট করতে পারবেন।
+          </li>
+          <li>
+            অডিট, জালিয়াতি প্রতিরোধ ও আইনি/কর বাধ্যবাধকতা অনুযায়ী অর্ডার, ইনভয়েস ও চলমান ডিসপিউট রেকর্ড সংরক্ষিত থাকে।
+            ম্যানুয়াল ডেটা মুছে ফেলার অনুরোধ করতে{' '}
             <Link to="/data-deletion?lang=bn" className="font-medium text-emerald-700 underline hover:text-emerald-800">
               রিফান্ড ও ডেটা মুছে ফেলা পেজ
             </Link>{' '}
@@ -478,24 +488,35 @@ function TermsContentEn() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">6. EdTech, Digital Delivery, Billing &amp; Trial Policies</h2>
+        <h2 className="text-xl font-semibold text-slate-900">6. EdTech, Usage Metering, 30-Day Billing &amp; Auto-Pause Rules</h2>
         <ul className="list-disc space-y-2 pl-5">
           <li>
             EdTech and digital sellers are responsible for copyright ownership and legality of uploaded videos, course
             materials, live classes, and digital access links delivered through Social Agent.
           </li>
           <li>
-            Recorded course storage, adaptive watch minutes, and live-class usage are billed according to actual
-            configured packs and metered consumption shown on the platform pricing calculator.
+            <strong>30-Day Billing Cycles &amp; Dependent Auto-Pause:</strong> Platform service subscriptions operate on
+            a <strong>30-day cycle</strong> per enabled service. Add-ons such as <strong>Extra Channel</strong> and{' '}
+            <strong>Social CAPI</strong> require an active <strong>Social Bot Base</strong> plan. If the Base plan
+            expires, active Extra Channels pause automatically <strong>without losing their remaining paid days or
+            connections</strong>, and resume automatically once the Base plan is renewed.
           </li>
           <li>
-            Platform service subscriptions operate on a <strong>30-day cycle</strong> per enabled service. Where a trial
-            period is offered for a specific service or account, it applies strictly for the stated trial window and
-            automatically pauses when expired unless renewed.
+            <strong>Usage &amp; Credit Metering:</strong> Recorded video storage plans include{' '}
+            <strong>unlimited students and unlimited views</strong> within the purchased storage cap. Live Class usage
+            is billed strictly by actual <strong>participant-minutes</strong> stayed (creating a room deducts 0 credits).
+            Exam credits and AI reply credits are metered per brand and pause when depleted until topped up. Consumed
+            usage credits are non-refundable.
           </li>
           <li>
-            AI credits are metered per brand; automated AI replies may pause when a brand&apos;s credit balance is
-            exhausted until topped up or renewed.
+            <strong>Brand &amp; No-Code Website Retention:</strong> To protect order, invoice, and course access
+            integrity, self-service deletion of Brands and No-Code websites is disabled once created. You may update
+            brand/site details anytime and disconnect a custom domain from your dashboard without removing the brand or
+            site.
+          </li>
+          <li>
+            Where a trial period is offered for a specific service or account, it applies strictly for the stated trial
+            window and automatically pauses when expired unless renewed.
           </li>
         </ul>
       </section>
@@ -630,23 +651,34 @@ function TermsContentBn() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">৬. EdTech, ডিজিটাল ডেলিভারি, বিলিং ও ট্রায়াল নীতি</h2>
+        <h2 className="text-xl font-semibold text-slate-900">৬. EdTech, ব্যবহারভিত্তিক মিটারিং, ৩০-দিনের বিলিং ও অটো-পজ নীতি</h2>
         <ul className="list-disc space-y-2 pl-5">
           <li>
             আপলোড করা রেকর্ডেড ভিডিও, কোর্স ম্যাটেরিয়াল, লাইভ ক্লাস ও ডিজিটাল অ্যাক্সেস লিংকের কপিরাইট ও বৈধতার দায়িত্ব
             সংশ্লিষ্ট মার্চেন্ট/প্রশিক্ষকের।
           </li>
           <li>
-            রেকর্ডেড কোর্স স্টোরেজ, ওয়াচ মিনিট ও লাইভ ক্লাস ব্যবহার প্ল্যাটফর্মের প্রাইসিং ক্যালকুলেটরে দেখানো প্যাক ও প্রকৃত
-            ব্যবহারের ভিত্তিতে হিসাব করা হয়।
+            <strong>৩০-দিনের বিলিং চক্র ও নির্ভরশীল অটো-পজ:</strong> প্রতিটি চালু সার্ভিস <strong>৩০ দিনের চক্রে</strong>{' '}
+            পরিচালিত হয়। <strong>Extra Channel</strong> এবং <strong>Social CAPI</strong>-এর জন্য সক্রিয়{' '}
+            <strong>Social Bot Base</strong> প্ল্যান আবশ্যক। Base প্ল্যানের মেয়াদ শেষ হলে Extra Channel স্বয়ংক্রিয়ভাবে
+            পজ হয়—<strong>অবশিষ্ট পেইড দিন ও সংযোগ সংরক্ষিত থাকে</strong>—এবং Base রিনিউ করলে তা স্বয়ংক্রিয়ভাবে পুনরায়
+            চালু হয়।
           </li>
           <li>
-            প্রতিটি চালু সার্ভিস <strong>৩০ দিনের চক্রে</strong> পরিচালিত হয়। কোনো সার্ভিস বা অ্যাকাউন্টে ট্রায়াল দেওয়া হলে তা
-            নির্ধারিত সময় পর্যন্ত প্রযোজ্য থাকে এবং রিনিউ না করলে মেয়াদ শেষে স্বয়ংক্রিয়ভাবে পজ হয়।
+            <strong>ব্যবহার ও ক্রেডিট মিটারিং:</strong> রেকর্ডেড ভিডিও স্টোরেজ প্ল্যানে নির্ধারিত ক্যাপের মধ্যে{' '}
+            <strong>সীমাহীন শিক্ষার্থী ও সীমাহীন ভিউ</strong> অন্তর্ভুক্ত। লাইভ ক্লাস প্রকৃত{' '}
+            <strong>participant-minutes</strong> অনুযায়ী হিসাব হয় (রুম তৈরি করলে ০ ক্রেডিট কাটে)। Exam ক্রেডিট ও AI
+            রিপ্লাই ক্রেডিট ব্র্যান্ডভিত্তিক হিসাব হয় এবং শেষ হলে টপ-আপ না করা পর্যন্ত পজ থাকে। ব্যবহৃত ক্রেডিট
+            রিফান্ডযোগ্য নয়।
           </li>
           <li>
-            AI ক্রেডিট ব্র্যান্ডভিত্তিক হিসাব করা হয়; ক্রেডিট শেষ হলে টপ-আপ বা রিনিউ না করা পর্যন্ত স্বয়ংক্রিয় AI রিপ্লাই
-            সাময়িকভাবে বন্ধ থাকতে পারে।
+            <strong>ব্র্যান্ড ও No-Code ওয়েবসাইট সংরক্ষণ:</strong> অর্ডার, ইনভয়েস ও কোর্স অ্যাক্সেসের নিরাপত্তা রক্ষায়
+            তৈরি হওয়ার পর ব্র্যান্ড ও No-Code ওয়েবসাইটের self-service ডিলিট বন্ধ থাকে। যেকোনো সময় তথ্য আপডেট এবং ব্র্যান্ড
+            বা সাইট না মুছেই কাস্টম ডোমেইন ডিসকানেক্ট করা যায়।
+          </li>
+          <li>
+            কোনো সার্ভিস বা অ্যাকাউন্টে ট্রায়াল দেওয়া হলে তা নির্ধারিত সময় পর্যন্ত প্রযোজ্য থাকে এবং রিনিউ না করলে মেয়াদ
+            শেষে স্বয়ংক্রিয়ভাবে পজ হয়।
           </li>
         </ul>
       </section>
@@ -710,14 +742,26 @@ function DataDeletionContentEn() {
             Refunds, replacements, and delivery disputes for physical goods, COD orders, or EdTech courses must be
             requested directly from the merchant you purchased from (or reported via the buyer-protection invoice link).
           </li>
+          <li>
+            <strong>Consumed Usage Credits &amp; Live Metering:</strong> Video storage plans (unlimited students and
+            unlimited views within the purchased cap), Live Class <strong>participant-minutes</strong>, Exam credits, and
+            AI reply credits are metered per brand. Consumed usage credits are non-refundable.
+          </li>
+          <li>
+            <strong>Dependent Auto-Pause:</strong> Add-ons requiring an active <strong>Social Bot Base</strong> plan
+            (such as Extra Channel) pause without losing remaining paid days when Base expires and auto-resume upon Base
+            renewal.
+          </li>
         </ul>
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">2. User Data Deletion Instructions</h2>
+        <h2 className="text-xl font-semibold text-slate-900">2. Retention &amp; User Data Deletion Instructions</h2>
         <p>
-          You may disconnect your storefront, WhatsApp session, bot tokens, courier keys, or SMS device—and request
-          permanent deletion of your Social Agent account data—at any time.
+          To protect order, invoice, and student course integrity, Brands and No-Code websites cannot be self-deleted
+          once created. You can always update brand/site details, disconnect a custom domain, disconnect messaging or
+          API connections instantly, or submit a manual data deletion request via our official support email after
+          identity verification.
         </p>
       </section>
 
@@ -759,7 +803,7 @@ function DataDeletionContentEn() {
             </li>
             <li className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-              <span>Remaining account, storefront, cache, and integration records are deleted within 7 business days (except order/invoice or active dispute records required for audit or legal compliance).</span>
+              <span>Requests are processed manually after identity verification. Eligible personal and integration records are removed within 7 business days, while legally required billing, invoice, and active dispute records are retained as required by law.</span>
             </li>
           </ul>
         </div>
@@ -793,14 +837,26 @@ function DataDeletionContentBn() {
             ফিজিক্যাল পণ্য, COD অর্ডার বা EdTech কোর্সের রিফান্ড ও ডেলিভারি সমস্যার জন্য সরাসরি সংশ্লিষ্ট মার্চেন্টের সাথে
             যোগাযোগ করুন (অথবা ক্রেতা-সুরক্ষা ইনভয়েস লিংক ব্যবহার করুন)।
           </li>
+          <li>
+            <strong>ব্যবহৃত ক্রেডিট ও লাইভ মিটারিং:</strong> ভিডিও স্টোরেজ প্ল্যান (নির্ধারিত ক্যাপে সীমাহীন শিক্ষার্থী ও
+            সীমাহীন ভিউ), লাইভ ক্লাস <strong>participant-minutes</strong>, Exam ক্রেডিট ও AI রিপ্লাই ক্রেডিট
+            ব্র্যান্ডভিত্তিক হিসাব হয়। ব্যবহৃত ক্রেডিট রিফান্ডযোগ্য নয়।
+          </li>
+          <li>
+            <strong>নির্ভরশীল অটো-পজ:</strong> সক্রিয় <strong>Social Bot Base</strong> প্ল্যান-নির্ভর অ্যাড-অন (যেমন
+            Extra Channel) Base মেয়াদোত্তীর্ণ হলে বাকি পেইড দিন অক্ষুণ্ণ রেখে পজ হয় এবং Base রিনিউ হলে স্বয়ংক্রিয়ভাবে চালু
+            হয়।
+          </li>
         </ul>
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-xl font-semibold text-slate-900">২. ব্যবহারকারীর ডেটা মুছে ফেলার নির্দেশনা</h2>
+        <h2 className="text-xl font-semibold text-slate-900">২. ডেটা সংরক্ষণ ও মুছে ফেলার নির্দেশনা</h2>
         <p>
-          আপনি যেকোনো সময় আপনার স্টোরফ্রন্ট, WhatsApp সেশন, বট টোকেন, কুরিয়ার কী বা SMS ডিভাইস ডিসকানেক্ট করতে এবং সম্পূর্ণ
-          Social Agent অ্যাকাউন্টের ডেটা স্থায়ীভাবে মুছে ফেলার অনুরোধ করতে পারেন।
+          অর্ডার, ইনভয়েস ও শিক্ষার্থীর কোর্স অ্যাক্সেসের নিরাপত্তা রক্ষায় তৈরি হওয়ার পর ব্র্যান্ড ও No-Code ওয়েবসাইট
+          self-service উপায়ে মুছে ফেলা যায় না। তবে যেকোনো সময় তথ্য আপডেট, কাস্টম ডোমেইন ডিসকানেক্ট, মেসেজিং/API সংযোগ
+          তাৎক্ষণিকভাবে বিচ্ছিন্ন করা অথবা পরিচয় যাচাই শেষে অফিশিয়াল সাপোর্ট ইমেইলের মাধ্যমে ম্যানুয়াল ডেটা মুছে ফেলার
+          অনুরোধ করা যাবে।
         </p>
       </section>
 
@@ -841,7 +897,7 @@ function DataDeletionContentBn() {
             </li>
             <li className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-              <span>বাকি অ্যাকাউন্ট, স্টোরফ্রন্ট, ক্যাশ ও ইন্টিগ্রেশন রেকর্ড সর্বোচ্চ ৭ কর্মদিবসের মধ্যে মুছে ফেলা হয় (অডিট বা আইনি প্রয়োজনে সংরক্ষিত অর্ডার/ইনভয়েস ও চলমান ডিসপিউট রেকর্ড ব্যতীত)।</span>
+              <span>পরিচয় যাচাইয়ের পর ম্যানুয়াল অনুরোধ প্রক্রিয়া করা হয়। প্রযোজ্য ব্যক্তিগত ও ইন্টিগ্রেশন তথ্য সর্বোচ্চ ৭ কর্মদিবসের মধ্যে মুছে ফেলা হয়; তবে আইন অনুযায়ী আবশ্যক বিলিং, ইনভয়েস ও চলমান ডিসপিউট রেকর্ড সংরক্ষিত থাকে।</span>
             </li>
           </ul>
         </div>

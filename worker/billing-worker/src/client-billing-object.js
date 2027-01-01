@@ -99,11 +99,11 @@ export class ClientBillingObject extends DurableObject {
     const saved = await this.saveState(result.state);
     let kv = { ok: false };
     if (result.enabled.length) {
-      // Paid -> switch ONLY the purchased services ON (website KV + BRAND_KV).
+      // Paid -> switch purchased services ON (and auto-resume any paused Extra Channels).
       kv = await applyServiceStateToKvs(this.env, this.clientId, result.enabled.map((entry) => ({
         ...entry,
         status: 'on',
-        invoice_no,
+        invoice_no: entry.invoice_no || invoice_no,
       }))).catch(() => ({ ok: false }));
     }
     return {
@@ -167,8 +167,9 @@ export class ClientBillingObject extends DurableObject {
     const applied = applyManualServiceAction(state, { serviceId: service_id, action, days });
     if (!applied.ok) return { ok: false, error: applied.error };
     const saved = await this.saveState(applied.state);
-    const kv = await applyServiceStateToKvs(this.env, this.clientId, [applied.entry]).catch(() => ({ ok: false }));
-    return { ok: true, entry: applied.entry, services: saved.services, kv };
+    const syncEntries = [applied.entry, ...(Array.isArray(applied.extra_updates) ? applied.extra_updates : [])];
+    const kv = await applyServiceStateToKvs(this.env, this.clientId, syncEntries).catch(() => ({ ok: false }));
+    return { ok: true, entry: applied.entry, extra_updates: applied.extra_updates || [], services: saved.services, kv };
   }
 
   async revokeInvoice({ invoice_no, brand_code = '' } = {}) {
@@ -201,6 +202,9 @@ export class ClientBillingObject extends DurableObject {
     const reminders = dueServiceReminders(pending.state, now);
     const due = expireDueServices(reminders.state, now);
     await this.saveState(due.state);
+    if (Array.isArray(due.paused) && due.paused.length) {
+      await applyServiceStateToKvs(this.env, this.clientId, due.paused).catch(() => ({ ok: false }));
+    }
     const reminderResults = [];
     for (const entry of reminders.due) {
       reminderResults.push(await this.notifyReminder(entry, now));
@@ -215,6 +219,7 @@ export class ClientBillingObject extends DurableObject {
       reminders: reminders.due.length,
       reminder_results: reminderResults,
       expired_services: due.expired.length,
+      paused_services: Array.isArray(due.paused) ? due.paused.length : 0,
       results,
     };
   }

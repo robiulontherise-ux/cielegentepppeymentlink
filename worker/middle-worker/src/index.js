@@ -94,10 +94,13 @@ import {
   roomEventSignatureText,
   roomPresenceView,
   sanitizeClassroomJoinError,
+  sanitizeLiveChatList,
+  sanitizeLiveDisplayName,
   signTeacherJoinToken,
   speakerQueueFullMessage,
   subtractR2Bytes,
   teacherJoinUrl,
+  validateLiveDisplayName,
   verifyTeacherJoinToken,
   withCallRetry,
 } from './edtech.js';
@@ -3620,6 +3623,19 @@ export async function handleDeleteSite(request, env, brandCode) {
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Invalid brand code.' }, 400, request, env);
 
+  return json({
+    ok: false,
+    error: 'delete_disabled',
+    message: 'No-Code sites cannot be deleted once created.',
+  }, 403, request, env);
+}
+
+// Keep legacy internal helper unreachable from DELETE /api/nc/sites/:brandCode
+async function _legacyDeleteSiteDisabled(request, env, brandCode) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Invalid brand code.' }, 400, request, env);
+
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
   if (site.owner_email !== auth.email) return json({ message: 'Forbidden.' }, 403, request, env);
@@ -6747,7 +6763,7 @@ export async function handleAdminTeacherJoinLink(request, env) {
     brand: check.brandCode,
     courseId,
     role,
-    name: body.name || check.auth?.email || '',
+    name: sanitizeLiveDisplayName(body.display_name || body.name, ''),
     email: body.email || '',
     ttlMinutes: body.ttl_minutes,
     meetingId: resolvedMeetingId,
@@ -6941,7 +6957,7 @@ export async function handleLiveJoin(request, env, url) {
   const queueMessage = downgraded ? speakerQueueFullMessage(queuePosition) : '';
   const permissions = normalizeRoomPermissions(state?.permissions);
   const layout = normalizeRoomLayout(state?.layout);
-  const chat = Array.isArray(state?.chat) ? state.chat.slice(-100) : [];
+  const chat = sanitizeLiveChatList(state?.chat);
 
   const [course, brandRecord, siteRecord] = await Promise.all([
     readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null).catch(() => null),
@@ -6972,13 +6988,18 @@ export async function handleLiveJoin(request, env, url) {
   const roomCtx = resolveLiveRoomContext(course, claims.live_class_id || '');
   const meetingId = String(claims.meeting_id || roomCtx.meetingId || '').trim();
   const roomTitle = roomCtx.liveTitle || 'Live Classroom';
-  const participantName = claims.name || (role === 'host' ? 'Host' : 'Participant');
+  // Never auto-fill display name with email or numeric Telegram chat ID.
+  const participantName = sanitizeLiveDisplayName(
+    existing?.display_name || existing?.name || claims.display_name || claims.name,
+    '',
+  );
+  const tokenDisplayName = participantName || (role === 'host' ? 'Host' : 'Participant');
 
   let participantResult = null;
   if (meetingId) {
     participantResult = await mintLiveParticipantToken(env, {
       meetingId,
-      name: participantName,
+      name: tokenDisplayName,
       role,
       participantId: claims.participant_id,
     });
@@ -7029,7 +7050,8 @@ export async function handleLiveJoin(request, env, url) {
     downgraded,
     participant_id: claims.participant_id,
     host_participant_id: hostParticipantId,
-    name: claims.name || '',
+    display_name: participantName,
+    name: participantName,
     queue_position: queuePosition,
     queue_message: queueMessage,
     presence,
@@ -7138,12 +7160,44 @@ export async function handleLiveAction(request, env, url, preParsedBody = null) 
     }
     nextState = res.state;
     extra = { participant: res.participant };
+  } else if (action === 'set_display_name') {
+    const validated = validateLiveDisplayName(body.display_name ?? body.name);
+    if (!validated.ok) {
+      return json({ ok: false, error: validated.error, message: validated.message }, 400, request, env);
+    }
+    const existingList = Array.isArray(state?.participants) ? state.participants.slice() : [];
+    const idx = existingList.findIndex((item) => item && item.participant_id === claims.participant_id);
+    if (idx >= 0) {
+      existingList[idx] = {
+        ...existingList[idx],
+        display_name: validated.display_name,
+        name: validated.display_name,
+      };
+      nextState = { ...state, participants: existingList };
+    } else {
+      const joined = applyRoomEvent(state, {
+        type: 'joined',
+        participantId: claims.participant_id,
+        role: claims.role,
+        name: validated.display_name,
+      });
+      nextState = joined.ok ? joined.state : state;
+    }
+    extra = { display_name: validated.display_name };
   } else if (action === 'request_speaker' || action === 'raise_hand' || action === 'lower_hand') {
+    let handDisplayName = sanitizeLiveDisplayName(selfRec?.display_name || selfRec?.name || claims.display_name || claims.name, '');
+    if (body.display_name !== undefined && String(body.display_name).trim() !== '') {
+      const checkedName = validateLiveDisplayName(body.display_name);
+      if (!checkedName.ok) {
+        return json({ ok: false, error: checkedName.error, message: checkedName.message }, 400, request, env);
+      }
+      handDisplayName = checkedName.display_name;
+    }
     const res = applyRoomHandEvent(state, {
       participantId: claims.participant_id,
       raised: action !== 'lower_hand',
       requestSpeaker: action === 'request_speaker',
-      name: claims.name || '',
+      name: handDisplayName,
     });
     if (!res.ok) {
       const status = res.error === 'hand_raise_disabled' ? 403 : 400;
@@ -7159,9 +7213,24 @@ export async function handleLiveAction(request, env, url, preParsedBody = null) 
   } else if (action === 'send_chat') {
     const messageText = String(body.text || body.message || '').trim();
     const effectiveRole = isHost ? 'host' : (selfRec?.role || claims.role || 'listener');
+    let chatDisplayName = sanitizeLiveDisplayName(selfRec?.display_name || selfRec?.name || claims.display_name || claims.name, '');
+    if (body.display_name !== undefined && String(body.display_name).trim() !== '') {
+      const checkedName = validateLiveDisplayName(body.display_name);
+      if (!checkedName.ok) {
+        return json({ ok: false, error: checkedName.error, message: checkedName.message }, 400, request, env);
+      }
+      chatDisplayName = checkedName.display_name;
+    }
+    if (!chatDisplayName) {
+      return json({
+        ok: false,
+        error: 'display_name_required',
+        message: 'Please enter a valid display name before sending messages.',
+      }, 400, request, env);
+    }
     const res = applyRoomChatMessage(state, {
       participantId: claims.participant_id,
-      name: claims.name || (isHost ? 'Teacher' : 'Participant'),
+      name: chatDisplayName,
       role: effectiveRole,
       messageText,
     });
@@ -7179,7 +7248,7 @@ export async function handleLiveAction(request, env, url, preParsedBody = null) 
   const presence = roomPresenceView(nextState);
   const permissions = normalizeRoomPermissions(nextState?.permissions);
   const layout = normalizeRoomLayout(nextState?.layout);
-  const chat = Array.isArray(nextState?.chat) ? nextState.chat.slice(-100) : [];
+  const chat = sanitizeLiveChatList(nextState?.chat);
   const yourState = buildLiveYourState(nextState, claims, presence);
 
   return json({
@@ -7216,18 +7285,26 @@ export async function handleLivePing(request, env, url) {
 
   const roomKey = edtechRoomKeys.room(claims.brand, claims.course_id);
   const state = await readBrandKv(env, roomKey, emptyRoomState());
+  let safePingName = sanitizeLiveDisplayName(claims.display_name || claims.name, '');
+  if (body.display_name !== undefined && String(body.display_name).trim() !== '') {
+    const checkedName = validateLiveDisplayName(body.display_name);
+    if (!checkedName.ok) {
+      return json({ ok: false, error: checkedName.error, message: checkedName.message }, 400, request, env);
+    }
+    safePingName = checkedName.display_name;
+  }
   let result = applyRoomEvent(state, {
     type: roomEvent,
     participantId: claims.participant_id,
     role: claims.role,
-    name: claims.name || '',
+    name: safePingName,
   });
   if (!result.ok && result.error === 'unknown_participant' && roomEvent === 'ping') {
     result = applyRoomEvent(state, {
       type: 'joined',
       participantId: claims.participant_id,
       role: claims.role,
-      name: claims.name || '',
+      name: safePingName,
     });
   }
   if (result.ok) {
@@ -7266,7 +7343,7 @@ export async function handleLivePing(request, env, url) {
   const presence = result.ok ? result.presence : roomPresenceView(activeState);
   const permissions = normalizeRoomPermissions(activeState?.permissions);
   const layout = normalizeRoomLayout(activeState?.layout);
-  const chat = Array.isArray(activeState?.chat) ? activeState.chat.slice(-100) : [];
+  const chat = sanitizeLiveChatList(activeState?.chat);
   const yourState = buildLiveYourState(activeState, claims, presence);
 
   // If the teacher promoted this listener to a speaker, mint a fresh speaker media token.
@@ -7278,7 +7355,7 @@ export async function handleLivePing(request, env, url) {
     if (meetingId) {
       const promoted = await mintLiveParticipantToken(env, {
         meetingId,
-        name: claims.name || 'Speaker',
+        name: sanitizeLiveDisplayName(safePingName || claims.display_name || claims.name, 'Speaker'),
         role: 'speaker',
         participantId: claims.participant_id,
       });

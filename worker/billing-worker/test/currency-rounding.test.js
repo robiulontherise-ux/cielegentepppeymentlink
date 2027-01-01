@@ -207,9 +207,9 @@ test('order_mode_full_cod (0 BDT) creates, renders Activate Free Service, and ac
 
 test('edtech_r2_storage GB plans match USD/BDT rules, have no student limit, and honor rounded overrides', () => {
   const expected = [
-    ['edtech_r2_storage_10gb', 10, 1.0, 125],
-    ['edtech_r2_storage_50gb', 50, 3.0, 375],
-    ['edtech_r2_storage_100gb', 100, 5.0, 625],
+    ['edtech_r2_storage_10gb', 10, 16.0, 2000],
+    ['edtech_r2_storage_50gb', 50, 80.0, 10000],
+    ['edtech_r2_storage_100gb', 100, 160.0, 20000],
   ];
 
   for (const [id, gb, usd, bdt] of expected) {
@@ -236,18 +236,18 @@ test('edtech_r2_storage GB plans match USD/BDT rules, have no student limit, and
   const overridden = normalizePricing({
     currency: 'BDT',
     services: [
-      { id: 'edtech_r2_storage_10gb', price: 121 },
-      { id: 'edtech_r2_storage_50gb', price_bdt: 372 },
-      { id: 'edtech_r2_storage_100gb', currency: 'USD', price_usd: 5.5 },
+      { id: 'edtech_r2_storage_10gb', price: 1998 },
+      { id: 'edtech_r2_storage_50gb', price_bdt: 9997 },
+      { id: 'edtech_r2_storage_100gb', currency: 'USD', price_usd: 160.5 },
     ],
   });
   const byId = Object.fromEntries(overridden.services.map((s) => [s.id, s]));
-  assert.equal(byId.edtech_r2_storage_10gb.price, 125);
-  assert.equal(byId.edtech_r2_storage_10gb.price_bdt, 125);
-  assert.equal(byId.edtech_r2_storage_50gb.price, 375);
-  assert.equal(byId.edtech_r2_storage_50gb.price_bdt, 375);
-  assert.equal(byId.edtech_r2_storage_100gb.price, 690);
-  assert.equal(byId.edtech_r2_storage_100gb.price_usd, 5.5);
+  assert.equal(byId.edtech_r2_storage_10gb.price, 2000);
+  assert.equal(byId.edtech_r2_storage_10gb.price_bdt, 2000);
+  assert.equal(byId.edtech_r2_storage_50gb.price, 10000);
+  assert.equal(byId.edtech_r2_storage_50gb.price_bdt, 10000);
+  assert.equal(byId.edtech_r2_storage_100gb.price, 20065);
+  assert.equal(byId.edtech_r2_storage_100gb.price_usd, 160.5);
 });
 
 test('nocode_website ($4.00 / ৳500) is synced across pricingCatalog, accessmaintainworker, seed JSON, and billing-worker', () => {

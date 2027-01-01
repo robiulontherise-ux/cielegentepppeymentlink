@@ -204,8 +204,8 @@ test('CAPI 30-day monthly plan and KV usage quota enforce 100K base + extra pack
     const socialCapi = list.find((s) => s.id === 'social_capi');
     const siteCapi = list.find((s) => s.id === 'site_capi');
     const extraCapi = list.find((s) => s.id === 'extra_capi_events_100k');
-    assert.ok(socialCapi && /100K events \/ 30 days/i.test(socialCapi.name));
-    assert.doesNotMatch(socialCapi.name, /unlimited/i);
+    assert.ok(socialCapi && /requires active social bot automation/i.test(socialCapi.name));
+    assert.doesNotMatch(socialCapi.name, /100K|unlimited/i);
     assert.ok(siteCapi && /100K events \/ 30 days/i.test(siteCapi.name));
     assert.ok(extraCapi && extraCapi.price === 300);
   }

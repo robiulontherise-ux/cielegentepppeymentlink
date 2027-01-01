@@ -14,7 +14,6 @@ import {
   Plus,
   Save,
   Send,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -55,13 +54,9 @@ export default function BrandTab({
   const dropdownRef = useRef(null);
   const triggerRefs = useRef(new Map());
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
-  const [deleteTarget, setDeleteTarget] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [editingConnectedDomain, setEditingConnectedDomain] = useState('');
   const [editingOriginalUrl, setEditingOriginalUrl] = useState('');
-  const [deleteConnectedDomain, setDeleteConnectedDomain] = useState('');
-  const [checkingDomainLock, setCheckingDomainLock] = useState(false);
   const [pendingStep, setPendingStep] = useState(1);
   const [alertStatus, setAlertStatus] = useState(null);
   const [alertLoading, setAlertLoading] = useState(false);
@@ -351,52 +346,7 @@ export default function BrandTab({
     }
   }
 
-  async function confirmDelete() {
-    if (!deleteTarget || isDeleting) return;
-    if (deleteConnectedDomain) {
-      showToast('Disconnect the custom domain in My Site → Custom Domain before deleting this brand.', 'error');
-      return;
-    }
-    const targetId = deleteTarget.id ? String(deleteTarget.id) : '';
-    const targetRequestId = deleteTarget.request_id ? String(deleteTarget.request_id) : '';
-    const endpoint = targetId
-      ? `/api/brands/${encodeURIComponent(targetId)}`
-      : targetRequestId
-        ? `/api/brands/requests/${encodeURIComponent(targetRequestId)}`
-        : '';
-    if (!endpoint) {
-      showToast('Unable to identify this Brand for deletion.', 'error');
-      return;
-    }
 
-    setIsDeleting(true);
-    try {
-      const response = await fetch(endpoint, {
-        method: 'DELETE',
-        credentials: 'include',
-        headers: { 'x-requested-with': 'fetch' },
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || !result?.ok) {
-        throw new Error(result?.message || 'Unable to delete Brand.');
-      }
-      setBrands((prev) => prev.filter((item) => {
-        if (targetId && item.id) return String(item.id) !== targetId;
-        if (targetRequestId && item.request_id) return String(item.request_id) !== targetRequestId;
-        return item !== deleteTarget;
-      }));
-      if (targetId) {
-        onDeleteBrandCleanup?.(targetId);
-      }
-      setDeleteTarget(null);
-      setActiveDropdown(null);
-      showToast('Brand deleted successfully.', 'success');
-    } catch (error) {
-      showToast(error?.message || 'Unable to delete Brand.', 'error');
-    } finally {
-      setIsDeleting(false);
-    }
-  }
 
   async function handleCopyApiKey(apiKey) {
     if (!apiKey) {
@@ -988,50 +938,6 @@ export default function BrandTab({
         </div>
       )}
 
-      {deleteTarget && (
-        <div className="ms-modal-backdrop" role="dialog" aria-modal="true">
-          <div className="ms-modal-panel ms-modal-sm">
-            <div className="ms-modal-body">
-              <h3 className="ms-danger-title">⚠️ Danger Zone</h3>
-              <p className="ms-muted-md">
-                Are you sure you want to delete brand <strong>{deleteTarget.name}</strong>? Associated webhooks will also be removed.
-              </p>
-              {deleteConnectedDomain && (
-                <p style={{ color: '#f59e0b', marginTop: '10px', fontSize: '13px' }}>
-                  Deletion locked: custom domain <strong>{deleteConnectedDomain}</strong> is connected. Disconnect it in <strong>My Site → Custom Domain</strong> before deleting this brand.
-                </p>
-              )}
-            </div>
-            <div className="ms-modal-foot">
-              <button
-                type="button"
-                className="ms-btn ms-btn-slate"
-                disabled={isDeleting}
-                onClick={() => {
-                  setDeleteTarget(null);
-                  setDeleteConnectedDomain('');
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="ms-btn ms-btn-danger"
-                disabled={isDeleting || checkingDomainLock || Boolean(deleteConnectedDomain)}
-                onClick={confirmDelete}
-              >
-                {isDeleting ? (
-                  <>
-                    <Loader2 size={15} className="ms-spin" /> Deleting...
-                  </>
-                ) : (
-                  'Delete Brand'
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {activeDropdown && typeof document !== 'undefined' && createPortal(
         <div
           ref={dropdownRef}
@@ -1046,24 +952,6 @@ export default function BrandTab({
             onClick={() => openEdit(activeDropdown.brand)}
           >
             <Edit size={15} /> Edit Brand Settings
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="danger"
-            disabled={activeDropdown.brand.status === 'processing'}
-            onClick={() => {
-              const target = activeDropdown.brand;
-              setDeleteTarget(target);
-              setDeleteConnectedDomain(normalizeBrandUrl(target?.custom_domain || target?.hostname || ''));
-              setActiveDropdown(null);
-              setCheckingDomainLock(true);
-              resolveBrandConnectedDomain(target)
-                .then((domain) => setDeleteConnectedDomain(domain))
-                .finally(() => setCheckingDomainLock(false));
-            }}
-          >
-            <Trash2 size={15} /> Delete Brand
           </button>
         </div>,
         document.body,
