@@ -94,6 +94,7 @@ export interface Post {
   status?: 'published' | 'draft';
   show_on_home?: boolean;
   show_views?: boolean;
+  reviews_enabled?: boolean;
   seo_title?: string;
   seo_description?: string;
   seo_keywords?: string[];

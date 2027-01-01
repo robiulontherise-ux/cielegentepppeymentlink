@@ -1335,6 +1335,11 @@ export const SITE_BUILDER_READ_ROUTES = [
   },
   {
     method: 'GET',
+    path: '/nc-admin/reviews',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/reviews'),
+  },
+  {
+    method: 'GET',
     path: '/nc-admin/media-proxy',
     handler: async ({ url, auth }) => {
       if (!auth) return jsonError(401, 'unauthorized', 'Authentication required.');
@@ -2269,6 +2274,20 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     method: 'POST',
     path: '/nc-admin/design',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/design'),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/reviews/moderate',
+    handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/reviews/moderate'),
+  },
+  {
+    method: 'DELETE',
+    path: '/nc-admin/reviews/:id',
+    match: ncAdminMatch(/^\/nc-admin\/reviews\/([^/]+)$/, ['id']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/reviews/${encodeURIComponent(ctx.params.id)}`,
+    ),
   },
   {
     method: 'POST',

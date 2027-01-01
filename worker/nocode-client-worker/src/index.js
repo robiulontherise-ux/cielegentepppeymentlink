@@ -1,7 +1,7 @@
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS).
 // Regenerate with: node worker/scripts/build-client-template.mjs
 // Auto-generated No-Code Client Worker (self-contained HTML/CSS/JS)
-const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"adBannersEnabled":false,"adBanners":[],"adBannersDirection":"ltr","adBannersIntervalSec":5,"adBannersPauseOnHover":true,"featuredCategoriesEnabled":true,"featuredCategoriesTitle":"Featured Categories","featuredCategoriesAutoSlide":false,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"socialLinks":[],"categories":[]}};
+const EMBEDDED_SITE = {"design":{"siteName":"","tagline":"","logoUrl":"","faviconUrl":"","showLogo":true,"showFavicon":true,"logoPosition":"left","accountIconPosition":"right","accountIconColor":"","accountIconBgColor":"","showSiteName":true,"showHeroHeading":false,"siteNameBold":true,"siteNameColor":"","siteNameMode":"solid","siteNameGradientStops":[],"siteNameGradientAngle":90,"siteNameSize":"normal","siteNameFontStyle":"sans","noticeEnabled":false,"noticeMode":"text","noticeText":"","noticeLink":"","noticeImageUrl":"","noticeImageWidth":120,"noticeImageHeight":32,"noticeDirection":"left","noticeSpeed":"normal","noticeBgColor":"#0f172a","noticeTextColor":"#f8fafc","noticeSize":"normal","noticeFontSize":14,"noticeBold":false,"noticeFontWeight":500,"noticeFontStyle":"sans","categoryDisplayMode":"text","categoryDesktopMax":8,"categoryMobileMax":3,"categoryShowNamesDesktop":true,"categoryShowNamesMobile":true,"adBannersEnabled":false,"adBanners":[],"adBannersDirection":"ltr","adBannersIntervalSec":5,"adBannersPauseOnHover":true,"featuredCategoriesEnabled":true,"featuredCategoriesTitle":"Featured Categories","featuredCategoriesAutoSlide":false,"postStyle":"seamless","edtechCarousel":false,"footerNote":"","primaryColor":"#10b981","bgColor":"#050505","headerBgColor":"","footerBgColor":"","cardBgColor":"#111113","textColor":"#f4f4f5","btnTextColor":"#050505","bgMode":"solid","bgGradientStops":["#050505","#0f172a"],"bgGradientAngle":135,"headerBgMode":"solid","headerBgGradientStops":[],"headerBgGradientAngle":90,"footerBgMode":"solid","footerBgGradientStops":[],"footerBgGradientAngle":90,"customThemeCss":"","btnRadius":"10px","cardRadius":"14px","btnSize":"md","textSize":"md","cardSize":"md","mobileCols":2,"desktopCols":3,"orderAccessLabel":"Order Access","orderAccessUrl":"","orderAccessEnabled":false,"reviewsModeration":"auto","socialLinks":[],"categories":[]}};
 // Client-side invoice PDF generator (no server dependency, no secrets).
 const INVOICE_PDF_SCRIPT_TEXT = "(function () {\n  function money(currency, amount) {\n    var value = Number(amount);\n    if (!isFinite(value)) value = 0;\n    return (String(currency || '') + ' ' + value.toFixed(2)).trim();\n  }\n  function ascii(value) {\n    var text = String(value === null || value === undefined ? '' : value);\n    var out = '';\n    for (var i = 0; i < text.length; i += 1) {\n      var code = text.charCodeAt(i);\n      out += code >= 32 && code <= 126 ? text.charAt(i) : '?';\n    }\n    return out;\n  }\n  function escapeText(value) {\n    return ascii(value).replace(/\\\\/g, '\\\\\\\\').replace(/\\(/g, '\\\\(').replace(/\\)/g, '\\\\)');\n  }\n  function safeReportUrl(invoice) {\n    var data = invoice || {};\n    var explicit = String(data.report_url || '').trim();\n    if (explicit) {\n      if (/^https:\\/\\//i.test(explicit)) return explicit;\n      if (/^http:\\/\\/(localhost|127\\.0\\.0\\.1)(:\\d+)?\\//i.test(explicit)) return explicit;\n    }\n    var inv = String(data.invoice_no || data.invoice_id || '').trim();\n    if (/^[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}$/.test(inv)) {\n      return 'https://socialagent.site/report?invoice=' + encodeURIComponent(inv);\n    }\n    return 'https://socialagent.site/report';\n  }\n  function escapePdfUri(url) {\n    return ascii(url).replace(/[\\s()\\\\]/g, function (ch) {\n      if (ch === '\\\\') return '\\\\\\\\';\n      if (ch === '(') return '\\\\(';\n      if (ch === ')') return '\\\\)';\n      return '';\n    });\n  }\n  function buildPdf(lines, reportLinkUrl) {\n    var linkLabel = 'Report an Issue / Live Support';\n    var startX = 50;\n    var startY = 800;\n    var lineHeight = 15;\n    var content = 'BT /F1 11 Tf ' + startX + ' ' + startY + ' Td ' + lineHeight + ' TL';\n    for (var i = 0; i < lines.length; i += 1) {\n      content += ' (' + escapeText(lines[i]) + ') Tj T*';\n    }\n    content += ' ET';\n    var hasLink = typeof reportLinkUrl === 'string' && /^https?:\\/\\//i.test(reportLinkUrl);\n    var annotObj = '';\n    if (hasLink) {\n      var linkY = Math.max(40, startY - (lines.length + 1) * lineHeight);\n      var linkW = 240;\n      content += '\\n0.05 0.45 0.65 rg BT /F1 11 Tf ' + startX + ' ' + linkY + ' Td (' + escapeText(linkLabel) + ') Tj ET';\n      content += '\\n0.05 0.45 0.65 RG 0.7 w ' + startX + ' ' + (linkY - 2) + ' m ' + (startX + 165) + ' ' + (linkY - 2) + ' l S';\n      content += '\\n0 g BT /F1 9 Tf ' + startX + ' ' + (linkY - 14) + ' Td (' + escapeText(reportLinkUrl) + ') Tj ET';\n      annotObj = '<< /Type /Annot /Subtype /Link /Rect [' + startX + ' ' + (linkY - 4) + ' ' + (startX + linkW) + ' ' + (linkY + 12) + '] /Border [0 0 0] /A << /Type /Action /S /URI /URI (' + escapePdfUri(reportLinkUrl) + ') >> >>';\n    }\n    var pageObj = hasLink\n      ? '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>'\n      : '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>';\n    var objects = [\n      '<< /Type /Catalog /Pages 2 0 R >>',\n      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',\n      pageObj,\n      '<< /Length ' + content.length + ' >>\\nstream\\n' + content + '\\nendstream',\n      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',\n    ];\n    if (hasLink) objects.push(annotObj);\n    var pdf = '%PDF-1.4\\n';\n    var offsets = [];\n    for (var index = 0; index < objects.length; index += 1) {\n      offsets.push(pdf.length);\n      pdf += (index + 1) + ' 0 obj\\n' + objects[index] + '\\nendobj\\n';\n    }\n    var xref = pdf.length;\n    pdf += 'xref\\n0 ' + (objects.length + 1) + '\\n0000000000 65535 f \\n';\n    for (var offset = 0; offset < offsets.length; offset += 1) {\n      pdf += String(offsets[offset]).padStart(10, '0') + ' 00000 n \\n';\n    }\n    pdf += 'trailer\\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\\nstartxref\\n' + xref + '\\n%%EOF';\n    return pdf;\n  }\n  function isVerifiedInvoice(data) {\n    var d = data || {};\n    var status = String(d.status || '').trim().toLowerCase();\n    if (status === 'paid' || status === 'verified' || status === 'completed' || status === 'free_grant') return true;\n    if (d.free_grant === true || (d.meta && d.meta.free_grant && d.meta.free_grant.active === true)) return true;\n    var payable = Number(d.payable_amount !== undefined ? d.payable_amount : d.amount);\n    if ((status === 'confirmed' || status === 'active' || status === 'free') && isFinite(payable) && payable <= 0) return true;\n    return false;\n  }\n  function invoiceLines(invoice) {\n    var data = invoice || {};\n    var verified = isVerifiedInvoice(data);\n    var displayStatus = verified ? String(data.status || 'PAID').toUpperCase() : 'UNPAID';\n    var lines = [\n      verified ? 'INVOICE / PAID RECEIPT' : 'INVOICE (UNPAID)',\n      'Invoice ID: ' + (data.invoice_no || data.invoice_id || ''),\n      'Status: ' + displayStatus,\n      'Date: ' + (verified ? (data.paid_at || data.created_at || '') : (data.created_at || '')),\n      'Brand: ' + (data.brand_unique_code || ''),\n      'Product: ' + (data.product_name || ''),\n      '',\n    ];\n    if (Array.isArray(data.order_items) && data.order_items.length) {\n      lines.push('Items:');\n      for (var i = 0; i < data.order_items.length; i += 1) {\n        var it = data.order_items[i] || {};\n        var sz = it.size ? (' (' + it.size + ')') : '';\n        var qty = Number(it.qty) || 1;\n        var price = Number(it.unit_price) || 0;\n        var lineTotal = Number(it.line_total);\n        if (!isFinite(lineTotal)) lineTotal = price * qty;\n        lines.push(' - ' + (it.variant_label || it.label || it.variant_id || 'Item') + sz + ' x' + qty + ' = ' + money(data.currency, lineTotal));\n      }\n      lines.push('');\n    }\n    var deliveryLabel = data.delivery_zone ? ('Delivery (' + String(data.delivery_zone).replace(/_/g, ' ') + '): ') : 'Delivery fee: ';\n    lines.push(\n      'Product price: ' + money(data.currency, data.product_price),\n      deliveryLabel + money(data.currency, data.delivery_charge || data.delivery_fee || data.courier_charge),\n    );\n    if (Number(data.coupon_discount) > 0) {\n      lines.push('Coupon ' + (data.coupon_code || '') + ': -' + money(data.currency, data.coupon_discount));\n    }\n    lines.push('Payable now: ' + money(data.currency, data.payable_amount));\n    if (Number(data.advance_amount) > 0) {\n      lines.push('Advance paid: ' + money(data.currency, data.advance_amount));\n    }\n    var codDue = Number(data.cod_due);\n    if (!isFinite(codDue) || codDue <= 0) {\n      lines.push('COD Due: ' + money(data.currency, 0) + (verified ? ' (Prepaid)' : ''));\n    } else {\n      lines.push('Due on delivery (COD): ' + money(data.currency, codDue));\n    }\n    lines.push('', 'Customer: ' + (data.customer_name || ''), 'Phone: ' + (data.customer_phone || ''));\n    if (data.customer_address) lines.push('Address: ' + data.customer_address);\n    lines.push('', 'Thank you. Secured by Social Agent.');\n    return lines;\n  }\n  window.saIsInvoiceVerified = isVerifiedInvoice;\n  window.saBuildInvoicePdfString = function (invoice) {\n    var data = invoice || {};\n    return buildPdf(invoiceLines(data), safeReportUrl(data));\n  };\n  window.saDownloadInvoicePdf = function (invoice) {\n    var data = invoice || {};\n    if (!isVerifiedInvoice(data)) {\n      return false;\n    }\n    var name = String(data.invoice_no || data.invoice_id || 'invoice').replace(/[^A-Za-z0-9_-]/g, '');\n    var blob = new Blob([window.saBuildInvoicePdfString(data)], { type: 'application/pdf' });\n    var url = URL.createObjectURL(blob);\n    var link = document.createElement('a');\n    link.href = url;\n    link.download = 'invoice-' + (name || 'download') + '.pdf';\n    document.body.appendChild(link);\n    link.click();\n    link.remove();\n    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);\n    return true;\n  };\n})();";
 const CACHE_TTL_SECONDS = 300;
@@ -984,15 +984,131 @@ function withSiteTitle(label, design, hostname) {
   return site;
 }
 
-// SSR SEO meta tags: hidden posts always get noindex,nofollow.
+function stripPlainExcerpt(raw, maxLen) {
+  const limit = Number.isFinite(Number(maxLen)) ? Math.max(10, Math.floor(Number(maxLen))) : 160;
+  const text = String(raw === null || raw === undefined ? '' : raw)
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[#*_\x60>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  return text.length > limit ? text.slice(0, limit).trim() : text;
+}
+
+function serializeJsonLdSafe(data) {
+  if (!data || typeof data !== 'object') return '';
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function renderStarsText(rating) {
+  const n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+  return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+}
+
+function renderReviewsSection(opts) {
+  if (!opts || opts.enabled === false) return '';
+  const targetType = opts.targetType === 'course' ? 'course' : (opts.targetType === 'page' ? 'page' : 'post');
+  const targetId = String(opts.targetId || '').trim().toLowerCase();
+  if (!targetId) return '';
+  const reviews = Array.isArray(opts.reviews) ? opts.reviews : [];
+  const count = Number.isFinite(Number(opts.reviewCount)) ? Math.max(0, Math.floor(Number(opts.reviewCount))) : reviews.length;
+  const avg = Number.isFinite(Number(opts.averageRating)) ? Number(opts.averageRating) : 0;
+  const authed = Boolean(opts.sessionToken);
+  const loginHref = String(opts.loginHref || '/login');
+  const listHtml = reviews.length
+    ? reviews.map((r) => {
+      const stars = renderStarsText(r.rating);
+      const dateStr = r.created_at ? String(r.created_at).slice(0, 10) : '';
+      return '<article class="sa-rev-card">'
+        + '<div class="sa-rev-head">'
+        + '<div class="sa-rev-who"><strong>' + escHtml(r.reviewer_name || 'Verified Customer') + '</strong>'
+        + ' <span class="sa-rev-verified">&#10003; Verified Purchase</span></div>'
+        + '<span class="sa-rev-stars" aria-label="' + escHtml(String(r.rating || 5)) + ' out of 5 stars">' + stars + '</span>'
+        + '</div>'
+        + '<p class="sa-rev-body">' + escHtml(String(r.comment || '')) + '</p>'
+        + (dateStr ? '<div class="sa-rev-date">' + escHtml(dateStr) + '</div>' : '')
+        + '</article>';
+    }).join('')
+    : '<p class="muted" id="saRevEmpty">No verified reviews yet. Be the first verified buyer to leave a review.</p>';
+  const summaryHtml = count > 0
+    ? '<span class="sa-rev-avg">&#9733; ' + escHtml(avg.toFixed(1)) + '</span> <span class="muted">(' + escHtml(String(count)) + ' verified ' + (count === 1 ? 'review' : 'reviews') + ')</span>'
+    : '<span class="muted">Verified Purchase Reviews</span>';
+  const formHtml = authed
+    ? '<form class="sa-rev-form" id="saRevForm">'
+      + '<div class="sa-rev-grid">'
+      + '<div><label for="saRevRating">Rating (1-5)</label><select id="saRevRating" name="rating" required>'
+      + '<option value="5">5 ★ — Excellent</option><option value="4">4 ★ — Good</option><option value="3">3 ★ — Average</option>'
+      + '<option value="2">2 ★ — Poor</option><option value="1">1 ★ — Bad</option></select></div>'
+      + '<div><label for="saRevInvoice">Paid Invoice ID *</label><input id="saRevInvoice" name="invoice_id" placeholder="INV-..." required maxlength="80" /></div>'
+      + '<div><label for="saRevName">Display Name (public)</label><input id="saRevName" name="reviewer_name" placeholder="Your first name" maxlength="60" /></div>'
+      + '</div>'
+      + '<div style="margin-top:8px"><label for="saRevComment">Your Review *</label>'
+      + '<textarea id="saRevComment" name="comment" rows="3" maxlength="1000" required placeholder="Share your honest experience with this purchase..."></textarea></div>'
+      + '<div class="row" style="margin-top:10px;justify-content:space-between">'
+      + '<button type="submit" class="btn-primary" id="saRevSubmit">Submit Verified Review</button>'
+      + '<span class="muted" style="font-size:.78rem">Only paid invoices for this item are accepted. No email or phone is shown publicly.</span>'
+      + '</div>'
+      + '<div class="sa-rev-msg" id="saRevMsg" aria-live="polite"></div>'
+      + '</form>'
+    : '<div class="sa-rev-signin"><span class="muted">Bought this item? Sign in with your account and paid Invoice ID to post a Verified Purchase review.</span> '
+      + '<a class="btn-ghost" href="' + escHtml(safeUrl(loginHref)) + '">Sign In to Review</a></div>';
+  const scriptHtml = '<script>(function(){'
+    + 'var sec=document.getElementById("sa-reviews");if(!sec)return;'
+    + 'var tt=' + JSON.stringify(targetType) + ',tid=' + JSON.stringify(targetId) + ';'
+    + 'var list=document.getElementById("saRevList"),sum=document.getElementById("saRevSum");'
+    + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\'/g,"&#39;");}'
+    + 'function stars(n){var k=Math.max(0,Math.min(5,Math.round(Number(n)||0)));return "★★★★★".slice(0,k)+"☆☆☆☆☆".slice(0,5-k);}'
+    + 'function renderList(data){if(!list||!data)return;'
+    + 'if(sum&&data.review_count>0){sum.innerHTML="<span class=\\"sa-rev-avg\\">&#9733; "+esc(Number(data.average_rating||0).toFixed(1))+"</span> <span class=\\"muted\\">("+esc(String(data.review_count))+" verified "+(data.review_count===1?"review":"reviews")+")</span>";}'
+    + 'var arr=Array.isArray(data.reviews)?data.reviews:[];'
+    + 'if(!arr.length)return;'
+    + 'list.innerHTML=arr.map(function(r){var d=r.created_at?String(r.created_at).slice(0,10):"";'
+    + 'return "<article class=\\"sa-rev-card\\"><div class=\\"sa-rev-head\\"><div class=\\"sa-rev-who\\"><strong>"+esc(r.reviewer_name||"Verified Customer")+"</strong> <span class=\\"sa-rev-verified\\">&#10003; Verified Purchase</span></div><span class=\\"sa-rev-stars\\">"+stars(r.rating)+"</span></div><p class=\\"sa-rev-body\\">"+esc(r.comment||"")+"</p>"+(d?"<div class=\\"sa-rev-date\\">"+esc(d)+"</div>":"")+"</article>";}).join("");}'
+    + 'fetch("/__sa_reviews?target_type="+encodeURIComponent(tt)+"&target_id="+encodeURIComponent(tid),{credentials:"same-origin"})'
+    + '.then(function(r){return r.ok?r.json():null;}).then(function(d){if(d&&d.ok){if(d.reviews_enabled===false){sec.hidden=true;return;}renderList(d);}}).catch(function(){});'
+    + 'var form=document.getElementById("saRevForm"),msg=document.getElementById("saRevMsg"),btn=document.getElementById("saRevSubmit");'
+    + 'if(form){form.addEventListener("submit",function(e){e.preventDefault();if(msg){msg.textContent="Verifying invoice & submitting...";msg.className="sa-rev-msg";}if(btn)btn.disabled=true;'
+    + 'var payload={target_type:tt,target_id:tid,rating:Number(form.rating.value||5),invoice_id:String(form.invoice_id.value||"").trim(),reviewer_name:String(form.reviewer_name.value||"").trim(),comment:String(form.comment.value||"").trim()};'
+    + 'fetch("/__sa_reviews",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","x-requested-with":"sa-reviews"},body:JSON.stringify(payload)})'
+    + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,d:d||{}};});})'
+    + '.then(function(res){if(btn)btn.disabled=false;if(!res.ok){if(msg){msg.textContent=res.d.message||"Could not submit review.";msg.className="sa-rev-msg err";}return;}'
+    + 'form.reset();if(msg){msg.textContent=res.d.message||"Review submitted!";msg.className="sa-rev-msg ok";}'
+    + 'fetch("/__sa_reviews?target_type="+encodeURIComponent(tt)+"&target_id="+encodeURIComponent(tid),{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d&&d.ok)renderList(d);}).catch(function(){});})'
+    + '.catch(function(){if(btn)btn.disabled=false;if(msg){msg.textContent="Network error. Please try again.";msg.className="sa-rev-msg err";}});});}'
+    + '})();</script>';
+  return '<section class="sa-reviews" id="sa-reviews" data-target-type="' + escHtml(targetType) + '" data-target-id="' + escHtml(targetId) + '">'
+    + '<div class="sa-rev-top"><h2>Verified Reviews &amp; Comments</h2><div id="saRevSum">' + summaryHtml + '</div></div>'
+    + formHtml
+    + '<div class="sa-rev-list" id="saRevList">' + listHtml + '</div>'
+    + scriptHtml
+    + '</section>';
+}
+
+// SSR SEO meta tags: hidden / private posts & pages always get noindex, nofollow.
 function buildMeta(options) {
   const design = options.design;
   const post = options.post || null;
-  const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
+  const noindex = Boolean(options.noindex) || Boolean(post && (post.isHidden === true || post.is_private === true));
   const resolvedSite = resolveSiteTitleLocal(design, options.hostname || '');
   const title = options.title || (post && post.title) || resolvedSite || '';
   const ogTitle = options.ogTitle || (post && (post.seoTitle || post.title)) || title;
-  const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
+  const rawDescription = options.description
+    || (post && (post.seoDescription || stripPlainExcerpt(post.body || post.description || '', 160)))
+    || design.tagline
+    || '';
+  const description = stripPlainExcerpt(rawDescription, 160);
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
     : String(options.keywords || (post && Array.isArray(post.seoKeywords) ? post.seoKeywords.join(', ') : '') || '').slice(0, 240);
@@ -1002,14 +1118,19 @@ function buildMeta(options) {
     ? resolveAbsoluteFaviconUrl(design.logoUrl || design.site_logo || '', options.origin || options.hostname || '')
     : '';
   const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || fallbackLogo || '';
+  const ogType = ['product', 'article', 'website'].includes(String(options.ogType || '').toLowerCase())
+    ? String(options.ogType).toLowerCase()
+    : 'website';
   return {
     title: title,
     ogTitle: ogTitle,
     description: description,
     keywords: keywords,
     ogImage: ogImage,
+    ogType: ogType,
     noindex: noindex,
     canonical: options.canonical || '',
+    jsonLd: options.jsonLd || null,
   };
 }
 
@@ -1028,8 +1149,10 @@ function renderLayout(options) {
     description: options.description,
     keywords: options.keywords,
     ogImage: options.ogImage,
+    ogType: options.ogType,
     noindex: options.noindex,
     canonical: options.canonical,
+    jsonLd: options.jsonLd,
     hostname: options.hostname || '',
     origin: options.origin || '',
   });
@@ -1269,12 +1392,14 @@ function renderLayout(options) {
     + '<meta property="og:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
-    + '<meta property="og:type" content="website" />'
+    + (meta.canonical ? '<meta property="og:url" content="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + '<meta property="og:type" content="' + escHtml(meta.ogType || 'website') + '" />'
     + '<meta name="twitter:card" content="summary_large_image" />'
     + '<meta name="twitter:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + (meta.jsonLd ? '<script type="application/ld+json">' + serializeJsonLdSafe(meta.jsonLd) + '</script>' : '')
     + (faviconUrl
       ? '<link rel="icon" href="' + escHtml(faviconUrl) + '" />'
         + '<link rel="shortcut icon" href="' + escHtml(faviconUrl) + '" />'
@@ -1360,6 +1485,25 @@ function renderLayout(options) {
     + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
     + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
     + '.home-page-card:hover{border-color:var(--primary)}'
+    + '.sa-reviews{margin-top:26px;padding:18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1)}'
+    + '.sa-rev-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}'
+    + '.sa-rev-top h2{margin:0;font-size:1.15rem}'
+    + '.sa-rev-avg{font-weight:700;color:#fbbf24}'
+    + '.sa-rev-form{padding:14px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);margin-bottom:16px}'
+    + '.sa-rev-form label{display:block;font-size:.8rem;opacity:.8;margin-bottom:4px}'
+    + '.sa-rev-form input,.sa-rev-form select,.sa-rev-form textarea{width:100%;box-sizing:border-box;background:rgba(0,0,0,.22);color:var(--text);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:8px 10px;font:inherit}'
+    + '.sa-rev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}'
+    + '.sa-rev-signin{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px dashed rgba(255,255,255,.16);margin-bottom:16px}'
+    + '.sa-rev-list{display:flex;flex-direction:column;gap:10px}'
+    + '.sa-rev-card{padding:12px 14px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}'
+    + '.sa-rev-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}'
+    + '.sa-rev-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
+    + '.sa-rev-verified{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:.72rem;font-weight:700;background:rgba(16,185,129,.18);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}'
+    + '.sa-rev-stars{color:#fbbf24;letter-spacing:1px;font-size:.9rem}'
+    + '.sa-rev-body{margin:8px 0 4px;white-space:pre-wrap;overflow-wrap:anywhere}'
+    + '.sa-rev-date{font-size:.75rem;opacity:.55}'
+    + '.sa-rev-msg{margin-top:8px;font-size:.84rem;min-height:1.1em}'
+    + '.sa-rev-msg.ok{color:#6ee7b7}.sa-rev-msg.err{color:#fca5a5}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
@@ -1861,7 +2005,7 @@ function renderAdminHtml(options) {
 
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
-    + '<meta name="robots" content="noindex,nofollow" />'
+    + '<meta name="robots" content="noindex, nofollow" />'
     + '<title>' + escHtml(withSiteTitle('Admin', design, options.hostname || '')) + '</title>'
     + '<style>'
     + themeVars(design)
@@ -2131,9 +2275,22 @@ function renderAdminHtml(options) {
     + '<option value="true">Show on Home &amp; Category Grids</option>'
     + '<option value="false">Landing Page Only (Direct URL)</option></select></div>'
     + '<div><label>Course ID (EdTech — links /account/course/:id)</label><input name="course_id" placeholder="math-101" /></div>'
+    + '<div><label>Verified Reviews &amp; Comments</label><select name="reviews_enabled"><option value="true">ON (Verified Buyers)</option><option value="false">OFF</option></select></div>'
+    + '<div><label>SEO Title (optional, 60 chars)</label><input name="seoTitle" maxlength="70" placeholder="Custom search title" /></div>'
+    + '<div><label>SEO Description (optional, 160 chars)</label><input name="seoDescription" maxlength="160" placeholder="Custom search description" /></div>'
     + '</div><div style="margin-top:10px"><label>Content</label><textarea name="body" rows="4" required></textarea></div>'
     + '<div style="margin-top:12px"><button class="btn" type="submit">Save Post</button>'
     + '<div class="msg" id="postMsg"></div></div></form></div>'
+
+    + '<div class="panel"><h2>Verified Reviews Moderation</h2>'
+    + '<div class="row" style="margin-bottom:10px"><label style="margin:0">New Reviews Mode:</label>'
+    + '<select id="revModMode" style="width:auto;min-width:180px">'
+    + '<option value="auto"' + (design.reviewsModeration === 'approve_first' ? '' : ' selected') + '>Auto Publish</option>'
+    + '<option value="approve_first"' + (design.reviewsModeration === 'approve_first' ? ' selected' : '') + '>Approve First</option></select>'
+    + '<button class="btn-ghost" type="button" onclick="saveRevModeration()">Save Mode</button>'
+    + '<button class="btn-ghost" type="button" onclick="loadAdminReviews()">Refresh</button></div>'
+    + '<div id="revAdminList" class="hint">Loading reviews...</div>'
+    + '<div class="msg" id="revAdminMsg"></div></div>'
 
     + '<div class="panel"><h2>Posts Serial Order (' + posts.length + ')</h2><div id="postList">'
     + posts.map((post, index) => {
@@ -2161,7 +2318,7 @@ function renderAdminHtml(options) {
 }
 
 // The two admin script halves are injected at build time as JSON string literals.
-const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\nvar POSTS_META = __POSTS_META__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('headerBgColor', 'headerBgColor');\nbindColor('footerBgColor', 'footerBgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nvar PRESETS = {\n  'dark-emerald': { primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid', bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },\n  'midnight-ocean': { primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear', bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },\n  'royal-purple': { primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial', bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },\n  'warm-sunset': { primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear', bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },\n  'clean-light': { primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid', bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 }\n};\n\nfunction gradCss(mode, stopsRaw, angle, fallbackHex) {\n  var stops = String(stopsRaw || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^#[0-9a-fA-F]{3,8}$/.test(s); }).slice(0, 3);\n  var deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));\n  if (mode === 'linear' && stops.length >= 2) return 'linear-gradient(' + deg + 'deg, ' + stops.join(', ') + ')';\n  if (mode === 'radial' && stops.length >= 2) return 'radial-gradient(circle at center, ' + stops.join(', ') + ')';\n  return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';\n}\n\nfunction updateThemePreview() {\n  var form = document.getElementById('designForm');\n  if (!form) return;\n  var lpBody = document.getElementById('lpBody');\n  var lpHeader = document.getElementById('lpHeader');\n  var lpFooter = document.getElementById('lpFooter');\n  var lpCard = document.getElementById('lpCard');\n  var lpBtn = document.getElementById('lpBtn');\n  var lpBrand = document.getElementById('lpBrand');\n  var lpAcct = document.getElementById('lpAcct');\n  var bgPaint = gradCss(form.bgMode.value, form.bgGradientStops.value, form.bgGradientAngle.value, form.bgColor.value);\n  var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);\n  var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);\n  if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }\n  var lpFonts = {\n    sans: \"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\",\n    geometric: \"'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif\",\n    display: \"'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif\",\n    serif: \"Georgia,'Times New Roman',Cambria,serif\",\n    mono: \"ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace\"\n  };\n  if (lpHeader) {\n    lpHeader.style.background = hdrPaint;\n    lpHeader.style.color = form.textColor.value || '#f4f4f5';\n    lpHeader.style.position = 'relative';\n    lpHeader.style.justifyContent = 'space-between';\n    var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';\n    if (lpAcct) {\n      if (form.accountIconColor && form.accountIconColor.value) lpAcct.style.color = form.accountIconColor.value;\n      else lpAcct.style.color = form.textColor.value || '#f4f4f5';\n      if (form.accountIconBgColor && form.accountIconBgColor.value) {\n        lpAcct.style.background = form.accountIconBgColor.value;\n        lpAcct.style.border = '1px solid ' + form.accountIconBgColor.value;\n      } else {\n        lpAcct.style.background = 'transparent';\n        lpAcct.style.border = '1px solid transparent';\n      }\n      if (acctPos === 'center') {\n        lpAcct.style.order = '0';\n        lpAcct.style.position = 'absolute';\n        lpAcct.style.left = '50%';\n        lpAcct.style.transform = 'translateX(-50%)';\n      } else {\n        lpAcct.style.position = 'static';\n        lpAcct.style.left = '';\n        lpAcct.style.transform = '';\n        lpAcct.style.order = acctPos === 'left' ? '-1' : '0';\n      }\n    }\n  }\n  var lpNotice = document.getElementById('lpNotice');\n  if (lpNotice) {\n    var nt = form.noticeText ? form.noticeText.value.trim() : '';\n    var nMode = form.noticeMode ? form.noticeMode.value : 'text';\n    var nImg = form.noticeImageUrl ? form.noticeImageUrl.value.trim() : '';\n    var nImgOk = /^https:\\/\\//i.test(nImg);\n    var ne = form.noticeEnabled && form.noticeEnabled.value === 'true';\n    var showT = (nMode === 'text' || nMode === 'both') && Boolean(nt);\n    var showI = (nMode === 'image' || nMode === 'both') && nImgOk;\n    if (ne && (showT || showI)) {\n      lpNotice.style.display = 'flex';\n      lpNotice.style.alignItems = 'center';\n      lpNotice.style.gap = '8px';\n      lpNotice.textContent = showT ? nt : '[Image Notice]';\n      lpNotice.style.background = (form.noticeBgColor && form.noticeBgColor.value) || '#0f172a';\n      lpNotice.style.color = (form.noticeTextColor && form.noticeTextColor.value) || '#f8fafc';\n      lpNotice.style.fontWeight = (form.noticeFontWeight && form.noticeFontWeight.value) || '500';\n      var nszPx = form.noticeFontSize ? Math.max(10, Math.min(28, Number(form.noticeFontSize.value) || 14)) : 14;\n      lpNotice.style.fontSize = nszPx + 'px';\n      lpNotice.style.fontFamily = lpFonts[(form.noticeFontStyle && form.noticeFontStyle.value) || 'sans'] || lpFonts.sans;\n    } else {\n      lpNotice.style.display = 'none';\n    }\n  }\n  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; lpFooter.textContent = (form.footerNote && form.footerNote.value.trim()) || 'Footer preview'; }\n  if (lpCard) {\n    var pStyle = form.postStyle ? form.postStyle.value : 'seamless';\n    if (pStyle === 'boxed') {\n      lpCard.style.background = form.cardBgColor.value || '#111113';\n      lpCard.style.border = '1px solid rgba(255,255,255,.12)';\n      lpCard.style.borderRadius = form.cardRadius.value || '10px';\n    } else {\n      lpCard.style.background = 'transparent';\n      lpCard.style.border = '0';\n      lpCard.style.borderRadius = '0';\n    }\n  }\n  if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }\n  if (lpBrand) {\n    lpBrand.textContent = form.siteName.value.trim() || 'Preview';\n    lpBrand.style.display = (form.showSiteName && form.showSiteName.value === 'false') ? 'none' : '';\n    lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';\n    var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';\n    lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');\n    lpBrand.style.fontFamily = lpFonts[(form.siteNameFontStyle && form.siteNameFontStyle.value) || 'sans'] || lpFonts.sans;\n    if (form.siteNameMode && form.siteNameMode.value === 'gradient') {\n      var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');\n      if (nGrad.indexOf('gradient') >= 0) {\n        lpBrand.style.backgroundImage = nGrad;\n        lpBrand.style.webkitBackgroundClip = 'text';\n        lpBrand.style.backgroundClip = 'text';\n        lpBrand.style.webkitTextFillColor = 'transparent';\n        lpBrand.style.color = 'transparent';\n      } else {\n        lpBrand.style.backgroundImage = '';\n        lpBrand.style.webkitTextFillColor = '';\n        lpBrand.style.color = form.siteNameColor ? form.siteNameColor.value : '#ffffff';\n      }\n    } else {\n      lpBrand.style.backgroundImage = '';\n      lpBrand.style.webkitTextFillColor = '';\n      lpBrand.style.color = (form.siteNameColor && form.siteNameColor.value) ? form.siteNameColor.value : (form.textColor.value || '#ffffff');\n    }\n  }\n  var lpLogo = document.getElementById('lpLogo');\n  if (lpLogo && form.showLogo) {\n    lpLogo.style.display = form.showLogo.value === 'false' ? 'none' : '';\n  }\n}\n\ndocument.querySelectorAll('[data-preset]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var p = PRESETS[btn.getAttribute('data-preset')];\n    var form = document.getElementById('designForm');\n    if (!p || !form) return;\n    Object.keys(p).forEach(function (k) {\n      if (form[k]) form[k].value = p[k];\n      var pick = document.querySelector('[data-pick=\"' + k + '\"]');\n      if (pick && /^#[0-9a-fA-F]{6}$/.test(String(p[k]))) pick.value = p[k];\n    });\n    updateThemePreview();\n  });\n});\n\nvar df = document.getElementById('designForm');\nif (df) {\n  df.addEventListener('input', updateThemePreview);\n  df.addEventListener('change', updateThemePreview);\n  updateThemePreview();\n}\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  payload.showLogo = payload.showLogo !== 'false';\n  payload.showFavicon = payload.showFavicon !== 'false';\n  payload.showSiteName = payload.showSiteName !== 'false';\n  payload.showHeroHeading = payload.showHeroHeading === 'true';\n  payload.siteNameBold = payload.siteNameBold !== 'false';\n  payload.noticeEnabled = payload.noticeEnabled === 'true';\n  payload.noticeFontWeight = Number(payload.noticeFontWeight) || 500;\n  payload.noticeBold = payload.noticeFontWeight >= 600;\n  payload.noticeFontSize = Number(payload.noticeFontSize) || 14;\n  payload.noticeImageWidth = Number(payload.noticeImageWidth) || 120;\n  payload.noticeImageHeight = Number(payload.noticeImageHeight) || 32;\n  payload.categoryDesktopMax = Math.max(1, Math.min(10, Number(payload.categoryDesktopMax) || 8));\n  payload.categoryMobileMax = Math.max(0, Math.min(4, Number(payload.categoryMobileMax)));\n  payload.categoryShowNamesDesktop = payload.categoryShowNamesDesktop !== 'false';\n  payload.categoryShowNamesMobile = payload.categoryShowNamesMobile !== 'false';\n  payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;\n  payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.bgGradientAngle = Number(payload.bgGradientAngle) || 0;\n  payload.headerBgGradientAngle = Number(payload.headerBgGradientAngle) || 0;\n  payload.footerBgGradientAngle = Number(payload.footerBgGradientAngle) || 0;\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction togglePostStatus(index) {\n  var meta = POSTS_META[index];\n  if (!meta || !meta.slug) return;\n  var next = String(meta.status || 'published').toLowerCase() === 'draft' ? 'published' : 'draft';\n  say('orderMsg', next === 'published' ? 'Publishing...' : 'Unpublishing...');\n  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);\n  adminFetch(path, 'PUT', { status: next }).then(function (result) {\n    say('orderMsg', result.ok ? ('Status updated: ' + next) : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 600);\n  });\n}\n\nfunction toggleShowOnHome(index) {\n  var meta = POSTS_META[index];\n  if (!meta || !meta.slug) return;\n  var next = meta.show_on_home === false;\n  say('orderMsg', 'Updating home visibility...');\n  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);\n  adminFetch(path, 'PUT', { show_on_home: next }).then(function (result) {\n    say('orderMsg', result.ok ? (next ? 'Shown on home page.' : 'Set as Landing Page Only.') : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 600);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nrenderCategories();\nrenderSocials();\n"];
+const ADMIN_PARTS = ["\nvar CATS = __CATEGORIES__;\nvar SOCIALS = __SOCIALS__;\nvar ORDER_SLUGS = __SLUGS__;\nvar POSTS_META = __POSTS_META__;\n\nfunction esc(value) {\n  return String(value === null || value === undefined ? '' : value)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;');\n}\n\nfunction adminFetch(path, method, body) {\n  var init = {\n    method: method || 'POST',\n    headers: { 'content-type': 'application/json', 'x-requested-with': 'nc-admin' },\n    credentials: 'same-origin',\n  };\n  if (body !== undefined && body !== null) init.body = JSON.stringify(body);\n  return fetch('/admin/api/' + path, init).then(function (res) {\n    return res.json().catch(function () { return {}; }).then(function (data) {\n      return { ok: res.ok, data: data || {} };\n    });\n  });\n}\n\nfunction say(id, text) {\n  var el = document.getElementById(id);\n  if (el) el.textContent = text;\n}\n\nfunction bindColor(pickId, hexId) {\n  var pick = document.querySelector('[data-pick=\"' + pickId + '\"]');\n  var hex = document.querySelector('[data-hex=\"' + hexId + '\"]');\n  if (!pick || !hex) return;\n  pick.addEventListener('input', function () { hex.value = pick.value; });\n  hex.addEventListener('input', function () {\n    if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) pick.value = hex.value;\n  });\n}\n\nbindColor('primaryColor', 'primaryColor');\nbindColor('bgColor', 'bgColor');\nbindColor('headerBgColor', 'headerBgColor');\nbindColor('footerBgColor', 'footerBgColor');\nbindColor('cardBgColor', 'cardBgColor');\nbindColor('textColor', 'textColor');\nbindColor('btnTextColor', 'btnTextColor');\n\nvar PRESETS = {\n  'dark-emerald': { primaryColor: '#10b981', bgColor: '#050505', headerBgColor: '#09090b', footerBgColor: '#09090b', cardBgColor: '#111113', textColor: '#f4f4f5', btnTextColor: '#050505', bgMode: 'solid', bgGradientStops: '#050505, #0f172a', bgGradientAngle: 135 },\n  'midnight-ocean': { primaryColor: '#38bdf8', bgColor: '#061638', headerBgColor: '#071b45', footerBgColor: '#061638', cardBgColor: '#0b2556', textColor: '#f0f9ff', btnTextColor: '#061638', bgMode: 'linear', bgGradientStops: '#061638, #0a2558, #0b3474', bgGradientAngle: 135 },\n  'royal-purple': { primaryColor: '#a855f7', bgColor: '#0f0720', headerBgColor: '#160b2e', footerBgColor: '#0f0720', cardBgColor: '#1e103d', textColor: '#f5f3ff', btnTextColor: '#0f0720', bgMode: 'radial', bgGradientStops: '#2e1065, #0f0720', bgGradientAngle: 135 },\n  'warm-sunset': { primaryColor: '#fb923c', bgColor: '#1c1017', headerBgColor: '#24131c', footerBgColor: '#1c1017', cardBgColor: '#2c1822', textColor: '#fff7ed', btnTextColor: '#1c1017', bgMode: 'linear', bgGradientStops: '#1c1017, #3b1d2a, #4a2511', bgGradientAngle: 135 },\n  'clean-light': { primaryColor: '#2563eb', bgColor: '#f8fafc', headerBgColor: '#ffffff', footerBgColor: '#f1f5f9', cardBgColor: '#ffffff', textColor: '#0f172a', btnTextColor: '#ffffff', bgMode: 'solid', bgGradientStops: '#f8fafc, #e2e8f0', bgGradientAngle: 135 }\n};\n\nfunction gradCss(mode, stopsRaw, angle, fallbackHex) {\n  var stops = String(stopsRaw || '').split(',').map(function (s) { return s.trim(); }).filter(function (s) { return /^#[0-9a-fA-F]{3,8}$/.test(s); }).slice(0, 3);\n  var deg = Math.max(0, Math.min(360, Math.round(Number(angle) || 0)));\n  if (mode === 'linear' && stops.length >= 2) return 'linear-gradient(' + deg + 'deg, ' + stops.join(', ') + ')';\n  if (mode === 'radial' && stops.length >= 2) return 'radial-gradient(circle at center, ' + stops.join(', ') + ')';\n  return /^#[0-9a-fA-F]{3,8}$/.test(fallbackHex || '') ? fallbackHex : '#050505';\n}\n\nfunction updateThemePreview() {\n  var form = document.getElementById('designForm');\n  if (!form) return;\n  var lpBody = document.getElementById('lpBody');\n  var lpHeader = document.getElementById('lpHeader');\n  var lpFooter = document.getElementById('lpFooter');\n  var lpCard = document.getElementById('lpCard');\n  var lpBtn = document.getElementById('lpBtn');\n  var lpBrand = document.getElementById('lpBrand');\n  var lpAcct = document.getElementById('lpAcct');\n  var bgPaint = gradCss(form.bgMode.value, form.bgGradientStops.value, form.bgGradientAngle.value, form.bgColor.value);\n  var hdrPaint = gradCss(form.headerBgMode.value, form.headerBgGradientStops.value, form.headerBgGradientAngle.value, form.headerBgColor.value || form.bgColor.value);\n  var ftrPaint = gradCss(form.footerBgMode.value, form.footerBgGradientStops.value, form.footerBgGradientAngle.value, form.footerBgColor.value || form.bgColor.value);\n  if (lpBody) { lpBody.style.background = bgPaint; lpBody.style.color = form.textColor.value || '#f4f4f5'; }\n  var lpFonts = {\n    sans: \"system-ui,-apple-system,'Segoe UI',Roboto,sans-serif\",\n    geometric: \"'Avenir Next','Montserrat','Century Gothic','Trebuchet MS',sans-serif\",\n    display: \"'Impact','Arial Black','Franklin Gothic Heavy',system-ui,sans-serif\",\n    serif: \"Georgia,'Times New Roman',Cambria,serif\",\n    mono: \"ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace\"\n  };\n  if (lpHeader) {\n    lpHeader.style.background = hdrPaint;\n    lpHeader.style.color = form.textColor.value || '#f4f4f5';\n    lpHeader.style.position = 'relative';\n    lpHeader.style.justifyContent = 'space-between';\n    var acctPos = form.accountIconPosition ? form.accountIconPosition.value : 'right';\n    if (lpAcct) {\n      if (form.accountIconColor && form.accountIconColor.value) lpAcct.style.color = form.accountIconColor.value;\n      else lpAcct.style.color = form.textColor.value || '#f4f4f5';\n      if (form.accountIconBgColor && form.accountIconBgColor.value) {\n        lpAcct.style.background = form.accountIconBgColor.value;\n        lpAcct.style.border = '1px solid ' + form.accountIconBgColor.value;\n      } else {\n        lpAcct.style.background = 'transparent';\n        lpAcct.style.border = '1px solid transparent';\n      }\n      if (acctPos === 'center') {\n        lpAcct.style.order = '0';\n        lpAcct.style.position = 'absolute';\n        lpAcct.style.left = '50%';\n        lpAcct.style.transform = 'translateX(-50%)';\n      } else {\n        lpAcct.style.position = 'static';\n        lpAcct.style.left = '';\n        lpAcct.style.transform = '';\n        lpAcct.style.order = acctPos === 'left' ? '-1' : '0';\n      }\n    }\n  }\n  var lpNotice = document.getElementById('lpNotice');\n  if (lpNotice) {\n    var nt = form.noticeText ? form.noticeText.value.trim() : '';\n    var nMode = form.noticeMode ? form.noticeMode.value : 'text';\n    var nImg = form.noticeImageUrl ? form.noticeImageUrl.value.trim() : '';\n    var nImgOk = /^https:\\/\\//i.test(nImg);\n    var ne = form.noticeEnabled && form.noticeEnabled.value === 'true';\n    var showT = (nMode === 'text' || nMode === 'both') && Boolean(nt);\n    var showI = (nMode === 'image' || nMode === 'both') && nImgOk;\n    if (ne && (showT || showI)) {\n      lpNotice.style.display = 'flex';\n      lpNotice.style.alignItems = 'center';\n      lpNotice.style.gap = '8px';\n      lpNotice.textContent = showT ? nt : '[Image Notice]';\n      lpNotice.style.background = (form.noticeBgColor && form.noticeBgColor.value) || '#0f172a';\n      lpNotice.style.color = (form.noticeTextColor && form.noticeTextColor.value) || '#f8fafc';\n      lpNotice.style.fontWeight = (form.noticeFontWeight && form.noticeFontWeight.value) || '500';\n      var nszPx = form.noticeFontSize ? Math.max(10, Math.min(28, Number(form.noticeFontSize.value) || 14)) : 14;\n      lpNotice.style.fontSize = nszPx + 'px';\n      lpNotice.style.fontFamily = lpFonts[(form.noticeFontStyle && form.noticeFontStyle.value) || 'sans'] || lpFonts.sans;\n    } else {\n      lpNotice.style.display = 'none';\n    }\n  }\n  if (lpFooter) { lpFooter.style.background = ftrPaint; lpFooter.style.color = form.textColor.value || '#f4f4f5'; lpFooter.textContent = (form.footerNote && form.footerNote.value.trim()) || 'Footer preview'; }\n  if (lpCard) {\n    var pStyle = form.postStyle ? form.postStyle.value : 'seamless';\n    if (pStyle === 'boxed') {\n      lpCard.style.background = form.cardBgColor.value || '#111113';\n      lpCard.style.border = '1px solid rgba(255,255,255,.12)';\n      lpCard.style.borderRadius = form.cardRadius.value || '10px';\n    } else {\n      lpCard.style.background = 'transparent';\n      lpCard.style.border = '0';\n      lpCard.style.borderRadius = '0';\n    }\n  }\n  if (lpBtn) { lpBtn.style.background = form.primaryColor.value || '#10b981'; lpBtn.style.color = form.btnTextColor.value || '#050505'; lpBtn.style.borderRadius = form.btnRadius.value || '8px'; }\n  if (lpBrand) {\n    lpBrand.textContent = form.siteName.value.trim() || 'Preview';\n    lpBrand.style.display = (form.showSiteName && form.showSiteName.value === 'false') ? 'none' : '';\n    lpBrand.style.fontWeight = (form.siteNameBold && form.siteNameBold.value === 'false') ? '400' : '700';\n    var sz = form.siteNameSize ? form.siteNameSize.value : 'normal';\n    lpBrand.style.fontSize = sz === 'small' ? '.84rem' : (sz === 'large' ? '1.15rem' : '.95rem');\n    lpBrand.style.fontFamily = lpFonts[(form.siteNameFontStyle && form.siteNameFontStyle.value) || 'sans'] || lpFonts.sans;\n    if (form.siteNameMode && form.siteNameMode.value === 'gradient') {\n      var nGrad = gradCss('linear', form.siteNameGradientStops ? form.siteNameGradientStops.value : '', form.siteNameGradientAngle ? form.siteNameGradientAngle.value : 90, form.siteNameColor ? form.siteNameColor.value : '#ffffff');\n      if (nGrad.indexOf('gradient') >= 0) {\n        lpBrand.style.backgroundImage = nGrad;\n        lpBrand.style.webkitBackgroundClip = 'text';\n        lpBrand.style.backgroundClip = 'text';\n        lpBrand.style.webkitTextFillColor = 'transparent';\n        lpBrand.style.color = 'transparent';\n      } else {\n        lpBrand.style.backgroundImage = '';\n        lpBrand.style.webkitTextFillColor = '';\n        lpBrand.style.color = form.siteNameColor ? form.siteNameColor.value : '#ffffff';\n      }\n    } else {\n      lpBrand.style.backgroundImage = '';\n      lpBrand.style.webkitTextFillColor = '';\n      lpBrand.style.color = (form.siteNameColor && form.siteNameColor.value) ? form.siteNameColor.value : (form.textColor.value || '#ffffff');\n    }\n  }\n  var lpLogo = document.getElementById('lpLogo');\n  if (lpLogo && form.showLogo) {\n    lpLogo.style.display = form.showLogo.value === 'false' ? 'none' : '';\n  }\n}\n\ndocument.querySelectorAll('[data-preset]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var p = PRESETS[btn.getAttribute('data-preset')];\n    var form = document.getElementById('designForm');\n    if (!p || !form) return;\n    Object.keys(p).forEach(function (k) {\n      if (form[k]) form[k].value = p[k];\n      var pick = document.querySelector('[data-pick=\"' + k + '\"]');\n      if (pick && /^#[0-9a-fA-F]{6}$/.test(String(p[k]))) pick.value = p[k];\n    });\n    updateThemePreview();\n  });\n});\n\nvar df = document.getElementById('designForm');\nif (df) {\n  df.addEventListener('input', updateThemePreview);\n  df.addEventListener('change', updateThemePreview);\n  updateThemePreview();\n}\n\nfunction renderCategories() {\n  var host = document.getElementById('catList');\n  if (!host) return;\n  if (!CATS.length) {\n    host.innerHTML = '<p class=\"hint\">No categories yet — the home page shows every post.</p>';\n    return;\n  }\n  host.innerHTML = CATS.map(function (cat, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(cat.id) + '\" placeholder=\"id (a-z0-9-)\" data-cat-id=\"' + index + '\" />'\n      + '<input value=\"' + esc(cat.name) + '\" placeholder=\"Display name\" data-cat-name=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveCategory(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeCategory(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var ids = host.querySelectorAll('[data-cat-id]');\n  for (var i = 0; i < ids.length; i += 1) {\n    ids[i].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-id'))].id = event.target.value;\n    });\n  }\n  var names = host.querySelectorAll('[data-cat-name]');\n  for (var j = 0; j < names.length; j += 1) {\n    names[j].addEventListener('input', function (event) {\n      CATS[Number(event.target.getAttribute('data-cat-name'))].name = event.target.value;\n    });\n  }\n}\n\nfunction addCategory() {\n  CATS.push({ id: '', name: '' });\n  renderCategories();\n}\nfunction removeCategory(index) {\n  CATS.splice(index, 1);\n  renderCategories();\n}\nfunction moveCategory(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= CATS.length) return;\n  var moved = CATS.splice(index, 1)[0];\n  CATS.splice(next, 0, moved);\n  renderCategories();\n}\nfunction saveCategories() {\n  say('catMsg', 'Saving...');\n  adminFetch('categories', 'POST', { categories: CATS }).then(function (result) {\n    say('catMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n\nfunction renderSocials() {\n  var host = document.getElementById('socialList');\n  if (!host) return;\n  if (!SOCIALS.length) {\n    host.innerHTML = '<p class=\"hint\">No social links yet.</p>';\n    return;\n  }\n  host.innerHTML = SOCIALS.map(function (item, index) {\n    return '<div class=\"row-item\"><span class=\"item-fields\">'\n      + '<input value=\"' + esc(item.label) + '\" placeholder=\"Label\" data-social-label=\"' + index + '\" />'\n      + '<input value=\"' + esc(item.url) + '\" placeholder=\"https://...\" data-social-url=\"' + index + '\" />'\n      + '</span><span class=\"row\">'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',-1)\">Up</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moveSocial(' + index + ',1)\">Down</button>'\n      + '<button class=\"btn-ghost\" type=\"button\" onclick=\"removeSocial(' + index + ')\">Remove</button>'\n      + '</span></div>';\n  }).join('');\n  var labels = host.querySelectorAll('[data-social-label]');\n  for (var i = 0; i < labels.length; i += 1) {\n    labels[i].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-label'))].label = event.target.value;\n    });\n  }\n  var urls = host.querySelectorAll('[data-social-url]');\n  for (var j = 0; j < urls.length; j += 1) {\n    urls[j].addEventListener('input', function (event) {\n      SOCIALS[Number(event.target.getAttribute('data-social-url'))].url = event.target.value;\n    });\n  }\n}\n\nfunction addSocial() {\n  SOCIALS.push({ label: '', url: '' });\n  renderSocials();\n}\nfunction removeSocial(index) {\n  SOCIALS.splice(index, 1);\n  renderSocials();\n}\nfunction moveSocial(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= SOCIALS.length) return;\n  var moved = SOCIALS.splice(index, 1)[0];\n  SOCIALS.splice(next, 0, moved);\n  renderSocials();\n}\nfunction saveSocial() {\n  say('socialMsg', 'Saving...');\n  adminFetch('social', 'POST', { socialLinks: SOCIALS }).then(function (result) {\n    say('socialMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n}\n","\ndocument.querySelectorAll('[data-clear-input]').forEach(function (btn) {\n  btn.addEventListener('click', function () {\n    var name = btn.getAttribute('data-clear-input');\n    var input = document.querySelector('#designForm [name=\"' + name + '\"]');\n    if (input) input.value = '';\n  });\n});\n\ndocument.getElementById('designForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('designMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  payload.orderAccessEnabled = payload.orderAccessEnabled !== 'false';\n  payload.showLogo = payload.showLogo !== 'false';\n  payload.showFavicon = payload.showFavicon !== 'false';\n  payload.showSiteName = payload.showSiteName !== 'false';\n  payload.showHeroHeading = payload.showHeroHeading === 'true';\n  payload.siteNameBold = payload.siteNameBold !== 'false';\n  payload.noticeEnabled = payload.noticeEnabled === 'true';\n  payload.noticeFontWeight = Number(payload.noticeFontWeight) || 500;\n  payload.noticeBold = payload.noticeFontWeight >= 600;\n  payload.noticeFontSize = Number(payload.noticeFontSize) || 14;\n  payload.noticeImageWidth = Number(payload.noticeImageWidth) || 120;\n  payload.noticeImageHeight = Number(payload.noticeImageHeight) || 32;\n  payload.categoryDesktopMax = Math.max(1, Math.min(10, Number(payload.categoryDesktopMax) || 8));\n  payload.categoryMobileMax = Math.max(0, Math.min(4, Number(payload.categoryMobileMax)));\n  payload.categoryShowNamesDesktop = payload.categoryShowNamesDesktop !== 'false';\n  payload.categoryShowNamesMobile = payload.categoryShowNamesMobile !== 'false';\n  payload.siteNameGradientStops = String(payload.siteNameGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.siteNameGradientAngle = Number(payload.siteNameGradientAngle) || 0;\n  payload.bgGradientStops = String(payload.bgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.headerBgGradientStops = String(payload.headerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.footerBgGradientStops = String(payload.footerBgGradientStops || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 3);\n  payload.bgGradientAngle = Number(payload.bgGradientAngle) || 0;\n  payload.headerBgGradientAngle = Number(payload.headerBgGradientAngle) || 0;\n  payload.footerBgGradientAngle = Number(payload.footerBgGradientAngle) || 0;\n  adminFetch('design', 'POST', payload).then(function (result) {\n    say('designMsg', result.ok ? 'Saved — redeploying this Worker...' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 1500);\n  });\n});\n\ndocument.getElementById('postForm').addEventListener('submit', function (event) {\n  event.preventDefault();\n  say('postMsg', 'Saving...');\n  var payload = {};\n  new FormData(event.target).forEach(function (value, key) { payload[key] = value; });\n  adminFetch('posts', 'POST', payload).then(function (result) {\n    say('postMsg', result.ok ? 'Saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 900);\n  });\n});\n\nfunction movePost(index, direction) {\n  var next = index + direction;\n  if (next < 0 || next >= ORDER_SLUGS.length) return;\n  var moved = ORDER_SLUGS.splice(index, 1)[0];\n  ORDER_SLUGS.splice(next, 0, moved);\n  say('orderMsg', 'Saving order...');\n  adminFetch('posts/reorder', 'PATCH', { slugs: ORDER_SLUGS }).then(function (result) {\n    say('orderMsg', result.ok ? 'Order saved!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction togglePostStatus(index) {\n  var meta = POSTS_META[index];\n  if (!meta || !meta.slug) return;\n  var next = String(meta.status || 'published').toLowerCase() === 'draft' ? 'published' : 'draft';\n  say('orderMsg', next === 'published' ? 'Publishing...' : 'Unpublishing...');\n  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);\n  adminFetch(path, 'PUT', { status: next }).then(function (result) {\n    say('orderMsg', result.ok ? ('Status updated: ' + next) : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 600);\n  });\n}\n\nfunction toggleShowOnHome(index) {\n  var meta = POSTS_META[index];\n  if (!meta || !meta.slug) return;\n  var next = meta.show_on_home === false;\n  say('orderMsg', 'Updating home visibility...');\n  var path = 'posts/' + encodeURIComponent(meta.category || 'general') + '/' + encodeURIComponent(meta.slug);\n  adminFetch(path, 'PUT', { show_on_home: next }).then(function (result) {\n    say('orderMsg', result.ok ? (next ? 'Shown on home page.' : 'Set as Landing Page Only.') : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 600);\n  });\n}\n\nfunction deletePost(index) {\n  var slug = ORDER_SLUGS[index];\n  if (!slug || !confirm('Delete post \"' + slug + '\"?')) return;\n  adminFetch('posts/' + encodeURIComponent(slug), 'DELETE').then(function (result) {\n    say('orderMsg', result.ok ? 'Deleted!' : (result.data.message || 'Failed.'));\n    if (result.ok) setTimeout(function () { location.reload(); }, 700);\n  });\n}\n\nfunction setStatus(status) {\n  say('statusMsg', 'Saving...');\n  adminFetch('status', 'POST', { status: status }).then(function (result) {\n    say('statusMsg', result.ok ? 'Site is now ' + status.toUpperCase() : (result.data.message || 'Failed.'));\n  });\n}\n\n\nfunction loadAdminReviews() {\n  var host = document.getElementById('revAdminList');\n  if (!host) return;\n  adminFetch('reviews', 'GET').then(function (res) {\n    if (!res.ok || !res.data || !res.data.ok) {\n      host.innerHTML = '<p class=\"hint\">Unable to load reviews.</p>';\n      return;\n    }\n    var sel = document.getElementById('revModMode');\n    if (sel && res.data.moderation) sel.value = res.data.moderation;\n    var rows = Array.isArray(res.data.reviews) ? res.data.reviews : [];\n    if (!rows.length) {\n      host.innerHTML = '<p class=\"hint\">No verified reviews submitted yet.</p>';\n      return;\n    }\n    host.innerHTML = rows.map(function (r) {\n      return '<div class=\"row-item\" style=\"align-items:flex-start\"><div>'\n        + '<strong>' + esc(r.reviewer_name || 'Verified Customer') + '</strong> '\n        + '<span class=\"muted\">★ ' + esc(String(r.rating)) + ' · ' + esc(r.target_type) + '/' + esc(r.target_id)\n        + ' · INV: ' + esc(r.invoice_id || '') + ' · <b>' + esc(r.status || 'pending') + '</b></span>'\n        + '<div style=\"margin-top:4px;white-space:pre-wrap\">' + esc(r.comment || '') + '</div></div>'\n        + '<span class=\"row\">'\n        + (r.status !== 'approved' ? '<button class=\"btn-ghost\" type=\"button\" onclick=\"moderateRev(\\'' + esc(r.id) + '\\',\\'approve\\')\">Approve</button>' : '')\n        + (r.status !== 'hidden' ? '<button class=\"btn-ghost\" type=\"button\" onclick=\"moderateRev(\\'' + esc(r.id) + '\\',\\'hide\\')\">Hide</button>' : '')\n        + '<button class=\"btn-ghost\" type=\"button\" onclick=\"moderateRev(\\'' + esc(r.id) + '\\',\\'delete\\')\">Delete</button>'\n        + '</span></div>';\n    }).join('');\n  });\n}\n\nfunction saveRevModeration() {\n  var sel = document.getElementById('revModMode');\n  if (!sel) return;\n  say('revAdminMsg', 'Saving...');\n  adminFetch('reviews/moderate', 'POST', { moderation: sel.value }).then(function (res) {\n    say('revAdminMsg', res.ok ? 'Moderation mode saved.' : (res.data.message || 'Failed.'));\n  });\n}\n\nfunction moderateRev(id, action) {\n  if (action === 'delete' && !confirm('Delete this review permanently?')) return;\n  say('revAdminMsg', 'Updating...');\n  adminFetch('reviews/moderate', 'POST', { id: id, action: action }).then(function (res) {\n    say('revAdminMsg', res.ok ? ('Review ' + action + ' complete.') : (res.data.message || 'Failed.'));\n    if (res.ok) loadAdminReviews();\n  });\n}\n\nrenderCategories();\nrenderSocials();\nloadAdminReviews();\n"];
 
 function buildAdminScript(design, posts) {
   return (ADMIN_PARTS[0] + ADMIN_PARTS[1])
@@ -2939,6 +3096,18 @@ function renderCoursePage(options) {
     + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
     + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Course Access Deliverables</h2>' + deliverablesHtml + '</div>'
+    + (course.reviews_enabled !== false
+      ? renderReviewsSection({
+          targetType: 'course',
+          targetId: course.course_id,
+          reviews: [],
+          averageRating: 0,
+          reviewCount: 0,
+          enabled: true,
+          sessionToken: '1',
+          loginHref: options.loginHref,
+        })
+      : '')
     + (admin ? renderCourseAdminPanel(course) : '')
     + buildCourseScript(course, progressMap);
 
@@ -3163,6 +3332,48 @@ async function handleSiteRequest(request, env, ctx) {
     return jsonResponse(data, res.status);
   }
 
+  // Same-origin Verified Reviews proxy (public GET, authenticated fail-closed POST).
+  if (url.pathname === '/__sa_reviews' && (request.method === 'GET' || request.method === 'POST')) {
+    const middleBase = getMiddleBase(env);
+    if (!middleBase || !env.BRAND_UNIQUE_CODE) {
+      return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 503);
+    }
+    if (request.method === 'GET') {
+      const targetUrl = middleBase + '/api/nc/v1/reviews' + (url.search || '');
+      const headers = { 'x-brand-code': env.BRAND_UNIQUE_CODE, accept: 'application/json' };
+      if (env.WORKER_API_KEY) headers['x-worker-key'] = env.WORKER_API_KEY;
+      const res = await fetch(targetUrl, { method: 'GET', headers: headers }).catch(() => null);
+      if (!res) return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 502);
+      const data = await res.json().catch(() => ({}));
+      return jsonResponse(data, res.status);
+    }
+    if (!sessionToken) {
+      return jsonResponse({ ok: false, error: 'auth_required', message: 'Please sign in to submit a verified review.', login_url: loginHref }, 401);
+    }
+    const reqOrigin = request.headers.get('origin');
+    if (reqOrigin && reqOrigin !== publicOrigin && reqOrigin !== url.origin) {
+      return jsonResponse({ ok: false, message: 'Origin mismatch.' }, 403);
+    }
+    if (!request.headers.get('x-requested-with')) {
+      return jsonResponse({ ok: false, message: 'Missing header.' }, 403);
+    }
+    const rawBody = await request.text().catch(() => '{}');
+    const res = await fetch(middleBase + '/api/nc/v1/reviews', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+        'x-brand-code': env.BRAND_UNIQUE_CODE,
+        'x-sa-viewer-ip': request.headers.get('cf-connecting-ip') || '',
+        accept: 'application/json',
+      },
+      body: rawBody,
+    }).catch(() => null);
+    if (!res) return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 502);
+    const data = await res.json().catch(() => ({}));
+    return jsonResponse(data, res.status);
+  }
+
   // Same-origin authenticated Wishlist proxy (strictly E-Commerce ONLY).
   if (url.pathname === '/__sa_wishlist' && (request.method === 'GET' || request.method === 'POST' || request.method === 'DELETE')) {
     const currentSiteType = getSiteType(env);
@@ -3361,7 +3572,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const middleBase = getMiddleBase(env);
       if (!middleBase) return jsonResponse({ message: 'Service temporarily unavailable.' }, 503);
-      const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/');
+      const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/') + (url.search || '');
       const contentType = request.headers.get('content-type') || 'application/json';
       const isMultipart = contentType.toLowerCase().indexOf('multipart/form-data') === 0;
       try {
@@ -4162,8 +4373,22 @@ async function handleSiteRequest(request, env, ctx) {
       const pageTitle = isShop
         ? withSiteTitle('Products', design, publicHost)
         : (selectedCat ? withSiteTitle(heading, design, publicHost) : withSiteTitle('', design, publicHost));
+      const categoryDescription = selectedCat && matched && matched.description
+        ? stripPlainExcerpt(matched.description, 160)
+        : '';
+      const categoryJsonLd = selectedCat
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: trimmedSite || 'Home', item: publicOrigin + '/' },
+              { '@type': 'ListItem', position: 2, name: heading || selectedCat, item: publicOrigin + url.pathname },
+            ],
+          }
+        : null;
       return htmlResponse(renderLayout({
         title: pageTitle,
+        description: categoryDescription || undefined,
         hostname: publicHost,
         origin: publicOrigin,
         design: design,
@@ -4172,7 +4397,9 @@ async function handleSiteRequest(request, env, ctx) {
         userInfo: sessionInfo,
         activeCat: selectedCat,
         siteType: siteType,
+        ogType: 'website',
         canonical: publicOrigin + url.pathname,
+        jsonLd: categoryJsonLd,
         body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design) + renderHomePageSlot(pagesBelowGrid),
       }));
     }
@@ -4598,8 +4825,120 @@ async function handleSiteRequest(request, env, ctx) {
         return /<[a-z][\s\S]*>/i.test(html) ? html : escHtml(rawBodyStr);
       })();
       const hasInlineImg = /<img\b/i.test(rawBodyStr);
+      const isPrivateOrHidden = post.isHidden === true || post.is_private === true;
+      const canonicalUrl = publicOrigin + postHref(post);
+      const postTargetType = post.is_custom_page === true ? 'page' : 'post';
+      const approvedReviews = Array.isArray(post.reviews) ? post.reviews : [];
+      const ratingVal = Number(post.rating) || 0;
+      const ratingCnt = Math.floor(Number(post.rating_count) || approvedReviews.length || 0);
+      const seoMetaDesc = stripPlainExcerpt(post.seoDescription || rawBodyStr || design.tagline || '', 160);
+      const seoThumbAbs = safeUrl(post.og_image || thumb || '');
+      const isCourseItem = Boolean(post.course_id) || postType(post) === 'course';
+      const isArticleItem = post.is_custom_page === true || postType(post) === 'just_form';
+      const ogTypeValue = isCourseItem || isArticleItem ? 'article' : 'product';
+      const matchedPostCat = (Array.isArray(design.categories) ? design.categories : []).find((c) => c && c.id === post.category);
+      const siteBrandName = String(design.siteName || publicHost || 'Store').trim();
+      const primarySchema = isCourseItem
+        ? {
+            '@type': 'Course',
+            name: String(post.seoTitle || post.title || ''),
+            description: seoMetaDesc,
+            url: canonicalUrl,
+            ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+            provider: { '@type': 'Organization', name: siteBrandName, sameAs: publicOrigin + '/' },
+            ...(Number(post.price) > 0
+              ? {
+                  offers: {
+                    '@type': 'Offer',
+                    price: Number(post.price),
+                    priceCurrency: 'BDT',
+                    availability: 'https://schema.org/InStock',
+                    url: canonicalUrl,
+                  },
+                }
+              : {}),
+            ...(ratingVal > 0 && ratingCnt > 0
+              ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+              : {}),
+          }
+        : (isArticleItem
+          ? {
+              '@type': 'Article',
+              headline: String(post.seoTitle || post.title || ''),
+              description: seoMetaDesc,
+              url: canonicalUrl,
+              mainEntityOfPage: canonicalUrl,
+              ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+              publisher: { '@type': 'Organization', name: siteBrandName },
+              ...(ratingVal > 0 && ratingCnt > 0
+                ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+                : {}),
+            }
+          : {
+              '@type': 'Product',
+              name: String(post.seoTitle || post.title || ''),
+              description: seoMetaDesc,
+              url: canonicalUrl,
+              ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+              brand: { '@type': 'Brand', name: siteBrandName },
+              ...(Number(post.price) > 0
+                ? {
+                    offers: {
+                      '@type': 'Offer',
+                      price: Number(post.price),
+                      priceCurrency: 'BDT',
+                      availability: String(post.stock_status || '') === 'out_of_stock' || Number(post.stock) === 0
+                        ? 'https://schema.org/OutOfStock'
+                        : 'https://schema.org/InStock',
+                      url: canonicalUrl,
+                    },
+                  }
+                : {}),
+              ...(ratingVal > 0 && ratingCnt > 0
+                ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+                : {}),
+            });
+      const breadcrumbItems = [
+        { '@type': 'ListItem', position: 1, name: siteBrandName, item: publicOrigin + '/' },
+      ];
+      if (post.category && post.category !== 'general') {
+        breadcrumbItems.push({
+          '@type': 'ListItem',
+          position: 2,
+          name: (matchedPostCat && matchedPostCat.name) || post.category,
+          item: publicOrigin + '/category/' + encodeURIComponent(post.category),
+        });
+      }
+      breadcrumbItems.push({
+        '@type': 'ListItem',
+        position: breadcrumbItems.length + 1,
+        name: String(post.title || post.slug || ''),
+        item: canonicalUrl,
+      });
+      const detailJsonLd = isPrivateOrHidden
+        ? null
+        : {
+            '@context': 'https://schema.org',
+            '@graph': [
+              primarySchema,
+              { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems },
+            ],
+          };
+      const reviewsHtml = post.reviews_enabled !== false
+        ? renderReviewsSection({
+            targetType: postTargetType,
+            targetId: post.slug,
+            reviews: approvedReviews,
+            averageRating: ratingVal,
+            reviewCount: ratingCnt,
+            enabled: true,
+            sessionToken: sessionToken,
+            loginHref: loginHref,
+          })
+        : '';
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, publicHost),
+        description: seoMetaDesc,
         hostname: publicHost,
         origin: publicOrigin,
         design: design,
@@ -4608,8 +4947,10 @@ async function handleSiteRequest(request, env, ctx) {
         userInfo: sessionInfo,
         siteType: siteType,
         post: post,
-        noindex: post.isHidden === true,
-        canonical: publicOrigin + postHref(post),
+        ogType: ogTypeValue,
+        noindex: isPrivateOrHidden,
+        canonical: canonicalUrl,
+        jsonLd: detailJsonLd,
         body: '<article class="post-box">'
           + promoVideoHtml
           + (!hasVariants && !promoIsDirect && !hasInlineImg && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
@@ -4628,10 +4969,11 @@ async function handleSiteRequest(request, env, ctx) {
             : '<div class="post-rich-body" style="white-space:pre-wrap">' + safePostBodyHtml + '</div>')
           + accessHtml
           + buttonsHtml
+          + reviewsHtml
           + viewsBeaconScript
           + wishlistScript
           + '</article>',
-      }), 200, { 'cache-control': post.isHidden === true ? 'no-store' : 'public, max-age=120' });
+      }), 200, { 'cache-control': isPrivateOrHidden ? 'no-store' : 'public, max-age=120' });
     }
 
     return new Response('Not found', { status: 404 });

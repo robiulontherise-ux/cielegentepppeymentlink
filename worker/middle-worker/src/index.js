@@ -1455,6 +1455,11 @@ export function postSummary(record, serial) {
       ? false
       : (record.show_on_home !== false),
     show_views: record.show_views !== false,
+    reviews_enabled: record.reviews_enabled !== false,
+    ...(record.seoTitle ? { seoTitle: String(record.seoTitle).slice(0, 70) } : {}),
+    ...(record.seoDescription ? { seoDescription: String(record.seoDescription).slice(0, 160) } : {}),
+    ...(Number.isFinite(Number(record.rating)) && Number(record.rating) > 0 ? { rating: Number(record.rating) } : {}),
+    ...(Number.isFinite(Number(record.rating_count)) && Number(record.rating_count) > 0 ? { rating_count: Math.floor(Number(record.rating_count)) } : {}),
     ...(Number.isFinite(Number(record.views_count)) && Number(record.views_count) >= 0 ? { views_count: Math.floor(Number(record.views_count)) } : {}),
     course_id: record.course_id || '',
     // Inventory summary (3 ON/OFF controls) + gadget authenticity badge.
@@ -1548,6 +1553,7 @@ export function normalizePostStatus(value, fallback = 'published') {
 export function filterPublicPosts(list) {
   return (Array.isArray(list) ? list : []).filter(
     (item) => item
+      && item.is_private !== true
       && !(item.is_custom_page === true && (item.isHidden === true || item.is_private === true))
       && !(item.isHidden === true && item.is_custom_page !== false)
       && normalizePostStatus(item.status) !== 'draft'
@@ -1721,6 +1727,17 @@ export function normalizeCourseRecord(body = {}, existing = null) {
       tg_used: telegramBase.tg_used === true,
     },
     deliverables: sanitizeCourseDeliverables(body.deliverables, base.deliverables, { strict: false }).deliverables,
+    reviews_enabled: body.reviews_enabled !== undefined
+      ? !(body.reviews_enabled === false || body.reviews_enabled === 'false' || body.reviews_enabled === 0 || body.reviews_enabled === '0')
+      : (base.reviews_enabled !== false),
+    seoTitle: safeText(
+      body.seoTitle !== undefined ? body.seoTitle : (body.seo_title !== undefined ? body.seo_title : base.seoTitle),
+      70,
+    ),
+    seoDescription: safeText(
+      body.seoDescription !== undefined ? body.seoDescription : (body.seo_description !== undefined ? body.seo_description : base.seoDescription),
+      160,
+    ),
     updated_at: new Date().toISOString(),
     created_at: base.created_at || new Date().toISOString(),
   };
@@ -2594,6 +2611,494 @@ async function attachViewsCounts(env, brandCode, posts) {
   }));
 }
 
+// ---------- Brand-Scoped Verified Reviews & Comments (ONE KV store per brand) ----------
+
+const REVIEW_TARGET_TYPES = new Set(['post', 'course', 'page']);
+const REVIEW_STATUS_VALUES = new Set(['approved', 'pending', 'hidden']);
+const MAX_BRAND_REVIEWS = 500;
+const REVIEW_RATE_LIMIT_MAX = 5;
+const REVIEW_RATE_LIMIT_WINDOW_S = 60;
+const REVIEW_INVOICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,80}$/;
+const REVIEW_PAID_STATUSES = new Set(['paid', 'completed', 'complete']);
+const REVIEW_EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const REVIEW_PHONE_RE = /(?:\+?\d[\d\s().-]{5,}\d)/g;
+
+export const reviewKeys = {
+  store: (brand) => `reviews:${String(brand || '').trim()}`,
+  rateLimit: (brand, hash) => `review_rl:${String(brand || '').trim()}:${String(hash || '')}`,
+};
+
+export function normalizeReviewTargetType(value, fallback = 'post') {
+  const raw = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return REVIEW_TARGET_TYPES.has(raw) ? raw : fallback;
+}
+
+export function normalizeReviewModeration(value) {
+  const raw = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return raw === 'approve_first' ? 'approve_first' : 'auto';
+}
+
+export function safeReviewerName(value, fallback = 'Verified Customer') {
+  let clean = String(value === null || value === undefined ? '' : value)
+    .replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+    .replace(REVIEW_EMAIL_RE, '')
+    .replace(REVIEW_PHONE_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60);
+  if (!clean || clean.length < 2) return fallback;
+  return clean;
+}
+
+export function sanitizeReviewComment(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/\r\n/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, 1000);
+}
+
+export function publicReviewView(review) {
+  if (!review || typeof review !== 'object') return null;
+  return {
+    id: String(review.id || ''),
+    target_type: normalizeReviewTargetType(review.target_type),
+    target_id: String(review.target_id || ''),
+    reviewer_name: safeReviewerName(review.reviewer_name),
+    rating: Math.max(1, Math.min(5, Math.round(Number(review.rating) || 5))),
+    comment: String(review.comment || '').slice(0, 1000),
+    verified_purchase: true,
+    status: 'approved',
+    created_at: String(review.created_at || ''),
+  };
+}
+
+function adminReviewView(review) {
+  if (!review || typeof review !== 'object') return null;
+  const status = REVIEW_STATUS_VALUES.has(String(review.status || '').toLowerCase())
+    ? String(review.status).toLowerCase()
+    : 'pending';
+  return {
+    id: String(review.id || ''),
+    brand_code: String(review.brand_code || ''),
+    target_type: normalizeReviewTargetType(review.target_type),
+    target_id: String(review.target_id || ''),
+    reviewer_name: safeReviewerName(review.reviewer_name),
+    invoice_id: String(review.invoice_id || ''),
+    rating: Math.max(1, Math.min(5, Math.round(Number(review.rating) || 5))),
+    comment: String(review.comment || '').slice(0, 1000),
+    verified_purchase: true,
+    status,
+    created_at: String(review.created_at || ''),
+  };
+}
+
+export async function readBrandReviews(env, brandCode) {
+  if (!brandCode) return [];
+  const list = await readBrandKv(env, reviewKeys.store(brandCode), []);
+  return Array.isArray(list) ? list : [];
+}
+
+async function writeBrandReviews(env, brandCode, list) {
+  const clean = (Array.isArray(list) ? list : []).slice(-MAX_BRAND_REVIEWS);
+  await writeBrandKv(env, reviewKeys.store(brandCode), clean);
+  return clean;
+}
+
+export function summarizeApprovedReviews(reviews, targetType, targetId) {
+  const wantId = String(targetId || '').trim().toLowerCase();
+  const wantType = targetType ? normalizeReviewTargetType(targetType) : '';
+  const approved = (Array.isArray(reviews) ? reviews : []).filter((r) => {
+    if (!r || r.status !== 'approved') return false;
+    if (String(r.target_id || '').trim().toLowerCase() !== wantId) return false;
+    if (wantType) {
+      const rt = normalizeReviewTargetType(r.target_type);
+      if ((wantType === 'post' || wantType === 'page') && (rt === 'post' || rt === 'page')) return true;
+      return rt === wantType;
+    }
+    return true;
+  });
+  if (!approved.length) return { average_rating: 0, review_count: 0, approved: [] };
+  const sum = approved.reduce((acc, r) => acc + Math.max(1, Math.min(5, Number(r.rating) || 0)), 0);
+  return {
+    average_rating: Math.round((sum / approved.length) * 10) / 10,
+    review_count: approved.length,
+    approved,
+  };
+}
+
+async function attachReviewStats(env, brandCode, posts) {
+  if (!Array.isArray(posts) || posts.length === 0) return [];
+  const reviews = await readBrandReviews(env, brandCode);
+  return posts.map((p) => {
+    if (!p || !p.slug) return p;
+    const tType = p.is_custom_page === true ? 'page' : 'post';
+    const summary = summarizeApprovedReviews(reviews, tType, p.slug);
+    return {
+      ...p,
+      reviews_enabled: p.reviews_enabled !== false,
+      rating: summary.review_count > 0 ? summary.average_rating : (Number(p.rating) || 0),
+      rating_count: summary.review_count > 0 ? summary.review_count : (Number(p.rating_count) || 0),
+    };
+  });
+}
+
+async function checkReviewRateLimit(env, brandCode, keyRaw) {
+  const kv = env?.BRAND_KV;
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') return true;
+  try {
+    const hash = await hashViewerId(`${brandCode}:${keyRaw || 'anon'}`);
+    const rlKey = reviewKeys.rateLimit(brandCode, hash);
+    const current = Number(await kv.get(rlKey)) || 0;
+    if (current >= REVIEW_RATE_LIMIT_MAX) return false;
+    await kv.put(rlKey, String(current + 1), { expirationTtl: REVIEW_RATE_LIMIT_WINDOW_S });
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function resolveReviewTargetRecord(env, brandCode, targetType, targetId) {
+  if (targetType === 'course') {
+    const course = await readBrandKv(env, courseKeys.course(brandCode, targetId), null);
+    if (!course) return null;
+    return { record: course, canonicalType: 'course', canonicalId: normalizeCourseId(course.course_id || targetId) };
+  }
+  const location = await findPostLocation(env, brandCode, targetId);
+  let post = location ? await readBrandKv(env, postKeys.post(brandCode, location.category, targetId), null) : null;
+  if (!post) post = await readBrandKv(env, postKeys.legacyPost(brandCode, targetId), null);
+  if (!post || normalizePostStatus(post.status) === 'draft') return null;
+  const canonicalType = post.is_custom_page === true ? 'page' : 'post';
+  return { record: post, canonicalType, canonicalId: String(post.slug || targetId).trim().toLowerCase() };
+}
+
+function orderMatchesInvoiceId(order, wantInvoiceUpper) {
+  const candidates = [order?.invoice_id, order?.invoice_no, order?.invoiceId, order?.id];
+  return candidates.some((c) => typeof c === 'string' && c.trim().toUpperCase() === wantInvoiceUpper);
+}
+
+function orderMatchesTarget(order, targetType, targetId, targetRecord) {
+  const wantId = String(targetId || '').trim().toLowerCase();
+  const wantLinkId = String((targetRecord && targetRecord.link_id) || '').trim().toLowerCase();
+  if (targetType === 'course') {
+    const orderCourseId = String(order?.course_id || '').trim().toLowerCase();
+    if (orderCourseId) return orderCourseId === wantId;
+    if (Array.isArray(order?.order_items) && order.order_items.length > 0) {
+      const tagged = order.order_items.filter((it) => it && (it.course_id || it.slug || it.product_slug || it.link_id));
+      if (tagged.length > 0) {
+        return tagged.some((it) => {
+          const cid = String(it.course_id || '').trim().toLowerCase();
+          const sl = String(it.product_slug || it.slug || '').trim().toLowerCase();
+          const lid = String(it.link_id || '').trim().toLowerCase();
+          return (cid && cid === wantId) || (sl && sl === wantId) || (wantLinkId && lid && lid === wantLinkId);
+        });
+      }
+    }
+    return false;
+  }
+  if (Array.isArray(order?.order_items) && order.order_items.length > 0) {
+    const tagged = order.order_items.filter((it) => it && (it.slug || it.product_slug || it.link_id || it.course_id));
+    if (tagged.length > 0) {
+      return tagged.some((it) => {
+        const sl = String(it.product_slug || it.slug || '').trim().toLowerCase();
+        const lid = String(it.link_id || '').trim().toLowerCase();
+        return (sl && sl === wantId) || (wantLinkId && lid && lid === wantLinkId);
+      });
+    }
+  }
+  const directSlug = String(order?.product_slug || order?.slug || '').trim().toLowerCase();
+  if (directSlug) return directSlug === wantId;
+  const directLink = String(order?.link_id || '').trim().toLowerCase();
+  if (directLink && wantLinkId) return directLink === wantLinkId;
+  // When an order is paid on this brand without item slug metadata, verify via product_name match ONLY if provided; otherwise fail-closed?
+  // Note: legacy/manual orders recorded without order_items carry course_id/item_type only — allow paid brand orders when no conflicting item metadata is set.
+  return true;
+}
+
+async function verifyPaidInvoiceForReview(request, env, auth, brandCode, invoiceId, targetType, targetId, targetRecord) {
+  const wantUpper = String(invoiceId || '').trim().toUpperCase();
+  if (targetType === 'course') {
+    const grant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, targetId), null);
+    if (
+      grant
+      && grant.status === 'active'
+      && typeof grant.invoice_id === 'string'
+      && grant.invoice_id.trim().toUpperCase() === wantUpper
+    ) {
+      return { ok: true, source: 'course_grant' };
+    }
+  }
+  const base = String(env.AUTH_LOGIN_URL || '').trim();
+  let origin = '';
+  try { origin = new URL(base).origin; } catch { origin = ''; }
+  const token = bearerFromRequest(request);
+  if (!origin || !token) {
+    return { ok: false, status: 403, error: 'invoice_verification_unavailable', message: 'Unable to verify invoice right now.' };
+  }
+  let data;
+  try {
+    const response = await fetch(`${origin}/api/auth/nc/orders?brand=${encodeURIComponent(brandCode)}`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    });
+    if (!response.ok) {
+      return { ok: false, status: 403, error: 'invoice_not_found', message: 'Invoice ID could not be verified for your account.' };
+    }
+    data = await response.json().catch(() => ({}));
+  } catch {
+    return { ok: false, status: 503, error: 'invoice_verification_unavailable', message: 'Unable to verify invoice right now.' };
+  }
+  const orders = Array.isArray(data?.orders) ? data.orders : [];
+  const matched = orders.find((o) => orderMatchesInvoiceId(o, wantUpper));
+  if (!matched) {
+    return { ok: false, status: 403, error: 'invoice_not_found', message: 'Invoice ID was not found for your account on this store.' };
+  }
+  if (matched.brand_unique_code && String(matched.brand_unique_code).trim() !== brandCode) {
+    return { ok: false, status: 403, error: 'invoice_wrong_brand', message: 'This invoice belongs to a different store.' };
+  }
+  const orderStatus = String(matched.status || matched.payment_status || '').trim().toLowerCase();
+  if (!REVIEW_PAID_STATUSES.has(orderStatus)) {
+    return { ok: false, status: 400, error: 'invoice_not_paid', message: 'Only paid or completed invoices can submit a verified review.' };
+  }
+  if (!orderMatchesTarget(matched, targetType, targetId, targetRecord)) {
+    return { ok: false, status: 403, error: 'invoice_item_mismatch', message: 'This invoice is not linked to this item or course.' };
+  }
+  return { ok: true, source: 'orders_api' };
+}
+
+export async function handleGetReviews(request, env, url) {
+  const workerSite = await authenticateWorker(request, env);
+  let brandCode = workerSite ? workerSite.brand_unique_code : '';
+  if (!brandCode) {
+    const candidate = String(request.headers.get('x-brand-code') || url?.searchParams?.get('brand') || '').trim();
+    if (!BRAND_CODE_RE.test(candidate)) {
+      return json({ ok: false, message: 'Valid x-brand-code header is required.' }, 400, request, env);
+    }
+    brandCode = candidate;
+  }
+  const site = workerSite || await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ ok: false, message: 'Site not found.' }, 404, request, env);
+  const targetType = normalizeReviewTargetType(url?.searchParams?.get('target_type'), 'post');
+  const rawTargetId = String(url?.searchParams?.get('target_id') || '').trim().toLowerCase();
+  if (!rawTargetId || !SLUG_RE.test(rawTargetId)) {
+    return json({ ok: false, message: 'Valid target_id is required.' }, 400, request, env);
+  }
+  const target = await resolveReviewTargetRecord(env, brandCode, targetType, rawTargetId);
+  const reviewsEnabled = target ? target.record.reviews_enabled !== false : true;
+  const canonicalType = target ? target.canonicalType : targetType;
+  const allReviews = await readBrandReviews(env, brandCode);
+  const summary = summarizeApprovedReviews(allReviews, canonicalType, rawTargetId);
+  const moderation = normalizeReviewModeration(site?.design_config?.reviewsModeration);
+  return json({
+    ok: true,
+    brand_code: brandCode,
+    target_type: canonicalType,
+    target_id: rawTargetId,
+    reviews_enabled: reviewsEnabled,
+    moderation,
+    average_rating: summary.average_rating,
+    review_count: summary.review_count,
+    reviews: summary.approved
+      .slice()
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .map(publicReviewView),
+  }, 200, request, env);
+}
+
+export async function handleSubmitReview(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ ok: false, error: 'auth_required', message: 'Please sign in to submit a verified review.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) {
+    return json({ ok: false, message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  }
+  if (auth.brandCode && auth.brandCode !== brandCode) {
+    return json({ ok: false, error: 'brand_mismatch', message: 'Cross-brand review submission is denied.' }, 403, request, env);
+  }
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ ok: false, message: 'Site not found.' }, 404, request, env);
+
+  const clientIp = String(request.headers.get('x-sa-viewer-ip') || request.headers.get('cf-connecting-ip') || '').split(',')[0].trim();
+  const rlOk = await checkReviewRateLimit(env, brandCode, `${auth.email}:${clientIp}`);
+  if (!rlOk) {
+    return json({ ok: false, error: 'rate_limited', message: 'Too many review attempts. Please wait a minute and try again.' }, 429, request, env);
+  }
+
+  const body = await readJson(request);
+  const targetType = normalizeReviewTargetType(body.target_type, '');
+  if (!REVIEW_TARGET_TYPES.has(targetType)) {
+    return json({ ok: false, error: 'invalid_target_type', message: 'target_type must be post, course, or page.' }, 400, request, env);
+  }
+  const rawTargetId = String(body.target_id || '').trim().toLowerCase();
+  if (!rawTargetId || !SLUG_RE.test(rawTargetId)) {
+    return json({ ok: false, error: 'invalid_target_id', message: 'Valid target_id is required.' }, 400, request, env);
+  }
+  const invoiceId = String(body.invoice_id || '').trim();
+  if (!REVIEW_INVOICE_ID_RE.test(invoiceId)) {
+    return json({ ok: false, error: 'invalid_invoice_id', message: 'Enter a valid paid invoice ID.' }, 400, request, env);
+  }
+  const ratingNum = Number(body.rating);
+  if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+    return json({ ok: false, error: 'invalid_rating', message: 'Rating must be between 1 and 5 stars.' }, 400, request, env);
+  }
+  const comment = sanitizeReviewComment(body.comment);
+  if (!comment || comment.length < 3) {
+    return json({ ok: false, error: 'invalid_comment', message: 'Please write a short review comment (at least 3 characters).' }, 400, request, env);
+  }
+
+  const target = await resolveReviewTargetRecord(env, brandCode, targetType, rawTargetId);
+  if (!target) {
+    return json({ ok: false, error: 'target_not_found', message: 'Item not found.' }, 404, request, env);
+  }
+  if (target.record.reviews_enabled === false) {
+    return json({ ok: false, error: 'reviews_disabled', message: 'Verified reviews are disabled for this item.' }, 403, request, env);
+  }
+
+  const invoiceUpper = invoiceId.toUpperCase();
+  const reviews = await readBrandReviews(env, brandCode);
+  const duplicate = reviews.some((r) => {
+    if (!r) return false;
+    const sameInvoice = String(r.invoice_id || '').trim().toUpperCase() === invoiceUpper;
+    const sameTarget = String(r.target_id || '').trim().toLowerCase() === target.canonicalId;
+    const rt = normalizeReviewTargetType(r.target_type);
+    const sameType = rt === target.canonicalType
+      || ((rt === 'post' || rt === 'page') && (target.canonicalType === 'post' || target.canonicalType === 'page'));
+    return sameInvoice && sameTarget && sameType;
+  });
+  if (duplicate) {
+    return json({ ok: false, error: 'duplicate_review', message: 'A review has already been submitted with this invoice ID for this item.' }, 409, request, env);
+  }
+
+  const verification = await verifyPaidInvoiceForReview(
+    request,
+    env,
+    auth,
+    brandCode,
+    invoiceId,
+    target.canonicalType,
+    target.canonicalId,
+    target.record,
+  );
+  if (!verification.ok) {
+    return json({ ok: false, error: verification.error, message: verification.message }, verification.status, request, env);
+  }
+
+  const moderation = normalizeReviewModeration(site?.design_config?.reviewsModeration);
+  const status = moderation === 'approve_first' ? 'pending' : 'approved';
+  const reviewRecord = {
+    id: `rev_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+    brand_code: brandCode,
+    target_type: target.canonicalType,
+    target_id: target.canonicalId,
+    user_id: auth.email,
+    reviewer_name: safeReviewerName(body.reviewer_name, 'Verified Customer'),
+    invoice_id: invoiceUpper,
+    rating: ratingNum,
+    comment,
+    status,
+    verified_purchase: true,
+    created_at: new Date().toISOString(),
+  };
+  await writeBrandReviews(env, brandCode, [...reviews, reviewRecord]);
+  if (status === 'approved') {
+    await purgeClientWorkerCache(site, env).catch(() => {});
+  }
+  const summary = summarizeApprovedReviews([...reviews, reviewRecord], target.canonicalType, target.canonicalId);
+  return json({
+    ok: true,
+    status,
+    verified_purchase: true,
+    average_rating: summary.average_rating,
+    review_count: summary.review_count,
+    review: status === 'approved'
+      ? publicReviewView(reviewRecord)
+      : { ...publicReviewView(reviewRecord), status: 'pending' },
+    message: status === 'approved'
+      ? 'Thank you! Your verified review is now live.'
+      : 'Thank you! Your verified review is awaiting admin approval.',
+  }, 201, request, env);
+}
+
+export async function handleAdminListReviews(request, env, url) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const all = await readBrandReviews(env, check.brandCode);
+  const filterStatus = String(url?.searchParams?.get('status') || '').trim().toLowerCase();
+  const filterType = String(url?.searchParams?.get('target_type') || '').trim().toLowerCase();
+  const filterId = String(url?.searchParams?.get('target_id') || '').trim().toLowerCase();
+  const counts = { total: all.length, approved: 0, pending: 0, hidden: 0 };
+  for (const r of all) {
+    if (r?.status === 'approved') counts.approved += 1;
+    else if (r?.status === 'hidden') counts.hidden += 1;
+    else counts.pending += 1;
+  }
+  const filtered = all
+    .filter((r) => !filterStatus || r.status === filterStatus)
+    .filter((r) => !filterType || normalizeReviewTargetType(r.target_type) === filterType)
+    .filter((r) => !filterId || String(r.target_id || '').toLowerCase() === filterId)
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+    .map(adminReviewView);
+  return json({
+    ok: true,
+    moderation: normalizeReviewModeration(check.site?.design_config?.reviewsModeration),
+    counts,
+    reviews: filtered,
+  }, 200, request, env);
+}
+
+export async function handleAdminModerateReview(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const body = await readJson(request);
+  if (body.moderation !== undefined && !body.id) {
+    const nextMod = normalizeReviewModeration(body.moderation);
+    const nextDesign = sanitizeDesign(
+      { ...(check.site.design_config || {}), reviewsModeration: nextMod },
+      DEFAULT_DESIGN,
+    );
+    const failure = await saveDesignAndRedeploy(request, env, check, nextDesign);
+    if (failure) return failure;
+    return json({ ok: true, moderation: nextMod }, 200, request, env);
+  }
+  const reviewId = String(body.id || '').trim();
+  const action = String(body.action || '').trim().toLowerCase();
+  if (!reviewId || !['approve', 'hide', 'pending', 'delete'].includes(action)) {
+    return json({ ok: false, message: 'Valid review id and action (approve|hide|pending|delete) are required.' }, 400, request, env);
+  }
+  const all = await readBrandReviews(env, check.brandCode);
+  const idx = all.findIndex((r) => r && r.id === reviewId);
+  if (idx === -1) return json({ ok: false, message: 'Review not found.' }, 404, request, env);
+  let next;
+  let updated = null;
+  if (action === 'delete') {
+    next = all.filter((r) => r && r.id !== reviewId);
+  } else {
+    const nextStatus = action === 'approve' ? 'approved' : (action === 'hide' ? 'hidden' : 'pending');
+    updated = { ...all[idx], status: nextStatus, updated_at: new Date().toISOString() };
+    next = all.slice();
+    next[idx] = updated;
+  }
+  await writeBrandReviews(env, check.brandCode, next);
+  await purgeClientWorkerCache(check.site, env).catch(() => {});
+  return json({
+    ok: true,
+    action,
+    ...(updated ? { review: adminReviewView(updated) } : { deleted: reviewId }),
+  }, 200, request, env);
+}
+
+export async function handleAdminDeleteReview(request, env, reviewIdParam) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  const reviewId = String(reviewIdParam || '').trim();
+  if (!reviewId) return json({ ok: false, message: 'Review id is required.' }, 400, request, env);
+  const all = await readBrandReviews(env, check.brandCode);
+  const next = all.filter((r) => r && r.id !== reviewId);
+  if (next.length === all.length) return json({ ok: false, message: 'Review not found.' }, 404, request, env);
+  await writeBrandReviews(env, check.brandCode, next);
+  await purgeClientWorkerCache(check.site, env).catch(() => {});
+  return json({ ok: true, deleted: reviewId }, 200, request, env);
+}
+
 export async function handleWorkerRecordView(request, env) {
   const site = await authenticateWorker(request, env);
   if (!site) return json({ message: 'Unauthorized worker.' }, 401, request, env);
@@ -3135,7 +3640,7 @@ export async function handleDeleteSite(request, env, brandCode) {
 
   const categories = await readCategoryList(env, brandCode);
   const legacyPosts = normalizePostIndex(await readBrandKv(env, postKeys.legacyIndex(brandCode), []));
-  const postKeysToDelete = [postKeys.categories(brandCode), postKeys.legacyIndex(brandCode), courseKeys.index(brandCode)];
+  const postKeysToDelete = [postKeys.categories(brandCode), postKeys.legacyIndex(brandCode), courseKeys.index(brandCode), reviewKeys.store(brandCode)];
   for (const category of categories) {
     const index = await readCategoryIndex(env, brandCode, category);
     postKeysToDelete.push(postKeys.index(brandCode, category));
@@ -3362,7 +3867,8 @@ export async function handleWorkerGetPosts(request, env, url) {
   const index = requestedCategory
     ? await readCategoryIndex(env, brand, requestedCategory)
     : await readAllPostIndex(env, brand);
-  const posts = await attachViewsCounts(env, brand, includeHidden ? index : filterPublicPosts(index));
+  const postsWithViews = await attachViewsCounts(env, brand, includeHidden ? index : filterPublicPosts(index));
+  const posts = await attachReviewStats(env, brand, postsWithViews);
   return json({
     ok: true,
     category: requestedCategory || '',
@@ -3392,8 +3898,27 @@ export async function handleWorkerGetPost(request, env, slug, categoryParam) {
   if (normalizePostStatus(post.status) === 'draft') {
     return json({ message: 'Post not found.' }, 404, request, env);
   }
-  const viewsCount = await readPostViewsCount(env, brand, cleanSlug);
-  return json({ ok: true, post: { ...post, show_views: post.show_views !== false, views_count: viewsCount } }, 200, request, env);
+  const [viewsCount, allReviews] = await Promise.all([
+    readPostViewsCount(env, brand, cleanSlug),
+    readBrandReviews(env, brand),
+  ]);
+  const targetType = post.is_custom_page === true ? 'page' : 'post';
+  const summary = summarizeApprovedReviews(allReviews, targetType, cleanSlug);
+  return json({
+    ok: true,
+    post: {
+      ...post,
+      show_views: post.show_views !== false,
+      reviews_enabled: post.reviews_enabled !== false,
+      views_count: viewsCount,
+      rating: summary.review_count > 0 ? summary.average_rating : (Number(post.rating) || 0),
+      rating_count: summary.review_count > 0 ? summary.review_count : (Number(post.rating_count) || 0),
+      reviews: summary.approved
+        .slice()
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+        .map(publicReviewView),
+    },
+  }, 200, request, env);
 }
 
 // sitemap.xml source: public (isHidden !== true) posts only, serial order per category.
@@ -3824,8 +4349,14 @@ function parsePostFields(body, existing, siteType = '') {
         .map((button) => ({ label: String(button?.label || '').trim().slice(0, 40), url: safeHttpsUrl(button?.url || '') }))
         .filter((button) => button.label && button.url)
       : (Array.isArray(base.buttons) ? base.buttons : []),
-    seoTitle: safeText(body.seoTitle !== undefined ? body.seoTitle : base.seoTitle, 70) || (base.seoTitle || ''),
-    seoDescription: safeText(body.seoDescription !== undefined ? body.seoDescription : base.seoDescription, 180) || (base.seoDescription || ''),
+    seoTitle: safeText(
+      body.seoTitle !== undefined ? body.seoTitle : (body.seo_title !== undefined ? body.seo_title : base.seoTitle),
+      70,
+    ) || (base.seoTitle || ''),
+    seoDescription: safeText(
+      body.seoDescription !== undefined ? body.seoDescription : (body.seo_description !== undefined ? body.seo_description : base.seoDescription),
+      160,
+    ) || (base.seoDescription || ''),
     seoKeywords: keywords,
     og_image: safeHttpsUrl(body.og_image !== undefined ? body.og_image : (base.og_image || thumbInput)),
     video_url: safeHttpsUrl(body.video_url !== undefined ? body.video_url : base.video_url),
@@ -3872,6 +4403,9 @@ function parsePostFields(body, existing, siteType = '') {
     show_views: body.show_views !== undefined
       ? !(body.show_views === false || body.show_views === 'false' || body.show_views === 0 || body.show_views === '0')
       : (base.show_views !== false),
+    reviews_enabled: body.reviews_enabled !== undefined
+      ? !(body.reviews_enabled === false || body.reviews_enabled === 'false' || body.reviews_enabled === 0 || body.reviews_enabled === '0')
+      : (base.reviews_enabled !== false),
     course_id: normalizeCourseId(body.course_id !== undefined ? body.course_id : base.course_id),
     post_coupon: (() => {
       const raw = body.post_coupon !== undefined ? body.post_coupon : base.post_coupon;
@@ -8492,6 +9026,14 @@ export default {
       if (method === 'POST' && pathname === '/api/nc/v1/admin/courier/send') return await handleAdminCourierSend(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/internal/courier/auto-book') return await handleInternalCourierAutoBook(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/views') return await handleWorkerRecordView(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/reviews') return await handleGetReviews(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/reviews') return await handleSubmitReview(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/reviews') return await handleAdminListReviews(request, env, url);
+      if (method === 'POST' && pathname === '/api/nc/v1/admin/reviews/moderate') return await handleAdminModerateReview(request, env);
+      const adminReviewDeleteMatch = pathname.match(/^\/api\/nc\/v1\/admin\/reviews\/([^/]+)$/);
+      if (adminReviewDeleteMatch && method === 'DELETE') {
+        return await handleAdminDeleteReview(request, env, decodeURIComponent(adminReviewDeleteMatch[1]));
+      }
       if (method === 'GET' && pathname === '/api/nc/v1/account/orders') return await handleAccountOrders(request, env);
       if ((method === 'GET' || method === 'POST' || method === 'DELETE') && pathname === '/api/nc/v1/account/wishlist') {
         return await handleAccountWishlist(request, env);

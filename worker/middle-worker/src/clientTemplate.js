@@ -95,6 +95,7 @@ export const DEFAULT_DESIGN = Object.freeze({
   orderAccessLabel: 'Order Access',
   orderAccessUrl: '',
   orderAccessEnabled: false,
+  reviewsModeration: 'auto',
   socialLinks: [],
   categories: DEFAULT_CATEGORIES,
 });
@@ -681,6 +682,9 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     orderAccessEnabled: input.orderAccessEnabled === undefined
       ? fallback.orderAccessEnabled === true
       : !(input.orderAccessEnabled === false || input.orderAccessEnabled === 'false' || input.orderAccessEnabled === 0 || input.orderAccessEnabled === '0'),
+    reviewsModeration: String(pickBranding('reviews_moderation', 'reviewsModeration') ?? fallback.reviewsModeration ?? 'auto').trim().toLowerCase() === 'approve_first'
+      ? 'approve_first'
+      : 'auto',
     socialLinks: safeLinkList(input.socialLinks, fallback.socialLinks, 8),
     categories,
   };
@@ -1686,15 +1690,131 @@ function withSiteTitle(label, design, hostname) {
   return site;
 }
 
-// SSR SEO meta tags: hidden posts always get noindex,nofollow.
+function stripPlainExcerpt(raw, maxLen) {
+  const limit = Number.isFinite(Number(maxLen)) ? Math.max(10, Math.floor(Number(maxLen))) : 160;
+  const text = String(raw === null || raw === undefined ? '' : raw)
+    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[#*_\x60>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  return text.length > limit ? text.slice(0, limit).trim() : text;
+}
+
+function serializeJsonLdSafe(data) {
+  if (!data || typeof data !== 'object') return '';
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function renderStarsText(rating) {
+  const n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+  return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+}
+
+function renderReviewsSection(opts) {
+  if (!opts || opts.enabled === false) return '';
+  const targetType = opts.targetType === 'course' ? 'course' : (opts.targetType === 'page' ? 'page' : 'post');
+  const targetId = String(opts.targetId || '').trim().toLowerCase();
+  if (!targetId) return '';
+  const reviews = Array.isArray(opts.reviews) ? opts.reviews : [];
+  const count = Number.isFinite(Number(opts.reviewCount)) ? Math.max(0, Math.floor(Number(opts.reviewCount))) : reviews.length;
+  const avg = Number.isFinite(Number(opts.averageRating)) ? Number(opts.averageRating) : 0;
+  const authed = Boolean(opts.sessionToken);
+  const loginHref = String(opts.loginHref || '/login');
+  const listHtml = reviews.length
+    ? reviews.map((r) => {
+      const stars = renderStarsText(r.rating);
+      const dateStr = r.created_at ? String(r.created_at).slice(0, 10) : '';
+      return '<article class="sa-rev-card">'
+        + '<div class="sa-rev-head">'
+        + '<div class="sa-rev-who"><strong>' + escHtml(r.reviewer_name || 'Verified Customer') + '</strong>'
+        + ' <span class="sa-rev-verified">&#10003; Verified Purchase</span></div>'
+        + '<span class="sa-rev-stars" aria-label="' + escHtml(String(r.rating || 5)) + ' out of 5 stars">' + stars + '</span>'
+        + '</div>'
+        + '<p class="sa-rev-body">' + escHtml(String(r.comment || '')) + '</p>'
+        + (dateStr ? '<div class="sa-rev-date">' + escHtml(dateStr) + '</div>' : '')
+        + '</article>';
+    }).join('')
+    : '<p class="muted" id="saRevEmpty">No verified reviews yet. Be the first verified buyer to leave a review.</p>';
+  const summaryHtml = count > 0
+    ? '<span class="sa-rev-avg">&#9733; ' + escHtml(avg.toFixed(1)) + '</span> <span class="muted">(' + escHtml(String(count)) + ' verified ' + (count === 1 ? 'review' : 'reviews') + ')</span>'
+    : '<span class="muted">Verified Purchase Reviews</span>';
+  const formHtml = authed
+    ? '<form class="sa-rev-form" id="saRevForm">'
+      + '<div class="sa-rev-grid">'
+      + '<div><label for="saRevRating">Rating (1-5)</label><select id="saRevRating" name="rating" required>'
+      + '<option value="5">5 ★ — Excellent</option><option value="4">4 ★ — Good</option><option value="3">3 ★ — Average</option>'
+      + '<option value="2">2 ★ — Poor</option><option value="1">1 ★ — Bad</option></select></div>'
+      + '<div><label for="saRevInvoice">Paid Invoice ID *</label><input id="saRevInvoice" name="invoice_id" placeholder="INV-..." required maxlength="80" /></div>'
+      + '<div><label for="saRevName">Display Name (public)</label><input id="saRevName" name="reviewer_name" placeholder="Your first name" maxlength="60" /></div>'
+      + '</div>'
+      + '<div style="margin-top:8px"><label for="saRevComment">Your Review *</label>'
+      + '<textarea id="saRevComment" name="comment" rows="3" maxlength="1000" required placeholder="Share your honest experience with this purchase..."></textarea></div>'
+      + '<div class="row" style="margin-top:10px;justify-content:space-between">'
+      + '<button type="submit" class="btn-primary" id="saRevSubmit">Submit Verified Review</button>'
+      + '<span class="muted" style="font-size:.78rem">Only paid invoices for this item are accepted. No email or phone is shown publicly.</span>'
+      + '</div>'
+      + '<div class="sa-rev-msg" id="saRevMsg" aria-live="polite"></div>'
+      + '</form>'
+    : '<div class="sa-rev-signin"><span class="muted">Bought this item? Sign in with your account and paid Invoice ID to post a Verified Purchase review.</span> '
+      + '<a class="btn-ghost" href="' + escHtml(safeUrl(loginHref)) + '">Sign In to Review</a></div>';
+  const scriptHtml = '<script>(function(){'
+    + 'var sec=document.getElementById("sa-reviews");if(!sec)return;'
+    + 'var tt=' + JSON.stringify(targetType) + ',tid=' + JSON.stringify(targetId) + ';'
+    + 'var list=document.getElementById("saRevList"),sum=document.getElementById("saRevSum");'
+    + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\'/g,"&#39;");}'
+    + 'function stars(n){var k=Math.max(0,Math.min(5,Math.round(Number(n)||0)));return "★★★★★".slice(0,k)+"☆☆☆☆☆".slice(0,5-k);}'
+    + 'function renderList(data){if(!list||!data)return;'
+    + 'if(sum&&data.review_count>0){sum.innerHTML="<span class=\\"sa-rev-avg\\">&#9733; "+esc(Number(data.average_rating||0).toFixed(1))+"</span> <span class=\\"muted\\">("+esc(String(data.review_count))+" verified "+(data.review_count===1?"review":"reviews")+")</span>";}'
+    + 'var arr=Array.isArray(data.reviews)?data.reviews:[];'
+    + 'if(!arr.length)return;'
+    + 'list.innerHTML=arr.map(function(r){var d=r.created_at?String(r.created_at).slice(0,10):"";'
+    + 'return "<article class=\\"sa-rev-card\\"><div class=\\"sa-rev-head\\"><div class=\\"sa-rev-who\\"><strong>"+esc(r.reviewer_name||"Verified Customer")+"</strong> <span class=\\"sa-rev-verified\\">&#10003; Verified Purchase</span></div><span class=\\"sa-rev-stars\\">"+stars(r.rating)+"</span></div><p class=\\"sa-rev-body\\">"+esc(r.comment||"")+"</p>"+(d?"<div class=\\"sa-rev-date\\">"+esc(d)+"</div>":"")+"</article>";}).join("");}'
+    + 'fetch("/__sa_reviews?target_type="+encodeURIComponent(tt)+"&target_id="+encodeURIComponent(tid),{credentials:"same-origin"})'
+    + '.then(function(r){return r.ok?r.json():null;}).then(function(d){if(d&&d.ok){if(d.reviews_enabled===false){sec.hidden=true;return;}renderList(d);}}).catch(function(){});'
+    + 'var form=document.getElementById("saRevForm"),msg=document.getElementById("saRevMsg"),btn=document.getElementById("saRevSubmit");'
+    + 'if(form){form.addEventListener("submit",function(e){e.preventDefault();if(msg){msg.textContent="Verifying invoice & submitting...";msg.className="sa-rev-msg";}if(btn)btn.disabled=true;'
+    + 'var payload={target_type:tt,target_id:tid,rating:Number(form.rating.value||5),invoice_id:String(form.invoice_id.value||"").trim(),reviewer_name:String(form.reviewer_name.value||"").trim(),comment:String(form.comment.value||"").trim()};'
+    + 'fetch("/__sa_reviews",{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","x-requested-with":"sa-reviews"},body:JSON.stringify(payload)})'
+    + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,d:d||{}};});})'
+    + '.then(function(res){if(btn)btn.disabled=false;if(!res.ok){if(msg){msg.textContent=res.d.message||"Could not submit review.";msg.className="sa-rev-msg err";}return;}'
+    + 'form.reset();if(msg){msg.textContent=res.d.message||"Review submitted!";msg.className="sa-rev-msg ok";}'
+    + 'fetch("/__sa_reviews?target_type="+encodeURIComponent(tt)+"&target_id="+encodeURIComponent(tid),{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null;}).then(function(d){if(d&&d.ok)renderList(d);}).catch(function(){});})'
+    + '.catch(function(){if(btn)btn.disabled=false;if(msg){msg.textContent="Network error. Please try again.";msg.className="sa-rev-msg err";}});});}'
+    + '})();</script>';
+  return '<section class="sa-reviews" id="sa-reviews" data-target-type="' + escHtml(targetType) + '" data-target-id="' + escHtml(targetId) + '">'
+    + '<div class="sa-rev-top"><h2>Verified Reviews &amp; Comments</h2><div id="saRevSum">' + summaryHtml + '</div></div>'
+    + formHtml
+    + '<div class="sa-rev-list" id="saRevList">' + listHtml + '</div>'
+    + scriptHtml
+    + '</section>';
+}
+
+// SSR SEO meta tags: hidden / private posts & pages always get noindex, nofollow.
 function buildMeta(options) {
   const design = options.design;
   const post = options.post || null;
-  const noindex = Boolean(options.noindex) || Boolean(post && post.isHidden === true);
+  const noindex = Boolean(options.noindex) || Boolean(post && (post.isHidden === true || post.is_private === true));
   const resolvedSite = resolveSiteTitleLocal(design, options.hostname || '');
   const title = options.title || (post && post.title) || resolvedSite || '';
   const ogTitle = options.ogTitle || (post && (post.seoTitle || post.title)) || title;
-  const description = (options.description || (post && post.seoDescription) || design.tagline || '').slice(0, 180);
+  const rawDescription = options.description
+    || (post && (post.seoDescription || stripPlainExcerpt(post.body || post.description || '', 160)))
+    || design.tagline
+    || '';
+  const description = stripPlainExcerpt(rawDescription, 160);
   const keywords = Array.isArray(options.keywords)
     ? options.keywords.join(', ')
     : String(options.keywords || (post && Array.isArray(post.seoKeywords) ? post.seoKeywords.join(', ') : '') || '').slice(0, 240);
@@ -1704,14 +1824,19 @@ function buildMeta(options) {
     ? resolveAbsoluteFaviconUrl(design.logoUrl || design.site_logo || '', options.origin || options.hostname || '')
     : '';
   const ogImage = options.ogImage || (post && (post.og_image || postThumb(post))) || fallbackLogo || '';
+  const ogType = ['product', 'article', 'website'].includes(String(options.ogType || '').toLowerCase())
+    ? String(options.ogType).toLowerCase()
+    : 'website';
   return {
     title: title,
     ogTitle: ogTitle,
     description: description,
     keywords: keywords,
     ogImage: ogImage,
+    ogType: ogType,
     noindex: noindex,
     canonical: options.canonical || '',
+    jsonLd: options.jsonLd || null,
   };
 }
 `;
@@ -1733,8 +1858,10 @@ function renderLayout(options) {
     description: options.description,
     keywords: options.keywords,
     ogImage: options.ogImage,
+    ogType: options.ogType,
     noindex: options.noindex,
     canonical: options.canonical,
+    jsonLd: options.jsonLd,
     hostname: options.hostname || '',
     origin: options.origin || '',
   });
@@ -1974,12 +2101,14 @@ function renderLayout(options) {
     + '<meta property="og:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta property="og:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta property="og:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
-    + '<meta property="og:type" content="website" />'
+    + (meta.canonical ? '<meta property="og:url" content="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + '<meta property="og:type" content="' + escHtml(meta.ogType || 'website') + '" />'
     + '<meta name="twitter:card" content="summary_large_image" />'
     + '<meta name="twitter:title" content="' + escHtml(meta.ogTitle) + '" />'
     + '<meta name="twitter:description" content="' + escHtml(meta.description) + '" />'
     + (meta.ogImage ? '<meta name="twitter:image" content="' + escHtml(safeUrl(meta.ogImage)) + '" />' : '')
     + (meta.canonical ? '<link rel="canonical" href="' + escHtml(safeUrl(meta.canonical)) + '" />' : '')
+    + (meta.jsonLd ? '<script type="application/ld+json">' + serializeJsonLdSafe(meta.jsonLd) + '</script>' : '')
     + (faviconUrl
       ? '<link rel="icon" href="' + escHtml(faviconUrl) + '" />'
         + '<link rel="shortcut icon" href="' + escHtml(faviconUrl) + '" />'
@@ -2065,6 +2194,25 @@ function renderLayout(options) {
     + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
     + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
     + '.home-page-card:hover{border-color:var(--primary)}'
+    + '.sa-reviews{margin-top:26px;padding:18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1)}'
+    + '.sa-rev-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}'
+    + '.sa-rev-top h2{margin:0;font-size:1.15rem}'
+    + '.sa-rev-avg{font-weight:700;color:#fbbf24}'
+    + '.sa-rev-form{padding:14px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);margin-bottom:16px}'
+    + '.sa-rev-form label{display:block;font-size:.8rem;opacity:.8;margin-bottom:4px}'
+    + '.sa-rev-form input,.sa-rev-form select,.sa-rev-form textarea{width:100%;box-sizing:border-box;background:rgba(0,0,0,.22);color:var(--text);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:8px 10px;font:inherit}'
+    + '.sa-rev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}'
+    + '.sa-rev-signin{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px dashed rgba(255,255,255,.16);margin-bottom:16px}'
+    + '.sa-rev-list{display:flex;flex-direction:column;gap:10px}'
+    + '.sa-rev-card{padding:12px 14px;border-radius:10px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.08)}'
+    + '.sa-rev-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}'
+    + '.sa-rev-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}'
+    + '.sa-rev-verified{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:.72rem;font-weight:700;background:rgba(16,185,129,.18);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}'
+    + '.sa-rev-stars{color:#fbbf24;letter-spacing:1px;font-size:.9rem}'
+    + '.sa-rev-body{margin:8px 0 4px;white-space:pre-wrap;overflow-wrap:anywhere}'
+    + '.sa-rev-date{font-size:.75rem;opacity:.55}'
+    + '.sa-rev-msg{margin-top:8px;font-size:.84rem;min-height:1.1em}'
+    + '.sa-rev-msg.ok{color:#6ee7b7}.sa-rev-msg.err{color:#fca5a5}'
     + '.grid{display:grid;grid-template-columns:repeat(var(--cols-mobile,2),minmax(0,1fr));gap:18px}'
     + '.card{background:transparent;border:0;border-radius:var(--radius-card);overflow:hidden;display:flex;flex-direction:column;'
     + 'animation:nc-fade-up .42s cubic-bezier(.22,.61,.36,1) both;animation-delay:calc(var(--i,0) * 45ms);'
@@ -2570,7 +2718,7 @@ function renderAdminHtml(options) {
 
   return '<!doctype html><html lang="en"><head><meta charset="utf-8" />'
     + '<meta name="viewport" content="width=device-width,initial-scale=1" />'
-    + '<meta name="robots" content="noindex,nofollow" />'
+    + '<meta name="robots" content="noindex, nofollow" />'
     + '<title>' + escHtml(withSiteTitle('Admin', design, options.hostname || '')) + '</title>'
     + '<style>'
     + themeVars(design)
@@ -2842,9 +2990,22 @@ const RUNTIME_SOURCE_ADMIN_B = String.raw`
     + '<option value="true">Show on Home &amp; Category Grids</option>'
     + '<option value="false">Landing Page Only (Direct URL)</option></select></div>'
     + '<div><label>Course ID (EdTech — links /account/course/:id)</label><input name="course_id" placeholder="math-101" /></div>'
+    + '<div><label>Verified Reviews &amp; Comments</label><select name="reviews_enabled"><option value="true">ON (Verified Buyers)</option><option value="false">OFF</option></select></div>'
+    + '<div><label>SEO Title (optional, 60 chars)</label><input name="seoTitle" maxlength="70" placeholder="Custom search title" /></div>'
+    + '<div><label>SEO Description (optional, 160 chars)</label><input name="seoDescription" maxlength="160" placeholder="Custom search description" /></div>'
     + '</div><div style="margin-top:10px"><label>Content</label><textarea name="body" rows="4" required></textarea></div>'
     + '<div style="margin-top:12px"><button class="btn" type="submit">Save Post</button>'
     + '<div class="msg" id="postMsg"></div></div></form></div>'
+
+    + '<div class="panel"><h2>Verified Reviews Moderation</h2>'
+    + '<div class="row" style="margin-bottom:10px"><label style="margin:0">New Reviews Mode:</label>'
+    + '<select id="revModMode" style="width:auto;min-width:180px">'
+    + '<option value="auto"' + (design.reviewsModeration === 'approve_first' ? '' : ' selected') + '>Auto Publish</option>'
+    + '<option value="approve_first"' + (design.reviewsModeration === 'approve_first' ? ' selected' : '') + '>Approve First</option></select>'
+    + '<button class="btn-ghost" type="button" onclick="saveRevModeration()">Save Mode</button>'
+    + '<button class="btn-ghost" type="button" onclick="loadAdminReviews()">Refresh</button></div>'
+    + '<div id="revAdminList" class="hint">Loading reviews...</div>'
+    + '<div class="msg" id="revAdminMsg"></div></div>'
 
     + '<div class="panel"><h2>Posts Serial Order (' + posts.length + ')</h2><div id="postList">'
     + posts.map((post, index) => {
@@ -3292,8 +3453,57 @@ function setStatus(status) {
 }
 
 
+function loadAdminReviews() {
+  var host = document.getElementById('revAdminList');
+  if (!host) return;
+  adminFetch('reviews', 'GET').then(function (res) {
+    if (!res.ok || !res.data || !res.data.ok) {
+      host.innerHTML = '<p class="hint">Unable to load reviews.</p>';
+      return;
+    }
+    var sel = document.getElementById('revModMode');
+    if (sel && res.data.moderation) sel.value = res.data.moderation;
+    var rows = Array.isArray(res.data.reviews) ? res.data.reviews : [];
+    if (!rows.length) {
+      host.innerHTML = '<p class="hint">No verified reviews submitted yet.</p>';
+      return;
+    }
+    host.innerHTML = rows.map(function (r) {
+      return '<div class="row-item" style="align-items:flex-start"><div>'
+        + '<strong>' + esc(r.reviewer_name || 'Verified Customer') + '</strong> '
+        + '<span class="muted">★ ' + esc(String(r.rating)) + ' · ' + esc(r.target_type) + '/' + esc(r.target_id)
+        + ' · INV: ' + esc(r.invoice_id || '') + ' · <b>' + esc(r.status || 'pending') + '</b></span>'
+        + '<div style="margin-top:4px;white-space:pre-wrap">' + esc(r.comment || '') + '</div></div>'
+        + '<span class="row">'
+        + (r.status !== 'approved' ? '<button class="btn-ghost" type="button" onclick="moderateRev(\'' + esc(r.id) + '\',\'approve\')">Approve</button>' : '')
+        + (r.status !== 'hidden' ? '<button class="btn-ghost" type="button" onclick="moderateRev(\'' + esc(r.id) + '\',\'hide\')">Hide</button>' : '')
+        + '<button class="btn-ghost" type="button" onclick="moderateRev(\'' + esc(r.id) + '\',\'delete\')">Delete</button>'
+        + '</span></div>';
+    }).join('');
+  });
+}
+
+function saveRevModeration() {
+  var sel = document.getElementById('revModMode');
+  if (!sel) return;
+  say('revAdminMsg', 'Saving...');
+  adminFetch('reviews/moderate', 'POST', { moderation: sel.value }).then(function (res) {
+    say('revAdminMsg', res.ok ? 'Moderation mode saved.' : (res.data.message || 'Failed.'));
+  });
+}
+
+function moderateRev(id, action) {
+  if (action === 'delete' && !confirm('Delete this review permanently?')) return;
+  say('revAdminMsg', 'Updating...');
+  adminFetch('reviews/moderate', 'POST', { id: id, action: action }).then(function (res) {
+    say('revAdminMsg', res.ok ? ('Review ' + action + ' complete.') : (res.data.message || 'Failed.'));
+    if (res.ok) loadAdminReviews();
+  });
+}
+
 renderCategories();
 renderSocials();
+loadAdminReviews();
 `;
 
 const RUNTIME_SOURCE_ADMIN_C = String.raw`
@@ -4083,6 +4293,18 @@ function renderCoursePage(options) {
     + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
     + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Course Access Deliverables</h2>' + deliverablesHtml + '</div>'
+    + (course.reviews_enabled !== false
+      ? renderReviewsSection({
+          targetType: 'course',
+          targetId: course.course_id,
+          reviews: [],
+          averageRating: 0,
+          reviewCount: 0,
+          enabled: true,
+          sessionToken: '1',
+          loginHref: options.loginHref,
+        })
+      : '')
     + (admin ? renderCourseAdminPanel(course) : '')
     + buildCourseScript(course, progressMap);
 
@@ -4309,6 +4531,48 @@ async function handleSiteRequest(request, env, ctx) {
     return jsonResponse(data, res.status);
   }
 
+  // Same-origin Verified Reviews proxy (public GET, authenticated fail-closed POST).
+  if (url.pathname === '/__sa_reviews' && (request.method === 'GET' || request.method === 'POST')) {
+    const middleBase = getMiddleBase(env);
+    if (!middleBase || !env.BRAND_UNIQUE_CODE) {
+      return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 503);
+    }
+    if (request.method === 'GET') {
+      const targetUrl = middleBase + '/api/nc/v1/reviews' + (url.search || '');
+      const headers = { 'x-brand-code': env.BRAND_UNIQUE_CODE, accept: 'application/json' };
+      if (env.WORKER_API_KEY) headers['x-worker-key'] = env.WORKER_API_KEY;
+      const res = await fetch(targetUrl, { method: 'GET', headers: headers }).catch(() => null);
+      if (!res) return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 502);
+      const data = await res.json().catch(() => ({}));
+      return jsonResponse(data, res.status);
+    }
+    if (!sessionToken) {
+      return jsonResponse({ ok: false, error: 'auth_required', message: 'Please sign in to submit a verified review.', login_url: loginHref }, 401);
+    }
+    const reqOrigin = request.headers.get('origin');
+    if (reqOrigin && reqOrigin !== publicOrigin && reqOrigin !== url.origin) {
+      return jsonResponse({ ok: false, message: 'Origin mismatch.' }, 403);
+    }
+    if (!request.headers.get('x-requested-with')) {
+      return jsonResponse({ ok: false, message: 'Missing header.' }, 403);
+    }
+    const rawBody = await request.text().catch(() => '{}');
+    const res = await fetch(middleBase + '/api/nc/v1/reviews', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+        'x-brand-code': env.BRAND_UNIQUE_CODE,
+        'x-sa-viewer-ip': request.headers.get('cf-connecting-ip') || '',
+        accept: 'application/json',
+      },
+      body: rawBody,
+    }).catch(() => null);
+    if (!res) return jsonResponse({ ok: false, message: 'Reviews service unavailable.' }, 502);
+    const data = await res.json().catch(() => ({}));
+    return jsonResponse(data, res.status);
+  }
+
   // Same-origin authenticated Wishlist proxy (strictly E-Commerce ONLY).
   if (url.pathname === '/__sa_wishlist' && (request.method === 'GET' || request.method === 'POST' || request.method === 'DELETE')) {
     const currentSiteType = getSiteType(env);
@@ -4507,7 +4771,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const middleBase = getMiddleBase(env);
       if (!middleBase) return jsonResponse({ message: 'Service temporarily unavailable.' }, 503);
-      const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/');
+      const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/') + (url.search || '');
       const contentType = request.headers.get('content-type') || 'application/json';
       const isMultipart = contentType.toLowerCase().indexOf('multipart/form-data') === 0;
       try {
@@ -5309,8 +5573,22 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       const pageTitle = isShop
         ? withSiteTitle('Products', design, publicHost)
         : (selectedCat ? withSiteTitle(heading, design, publicHost) : withSiteTitle('', design, publicHost));
+      const categoryDescription = selectedCat && matched && matched.description
+        ? stripPlainExcerpt(matched.description, 160)
+        : '';
+      const categoryJsonLd = selectedCat
+        ? {
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [
+              { '@type': 'ListItem', position: 1, name: trimmedSite || 'Home', item: publicOrigin + '/' },
+              { '@type': 'ListItem', position: 2, name: heading || selectedCat, item: publicOrigin + url.pathname },
+            ],
+          }
+        : null;
       return htmlResponse(renderLayout({
         title: pageTitle,
+        description: categoryDescription || undefined,
         hostname: publicHost,
         origin: publicOrigin,
         design: design,
@@ -5319,7 +5597,9 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         userInfo: sessionInfo,
         activeCat: selectedCat,
         siteType: siteType,
+        ogType: 'website',
         canonical: publicOrigin + url.pathname,
+        jsonLd: categoryJsonLd,
         body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design) + renderHomePageSlot(pagesBelowGrid),
       }));
     }
@@ -5745,8 +6025,120 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         return /<[a-z][\s\S]*>/i.test(html) ? html : escHtml(rawBodyStr);
       })();
       const hasInlineImg = /<img\b/i.test(rawBodyStr);
+      const isPrivateOrHidden = post.isHidden === true || post.is_private === true;
+      const canonicalUrl = publicOrigin + postHref(post);
+      const postTargetType = post.is_custom_page === true ? 'page' : 'post';
+      const approvedReviews = Array.isArray(post.reviews) ? post.reviews : [];
+      const ratingVal = Number(post.rating) || 0;
+      const ratingCnt = Math.floor(Number(post.rating_count) || approvedReviews.length || 0);
+      const seoMetaDesc = stripPlainExcerpt(post.seoDescription || rawBodyStr || design.tagline || '', 160);
+      const seoThumbAbs = safeUrl(post.og_image || thumb || '');
+      const isCourseItem = Boolean(post.course_id) || postType(post) === 'course';
+      const isArticleItem = post.is_custom_page === true || postType(post) === 'just_form';
+      const ogTypeValue = isCourseItem || isArticleItem ? 'article' : 'product';
+      const matchedPostCat = (Array.isArray(design.categories) ? design.categories : []).find((c) => c && c.id === post.category);
+      const siteBrandName = String(design.siteName || publicHost || 'Store').trim();
+      const primarySchema = isCourseItem
+        ? {
+            '@type': 'Course',
+            name: String(post.seoTitle || post.title || ''),
+            description: seoMetaDesc,
+            url: canonicalUrl,
+            ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+            provider: { '@type': 'Organization', name: siteBrandName, sameAs: publicOrigin + '/' },
+            ...(Number(post.price) > 0
+              ? {
+                  offers: {
+                    '@type': 'Offer',
+                    price: Number(post.price),
+                    priceCurrency: 'BDT',
+                    availability: 'https://schema.org/InStock',
+                    url: canonicalUrl,
+                  },
+                }
+              : {}),
+            ...(ratingVal > 0 && ratingCnt > 0
+              ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+              : {}),
+          }
+        : (isArticleItem
+          ? {
+              '@type': 'Article',
+              headline: String(post.seoTitle || post.title || ''),
+              description: seoMetaDesc,
+              url: canonicalUrl,
+              mainEntityOfPage: canonicalUrl,
+              ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+              publisher: { '@type': 'Organization', name: siteBrandName },
+              ...(ratingVal > 0 && ratingCnt > 0
+                ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+                : {}),
+            }
+          : {
+              '@type': 'Product',
+              name: String(post.seoTitle || post.title || ''),
+              description: seoMetaDesc,
+              url: canonicalUrl,
+              ...(seoThumbAbs ? { image: seoThumbAbs } : {}),
+              brand: { '@type': 'Brand', name: siteBrandName },
+              ...(Number(post.price) > 0
+                ? {
+                    offers: {
+                      '@type': 'Offer',
+                      price: Number(post.price),
+                      priceCurrency: 'BDT',
+                      availability: String(post.stock_status || '') === 'out_of_stock' || Number(post.stock) === 0
+                        ? 'https://schema.org/OutOfStock'
+                        : 'https://schema.org/InStock',
+                      url: canonicalUrl,
+                    },
+                  }
+                : {}),
+              ...(ratingVal > 0 && ratingCnt > 0
+                ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: ratingVal, reviewCount: ratingCnt, bestRating: 5, worstRating: 1 } }
+                : {}),
+            });
+      const breadcrumbItems = [
+        { '@type': 'ListItem', position: 1, name: siteBrandName, item: publicOrigin + '/' },
+      ];
+      if (post.category && post.category !== 'general') {
+        breadcrumbItems.push({
+          '@type': 'ListItem',
+          position: 2,
+          name: (matchedPostCat && matchedPostCat.name) || post.category,
+          item: publicOrigin + '/category/' + encodeURIComponent(post.category),
+        });
+      }
+      breadcrumbItems.push({
+        '@type': 'ListItem',
+        position: breadcrumbItems.length + 1,
+        name: String(post.title || post.slug || ''),
+        item: canonicalUrl,
+      });
+      const detailJsonLd = isPrivateOrHidden
+        ? null
+        : {
+            '@context': 'https://schema.org',
+            '@graph': [
+              primarySchema,
+              { '@type': 'BreadcrumbList', itemListElement: breadcrumbItems },
+            ],
+          };
+      const reviewsHtml = post.reviews_enabled !== false
+        ? renderReviewsSection({
+            targetType: postTargetType,
+            targetId: post.slug,
+            reviews: approvedReviews,
+            averageRating: ratingVal,
+            reviewCount: ratingCnt,
+            enabled: true,
+            sessionToken: sessionToken,
+            loginHref: loginHref,
+          })
+        : '';
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, publicHost),
+        description: seoMetaDesc,
         hostname: publicHost,
         origin: publicOrigin,
         design: design,
@@ -5755,8 +6147,10 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         userInfo: sessionInfo,
         siteType: siteType,
         post: post,
-        noindex: post.isHidden === true,
-        canonical: publicOrigin + postHref(post),
+        ogType: ogTypeValue,
+        noindex: isPrivateOrHidden,
+        canonical: canonicalUrl,
+        jsonLd: detailJsonLd,
         body: '<article class="post-box">'
           + promoVideoHtml
           + (!hasVariants && !promoIsDirect && !hasInlineImg && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')
@@ -5775,10 +6169,11 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
             : '<div class="post-rich-body" style="white-space:pre-wrap">' + safePostBodyHtml + '</div>')
           + accessHtml
           + buttonsHtml
+          + reviewsHtml
           + viewsBeaconScript
           + wishlistScript
           + '</article>',
-      }), 200, { 'cache-control': post.isHidden === true ? 'no-store' : 'public, max-age=120' });
+      }), 200, { 'cache-control': isPrivateOrHidden ? 'no-store' : 'public, max-age=120' });
     }
 
     return new Response('Not found', { status: 404 });

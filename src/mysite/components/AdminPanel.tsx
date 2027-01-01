@@ -4,7 +4,17 @@ import ReactMarkdown from 'react-markdown';
 import { AdBanner, Category, CustomerFieldConfig, DeliveryZonesConfig, Post, ProductVariant, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
-import { ncGetSite, ncIsSiteConfigured, ncListCourses, ncPublishPost, ncUploadFile } from '../lib/nocodeAdmin';
+import {
+  NcAdminReviewItem,
+  ncDeleteReview,
+  ncGetSite,
+  ncIsSiteConfigured,
+  ncListCourses,
+  ncListReviews,
+  ncModerateReview,
+  ncPublishPost,
+  ncUploadFile,
+} from '../lib/nocodeAdmin';
 import { uploadEditorImage } from '../lib/r2Storage';
 import { deleteBrandCoupon, listBrandCoupons, saveBrandCoupon } from '../../lib/siteStore';
 import { resolveFaviconUrl } from '../lib/faviconHelper';
@@ -77,6 +87,8 @@ import {
   ShoppingCart,
   Monitor,
   Smartphone,
+  MessageSquare,
+  Star,
 } from 'lucide-react';
 
 // Prompt 6 — AI Post & Page Designer lives INSIDE this Admin Panel's
@@ -318,7 +330,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   disableExternalEffects = false,
 }) => {
   const { tGuide } = useLanguage();
-  const [activeTab, setActiveTab] = useState<'posts' | 'pages' | 'categories' | 'courses' | 'new-post' | 'edit-post' | 'site-settings' | 'apps'>('posts');
+  const [activeTab, setActiveTab] = useState<'posts' | 'pages' | 'categories' | 'courses' | 'reviews' | 'new-post' | 'edit-post' | 'site-settings' | 'apps'>('posts');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -660,6 +672,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [seoTitle, setSeoTitle] = useState('');
   const [seoDescription, setSeoDescription] = useState('');
   const [seoKeywords, setSeoKeywords] = useState('');
+  const [reviewsEnabled, setReviewsEnabled] = useState(true);
+  // Brand-scoped Verified Reviews moderation tab state
+  const [adminReviews, setAdminReviews] = useState<NcAdminReviewItem[]>([]);
+  const [reviewCounts, setReviewCounts] = useState<{ total: number; approved: number; pending: number; hidden: number }>({
+    total: 0,
+    approved: 0,
+    pending: 0,
+    hidden: 0,
+  });
+  const [reviewModeration, setReviewModeration] = useState<'auto' | 'approve_first'>('auto');
+  const [reviewFilterStatus, setReviewFilterStatus] = useState<string>('');
+  const [loadingReviews, setLoadingReviews] = useState(false);
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [activeGuideModal, setActiveGuideModal] = useState<null | {
     title: string;
     subtitle: string;
@@ -1260,6 +1286,83 @@ ${defaultHomeContent}`
     }
   }, [activeTab, designerSiteKind]);
 
+  const loadAdminReviews = async (statusFilter = reviewFilterStatus) => {
+    const ncSite = siteSettings as any;
+    if (!ncIsSiteConfigured(ncSite)) {
+      setAdminReviews([]);
+      setReviewError('No No-Code site is configured for this brand yet.');
+      return;
+    }
+    setLoadingReviews(true);
+    setReviewError(null);
+    try {
+      const res = await ncListReviews(ncSite, statusFilter ? { status: statusFilter } : undefined);
+      if (!res.ok) {
+        setReviewError(res.data?.message || `Failed to load reviews (HTTP ${res.status}).`);
+        return;
+      }
+      setAdminReviews(Array.isArray(res.data?.reviews) ? res.data.reviews : []);
+      if (res.data?.counts) setReviewCounts(res.data.counts);
+      if (res.data?.moderation === 'approve_first' || res.data?.moderation === 'auto') {
+        setReviewModeration(res.data.moderation);
+      }
+    } catch (err: any) {
+      setReviewError(err?.message || 'Failed to load reviews.');
+    } finally {
+      setLoadingReviews(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'reviews') {
+      void loadAdminReviews(reviewFilterStatus);
+    }
+  }, [activeTab, reviewFilterStatus]);
+
+  const handleSaveReviewModeration = async (nextMode: 'auto' | 'approve_first') => {
+    const ncSite = siteSettings as any;
+    if (!ncIsSiteConfigured(ncSite)) return;
+    setReviewBusyId('__moderation__');
+    setReviewError(null);
+    try {
+      const res = await ncModerateReview(ncSite, { moderation: nextMode });
+      if (!res.ok) {
+        setReviewError(res.data?.message || 'Failed to update review moderation setting.');
+        return;
+      }
+      setReviewModeration(nextMode);
+      showNotice(nextMode === 'approve_first'
+        ? 'Reviews will wait for your approval before appearing publicly.'
+        : 'Verified reviews will auto-publish immediately.');
+    } catch (err: any) {
+      setReviewError(err?.message || 'Failed to update review moderation setting.');
+    } finally {
+      setReviewBusyId(null);
+    }
+  };
+
+  const handleReviewAction = async (reviewId: string, action: 'approve' | 'hide' | 'delete') => {
+    const ncSite = siteSettings as any;
+    if (!ncIsSiteConfigured(ncSite)) return;
+    setReviewBusyId(reviewId);
+    setReviewError(null);
+    try {
+      const res = action === 'delete'
+        ? await ncDeleteReview(ncSite, reviewId)
+        : await ncModerateReview(ncSite, { id: reviewId, action });
+      if (!res.ok) {
+        setReviewError(res.data?.message || `Failed to ${action} review.`);
+        return;
+      }
+      await loadAdminReviews(reviewFilterStatus);
+      showNotice(action === 'delete' ? 'Review deleted.' : action === 'approve' ? 'Review approved.' : 'Review hidden.');
+    } catch (err: any) {
+      setReviewError(err?.message || `Failed to ${action} review.`);
+    } finally {
+      setReviewBusyId(null);
+    }
+  };
+
   // Keep EdTech Course ID dropdown synced with independent courses created in Courses & Videos.
   useEffect(() => {
     if (designerSiteKind !== 'edtech') return;
@@ -1592,6 +1695,7 @@ ${defaultHomeContent}`
     setSeoTitle('');
     setSeoDescription('');
     setSeoKeywords('');
+    setReviewsEnabled(true);
     setProductType(designerSiteKind === 'edtech' ? 'digital' : 'physical');
     setPaymentMode('full_advance');
     setProductCategoryTag('general');
@@ -1696,9 +1800,10 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setHomepagePlacement(p.homepage_placement === 'below_banner' ? 'below_banner' : 'below_grid');
     setShowViews(p.show_views !== false);
     setCustomCourseIdMode(false);
-    setSeoTitle(cleanTitle);
-    setSeoDescription(p.summary || '');
+    setSeoTitle(p.seo_title || (p as any).seoTitle || cleanTitle);
+    setSeoDescription(p.seo_description || (p as any).seoDescription || p.summary || '');
     setSeoKeywords(Array.isArray(p.tags) ? p.tags.join(', ') : (p.tags || ''));
+    setReviewsEnabled(p.reviews_enabled !== false);
     const editCardAny: any = p as any;
     const restoredActionMode = editCardAny.card_action_mode
       ? normalizeCardActionMode(editCardAny.card_action_mode)
@@ -2013,6 +2118,7 @@ ${effectiveContent}`
       status: postStatus,
       show_on_home: showOnHome,
       show_views: showViews,
+      reviews_enabled: reviewsEnabled,
       slider_interval_ms: sliderIntervalMs,
       card_animation: cardAnimation,
       sold_badge: soldBadge.trim() || undefined,
@@ -2100,6 +2206,7 @@ ${effectiveContent}`
             status: postStatus,
             show_on_home: isEditingPage ? (isCustomPage || showAsLanding ? false : showOnHome) : showOnHome,
             show_views: showViews,
+            reviews_enabled: reviewsEnabled,
             serial: typeof postSerial === 'number' && postSerial > 0 ? postSerial : undefined,
             course_id: courseId.trim(),
             sync_to_social_agent: syncToSocialAgent,
@@ -2148,6 +2255,7 @@ ${effectiveContent}`
           status: result.data?.post?.status === 'draft' ? 'draft' : postStatus,
           show_on_home: result.data?.post?.show_on_home !== undefined ? result.data.post.show_on_home !== false : showOnHome,
           show_views: result.data?.post?.show_views !== undefined ? result.data.post.show_views !== false : showViews,
+          reviews_enabled: result.data?.post?.reviews_enabled !== undefined ? result.data.post.reviews_enabled !== false : reviewsEnabled,
           views_count: typeof result.data?.post?.views_count === 'number' ? result.data.post.views_count : newOrUpdatedPost.views_count,
         };
         onPostPublished?.(savedPost);
@@ -2507,6 +2615,18 @@ ${effectiveContent}`
                 <span className="text-[9px] font-bold uppercase px-1 py-0.5 rounded bg-black/25 text-emerald-100">Private</span>
               </button>
             )}
+            <button
+              onClick={() => setActiveTab('reviews')}
+              title="Moderate verified customer and student reviews"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'reviews'
+                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
+                  : 'bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Reviews</span>
+            </button>
             <button
               onClick={() => setActiveTab('site-settings')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
@@ -3403,6 +3523,145 @@ ${effectiveContent}`
               setAvailableCoursesError(null);
             }}
           />
+        )}
+
+        {/* TAB: VERIFIED REVIEWS MODERATION */}
+        {activeTab === 'reviews' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5">
+              <div>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <MessageSquare className="w-5 h-5 text-emerald-400" />
+                  <span>Reviews Moderation</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Only logged-in customers/students with a verified paid invoice can submit reviews. Emails and phone numbers are never shown publicly.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-semibold text-slate-300">Default Mode:</label>
+                <select
+                  value={reviewModeration}
+                  disabled={reviewBusyId === '__moderation__'}
+                  onChange={(e) => void handleSaveReviewModeration(e.target.value === 'approve_first' ? 'approve_first' : 'auto')}
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="auto">Auto Publish</option>
+                  <option value="approve_first">Approve First</option>
+                </select>
+                <select
+                  value={reviewFilterStatus}
+                  onChange={(e) => setReviewFilterStatus(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                >
+                  <option value="">All ({reviewCounts.total})</option>
+                  <option value="pending">Pending ({reviewCounts.pending})</option>
+                  <option value="approved">Approved ({reviewCounts.approved})</option>
+                  <option value="hidden">Hidden ({reviewCounts.hidden})</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void loadAdminReviews(reviewFilterStatus)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
+                >
+                  Refresh
+                </button>
+              </div>
+            </div>
+
+            {reviewError && (
+              <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
+                {reviewError}
+              </div>
+            )}
+
+            {loadingReviews ? (
+              <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-400">
+                Loading reviews...
+              </div>
+            ) : adminReviews.length === 0 ? (
+              <div className="p-8 text-center rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-400">
+                No verified reviews found for this filter yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {adminReviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-white">{rev.reviewer_name || 'Verified Buyer'}</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-400">
+                            <Star className="w-3.5 h-3.5 fill-amber-400" />
+                            {rev.rating}/5
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            Verified Purchase
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            rev.status === 'approved'
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : rev.status === 'hidden'
+                              ? 'bg-slate-700 text-slate-300'
+                              : 'bg-amber-500/20 text-amber-200'
+                          }`}>
+                            {rev.status}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono">
+                          <span>{rev.target_type}: {rev.target_id}</span>
+                          <span>•</span>
+                          <span>Invoice: {rev.invoice_id}</span>
+                          {rev.created_at && (
+                            <>
+                              <span>•</span>
+                              <span>{new Date(rev.created_at).toLocaleDateString()}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {rev.status !== 'approved' && (
+                          <button
+                            type="button"
+                            disabled={reviewBusyId === rev.id}
+                            onClick={() => void handleReviewAction(rev.id, 'approve')}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {rev.status !== 'hidden' && (
+                          <button
+                            type="button"
+                            disabled={reviewBusyId === rev.id}
+                            onClick={() => void handleReviewAction(rev.id, 'hide')}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 disabled:opacity-50 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            Hide
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={reviewBusyId === rev.id}
+                          onClick={() => void handleReviewAction(rev.id, 'delete')}
+                          className="px-2.5 py-1.5 rounded-lg bg-red-600/80 hover:bg-red-500 disabled:opacity-50 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                      {rev.comment}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
                 {/* TAB: APP HOSTING (BaaS) */}
@@ -4832,6 +5091,17 @@ ${effectiveContent}`
                   />
                   <span className="text-xs font-semibold text-slate-200 whitespace-nowrap">
                     Show Views Counter
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reviewsEnabled}
+                    onChange={(e) => setReviewsEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-emerald-500 rounded"
+                  />
+                  <span className="text-xs font-semibold text-emerald-200 whitespace-nowrap">
+                    Enable Verified Reviews &amp; Comments ({reviewsEnabled ? 'ON' : 'OFF'})
                   </span>
                 </label>
                 {isEditingPage && (

@@ -144,6 +144,9 @@ interface EdTechCourse {
     study_files?: Array<{ id?: string; label: string; key?: string; url?: string; content_type?: string }>;
     resource_links?: Array<{ id?: string; label: string; url: string }>;
   };
+  reviews_enabled?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
   updated_at?: string;
   created_at?: string;
 }
@@ -434,6 +437,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [infoTitle, setInfoTitle] = useState('');
   const [infoDescription, setInfoDescription] = useState('');
   const [infoThumbUrl, setInfoThumbUrl] = useState('');
+  const [infoReviewsEnabled, setInfoReviewsEnabled] = useState(true);
+  const [infoSeoTitle, setInfoSeoTitle] = useState('');
+  const [infoSeoDescription, setInfoSeoDescription] = useState('');
   const [infoTgGroupId, setInfoTgGroupId] = useState('');
   const [infoStudyFiles, setInfoStudyFiles] = useState<Array<{ id: string; label: string; key: string; url: string }>>([]);
   const [infoResourceLinks, setInfoResourceLinks] = useState<Array<{ id: string; label: string; url: string }>>([]);
@@ -664,6 +670,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
       setInfoTitle('');
       setInfoDescription('');
       setInfoThumbUrl('');
+      setInfoReviewsEnabled(true);
+      setInfoSeoTitle('');
+      setInfoSeoDescription('');
       setInfoTgGroupId('');
       setInfoStudyFiles([]);
       setInfoResourceLinks([]);
@@ -702,6 +711,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setInfoTitle(selectedCourse.title || '');
     setInfoDescription(selectedCourse.description || '');
     setInfoThumbUrl(selectedCourse.thumb_url || '');
+    setInfoReviewsEnabled(selectedCourse.reviews_enabled !== false);
+    setInfoSeoTitle(selectedCourse.seoTitle || '');
+    setInfoSeoDescription(selectedCourse.seoDescription || '');
     const del = selectedCourse.deliverables;
     setInfoTgGroupId(typeof del?.telegram_group_id === 'string' ? del.telegram_group_id : '');
     setInfoStudyFiles(
@@ -1850,6 +1862,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         title,
         description: infoDescription.trim(),
         thumb_url: thumbClean ? safeHttpsUrl(thumbClean) : '',
+        reviews_enabled: infoReviewsEnabled,
+        seoTitle: infoSeoTitle.trim().slice(0, 70),
+        seoDescription: infoSeoDescription.trim().slice(0, 160),
         deliverables: {
           telegram_group_id: infoTgGroupId.trim(),
           study_files: cleanFiles,
@@ -4385,6 +4400,80 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         className="mt-2 h-24 w-40 rounded-lg object-cover border border-slate-700 bg-slate-950"
                       />
                     )}
+                  </div>
+
+                  {/* Verified Reviews Toggle */}
+                  <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold text-white">Enable Verified Reviews &amp; Comments</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Only logged-in students with a verified paid invoice for this course can post reviews.
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={infoReviewsEnabled}
+                        onChange={(e) => setInfoReviewsEnabled(e.target.checked)}
+                        className="w-4 h-4 accent-emerald-500 rounded"
+                      />
+                      <span className={`text-xs font-semibold ${infoReviewsEnabled ? 'text-emerald-300' : 'text-slate-400'}`}>
+                        {infoReviewsEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Course SEO Title / Description & Live Preview */}
+                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                    <div>
+                      <h5 className="text-xs font-bold text-white">Search Engine Preview (Optional SEO)</h5>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Leave blank to automatically fall back to your course title and description.
+                      </p>
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-medium text-slate-300">SEO Title</label>
+                        <span className={`text-[10px] ${infoSeoTitle.length > 60 ? 'text-amber-400' : 'text-slate-500'}`}>
+                          {infoSeoTitle.length}/60
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        value={infoSeoTitle}
+                        maxLength={70}
+                        onChange={(e) => setInfoSeoTitle(e.target.value)}
+                        placeholder={infoTitle || 'Course SEO title'}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-medium text-slate-300">SEO Description</label>
+                        <span className={`text-[10px] ${infoSeoDescription.length > 160 ? 'text-amber-400' : 'text-slate-500'}`}>
+                          {infoSeoDescription.length}/160
+                        </span>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={infoSeoDescription}
+                        maxLength={160}
+                        onChange={(e) => setInfoSeoDescription(e.target.value)}
+                        placeholder={infoDescription.slice(0, 160) || 'Short summary for search engines...'}
+                        className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div className="p-3 rounded-xl bg-white text-slate-900 border border-slate-200 font-sans">
+                      <div className="text-[11px] text-slate-500 truncate font-mono">
+                        https://{String(siteSettings?.subdomain || siteSettings?.domain || 'yoursite.socialagent.site').replace(/^https?:\/\//i, '').replace(/\/+$/, '')}/course/{selectedCourse.course_id}
+                      </div>
+                      <div className="text-sm font-medium text-[#1a0dab] truncate mt-0.5">
+                        {infoSeoTitle.trim() || infoTitle.trim() || selectedCourse.course_id}
+                      </div>
+                      <p className="text-xs text-[#4d5156] line-clamp-2 mt-0.5 leading-relaxed">
+                        {infoSeoDescription.trim() || infoDescription.trim().slice(0, 160) || 'Course overview shown in search results.'}
+                      </p>
+                    </div>
                   </div>
 
                   {/* Optional Course Access Deliverables */}

@@ -215,6 +215,7 @@ test('category slugs / serial helpers normalise safely', () => {
       sync_to_social_agent: true,
       is_private: false,
       homepage_placement: 'below_grid',
+      reviews_enabled: true,
     },
   );
   // A gadget summary always carries its authenticity label.

@@ -168,9 +168,14 @@ export interface NcPostPayload {
   seoKeywords?: string[] | string;
   og_image?: string;
   isHidden?: boolean;
+  is_private?: boolean;
   is_custom_page?: boolean;
+  show_as_landing?: boolean;
+  homepage_placement?: 'below_banner' | 'below_grid';
   status?: 'published' | 'draft';
   show_on_home?: boolean;
+  show_views?: boolean;
+  reviews_enabled?: boolean;
   serial?: number;
   course_id?: string;
   sync_to_social_agent?: boolean;
@@ -1014,6 +1019,60 @@ export async function ncFetchCourseMediaUrl(
   }
 }
 
+export interface NcAdminReviewItem {
+  id: string;
+  brand_code: string;
+  target_type: 'post' | 'course' | 'page';
+  target_id: string;
+  reviewer_name: string;
+  invoice_id: string;
+  rating: number;
+  comment: string;
+  status: 'approved' | 'pending' | 'hidden';
+  verified_purchase?: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export function ncListReviews(
+  site: NcSiteRef | null,
+  params?: { status?: string; target_type?: string; target_id?: string },
+) {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.target_type) qs.set('target_type', params.target_type);
+  if (params?.target_id) qs.set('target_id', params.target_id);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  return ncRequest<{
+    ok: boolean;
+    moderation?: 'auto' | 'approve_first';
+    counts?: { total: number; approved: number; pending: number; hidden: number };
+    reviews?: NcAdminReviewItem[];
+    message?: string;
+  }>(`/api/nc/v1/admin/reviews${query}`, { method: 'GET', site });
+}
+
+export function ncModerateReview(
+  site: NcSiteRef | null,
+  payload: { id?: string; action?: 'approve' | 'hide' | 'pending' | 'delete'; moderation?: 'auto' | 'approve_first' },
+) {
+  return ncRequest<{
+    ok: boolean;
+    action?: string;
+    moderation?: 'auto' | 'approve_first';
+    review?: NcAdminReviewItem;
+    deleted?: string;
+    message?: string;
+  }>('/api/nc/v1/admin/reviews/moderate', { method: 'POST', site, body: payload });
+}
+
+export function ncDeleteReview(site: NcSiteRef | null, reviewId: string) {
+  return ncRequest<{ ok: boolean; deleted?: string; message?: string }>(
+    `/api/nc/v1/admin/reviews/${encodeURIComponent(reviewId)}`,
+    { method: 'DELETE', site },
+  );
+}
+
 export default {
   getNcSessionToken,
   getNcSiteHeaders,
@@ -1036,6 +1095,9 @@ export default {
   ncListExams,
   ncSaveExam,
   ncDeleteExam,
+  ncListReviews,
+  ncModerateReview,
+  ncDeleteReview,
   ncUploadEdtechMedia,
   ncDeleteEdtechMedia,
   ncMintLiveJoinLink,
