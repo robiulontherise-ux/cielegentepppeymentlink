@@ -83,6 +83,13 @@ class_name = "InventoryStoreObject"
 name = "CUSTOMER_STATE_OBJECT"
 class_name = "CustomerStateObject"
 
+# Cross-worker credit enforcement for paid-credit notification channels
+# (WhatsApp, Telegram, Messenger, Instagram DM). Owned by socialagent-ai-worker.
+[[durable_objects.bindings]]
+name = "AI_CREDITS_DO"
+class_name = "AiCreditObject"
+script_name = "socialagent-ai-worker"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["BrandMfsObject"]

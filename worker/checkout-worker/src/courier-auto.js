@@ -15,6 +15,7 @@
 import { currentTimestamp } from '../../shared/checkoutSignature.js';
 import { shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
 import { formatOrderItemsNote, sanitizeStoredOrderItems } from '../../shared/productVariants.js';
+import { extractCanonicalOrderFields } from '../../shared/canonicalSchema.js';
 
 export const PENDING_COURIER = 'pending_courier';
 export const COURIER_BOOKED = 'courier_booked';
@@ -96,37 +97,50 @@ export function buildCourierParcel(invoice) {
   const note = itemsSummary
     ? (baseNote ? `${baseNote}: ${itemsSummary}` : itemsSummary).slice(0, 200)
     : baseNote.slice(0, 200);
-  const deliveryZone = String(invoice?.delivery_zone || fields?.delivery_zone || '');
+  const { canonical, extra_fields } = extractCanonicalOrderFields(invoice, { isDigital: false });
+  const deliveryZone = String(canonical.delivery_area || invoice?.delivery_zone || fields?.delivery_zone || '');
   const deliveryCharge = Number(invoice?.delivery_charge ?? invoice?.delivery_fee ?? 0);
 
   const customerEmail = String(invoice?.customer_email || fields?.customer_email || '').trim();
-  const recipientPostal = String(invoice?.recipient_postal_code || invoice?.postal_code || fields?.postal_code || fields?.zip || '').trim();
-  const recipientCountry = String(invoice?.recipient_country || invoice?.country || fields?.country || '').trim().toUpperCase();
-  const currency = String(invoice?.currency || '').trim().toUpperCase();
+  const recipientPostal = String(canonical.postal_code || '').trim();
+  const recipientCountry = String(canonical.country || '').trim().toUpperCase();
+  const currency = String(canonical.currency || invoice?.currency || '').trim().toUpperCase();
   const itemSummary = itemsSummary || baseNote;
+  const weightGrams = Number(canonical.weight_grams || 0);
+  const weightKg = weightGrams > 0 ? Math.round((weightGrams / 1000) * 1000) / 1000 : 0.5;
+  const extraEntries = Object.entries(extra_fields).map(([k, v]) => `${k}: ${v}`).join('; ');
+  const combinedNote = [canonical.note || note, extraEntries].filter(Boolean).join(' | ').slice(0, 200);
 
   return {
     order_id: String(invoice?.order_id || invoice?.invoice_no || ''),
-    recipient_name: String(invoice?.customer_name || ''),
-    recipient_phone: String(invoice?.customer_phone || ''),
+    recipient_name: String(canonical.recipient_name || invoice?.customer_name || ''),
+    recipient_phone: String(canonical.recipient_phone || invoice?.customer_phone || ''),
     ...(customerEmail ? { customer_email: customerEmail } : {}),
-    recipient_address: extractCustomerAddress(invoice),
-    ...(recipientPostal ? { recipient_postal_code: recipientPostal } : {}),
-    ...(recipientCountry ? { recipient_country: recipientCountry } : {}),
+    recipient_address: canonical.recipient_address || extractCustomerAddress(invoice),
+    ...(recipientPostal ? { recipient_postal_code: recipientPostal, postal_code: recipientPostal } : {}),
+    ...(recipientCountry ? { recipient_country: recipientCountry, country: recipientCountry } : {}),
     delivery_area: deliveryZone,
     delivery_zone: deliveryZone,
+    ...(canonical.delivery_area_id ? { delivery_area_id: canonical.delivery_area_id } : {}),
+    ...(canonical.pickup_store_id ? { pickup_store_id: canonical.pickup_store_id } : {}),
     delivery_charge: Number.isFinite(deliveryCharge) && deliveryCharge >= 0 ? deliveryCharge : 0,
-    recipient_city: invoice?.recipient_city ?? fields?.recipient_city ?? fields?.city ?? '',
+    recipient_city: canonical.city || invoice?.recipient_city || fields?.recipient_city || fields?.city || '',
+    city: canonical.city || invoice?.recipient_city || fields?.recipient_city || fields?.city || '',
     recipient_zone: invoice?.recipient_zone ?? fields?.recipient_zone ?? '',
     recipient_area: invoice?.recipient_area ?? fields?.recipient_area ?? '',
     cod_amount: codAmount,
     total_amount: total,
-    declared_value: declaredValue,
+    declared_value: canonical.declared_value || declaredValue,
     ...(currency ? { currency } : {}),
-    weight: Number(invoice?.parcel_weight) > 0 ? Number(invoice.parcel_weight) : 0.5,
-    note,
+    weight: weightKg,
+    weight_grams: weightGrams > 0 ? Math.round(weightGrams) : 500,
+    ...(canonical.length_cm ? { length: canonical.length_cm, length_cm: canonical.length_cm } : {}),
+    ...(canonical.width_cm ? { width: canonical.width_cm, width_cm: canonical.width_cm } : {}),
+    ...(canonical.height_cm ? { height: canonical.height_cm, height_cm: canonical.height_cm } : {}),
+    note: combinedNote,
     ...(itemSummary ? { item_summary: itemSummary.slice(0, 240) } : {}),
     ...(orderItems.length > 0 ? { order_items: orderItems } : {}),
+    ...(Object.keys(extra_fields).length > 0 ? { extra_fields } : {}),
   };
 }
 

@@ -70,15 +70,85 @@ export function normalizePingPayload(body, { hostname = '', now = Date.now() } =
   };
 }
 
-// KV record -> per-brand tracking config. Accepts `capi`, `tracking` or
-// `server_side_tracking` so the dashboard/website service can write either shape.
-export function readCapiConfig(record) {
+function isFlatPlatformActive(source, platform, now = Date.now()) {
+  if (source?.[`${platform}_enabled`] === false) return false;
+  const expiresAt = source?.[`${platform}_expires_at`];
+  if (!expiresAt) return true;
+  const parsed = Date.parse(expiresAt);
+  return !Number.isFinite(parsed) || parsed > now;
+}
+
+// Converts the flat `section:site:{clientId}:{brandId}:tracking_settings` shape
+// into the nested per-channel config required by `buildCapiRequests()`.
+// This guarantees Social CAPI brands WITHOUT a custom domain still fire events.
+export function flatTrackingToCapiConfig(source, now = Date.now()) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return {};
+  const view = {};
+  const metaPixel = readString(source, ['meta_pixel_id', 'metaPixelId'], 64);
+  const metaToken = readString(source, ['meta_access_token', 'metaAccessToken'], 1024);
+  if (isFlatPlatformActive(source, 'meta', now) && metaPixel && metaToken) {
+    view.meta = {
+      pixel_id: metaPixel,
+      access_token: metaToken,
+      test_event_code: readString(source, ['meta_test_code', 'meta_test_event_code', 'metaTestCode'], 64),
+    };
+  }
+  const ga4Id = readString(source, ['ga4_measurement_id', 'ga4MeasurementId'], 64);
+  const ga4Secret = readString(source, ['ga4_api_secret', 'ga4ApiSecret'], 128);
+  if (isFlatPlatformActive(source, 'ga4', now) && ga4Id && ga4Secret) {
+    view.ga4 = { measurement_id: ga4Id, api_secret: ga4Secret };
+  }
+  const tiktokPixel = readString(source, ['tiktok_pixel_id', 'tiktokPixelId'], 64);
+  const tiktokToken = readString(source, ['tiktok_access_token', 'tiktokAccessToken'], 1024);
+  if (isFlatPlatformActive(source, 'tiktok', now) && tiktokPixel && tiktokToken) {
+    view.tiktok = { pixel_id: tiktokPixel, access_token: tiktokToken };
+  }
+  const twitterPixel = readString(source, ['twitter_pixel_id', 'twitterPixelId'], 64);
+  const twitterToken = readString(source, ['twitter_token', 'twitterToken', 'twitter_access_token'], 1024);
+  if (isFlatPlatformActive(source, 'twitter', now) && twitterPixel && twitterToken) {
+    view.x = { pixel_id: twitterPixel, access_token: twitterToken };
+  }
+  const linkedinId = readString(source, ['linkedin_partner_id', 'linkedinPartnerId', 'linkedin_conversion_id'], 64);
+  const linkedinToken = readString(source, ['linkedin_access_token', 'linkedinAccessToken'], 1024);
+  if (isFlatPlatformActive(source, 'linkedin', now) && linkedinId && linkedinToken) {
+    view.linkedin = { conversion_id: linkedinId, access_token: linkedinToken };
+  }
+  const pinterestAccount = readString(source, ['pinterest_ad_account_id', 'pinterestAdAccountId'], 64);
+  const pinterestToken = readString(source, ['pinterest_access_token', 'pinterestAccessToken'], 1024);
+  if (isFlatPlatformActive(source, 'pinterest', now) && pinterestAccount && pinterestToken) {
+    view.pinterest = { ad_account_id: pinterestAccount, access_token: pinterestToken };
+  }
+  return view;
+}
+
+// Returns the names of channels that have complete credentials configured (no secrets).
+export function connectedCapiChannels(config) {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return [];
+  const checks = {
+    meta: (c) => Boolean(readString(c, ['pixel_id', 'pixelId', 'dataset_id'], 64) && readString(c, ['access_token', 'accessToken', 'token'], 1024)),
+    ga4: (c) => Boolean(readString(c, ['measurement_id', 'measurementId'], 64) && readString(c, ['api_secret', 'apiSecret'], 128)),
+    tiktok: (c) => Boolean(readString(c, ['pixel_code', 'pixelCode', 'pixel_id'], 64) && readString(c, ['access_token', 'accessToken', 'token'], 1024)),
+    x: (c) => Boolean(readString(c, ['pixel_id', 'pixelId', 'tag_id'], 64) && readString(c, ['access_token', 'accessToken', 'bearer_token', 'token'], 1024)),
+    linkedin: (c) => Boolean(readString(c, ['conversion_id', 'conversionId'], 64) && readString(c, ['access_token', 'accessToken', 'token'], 1024)),
+    pinterest: (c) => Boolean(readString(c, ['ad_account_id', 'adAccountId', 'advertiser_id'], 64) && readString(c, ['access_token', 'accessToken', 'token'], 1024)),
+  };
+  return CAPI_CHANNELS.filter((channel) => {
+    const channelConfig = config[channel];
+    return channelConfig && typeof channelConfig === 'object' && checks[channel](channelConfig);
+  });
+}
+
+// KV record -> per-brand tracking config. Accepts `capi`, `tracking`,
+// `server_side_tracking`, or flat `tracking_settings` fields.
+export function readCapiConfig(record, { now = Date.now() } = {}) {
   const source = record?.record && typeof record.record === 'object' ? record.record : record || {};
   for (const key of ['capi', 'tracking', 'server_side_tracking']) {
     const value = source[key];
-    if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length) {
+      return value;
+    }
   }
-  return {};
+  return flatTrackingToCapiConfig(source, now);
 }
 
 
@@ -143,7 +213,7 @@ async function buildMeta(config, payload, meta) {
   if (money) event.custom_data = money;
 
   const body = { data: [event] };
-  const testEventCode = readString(config, ['test_event_code', 'testEventCode'], 64);
+  const testEventCode = readString(config, ['test_event_code', 'testEventCode', 'test_code'], 64);
   if (testEventCode) body.test_event_code = testEventCode;
 
   return {
@@ -386,9 +456,24 @@ function trackingSettingsKey(clientId, brandId) {
   return `${TRACKING_SETTINGS_PREFIX}${client}:${brand}${TRACKING_SETTINGS_SUFFIX}`;
 }
 
-// `hostname -> record.capi`, then `section:site:{client_id}:{brand_id}:tracking_settings`.
+export async function readBrandTrackingDocument(env, { clientId = '', brandId = '' } = {}) {
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv || typeof kv.get !== 'function') return null;
+  const key = trackingSettingsKey(clientId, brandId);
+  if (!key) return null;
+  try {
+    const raw = await kv.get(key);
+    const parsed = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// `hostname -> record.capi`, then `section:site:{client_id}:{brand_id}:tracking_settings`
+// (nested `capi` or flat fields for Social CAPI brands without a custom domain).
 // Only per-brand tokens are ever returned: there is no global token fallback.
-export async function readBrandTrackingConfig(env, { hostname = '', clientId = '', brandId = '' } = {}) {
+export async function readBrandTrackingConfig(env, { hostname = '', clientId = '', brandId = '', now = Date.now() } = {}) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   if (!kv || typeof kv.get !== 'function') return {};
   const host = String(hostname || '').trim().toLowerCase();
@@ -396,21 +481,15 @@ export async function readBrandTrackingConfig(env, { hostname = '', clientId = '
     try {
       const raw = await kv.get(host);
       const record = raw ? JSON.parse(raw) : null;
-      const capi = readCapiConfig(record);
+      const capi = readCapiConfig(record, { now });
       if (Object.keys(capi).length) return capi;
     } catch {
       // fall through to the section document
     }
   }
-  const key = trackingSettingsKey(clientId, brandId);
-  if (key) {
-    try {
-      const raw = await kv.get(key);
-      const document = raw ? JSON.parse(raw) : null;
-      return readCapiConfig(document?.record ? document : { record: document || {} });
-    } catch {
-      return {};
-    }
+  const document = await readBrandTrackingDocument(env, { clientId, brandId });
+  if (document) {
+    return readCapiConfig(document?.record ? document : { record: document }, { now });
   }
   return {};
 }
@@ -524,6 +603,7 @@ export async function readCapiQuotaStatus(
     period_days: CAPI_PERIOD_DAYS,
     service_active: entitlement.allowed,
     service_expired: entitlement.expired,
+    service_id: entitlement.service_id,
     exceeded: used >= limit,
   };
 }
@@ -556,6 +636,7 @@ export async function dispatchPurchaseCapi(env, {
   hostname = '',
   clientId = '',
   brandId = '',
+  brandCode = '',
   invoiceNo = '',
   value = 0,
   currency = '',
@@ -571,7 +652,18 @@ export async function dispatchPurchaseCapi(env, {
 } = {}) {
   const eventId = String(invoiceNo || '').trim();
   if (!eventId) return { ok: false, skipped: true, error: 'missing_event_id' };
-  const tracking = config && typeof config === 'object' ? config : await readBrandTrackingConfig(env, { hostname, clientId, brandId });
+  let tracking = null;
+  if (config && typeof config === 'object') {
+    if (config.track_purchase === false) return { ok: true, skipped: true, error: 'event_disabled' };
+    const hasChannelKeys = CAPI_CHANNELS.some((ch) => config[ch] && typeof config[ch] === 'object');
+    tracking = hasChannelKeys ? config : readCapiConfig(config, { now });
+  } else {
+    const trackingDoc = await readBrandTrackingDocument(env, { clientId, brandId });
+    if (trackingDoc && trackingDoc.track_purchase === false) {
+      return { ok: true, skipped: true, error: 'event_disabled' };
+    }
+    tracking = await readBrandTrackingConfig(env, { hostname, clientId, brandId, now });
+  }
   if (!tracking || !Object.keys(tracking).length) return { ok: true, skipped: true, error: 'no_tracking_config' };
 
   const amount = Number(value) || 0;
@@ -594,7 +686,7 @@ export async function dispatchPurchaseCapi(env, {
     phone: String(customerPhone || '').trim(),
   };
   try {
-    const quotaKeyBrand = brandId || hostname || 'default';
+    const quotaKeyBrand = String(brandCode || '').trim() || brandId || hostname || 'default';
     const quotaBefore = await readCapiQuotaStatus(env, quotaKeyBrand, { clientId, now });
     if (quotaBefore.service_expired) {
       return { ok: false, skipped: true, error: 'capi_subscription_expired', quota: quotaBefore };
@@ -622,7 +714,10 @@ export default {
   readCapiQuotaStatus,
   consumeCapiQuota,
   normalizePingPayload,
+  flatTrackingToCapiConfig,
+  connectedCapiChannels,
   readCapiConfig,
+  readBrandTrackingDocument,
   readBrandTrackingConfig,
   buildChannelRequest,
   buildCapiRequests,

@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, Save, CheckCircle2, RefreshCw, Zap, ShieldCheck, Globe, Building2, Clock, Calendar, AlertCircle } from 'lucide-react';
+import { Activity, Save, CheckCircle2, RefreshCw, Zap, ShieldCheck, Globe, Building2, AlertCircle, Send } from 'lucide-react';
 import { supabase } from "./siteBridge";
 import { showToast } from "./siteBridge";
-import { getSiteSettings, getTrackingSettings, saveTrackingSettings } from "../../lib/siteStore";
+import { getSiteSettings, getTrackingSettings, saveTrackingSettings, testTrackingConnection } from "../../lib/siteStore";
 import {
   brandOptionKey,
   brandOptionLabel,
@@ -13,6 +13,24 @@ import {
 } from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
 
+interface CapiQuotaStatus {
+  used: number;
+  limit: number;
+  remaining: number;
+  extra_packs?: number;
+  month?: string;
+  period_days?: number;
+  service_active?: boolean;
+  service_expired?: boolean;
+  exceeded?: boolean;
+}
+
+interface CapiTestResult {
+  channel: string;
+  ok: boolean;
+  status: number;
+}
+
 interface ServerSideTrackingSettingsProps {
   user: any;
   brands?: any[];
@@ -20,7 +38,17 @@ interface ServerSideTrackingSettingsProps {
   setSelectedBrandId?: (id: string) => void;
   sharedContext?: SharedDashboardPageContext;
   onOpenSocialCapiBilling?: () => void;
+  mode?: 'social' | 'site';
 }
+
+const CHANNEL_LABELS: Record<string, string> = {
+  meta: 'Meta',
+  ga4: 'GA4',
+  tiktok: 'TikTok',
+  x: 'X (Twitter)',
+  linkedin: 'LinkedIn',
+  pinterest: 'Pinterest',
+};
 
 export default function ServerSideTrackingSettings({
   user,
@@ -29,7 +57,9 @@ export default function ServerSideTrackingSettings({
   setSelectedBrandId: setSharedBrandId,
   sharedContext,
   onOpenSocialCapiBilling,
+  mode = 'site',
 }: ServerSideTrackingSettingsProps) {
+  const isSocialMode = mode === 'social';
   const [brandList, setBrandList] = useState<any[]>(brands);
   const [localBrandId, setLocalBrandId] = useState<string>('');
   const isSharedLocked = Boolean(sharedContext?.brandId);
@@ -90,6 +120,12 @@ export default function ServerSideTrackingSettings({
   
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [quota, setQuota] = useState<CapiQuotaStatus | null>(null);
+  const [connectedChannels, setConnectedChannels] = useState<string[]>([]);
+  const [testing, setTesting] = useState(false);
+  const [testEventName, setTestEventName] = useState<'PageView' | 'Purchase'>('PageView');
+  const [testResults, setTestResults] = useState<CapiTestResult[] | null>(null);
+  const [testError, setTestError] = useState('');
 
   const verifySharedAccess = async (action: 'view' | 'edit') => {
     if (!sharedContext) return;
@@ -156,6 +192,10 @@ export default function ServerSideTrackingSettings({
       // 2. Fetch the Server-Side Tracking document (`section:site:{client}:{brand}:tracking_settings`).
       const tracking = await getTrackingSettings({ clientId: ownerId, brandId });
       const data: any = tracking.exists ? tracking.settings : null;
+      setQuota(tracking.quota || null);
+      setConnectedChannels(Array.isArray(tracking.connected_channels) ? tracking.connected_channels : []);
+      setTestResults(null);
+      setTestError('');
 
       if (data) {
         // Meta
@@ -306,6 +346,8 @@ export default function ServerSideTrackingSettings({
       // 1. Save the Server-Side Tracking document to KV. The Worker mirrors the CAPI
       // channels into the gatewayworker hostname record (`hostname -> record.capi`).
       const saved = await saveTrackingSettings(payload, { brandId, clientId: ownerId });
+      if (saved?.quota) setQuota(saved.quota);
+      if (Array.isArray(saved?.connected_channels)) setConnectedChannels(saved.connected_channels);
 
       // 2. Also keep localStorage as a client cache backup
       if (!sharedContext && typeof localStorage !== 'undefined') {
@@ -313,9 +355,11 @@ export default function ServerSideTrackingSettings({
       }
 
       showToast(
-        saved?.edge_synced
-          ? 'Server-Side Tracking settings saved & synced to the Edge gateway successfully!'
-          : (sharedContext ? 'Server-Side Tracking settings saved successfully.' : 'Server-Side Tracking settings saved successfully!'),
+        isSocialMode
+          ? 'Social CAPI settings saved! Verified orders and payment links will now fire server-side.'
+          : saved?.edge_synced
+            ? 'Server-Side Tracking settings saved & synced successfully!'
+            : 'Server-Side Tracking settings saved successfully!',
         'success',
       );
     } catch (err: any) {
@@ -323,6 +367,41 @@ export default function ServerSideTrackingSettings({
       showToast(err.message || 'Failed to save Server-Side Tracking settings.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestEvent = async () => {
+    const brandId = sharedContext?.brandId || selectedBrandId;
+    if (!brandId) {
+      showToast('Select a brand before sending a test event.', 'error');
+      return;
+    }
+    setTesting(true);
+    setTestError('');
+    setTestResults(null);
+    try {
+      await verifySharedAccess('view');
+      const res = await testTrackingConnection({
+        brandId,
+        eventName: testEventName,
+        testEventCode: metaTestCode.trim(),
+      });
+      if (res?.quota) setQuota(res.quota);
+      if (Array.isArray(res?.connected_channels)) setConnectedChannels(res.connected_channels);
+      const list = Array.isArray(res?.results) ? res.results : [];
+      setTestResults(list);
+      const passedCount = list.filter((item: CapiTestResult) => item.ok).length;
+      if (passedCount > 0) {
+        showToast(`Test ${testEventName} event delivered to ${passedCount} of ${list.length} channel(s).`, 'success');
+      } else {
+        showToast('Test event reached endpoints but none returned a success status. Check your credentials.', 'error');
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'Failed to send test event.';
+      setTestError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -377,10 +456,12 @@ export default function ServerSideTrackingSettings({
         <div>
           <h2 className="text-2xl font-bold text-white flex items-center gap-2">
             <Activity className="w-6 h-6 text-emerald-400" />
-            Server-Side Tracking (Direct Edge CAPI)
+            {isSocialMode ? 'Social CAPI (No Custom Domain Required)' : 'Server-Side Tracking (Direct CAPI)'}
           </h2>
           <p className="text-sm text-slate-400 mt-1">
-            Bypass browser ad-blockers and iOS privacy restrictions with Social Agent Server-Side Tracking Engine.
+            {isSocialMode
+              ? 'Send verified Purchase and checkout conversions straight to your ad platforms from payment links — no CNAME or custom domain needed.'
+              : 'Bypass browser ad-blockers and privacy limits with Social Agent Server-Side Tracking Engine.'}
           </p>
         </div>
         {onOpenSocialCapiBilling && (
@@ -414,6 +495,66 @@ export default function ServerSideTrackingSettings({
         )}
       </div>
 
+      {/* Live Monthly Event Quota Card */}
+      {quota && (
+        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-sm font-bold text-white">
+                Monthly Event Quota {quota.month ? `(${quota.month})` : ''}
+              </h3>
+              <span
+                className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                  quota.service_expired
+                    ? 'text-rose-300 bg-rose-500/15 border-rose-500/30'
+                    : quota.exceeded
+                      ? 'text-amber-300 bg-amber-500/15 border-amber-500/30'
+                      : 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
+                }`}
+              >
+                {quota.service_expired ? 'Expired' : quota.exceeded ? 'Limit Reached' : 'Active'}
+              </span>
+            </div>
+            <div className="text-xs font-mono text-slate-300">
+              <strong className="text-white">{Number(quota.used || 0).toLocaleString()}</strong>
+              {' / '}
+              {Number(quota.limit || 100000).toLocaleString()} events
+              {Number(quota.extra_packs || 0) > 0 && (
+                <span className="ml-2 text-indigo-300">
+                  (+{Number(quota.extra_packs)} extra pack{Number(quota.extra_packs) > 1 ? 's' : ''})
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="h-2 w-full rounded-full bg-slate-950 border border-slate-800 overflow-hidden">
+            <div
+              className={`h-full transition-all ${
+                quota.service_expired
+                  ? 'bg-rose-500'
+                  : quota.exceeded
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+              }`}
+              style={{
+                width: `${Math.min(100, Math.round(((Number(quota.used || 0) / Math.max(1, Number(quota.limit || 100000))) * 100)))}%`,
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <span>{Number(quota.remaining || 0).toLocaleString()} events remaining this cycle</span>
+            {(quota.service_expired || quota.exceeded) && onOpenSocialCapiBilling && (
+              <button
+                type="button"
+                onClick={onOpenSocialCapiBilling}
+                className="font-bold text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+              >
+                {quota.service_expired ? 'Renew Subscription →' : 'Add +100K Events Pack →'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Brand Selector & Active Domain Card */}
       <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
         <div className="flex items-center gap-3">
@@ -422,13 +563,17 @@ export default function ServerSideTrackingSettings({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-bold text-white tracking-wide">Brand &amp; Store CAPI Routing</h3>
+              <h3 className="text-sm font-bold text-white tracking-wide">
+                {isSocialMode ? 'Social CAPI Brand Routing' : 'Brand & Store CAPI Routing'}
+              </h3>
               <span className="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
                 Isolated Per Brand
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              সিলেক্ট করা ব্র্যান্ডের সাথে তার কাস্টম ডোমেইন মিলিয়ে CAPI ফায়ার হবে
+              {isSocialMode
+                ? 'কাস্টম ডোমেইন ছাড়াই সিলেক্ট করা ব্র্যান্ডের পেমেন্ট লিংক ও অর্ডার থেকে সরাসরি CAPI ইভেন্ট ফায়ার হবে'
+                : 'সিলেক্ট করা ব্র্যান্ডের সাথে তার কাস্টম ডোমেইন মিলিয়ে CAPI ফায়ার হবে'}
             </p>
           </div>
         </div>
@@ -461,13 +606,95 @@ export default function ServerSideTrackingSettings({
           {/* Connected Custom Domain Badge */}
           <div className="flex items-center gap-2 bg-slate-950/80 border border-slate-800 px-3.5 py-2 rounded-xl">
             <Globe className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-            <span className="text-xs text-slate-400 whitespace-nowrap">Connected Domain:</span>
+            <span className="text-xs text-slate-400 whitespace-nowrap">
+              {isSocialMode ? 'Domain:' : 'Connected Domain:'}
+            </span>
             <span className="text-xs font-mono font-bold text-emerald-400 truncate max-w-[160px]">
-              {activeDomain || 'default'}
+              {activeDomain && activeDomain !== 'default'
+                ? activeDomain
+                : isSocialMode
+                  ? 'Not required'
+                  : 'default'}
             </span>
           </div>
         </div>
       </div>
+
+      {/* Connected Channels & Connection Test */}
+      {!loading && (
+        <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-bold text-white">Connected Channels &amp; Verification</h3>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {connectedChannels.length > 0 ? (
+                  connectedChannels.map((ch) => (
+                    <span
+                      key={ch}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-300"
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      {CHANNEL_LABELS[ch] || ch}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-slate-400">
+                    No active channels saved yet. Enter credentials below and click Save.
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={testEventName}
+                onChange={(e) => setTestEventName(e.target.value as 'PageView' | 'Purchase')}
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-xl px-2.5 py-2 outline-none"
+                aria-label="Test event type"
+              >
+                <option value="PageView">PageView</option>
+                <option value="Purchase">Purchase</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleTestEvent}
+                disabled={testing || connectedChannels.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {testing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-emerald-400" />}
+                <span>Send Test Event</span>
+              </button>
+            </div>
+          </div>
+
+          {testError && (
+            <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/25 rounded-xl px-3 py-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{testError}</span>
+            </div>
+          )}
+
+          {testResults && testResults.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {testResults.map((res) => (
+                <span
+                  key={res.channel}
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-xl border ${
+                    res.ok
+                      ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/25'
+                      : 'text-rose-300 bg-rose-500/10 border-rose-500/25'
+                  }`}
+                >
+                  {res.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                  <span>
+                    {CHANNEL_LABELS[res.channel] || res.channel}: {res.ok ? `OK (${res.status})` : `Failed (${res.status || 'network'})`}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-8 flex items-center justify-center gap-3 text-slate-400 text-sm">
@@ -706,12 +933,12 @@ export default function ServerSideTrackingSettings({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Ad Account ID (Optional)</label>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Ad Account ID (Required for server-side)</label>
                 <input
                   type="text"
                   value={pinterestAdAccountId}
                   onChange={(e) => setPinterestAdAccountId(e.target.value)}
-                  placeholder="Default: 'me'"
+                  placeholder="e.g. 549755885175"
                   className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none"
                 />
               </div>

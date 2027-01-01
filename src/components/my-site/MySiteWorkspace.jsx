@@ -80,6 +80,7 @@ export default function MySiteWorkspace({
   } else if (activeSubSection === 'Server Side Tracking' || activeSubSection === 'Social CAPI') {
     content = (
       <ServerSideTrackingSettings
+        mode={activeSubSection === 'Social CAPI' ? 'social' : 'site'}
         user={user}
         brands={brands}
         selectedBrandId={selectedBrandId}

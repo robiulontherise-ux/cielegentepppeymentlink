@@ -44,10 +44,12 @@ export async function sendPurchaseCapi(env, invoice, meta = {}) {
     const brandId = String(brand?.raw?.brand_id || brand?.raw?.id || invoice?.brand_id || '').trim();
     const eventSourceUrl = String(invoice?.success_url || '').trim()
       || (hostname ? `https://${hostname}/` : '');
+    const brandCode = String(brand?.brandUniqueCode || invoice?.brand_unique_code || '').trim();
     return await dispatchPurchaseCapi(env, {
       hostname,
       clientId,
       brandId,
+      brandCode,
       invoiceNo,
       value: purchaseValue(invoice),
       currency: invoice?.currency || '',

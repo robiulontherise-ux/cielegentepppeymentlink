@@ -18,6 +18,14 @@ import { assertBrandOwned, deleteKvKey, jsonError, readKvJson, writeKvJson } fro
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from './coupons.js';
 import { readRegisteredHosts } from './domainAllowlist.js';
 import {
+  connectedCapiChannels,
+  consumeCapiQuota,
+  dispatchCapi,
+  normalizePingPayload,
+  readCapiConfig,
+  readCapiQuotaStatus,
+} from './capi.js';
+import {
   applyMetaAdsAction,
   applyMetaAdsConfigInput,
   emptyMetaAdsConfig,
@@ -1395,10 +1403,24 @@ export const SITE_BUILDER_READ_ROUTES = [
       const stored = brandId
         ? await readKvJson(SITE_KV(env), rowDocKey(clientId, brandId, 'tracking_settings'), null)
         : null;
+      const settings = normalizeTrackingSettings({ ...(stored || {}), brand_id: brandId, client_id: clientId });
+      const capiConfig = readCapiConfig(stored || settings);
+      const connectedChannels = connectedCapiChannels(capiConfig);
+      let quota = null;
+      if (brandId) {
+        const brandCode = await brandCodeFor(env, clientId, brandId);
+        quota = await readCapiQuotaStatus(env, brandCode || brandId, {
+          clientId,
+          serviceIds: ['social_capi', 'site_capi', 'capi'],
+        }).catch(() => null);
+      }
       return {
         ok: true,
         exists: Boolean(stored),
-        settings: normalizeTrackingSettings({ ...(stored || {}), brand_id: brandId, client_id: clientId }),
+        settings,
+        connected_channels: connectedChannels,
+        social_capi_ready: connectedChannels.length > 0,
+        quota,
       };
     },
   },
@@ -1737,11 +1759,13 @@ async function saveTrackingDocument(context) {
     client_id: clientId,
     updated_at: new Date().toISOString(),
   });
-  const ok = await writeKvJson(SITE_KV(env), key, settings);
+  const capiView = trackingGatewayView(settings);
+  const ok = await writeKvJson(SITE_KV(env), key, { ...settings, capi: capiView });
   if (!ok) return jsonError(503, 'kv_write_failed', 'The tracking settings could not be saved.');
 
   // Keep the lightweight `tracking` document (booleans + pixel ids only) in sync.
   const brand = brandId ? await readBrandRecord(env, clientId, brandId) : null;
+  const brandCode = String(brand?.brand_unique_code || '').trim();
   const siteSettings = withBrandDefaults(await readSettingsDocument(env, clientId, brandId), brand, clientId, brandId);
   const anyEnabled = settings.meta_enabled || settings.ga4_enabled || settings.tiktok_enabled
     || settings.twitter_enabled || settings.linkedin_enabled || settings.pinterest_enabled;
@@ -1757,12 +1781,99 @@ async function saveTrackingDocument(context) {
   }));
 
   // Edge sync: gatewayworker reads `hostname -> record.capi` (one KV read, 6 channels).
+  // Social CAPI brands without a custom domain still fire directly from `tracking_settings`.
   const edgeSynced = await syncTrackingToGateway(env, {
     clientId,
     brandId,
     settings: { ...settings, domain: settings.domain !== 'default' ? settings.domain : siteSettings.domain },
   });
-  return { ok: true, settings, edge_synced: edgeSynced };
+  const connectedChannels = connectedCapiChannels(capiView);
+  const quota = brandId
+    ? await readCapiQuotaStatus(env, brandCode || brandId, {
+        clientId,
+        serviceIds: ['social_capi', 'site_capi', 'capi'],
+      }).catch(() => null)
+    : null;
+  return {
+    ok: true,
+    settings,
+    edge_synced: edgeSynced,
+    connected_channels: connectedChannels,
+    social_capi_ready: connectedChannels.length > 0,
+    quota,
+  };
+}
+
+const SAFE_CAPI_TEST_EVENTS = new Set(['PageView', 'ViewContent', 'InitiateCheckout', 'Purchase']);
+
+async function testCapiConnection(context) {
+  const { env, clientId, body } = context;
+  const brandId = String(body?.brand_id || '').trim();
+  if (!brandId) return jsonError(400, 'missing_brand_id', 'Select a brand before sending a test event.');
+
+  const stored = await readKvJson(SITE_KV(env), rowDocKey(clientId, brandId, 'tracking_settings'), null);
+  if (!stored) {
+    return jsonError(400, 'no_tracking_config', 'Save your CAPI credentials before sending a test event.');
+  }
+  const baseConfig = readCapiConfig(stored);
+  const connectedChannels = connectedCapiChannels(baseConfig);
+  if (!connectedChannels.length) {
+    return jsonError(400, 'no_capi_channels', 'Enable and save at least one platform credential before sending a test event.');
+  }
+
+  const brand = await readBrandRecord(env, clientId, brandId);
+  const brandCode = String(brand?.brand_unique_code || '').trim();
+  const quotaBrand = brandCode || brandId;
+  const quotaBefore = await readCapiQuotaStatus(env, quotaBrand, {
+    clientId,
+    serviceIds: ['social_capi', 'site_capi', 'capi'],
+  });
+  if (quotaBefore.service_expired) {
+    return jsonError(402, 'capi_subscription_expired', 'Your Social CAPI subscription has expired. Renew in Service & Billing to continue.');
+  }
+  if (quotaBefore.exceeded) {
+    return jsonError(429, 'capi_quota_exceeded', 'Monthly CAPI event quota exceeded. Purchase Extra CAPI Events (+100K) to continue.');
+  }
+
+  const requestedEvent = String(body?.event_name || 'PageView').trim();
+  const eventName = SAFE_CAPI_TEST_EVENTS.has(requestedEvent) ? requestedEvent : 'PageView';
+  const testEventCode = String(body?.test_event_code || '').trim().replace(/[^\w-]/g, '').slice(0, 64);
+  const configForSend = testEventCode && baseConfig.meta
+    ? { ...baseConfig, meta: { ...baseConfig.meta, test_event_code: testEventCode } }
+    : baseConfig;
+
+  const siteSettings = withBrandDefaults(await readSettingsDocument(env, clientId, brandId), brand, clientId, brandId);
+  const hostname = normalizeHostnameValue(siteSettings?.domain || stored?.domain || '') || 'socialagent.site';
+  const payload = normalizePingPayload({
+    event_name: eventName,
+    event_id: `sa-test-${Date.now().toString(36)}`,
+    url: `https://${hostname}/`,
+    title: 'Social CAPI Test Event',
+    value: eventName === 'Purchase' ? 1 : undefined,
+    currency: eventName === 'Purchase' ? 'BDT' : undefined,
+  }, { hostname });
+
+  const results = await dispatchCapi(env, configForSend, payload, {
+    ip: '',
+    userAgent: 'SocialAgent-CAPI-Test/1.0',
+  });
+  const safeResults = results.map((r) => ({
+    channel: r.channel,
+    ok: Boolean(r.ok),
+    status: Number(r.status) || 0,
+  }));
+  const quota = safeResults.length > 0
+    ? await consumeCapiQuota(env, quotaBrand, safeResults.length, { clientId })
+    : quotaBefore;
+
+  return {
+    ok: safeResults.some((r) => r.ok),
+    event_name: payload.event_name,
+    event_id: payload.event_id,
+    connected_channels: connectedChannels,
+    results: safeResults,
+    quota,
+  };
 }
 
 async function saveAgentDocument(context) {
@@ -2200,6 +2311,7 @@ export const SITE_BUILDER_WRITE_ROUTES = [
   { method: 'POST', path: '/site-categories', handler: async (context) => saveBuilderRow(context, 'categories') },
   { method: 'POST', path: '/pages', handler: async (context) => saveBuilderRow(context, 'pages') },
   { method: 'POST', path: '/tracking-settings', handler: saveTrackingDocument },
+  { method: 'POST', path: '/capi-test', handler: testCapiConnection },
   { method: 'POST', path: '/agent-config', handler: saveAgentDocument },
   { method: 'POST', path: '/web-agent-key', handler: async (context) => saveWebAgentKey(context, { rotate: false }) },
   { method: 'POST', path: '/web-agent-key/rotate', handler: async (context) => saveWebAgentKey(context, { rotate: true }) },

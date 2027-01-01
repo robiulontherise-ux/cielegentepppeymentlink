@@ -216,6 +216,18 @@ export default function DocumentationDocsTab({ showToast }) {
 
         <button
           type="button"
+          onClick={() => setActiveTab('schema-sync')}
+          className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all flex items-center gap-2 border-b-2 whitespace-nowrap ${
+            activeTab === 'schema-sync'
+              ? 'border-emerald-500 text-emerald-400 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-white'
+          }`}
+        >
+          <Package className="w-4 h-4" /> ৬. Canonical Schema & Catalog Sync
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('tour-confused')}
           className={`px-4 py-2.5 text-xs font-bold rounded-t-xl transition-all flex items-center gap-2 border-b-2 whitespace-nowrap ${
             activeTab === 'tour-confused'
@@ -1494,12 +1506,144 @@ x-brand-code: <YOUR_BRAND_UNIQUE_CODE>`}
           </div>
         </div>
       )}
+
+      {/* TAB 6: ONE CANONICAL FIELD SCHEMA & CATALOG SYNC */}
+      {activeTab === 'schema-sync' && (
+        <div className="space-y-6">
+          <div className="bg-slate-900/80 border border-emerald-500/30 rounded-3xl p-6 space-y-4 shadow-xl">
+            <div className="space-y-1">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <Package className="w-5 h-5 text-emerald-400" />
+                One Canonical Field Schema (Checkout ↔ Payment Link ↔ Invoice ↔ All 8 Couriers)
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                মার্চেন্টরা ফর্মের <strong>Display Label</strong> বাংলা, ইংরেজি বা বাংলিশে লিখতে পারবেন (যেমন: &quot;পূর্ণ ঠিকানা&quot;, &quot;মোবাইল নম্বর&quot;), কিন্তু ইন্টারনাল <strong>key</strong> সবসময় ফিক্সড থাকবে। বাড়তি কাস্টম ফিল্ডগুলো আলাদাভাবে <code className="font-mono text-emerald-300">extra_fields</code>-এ সেভ হয় এবং কখনোই মূল কুরিয়ার ফিল্ড ওভাররাইট করে না।
+              </p>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-950 text-slate-300 border-b border-slate-800">
+                  <tr>
+                    <th className="px-3 py-2.5 font-bold">Internal Key</th>
+                    <th className="px-3 py-2.5 font-bold">Default Label (EN / BN)</th>
+                    <th className="px-3 py-2.5 font-bold">Applies To</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70 bg-slate-900/60">
+                  {[
+                    ['recipient_name', 'Full Name / পূর্ণ নাম', 'Physical Required'],
+                    ['recipient_phone', 'Mobile Number / মোবাইল নম্বর', 'Physical Required'],
+                    ['recipient_address', 'Full Delivery Address / পূর্ণ ঠিকানা', 'Physical Required'],
+                    ['city', 'City / শহর', 'Intl Required (DHL/FedEx/UPS/Aramex)'],
+                    ['postal_code', 'Postal / ZIP Code / পোস্টাল কোড', 'Intl Required'],
+                    ['country', 'Country (ISO-2) / দেশ (ISO-2)', 'Intl Required'],
+                    ['currency', 'Currency / মুদ্রা', 'All Orders'],
+                    ['weight_grams', 'Parcel Weight (grams) / ওজন (গ্রাম)', 'Physical (RedX grams / others auto-kg)'],
+                    ['length_cm', 'Length (cm) / দৈর্ঘ্য (সেমি)', 'Optional (Intl dimensions)'],
+                    ['width_cm', 'Width (cm) / প্রস্থ (সেমি)', 'Optional (Intl dimensions)'],
+                    ['height_cm', 'Height (cm) / উচ্চতা (সেমি)', 'Optional (Intl dimensions)'],
+                    ['declared_value', 'Declared Value / ঘোষিত মূল্য', 'Optional (Customs / RedX value)'],
+                    ['note', 'Delivery Note / ডেলিভারি নোট', 'Optional (+ extra_fields appended)'],
+                    ['pickup_store_id', 'Pickup Store ID / পিকআপ স্টোর আইডি', 'Optional (Pathao / RedX)'],
+                    ['delivery_area', 'Delivery Area / ডেলিভারি এলাকা', 'Optional (RedX)'],
+                    ['delivery_area_id', 'Delivery Area ID / ডেলিভারি এলাকা আইডি', 'Optional (RedX)'],
+                  ].map(([key, label, scope]) => (
+                    <tr key={key}>
+                      <td className="px-3 py-2 font-mono text-emerald-300 whitespace-nowrap">{key}</td>
+                      <td className="px-3 py-2 text-slate-200">{label}</td>
+                      <td className="px-3 py-2 text-slate-400">{scope}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="font-bold text-blue-400 mb-1">Digital &amp; Course Orders</div>
+                <p className="text-slate-300">কুরিয়ার ফিল্ড কখনোই আবশ্যক নয় এবং ইনভয়েসে স্টোর করা হয় না।</p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                <div className="font-bold text-amber-400 mb-1">Physical / Advance + COD Orders</div>
+                <p className="text-slate-300">সকল ৮টি কুরিয়ার (Steadfast, Pathao, RedX, DHL, FedEx, UPS, Aramex, Custom Courier) একই ক্যানোনিকাল কী থেকে অটো-ফিল হয়।</p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-slate-900/80 border border-cyan-500/30 rounded-3xl p-6 space-y-4 shadow-xl">
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-cyan-400" />
+              WooCommerce (v2.9.0) &amp; Custom Website Catalog Sync → Social AI Links
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              <strong>Strict Social AI URL Rule:</strong> ওয়েবসাইট ব্র্যান্ড (WooCommerce / Custom Website / No-Code Site) সিঙ্ক করা <strong>exact <code className="font-mono text-cyan-300">product_url</code></strong> পাঠাবে। শুধুমাত্র ওয়েবসাইট-বিহীন Link-Only / F-Commerce ব্র্যান্ডের ক্ষেত্রে সাইন করা <strong><code className="font-mono text-cyan-300">payment_link</code></strong> পাঠানো হবে। AI কখনো নিজে থেকে লিংক তৈরি করবে না।
+            </p>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-emerald-400">A) WooCommerce Plugin v2.9.0 (Authenticated Catalog Endpoint)</div>
+              <pre className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto">
+{`GET https://your-woocommerce-site.com/wp-json/socialagent/v1/products?page=1&per_page=50
+Authorization: Bearer YOUR_BRAND_API_KEY
+
+Response: { ok: true, page: 1, per_page: 50, total: 120, products: [
+  { id, title, sku, price, currency, stock_status, category, description_short, image_url, product_url }
+] }`}
+              </pre>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-cyan-400">B) Custom Website Catalog Sync (POST /v1/catalog/sync)</div>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(catalogSyncCurlExample, 'catalog-sync-curl')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"
+                >
+                  {copiedIndex === 'catalog-sync-curl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  Copy
+                </button>
+              </div>
+              <pre className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-200 overflow-x-auto">
+                {catalogSyncCurlExample}
+              </pre>
+              <p className="text-[11px] text-slate-400">
+                নিরাপত্তার জন্য শুধুমাত্র পাবলিক <code className="font-mono">https://</code> প্রোডাক্ট URL গ্রহণ করা হয়। পেমেন্ট কনফার্ম হলে ওয়েবহুক (<code className="font-mono">checkout.paid</code>) স্বয়ংক্রিয়ভাবে অর্ডার আপডেট করে।
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
     </div>
   );
 }
 
 // ------------------------------------------------------------------------- CODE PAYLOADS -----------------
+
+const catalogSyncCurlExample = `curl -X POST https://api.socialagent.site/v1/catalog/sync \\
+  -H "Authorization: Bearer YOUR_BRAND_API_KEY" \\
+  -H "x-brand-code: 12-000012" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "brand_unique_code": "12-000012",
+    "source": "custom",
+    "replace": false,
+    "products": [
+      {
+        "id": "SKU-101",
+        "sku": "SKU-101",
+        "title": "Cotton Punjabi",
+        "price": 1450,
+        "currency": "BDT",
+        "stock_status": "instock",
+        "category": "fashion",
+        "description_short": "Premium combed cotton panjabi.",
+        "image_url": "https://shop.example.com/images/panjabi.jpg",
+        "product_url": "https://shop.example.com/products/cotton-panjabi"
+      }
+    ]
+  }'`;
 
 const curlQuickExample = `# 1. Create Checkout (returns HTTP 201 Created)
 curl -X POST https://api.socialagent.site/v1/create-checkout \\

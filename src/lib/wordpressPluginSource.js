@@ -4,8 +4,8 @@ export const WORDPRESS_PLUGIN_PHP_CODE = `<?php
 /**
  * Plugin Name: Social Agent Smart Dual-Gateway for WooCommerce
  * Plugin URI: https://socialagent.site
- * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD support and paid-only digital delivery (Telegram, PDF, Google Drive, download links). Synced with live Social Agent API Worker.
- * Version: 2.8.0
+ * Description: High-Performance bKash, Nagad, Rocket, Upay & Card payment gateway with Zero-Waste Full COD support, paid-only digital delivery (Telegram, PDF, Google Drive, download links), and authenticated product catalog API for Social AI links. Synced with live Social Agent API Worker.
+ * Version: 2.9.0
  * Author: Social Agent
  * Author URI: https://socialagent.site
  * Text Domain: socialagent-gateway
@@ -201,21 +201,49 @@ function socialagent_init_smart_gateway_class() {
             $return_url = $this->get_return_url($order);
             $webhook_url = home_url('/?wc-api=socialagent_webhook');
 
+            $recipient_name = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
+            $recipient_phone = $order->get_billing_phone();
+            $recipient_address = trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2() . ', ' . $order->get_billing_city());
+            $city = $order->get_shipping_city() ? $order->get_shipping_city() : $order->get_billing_city();
+            $postal_code = $order->get_shipping_postcode() ? $order->get_shipping_postcode() : $order->get_billing_postcode();
+            $country = $order->get_shipping_country() ? $order->get_shipping_country() : $order->get_billing_country();
+            $total_weight_grams = 0;
+            foreach ($items as $w_item) {
+                $w_product = $w_item->get_product();
+                if ($w_product && $w_product->has_weight()) {
+                    $w_kg = (float) wc_get_weight($w_product->get_weight(), 'kg');
+                    $total_weight_grams += (int) round($w_kg * 1000 * max(1, (int) $w_item->get_quantity()));
+                }
+            }
+
             $payload = array(
                 'brand_unique_code' => $this->brand_unique_code,
                 'order_id'          => (string) $order_id,
                 'product_name'      => $first_product_name,
                 'currency'          => $order_currency,
-                'customer_name'     => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
-                'customer_phone'    => $order->get_billing_phone(),
+                'customer_name'     => $recipient_name,
+                'customer_phone'    => $recipient_phone,
                 'customer_email'    => $order->get_billing_email(),
-                'customer_address'  => trim($order->get_billing_address_1() . ' ' . $order->get_billing_address_2() . ', ' . $order->get_billing_city()),
+                'customer_address'  => $is_digital ? '' : $recipient_address,
                 'success_url'       => $return_url,
                 'cancel_url'        => wc_get_checkout_url(),
                 'webhook_url'       => $webhook_url,
                 'ref'               => 'wc_order_' . (string) $order_id,
                 'cart'              => $cart,
             );
+
+            if (!$is_digital) {
+                $payload['recipient_name']    = $recipient_name;
+                $payload['recipient_phone']   = $recipient_phone;
+                $payload['recipient_address'] = $recipient_address;
+                $payload['city']              = (string) $city;
+                $payload['postal_code']       = (string) $postal_code;
+                $payload['country']           = strtoupper((string) $country);
+                $payload['note']              = (string) $order->get_customer_note();
+                if ($total_weight_grams > 0) {
+                    $payload['weight_grams'] = $total_weight_grams;
+                }
+            }
 
             if ($is_digital) {
                 $payload['product_type']  = 'digital';
@@ -536,6 +564,101 @@ function socialagent_add_smart_gateway_class($gateways) {
     $gateways[] = 'WC_Gateway_SocialAgent';
     return $gateways;
 }
+
+// Authenticated, paginated read-only product catalog endpoint for Social AI links:
+//   GET /wp-json/socialagent/v1/products?page=1&per_page=50
+add_action('rest_api_init', 'socialagent_register_catalog_rest_routes');
+function socialagent_register_catalog_rest_routes() {
+    register_rest_route('socialagent/v1', '/products', array(
+        'methods'             => 'GET',
+        'callback'            => 'socialagent_rest_list_products',
+        'permission_callback' => 'socialagent_rest_verify_api_key',
+        'args'                => array(
+            'page' => array(
+                'default'           => 1,
+                'sanitize_callback' => 'absint',
+            ),
+            'per_page' => array(
+                'default'           => 50,
+                'sanitize_callback' => 'absint',
+            ),
+        ),
+    ));
+}
+
+function socialagent_rest_verify_api_key($request) {
+    $settings = get_option('woocommerce_socialagent_settings', array());
+    $expected = isset($settings['api_key']) ? trim((string) $settings['api_key']) : '';
+    if (empty($expected)) {
+        return new WP_Error('socialagent_not_configured', __('Social Agent API key is not configured.', 'socialagent-gateway'), array('status' => 401));
+    }
+
+    $auth_header = (string) $request->get_header('authorization');
+    $provided = '';
+    if (stripos($auth_header, 'Bearer ') === 0) {
+        $provided = trim(substr($auth_header, 7));
+    }
+    if (empty($provided) || !hash_equals($expected, $provided)) {
+        return new WP_Error('socialagent_unauthorized', __('Invalid or missing Authorization Bearer key.', 'socialagent-gateway'), array('status' => 401));
+    }
+    return true;
+}
+
+function socialagent_rest_list_products($request) {
+    if (!function_exists('wc_get_products')) {
+        return new WP_Error('woocommerce_inactive', __('WooCommerce is required.', 'socialagent-gateway'), array('status' => 503));
+    }
+
+    $page = max(1, (int) $request->get_param('page'));
+    $per_page = max(1, min(100, (int) $request->get_param('per_page')));
+    $currency = function_exists('get_woocommerce_currency') ? get_woocommerce_currency() : 'BDT';
+
+    $query = wc_get_products(array(
+        'status'   => 'publish',
+        'paginate' => true,
+        'page'     => $page,
+        'limit'    => $per_page,
+        'orderby'  => 'ID',
+        'order'    => 'DESC',
+    ));
+
+    $items = array();
+    $wc_products = isset($query->products) && is_array($query->products) ? $query->products : array();
+    foreach ($wc_products as $product) {
+        if (!$product || !is_object($product)) continue;
+        $product_id = $product->get_id();
+        $cats = wp_get_post_terms($product_id, 'product_cat', array('fields' => 'names'));
+        $primary_category = (!is_wp_error($cats) && !empty($cats)) ? (string) $cats[0] : 'general';
+        $image_id = $product->get_image_id();
+        $image_url = $image_id ? (string) wp_get_attachment_image_url($image_id, 'medium') : '';
+        $raw_desc = $product->get_short_description();
+        if (empty($raw_desc)) {
+            $raw_desc = $product->get_description();
+        }
+        $description_short = mb_substr(trim(wp_strip_all_tags((string) $raw_desc)), 0, 280);
+
+        $items[] = array(
+            'id'                => (string) $product_id,
+            'title'             => (string) $product->get_name(),
+            'sku'               => (string) $product->get_sku(),
+            'price'             => (float) $product->get_price(),
+            'currency'          => (string) $currency,
+            'stock_status'      => (string) $product->get_stock_status(),
+            'category'          => $primary_category,
+            'description_short' => $description_short,
+            'image_url'         => $image_url ? esc_url_raw($image_url) : '',
+            'product_url'       => esc_url_raw((string) get_permalink($product_id)),
+        );
+    }
+
+    return rest_ensure_response(array(
+        'ok'       => true,
+        'page'     => $page,
+        'per_page' => $per_page,
+        'total'    => isset($query->total) ? (int) $query->total : count($items),
+        'products' => $items,
+    ));
+}
 `;
 
 export const WORDPRESS_PLUGIN_README = `=== Social Agent Smart Dual-Gateway for WooCommerce ===
@@ -544,16 +667,17 @@ Tags: socialagent, bkash, nagad, rocket, upay, payment gateway, bangladesh, digi
 Requires at least: 5.4
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 2.8.0
+Stable tag: 2.9.0
 License: GPLv2 or later
 
-Accept Personal MFS (TrxID) & Merchant Gateways with Smart Cart Detection, paid-only digital delivery (PDF, Google Drive, Telegram), and HMAC-verified checkout.paid webhooks.
+Accept Personal MFS (TrxID) & Merchant Gateways with Smart Cart Detection, paid-only digital delivery (PDF, Google Drive, Telegram), HMAC-verified checkout.paid webhooks, and authenticated WooCommerce catalog API for Social AI links.
 
 == Description ==
 Social Agent Smart Dual-Gateway connects WooCommerce stores directly to the live Social Agent API Worker:
-- Sends POST https://api.socialagent.site/v1/create-checkout with Authorization: Bearer <api_key>, x-brand-code header, brand_unique_code, cart items ({ name, price, qty, type }), webhook_url, and success_url.
+- Sends POST https://api.socialagent.site/v1/create-checkout with Authorization: Bearer <api_key>, x-brand-code header, brand_unique_code, canonical shipping keys (recipient_name, recipient_phone, recipient_address, city, postal_code, country, currency, weight_grams, note), cart items ({ name, price, qty, type }), webhook_url, and success_url.
 - Handles HTTP 201 Created responses and stores _socialagent_invoice_no on the WooCommerce order.
 - Verifies incoming webhooks strictly via x-sa-signature (hex HMAC-SHA256 of "{invoice_no}|{status}|{amount}|{ref}|{timestamp}") and handles x-sa-event: checkout.paid and checkout.test.
+- Exposes authenticated, paginated read-only product catalog endpoint: GET /wp-json/socialagent/v1/products?page=1&per_page=50 (Authorization: Bearer <api_key>, timing-safe hash_equals check).
 - Single Digital Order Guard & Mixed-Cart Protection built-in.
 - Strictly hides digital delivery links (PDF / Google Drive / Telegram / passcode) until status === 'paid' ($order->is_paid()).
 - Supports server-side verification fallback via GET https://api.socialagent.site/v1/invoices/:invoice_no (alias /v1/orders/:invoice_no).

@@ -101,6 +101,9 @@ export const payApi = {
   saveCourierSettings: async (payload) => (await sectionPost('pay', '/courier-settings', payload)).settings,
   listCourierBookings: (brandId) => sectionGet('pay', '/courier-bookings', { brand_id: brandId }),
   saveCourierBooking: async (row) => (await sectionPost('pay', '/courier-bookings', { op: 'upsert', ...row })).row,
+  manualBookCourier: (payload) => sectionPost('pay', '/courier-bookings', { op: 'manual_book', ...payload }),
+  bulkPrintCourierBookings: ({ brandId, ids, rows = [] }) =>
+    sectionPost('pay', '/courier-bookings', { op: 'bulk_print', brand_id: brandId, ids, rows }),
 
   // Notifications (Telegram + Email only)
   getNotifications: async (brandId) => (await sectionGet('pay', '/notifications', { brand_id: brandId })).settings,

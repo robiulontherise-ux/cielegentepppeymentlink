@@ -334,6 +334,7 @@ export function normalizeCourierConfig(raw) {
     store_id: text(input.store_id, 80),
     access_token: text(input.access_token, 2000),
     delivery_area_id: text(input.delivery_area_id, 80),
+    pickup_store_id: text(input.pickup_store_id, 80),
     recipient_city: text(input.recipient_city, 80),
     recipient_zone: text(input.recipient_zone, 80),
     recipient_area: text(input.recipient_area, 80),
@@ -499,8 +500,11 @@ export function normalizeParcel(raw) {
     || (rawPhone.startsWith('+') && !rawPhone.startsWith('+880')),
   );
   const orderItems = Array.isArray(input.order_items) ? input.order_items : [];
+  const rawWeightGrams = Number(input.weight_grams);
   const rawWeight = Number(input.weight);
-  const explicitWeight = Number.isFinite(rawWeight) && rawWeight > 0 ? Math.round(rawWeight * 1000) / 1000 : 0;
+  const explicitWeight = Number.isFinite(rawWeightGrams) && rawWeightGrams > 0
+    ? Math.round((rawWeightGrams / 1000) * 1000) / 1000
+    : (Number.isFinite(rawWeight) && rawWeight > 0 ? Math.round(rawWeight * 1000) / 1000 : 0);
   const hasExplicitWeight = typeof input.has_explicit_weight === 'boolean'
     ? input.has_explicit_weight
     : explicitWeight > 0;
@@ -515,6 +519,7 @@ export function normalizeParcel(raw) {
     recipient_country: country,
     delivery_area: text(input.delivery_area || input.area, 120),
     delivery_area_id: text(input.delivery_area_id, 80),
+    pickup_store_id: text(input.pickup_store_id, 80),
     recipient_city: text(input.recipient_city || input.city, 80),
     recipient_zone: text(input.recipient_zone, 80),
     recipient_area: text(input.recipient_area, 80),
@@ -523,6 +528,10 @@ export function normalizeParcel(raw) {
     declared_value: money(input.declared_value),
     currency: currency || '',
     weight: explicitWeight || 0.5,
+    weight_grams: explicitWeight ? Math.max(1, Math.round(explicitWeight * 1000)) : 500,
+    length: Number(input.length_cm || input.length || input.dimensions?.length) > 0 ? Math.round(Number(input.length_cm || input.length || input.dimensions?.length)) : 10,
+    width: Number(input.width_cm || input.width || input.dimensions?.width) > 0 ? Math.round(Number(input.width_cm || input.width || input.dimensions?.width)) : 10,
+    height: Number(input.height_cm || input.height || input.dimensions?.height) > 0 ? Math.round(Number(input.height_cm || input.height || input.dimensions?.height)) : 10,
     has_explicit_weight: hasExplicitWeight,
     item_summary: text(input.item_summary, 240),
     order_items: orderItems,
@@ -656,7 +665,7 @@ export function buildCourierRequest(config, parcel) {
           content: {
             packages: [{
               weight: item.weight,
-              dimensions: { length: 10, width: 10, height: 10 },
+              dimensions: { length: item.length, width: item.width, height: item.height },
             }],
             isCustomsDeclarable: !isDomestic,
             declaredValue,
@@ -717,6 +726,7 @@ export function buildCourierRequest(config, parcel) {
             labelSpecification: { imageType: 'PDF', labelStockType: 'PAPER_4X6' },
             requestedPackageLineItems: [{
               weight: { units: 'KG', value: item.weight },
+              dimensions: { length: item.length, width: item.width, height: item.height, units: 'CM' },
               declaredValue: { currency, amount: declaredValue },
               itemDescription: description,
               customerReferences: [{ customerReferenceType: 'INVOICE_NUMBER', value: refId }],
@@ -773,6 +783,12 @@ export function buildCourierRequest(config, parcel) {
               Service: { Code: isDomestic ? '03' : '11', Description: isDomestic ? 'UPS Ground' : 'UPS Standard' },
               Package: [{
                 Packaging: { Code: '02' },
+                Dimensions: {
+                  UnitOfMeasurement: { Code: 'CM' },
+                  Length: String(item.length),
+                  Width: String(item.width),
+                  Height: String(item.height),
+                },
                 PackageWeight: {
                   UnitOfMeasurement: { Code: 'KGS' },
                   Weight: String(item.weight),
@@ -846,6 +862,7 @@ export function buildCourierRequest(config, parcel) {
           Details: {
             NumberOfPieces: 1,
             ActualWeight: { Unit: 'KG', Value: item.weight },
+            Dimensions: { Length: item.length, Width: item.width, Height: item.height, Unit: 'CM' },
             ProductGroup: isDomestic ? 'DOM' : 'EXP',
             ProductType: isDomestic ? 'ONP' : 'PPX',
             PaymentType: 'P',
@@ -920,6 +937,9 @@ export function buildCourierRequest(config, parcel) {
   }
 
   if (value.provider === 'pathao') {
+    const computedQty = Array.isArray(item.order_items) && item.order_items.length > 0
+      ? item.order_items.reduce((sum, entry) => sum + Math.max(1, Math.floor(Number(entry?.quantity || entry?.qty) || 1)), 0)
+      : 1;
     const pathaoBody = {
       store_id: Number(value.store_id) || value.store_id,
       merchant_order_id: item.order_id || `order-${currentTimestamp()}`,
@@ -928,7 +948,7 @@ export function buildCourierRequest(config, parcel) {
       recipient_address: item.recipient_address,
       delivery_type: 48,
       item_type: 2,
-      item_quantity: 1,
+      item_quantity: Math.max(1, computedQty),
       item_weight: item.weight,
       amount_to_collect: item.cod_amount,
       special_instruction: item.note,
@@ -1006,23 +1026,27 @@ export function buildCourierRequest(config, parcel) {
     };
   }
 
+  const pickupStoreId = item.pickup_store_id || value.pickup_store_id;
+  const redxBody = {
+    customer_name: item.recipient_name,
+    customer_phone: item.recipient_phone,
+    delivery_area: mapRedxDeliveryArea(item.delivery_area),
+    delivery_area_id: Number(value.delivery_area_id) || value.delivery_area_id,
+    customer_address: item.recipient_address,
+    merchant_invoice_id: item.order_id || `order-${currentTimestamp()}`,
+    cash_collection_amount: item.cod_amount,
+    parcel_weight: toGrams(item.weight),
+    value: Math.max(0, Number(item.declared_value || item.total_amount || item.cod_amount || 0)),
+    ...(pickupStoreId ? { pickup_store_id: Number(pickupStoreId) || pickupStoreId } : {}),
+    ...(item.note ? { instruction: item.note } : {}),
+  };
   return {
     ok: true,
     provider: 'redx',
     url: COURIER_ENDPOINTS.redx,
     method: 'POST',
     headers: { 'content-type': 'application/json', 'API-ACCESS-TOKEN': formatBearerToken(value.access_token) },
-    body: {
-      customer_name: item.recipient_name,
-      customer_phone: item.recipient_phone,
-      delivery_area: mapRedxDeliveryArea(item.delivery_area),
-      delivery_area_id: Number(value.delivery_area_id) || value.delivery_area_id,
-      customer_address: item.recipient_address,
-      merchant_invoice_id: item.order_id || `order-${currentTimestamp()}`,
-      cash_collection_amount: item.cod_amount,
-      parcel_weight: toGrams(item.weight),
-      value: Math.max(0, Number(item.declared_value || item.total_amount || item.cod_amount || 0)),
-    },
+    body: redxBody,
   };
 }
 

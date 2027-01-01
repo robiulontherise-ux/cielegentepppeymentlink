@@ -48,16 +48,17 @@ export function normalizeFields(rawFields) {
   const seen = new Set();
   for (const entry of rawFields.slice(0, MAX_FIELDS)) {
     if (!entry || typeof entry !== 'object') continue;
-    const name = sanitizeText(entry.name, 40).toLowerCase().replace(/[^a-z0-9_]/g, '');
-    if (!FIELD_NAME_RE.test(name) || seen.has(name)) continue;
+    const rawKey = sanitizeText(entry.key || entry.field_key || entry.name, 40).toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (!FIELD_NAME_RE.test(rawKey) || seen.has(rawKey)) continue;
     const type = sanitizeText(entry.type, 12).toLowerCase();
     const options = Array.isArray(entry.options)
       ? entry.options.map((option) => sanitizeText(option, 60)).filter(Boolean).slice(0, 20)
       : [];
-    seen.add(name);
+    seen.add(rawKey);
     out.push({
-      name,
-      label: sanitizeText(entry.label, 60) || name,
+      key: rawKey,
+      name: rawKey,
+      label: sanitizeText(entry.label || entry.display_label, 60) || rawKey,
       type: FIELD_TYPES.includes(type) ? type : 'text',
       required: entry.required === true || entry.required === 'true',
       placeholder: sanitizeText(entry.placeholder, 60),

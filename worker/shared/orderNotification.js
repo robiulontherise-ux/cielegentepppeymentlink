@@ -25,7 +25,49 @@ export const SUPPORT_PAGE_DEFAULT = 'https://socialagent.site/api/support-call/p
 // `auth@socialagent.site` / `no-reply@` and billing keeps `billing@socialagent.site`.
 export const ORDER_NOTIFY_DEFAULT_FROM = 'payments@socialagent.site';
 export const SUPPORTED_NOTIFY_CHANNELS = Object.freeze(['whatsapp', 'email', 'telegram']);
+export const CREDIT_GATED_NOTIFY_CHANNELS = Object.freeze(['whatsapp', 'whatsapp_baileys', 'telegram', 'messenger', 'instagram']);
 export const ROUTING_STRATEGIES = Object.freeze(['whatsapp_first', 'email_first', 'telegram_first', 'send_all']);
+
+// Atomically deducts 1 notification credit for paid-credit channels (WhatsApp,
+// Telegram, Messenger, Instagram DM). Blocks cleanly when balance is 0.
+export async function consumeNotificationCredit(env, brandCode, channel = '', { requireCredits = true } = {}) {
+  const ch = String(channel || '').trim().toLowerCase();
+  if (!CREDIT_GATED_NOTIFY_CHANNELS.includes(ch)) {
+    return { ok: true, charged: false, skipped: true, reason: 'channel_free' };
+  }
+  const code = String(brandCode || '').trim();
+  const namespace = env?.AI_CREDITS_DO;
+  if (!namespace || typeof namespace.idFromName !== 'function' || !code) {
+    if (requireCredits) {
+      return { ok: false, charged: false, error: 'credits_unavailable' };
+    }
+    return { ok: true, charged: false, skipped: true, reason: 'credits_binding_absent' };
+  }
+  try {
+    const stub = namespace.get(namespace.idFromName(`credits:${code}`));
+    const response = await stub.fetch(new Request(`https://ai-credits/consume?brand=${encodeURIComponent(code)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ brand_unique_code: code, reason: `notify:${ch}` }),
+    }));
+    const data = await response.json().catch(() => null);
+    if (!data || data.ok !== true) {
+      return {
+        ok: false,
+        charged: false,
+        error: data?.error || 'insufficient_credits',
+        credits: Number(data?.view?.credits ?? data?.record?.credits ?? 0),
+      };
+    }
+    return {
+      ok: true,
+      charged: true,
+      credits: Number(data?.view?.credits ?? data?.record?.credits ?? 0),
+    };
+  } catch {
+    return { ok: false, charged: false, error: 'credits_unavailable' };
+  }
+}
 
 function truthy(value) {
   return value === true || value === 'true' || value === 1 || value === '1';
@@ -227,6 +269,7 @@ export async function sendOrderNotification(env, {
   settings = null,
   digitalAccessUrl = '',
   from = '',
+  requireCredits = true,
 } = {}) {
   const source = settings || brand?.raw || {};
   const switches = normalizeOrderNotificationSwitches(source);
@@ -311,26 +354,41 @@ export async function sendOrderNotification(env, {
   };
 
   const attemptWhatsApp = async () => {
+    const credit = await consumeNotificationCredit(env, brandCode, 'whatsapp', { requireCredits });
+    if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits };
     const text = pickTemplateText(source, productType, payload, vars);
-    return sendWhatsAppOrderNotification(env, {
+    const sent = await sendWhatsAppOrderNotification(env, {
       brandCode,
       to: customerPhone,
       message: text,
     });
+    return credit.charged ? { ...sent, credit_charged: true, credits_remaining: credit.credits } : sent;
   };
 
   const attemptTelegramCustomerOrMerchant = async () => {
     const text = pickTemplateText(source, productType, payload, vars);
     if (customerChatId) {
+      const credit = await consumeNotificationCredit(env, brandCode, 'telegram', { requireCredits });
+      if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits, target: 'customer' };
       const sent = await sendTelegramAlert(env, { chatId: customerChatId, text });
-      return { ok: sent.ok === true, target: 'customer' };
+      return {
+        ok: sent.ok === true,
+        target: 'customer',
+        ...(credit.charged ? { credit_charged: true, credits_remaining: credit.credits } : {}),
+      };
     }
     // Back-compat: if no customer_telegram_chat_id was supplied, send to merchant alert chat.
     const contact = await readContact(env, brand?.clientId);
     const target = resolveAlertTarget(contact, env);
     if (target.channel === 'telegram' && target.chat_id) {
+      const credit = await consumeNotificationCredit(env, brandCode, 'telegram', { requireCredits });
+      if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits, target: 'merchant' };
       const sent = await sendTelegramAlert(env, { chatId: target.chat_id, text });
-      return { ok: sent.ok === true, target: 'merchant' };
+      return {
+        ok: sent.ok === true,
+        target: 'merchant',
+        ...(credit.charged ? { credit_charged: true, credits_remaining: credit.credits } : {}),
+      };
     }
     return { ok: false, error: 'no_telegram_target' };
   };
@@ -356,6 +414,7 @@ export async function sendOrderNotification(env, {
 export default {
   ORDER_NOTIFY_DEFAULT_FROM,
   SUPPORTED_NOTIFY_CHANNELS,
+  CREDIT_GATED_NOTIFY_CHANNELS,
   ROUTING_STRATEGIES,
   normalizeOrderNotificationSwitches,
   normalizeChannelPriority,
@@ -363,6 +422,7 @@ export default {
   renderNotificationTemplate,
   buildOrderSummary,
   supportPageUrl,
+  consumeNotificationCredit,
   sendWhatsAppOrderNotification,
   sendOrderNotification,
 };

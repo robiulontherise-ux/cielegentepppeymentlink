@@ -5,6 +5,8 @@
 // returned ids with the REAL catalog rows read from BRAND_KV and the Worker itself
 // attaches price / stock / image / Gadget authenticity + the server-signed `?s=1` link.
 
+import { validateSafeCatalogUrl } from './canonicalSchema.js';
+
 export const CATALOG_LIMIT = 60;
 export const MAX_REPLY_CHARS = 1200;
 
@@ -51,21 +53,34 @@ export function normalizeCatalogItem(row = {}) {
   if (!id) return null;
   const type = text(row.type || row.product_type, 24).toLowerCase();
   const authenticity = text(row.authenticity_type, 24).toLowerCase();
+  const courseId = text(row.course_id, 60);
+  const isCourse = type === 'course' || row.row_type === 'course' || Boolean(courseId);
+  const stockStatusRaw = text(row.stock_status, 24).toLowerCase();
+  const stock = stockOf(row.stock);
+  const stockStatus = stockStatusRaw || (stock === 0 ? 'outofstock' : 'instock');
+  const productUrl = validateSafeCatalogUrl(row.product_url || row.permalink || '');
+  const sourceRaw = text(row.source, 24).toLowerCase();
+  const source = ['nocode', 'woocommerce', 'custom'].includes(sourceRaw) ? sourceRaw : '';
   return {
     id,
     slug,
+    sku: text(row.sku, 80),
     title: text(row.title || row.name, 160),
     category: slugOf(row.category_slug || row.category) || 'general',
-    type: type || 'digital',
+    type: type || (isCourse ? 'course' : 'digital'),
     price: money(row.price),
     currency: text(row.currency, 8).toUpperCase() || 'BDT',
-    stock: stockOf(row.stock),
+    stock,
+    stock_status: stockStatus,
     image: safeImage(row.thumb_url || row.thumbnail || row.image_url || row.og_image),
-    description: text(row.description || row.body || row.summary, 400),
+    description: text(row.description || row.description_short || row.body || row.summary, 400),
     authenticity: AUTHENTICITY_LABELS[authenticity] ? authenticity : '',
     link_id: text(row.link_id || row.paylink_id, 64),
-    course_id: text(row.course_id, 60),
-    active: row.active !== false && row.isHidden !== true,
+    course_id: courseId,
+    product_url: productUrl,
+    requires_login: row.requires_login === true || row.requires_login === 'true' || isCourse,
+    source,
+    active: row.active !== false && row.isHidden !== true && stockStatus !== 'outofstock',
   };
 }
 
@@ -162,8 +177,8 @@ export function resolveProductIds(ids = [], catalog = []) {
   return out.slice(0, 4);
 }
 
-// Product cards sent to the widget. `linkFor(item)` is the SERVER-side signed `?s=1`
-// link builder — the browser only ever receives the finished link.
+// Product cards sent to the widget. `linkFor(item)` returns the exact synced product URL
+// (for website brands) or the SERVER-side signed `?s=1` payment link (for link-only brands).
 export function buildProductCards(items = [], { linkFor = () => '' } = {}) {
   return (Array.isArray(items) ? items : []).map((item) => ({
     id: item.id,
@@ -173,6 +188,10 @@ export function buildProductCards(items = [], { linkFor = () => '' } = {}) {
     stock: item.stock,
     image: item.image,
     authenticity: AUTHENTICITY_LABELS[item.authenticity] || '',
+    product_type: item.type || 'digital',
+    requires_login: Boolean(item.requires_login),
+    source: item.source || '',
+    product_url: item.product_url || '',
     link: String(linkFor(item) || ''),
   }));
 }

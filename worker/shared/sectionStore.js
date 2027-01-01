@@ -16,6 +16,7 @@
 
 export const SECTION_ROW_LIMIT = 500;
 export const CATEGORY_FEATURES_KEY = 'platform:category-features';
+import { resolveCanonicalFieldKey } from './canonicalSchema.js';
 import { normalizeSuccessPage } from './successPage.js';
 
 export const SECTION_SCOPES = Object.freeze(['my', 'pay', 'site', 'customer']);
@@ -257,11 +258,20 @@ export function paymentLinkSlug(title, suffix = '') {
 export function normalizePaymentLink(row = {}) {
   const fields = (Array.isArray(row.custom_fields) ? row.custom_fields : [])
     .slice(0, 10)
-    .map((field) => ({
-      name: text(field?.name, 60),
-      type: ['text', 'email', 'tel', 'number', 'textarea'].includes(lower(field?.type, 10)) ? lower(field?.type, 10) : 'text',
-      required: flag(field?.required, true),
-    }))
+    .map((field) => {
+      const rawInternal = text(field?.key || field?.field_key || field?.name, 60);
+      const canonicalKey = resolveCanonicalFieldKey(rawInternal);
+      const safeExtra = lower(rawInternal, 40).replace(/[\s-]+/g, '_').replace(/[^a-z0-9_]/g, '').replace(/^_+|_+$/g, '');
+      const fixedKey = canonicalKey || safeExtra;
+      const displayLabel = text(field?.label || field?.display_label || field?.name, 80);
+      return {
+        key: fixedKey || displayLabel,
+        name: fixedKey || displayLabel,
+        label: displayLabel || fixedKey,
+        type: ['text', 'email', 'tel', 'number', 'textarea', 'select'].includes(lower(field?.type, 10)) ? lower(field?.type, 10) : 'text',
+        required: flag(field?.required, true),
+      };
+    })
     .filter((field) => field.name);
   const allowedProductTypes = ['digital', 'physical_advance', 'physical_full_payment', 'physical_cod'];
   const rawProductType = lower(row.product_type, 32);
@@ -347,20 +357,45 @@ export function courierSettingsView(row = {}) {
   };
 }
 
+function normalizeCourierStatus(rawStatus, rawCourierStatus) {
+  const value = lower(rawCourierStatus || rawStatus, 32);
+  if (value === 'delivered' || value === 'completed') return 'delivered';
+  if (value === 'in_transit' || value === 'shipped' || value === 'picked_up' || value === 'transit') return 'in_transit';
+  if (value === 'booked' || value === 'sent' || value === 'dispatched' || value === 'created') return 'booked';
+  return 'pending';
+}
+
+function weightKg(value) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric * 1000) / 1000 : 0;
+}
+
 export function normalizeCourierBooking(row = {}) {
+  const status = lower(row.status, 32) || (lower(row.courier_status, 32) || 'pending');
+  const courierStatus = normalizeCourierStatus(status, row.courier_status);
   return {
     id: normalizeRowId(row.id) || newRowId('cb'),
     brand_id: text(row.brand_id, 120),
     invoice_id: text(row.invoice_id, 128),
     consignment_id: text(row.consignment_id, 128),
     courier: lower(row.courier || row.provider, 24),
+    product_type: lower(row.product_type, 40) || 'physical',
     recipient_name: text(row.recipient_name, 120),
     recipient_phone: text(row.recipient_phone, 32),
     recipient_address: text(row.recipient_address, 400),
     cod_amount: money(row.cod_amount),
     advance_paid: money(row.advance_paid),
-    status: lower(row.status, 32) || 'pending',
+    weight: weightKg(row.weight),
+    note: text(row.note, 300),
+    order_items_summary: text(row.order_items_summary, 400),
+    status,
+    courier_status: courierStatus,
     tracking_url: safeUrl(row.tracking_url),
+    tracking_sent: flag(row.tracking_sent, false),
+    tracking_sent_at: text(row.tracking_sent_at, 40),
+    printed: flag(row.printed, false),
+    printed_at: text(row.printed_at, 40),
+    manual_booking: flag(row.manual_booking ?? row.is_manual_booking, false),
     created_at: text(row.created_at, 40),
     updated_at: text(row.updated_at, 40),
   };
@@ -1414,7 +1449,7 @@ export function trackingGatewayView(row = {}) {
   };
   const view = {};
   if (active('meta') && settings.meta_pixel_id && settings.meta_access_token) {
-    view.meta = { pixel_id: settings.meta_pixel_id, access_token: settings.meta_access_token, test_code: settings.meta_test_code };
+    view.meta = { pixel_id: settings.meta_pixel_id, access_token: settings.meta_access_token, test_event_code: settings.meta_test_code };
   }
   if (active('ga4') && settings.ga4_measurement_id && settings.ga4_api_secret) {
     view.ga4 = { measurement_id: settings.ga4_measurement_id, api_secret: settings.ga4_api_secret };

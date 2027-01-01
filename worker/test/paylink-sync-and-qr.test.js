@@ -232,7 +232,8 @@ test('payment link upsert/delete syncs canonical BRAND_KV record with HMAC-signe
   assert.equal(canonical.verify_phone, true);
   assert.equal(canonical.verify_trx_id, false);
   assert.equal(canonical.success_url, 'https://demo.socialagent.site/thanks');
-  assert.equal(canonical.fields[0].name, 'full_name');
+  assert.equal(canonical.fields[0].key, 'recipient_name');
+  assert.equal(canonical.fields[0].name, 'recipient_name');
   assert.equal(canonical.fields[0].label, 'Full Name');
 
   const parsedUrl = new URL(upsertRes.pay_url);

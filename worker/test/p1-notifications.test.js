@@ -69,9 +69,21 @@ test('buildOrderNotifyJob retains customer_phone and customer_telegram_chat_id s
 test('whatsapp_first stops after WhatsApp success and falls back to Email on missing phone or send failure', async () => {
   const sentEmail = [];
   const baileysCalls = [];
+  const makeCreditsDo = () => ({
+    idFromName: (n) => n,
+    get: () => ({
+      async fetch() {
+        return new Response(JSON.stringify({ ok: true, view: { credits: 10 } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    }),
+  });
 
   const envOk = {
     HMAC_SECRET: HMAC,
+    AI_CREDITS_DO: makeCreditsDo(),
     EMAIL: { async send(msg) { sentEmail.push(msg); } },
     BAILEYS_BRIDGE_WORKER: {
       async fetch(req) {
@@ -117,6 +129,7 @@ test('whatsapp_first stops after WhatsApp success and falls back to Email on mis
   // Case 3: Baileys returns 500 -> falls back to Email.
   const envFail = {
     HMAC_SECRET: HMAC,
+    AI_CREDITS_DO: makeCreditsDo(),
     EMAIL: { async send(msg) { sentEmail.push(msg); } },
     BAILEYS_BRIDGE_WORKER: {
       async fetch() { return new Response(JSON.stringify({ ok: false }), { status: 500 }); },
@@ -140,6 +153,17 @@ test('send_all attempts every enabled channel with a customer identifier', async
   const sent = { wa: 0, email: 0 };
   const env = {
     HMAC_SECRET: HMAC,
+    AI_CREDITS_DO: {
+      idFromName: (n) => n,
+      get: () => ({
+        async fetch() {
+          return new Response(JSON.stringify({ ok: true, view: { credits: 10 } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      }),
+    },
     EMAIL: { async send() { sent.email += 1; } },
     BAILEYS_BRIDGE_WORKER: {
       async fetch() { sent.wa += 1; return new Response(JSON.stringify({ ok: true }), { status: 200 }); },

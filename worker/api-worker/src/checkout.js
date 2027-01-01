@@ -9,6 +9,10 @@ import {
   normalizeDeliveryZone,
   normalizeProductCategory,
 } from '../../shared/orderPricing.js';
+import {
+  extractCanonicalOrderFields,
+  isNonShippableOrder,
+} from '../../shared/canonicalSchema.js';
 
 export const PRODUCT_TYPES = SHARED_PRODUCT_TYPES;
 
@@ -133,11 +137,24 @@ export function validateCheckoutPayload(body, brand = {}, env = {}) {
 
   const productName = sanitizeText(body.product_name ?? body.productName ?? cart.items[0]?.name ?? 'Order', 120);
   const description = sanitizeText(body.description, 1000);
+  const isDigital = isNonShippableOrder({
+    product_type: productType,
+    product_category: productCategory,
+    course_id: body.course_id,
+  });
+  const extracted = extractCanonicalOrderFields({
+    ...body,
+    currency,
+    product_type: productType,
+    product_category: productCategory,
+  }, { isDigital });
+  const c = extracted.canonical;
+
   const customerEmail = sanitizeText(body.customer_email ?? body.customerEmail, 160);
   if (customerEmail && !EMAIL_RE.test(customerEmail)) {
     return fail(400, 'invalid_customer_email', 'customer_email is not a valid email address.');
   }
-  const customerPhone = sanitizeText(body.customer_phone ?? body.customerPhone, 32);
+  const customerPhone = sanitizeText(c.recipient_phone ?? body.customer_phone ?? body.customerPhone, 32);
   if (customerPhone && !PHONE_RE.test(customerPhone)) {
     return fail(400, 'invalid_customer_phone', 'customer_phone is not a valid phone number.');
   }
@@ -169,10 +186,29 @@ export function validateCheckoutPayload(body, brand = {}, env = {}) {
       requires_payment: breakdown.requires_payment,
       breakdown_lines: breakdown.lines,
       cart_items: cart.items,
-      customer_name: sanitizeText(body.customer_name ?? body.customerName, 120),
+      customer_name: sanitizeText(c.recipient_name ?? body.customer_name ?? body.customerName, 120),
       customer_email: customerEmail,
       customer_phone: customerPhone,
-      customer_address: sanitizeText(body.customer_address ?? body.customerAddress, 500),
+      // Digital / Course orders NEVER store courier shipping fields.
+      customer_address: isDigital ? '' : sanitizeText(c.recipient_address, 500),
+      ...(isDigital ? {} : {
+        recipient_name: sanitizeText(c.recipient_name, 120),
+        recipient_phone: customerPhone,
+        recipient_address: sanitizeText(c.recipient_address, 500),
+        ...(c.city ? { city: c.city } : {}),
+        ...(c.postal_code ? { postal_code: c.postal_code } : {}),
+        ...(c.country ? { country: c.country } : {}),
+        ...(c.weight_grams ? { weight_grams: c.weight_grams } : {}),
+        ...(c.length_cm ? { length_cm: c.length_cm } : {}),
+        ...(c.width_cm ? { width_cm: c.width_cm } : {}),
+        ...(c.height_cm ? { height_cm: c.height_cm } : {}),
+        ...(c.declared_value ? { declared_value: c.declared_value } : {}),
+        ...(c.note ? { note: c.note } : {}),
+        ...(c.pickup_store_id ? { pickup_store_id: c.pickup_store_id } : {}),
+        ...(c.delivery_area ? { delivery_area: c.delivery_area } : {}),
+        ...(c.delivery_area_id ? { delivery_area_id: c.delivery_area_id } : {}),
+      }),
+      ...(Object.keys(extracted.extra_fields).length > 0 ? { extra_fields: extracted.extra_fields } : {}),
       success_url: safeUrl(body.success_url ?? body.successUrl),
       cancel_url: safeUrl(body.cancel_url ?? body.cancelUrl),
       webhook_url: safeUrl(body.webhook_url ?? body.webhookUrl),

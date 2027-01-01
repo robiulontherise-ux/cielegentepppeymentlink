@@ -16,6 +16,7 @@ import {
   resolveProductIds,
   sanitizeModelReply,
 } from '../../shared/aiCatalog.js';
+import { validateSafeCatalogUrl } from '../../shared/canonicalSchema.js';
 import { currentTimestamp, signCheckoutSignature } from '../../shared/checkoutSignature.js';
 import { readKvJson } from '../../shared/sectionRuntime.js';
 import { encryptSecret } from '../../shared/socialAgent.js';
@@ -122,13 +123,33 @@ export async function transcribeVoice(env, bytes) {
   return { ok: false, error: 'transcription_failed', model };
 }
 
-// The server-generated `?s=1` payment link. A stored paylink is signed with the shared
-// HMAC_SECRET; otherwise the No-Code product page is used. The model never sees this.
-//
-// `socialContext` (`{ source:'social', channel, chat_id, brand_code }`) is encrypted with
-// AES-GCM before it reaches the URL (`&sctx=`), so the customer's chat id is NEVER exposed
-// in plain text in the public checkout link — checkoutworker decrypts it server-side.
+// Strict Social AI URL selection rule (zero hallucinated links):
+//   1) Website brands (WooCommerce / Custom Website / No-Code Site) with a synced HTTPS
+//      `product_url` -> return the EXACT `product_url`.
+//   2) No-Code courses / posts with `hostname` -> build canonical `/course/{id}` or
+//      `/category/{cat}/{slug}?s=1` URL on the brand's own host.
+//   3) Link-Only / F-Commerce brands (no website) -> return the server-signed `?s=1`
+//      payment link with AES-GCM encrypted `sctx`.
+//   4) Otherwise return '' — never guess or fabricate a URL.
 export async function buildCatalogLink(env, { brandCode = '', item = {}, hostname = '', socialContext = null } = {}) {
+  const safeProductUrl = validateSafeCatalogUrl(item?.product_url || '');
+  if (safeProductUrl) {
+    return safeProductUrl;
+  }
+
+  const host = String(hostname || '').trim().toLowerCase()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '');
+  if (host && host.includes('.')) {
+    if (item?.course_id) {
+      return `https://${host}/course/${encodeURIComponent(String(item.course_id).trim())}`;
+    }
+    if (item?.slug) {
+      return `https://${host}/category/${encodeURIComponent(item.category || 'general')}/${encodeURIComponent(item.slug)}?s=1`;
+    }
+  }
+
   const checkoutHost = String(env?.CHECKOUT_HOST || 'checkout.socialagent.site')
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/, '');
@@ -153,13 +174,9 @@ export async function buildCatalogLink(env, { brandCode = '', item = {}, hostnam
         }
         return `https://${checkoutHost}/pay/${encodeURIComponent(code)}/${encodeURIComponent(linkId)}?${query}`;
       } catch {
-        // fall through to the product page
+        return '';
       }
     }
-  }
-  const host = String(hostname || '').trim().toLowerCase();
-  if (host && item?.slug) {
-    return `https://${host}/category/${encodeURIComponent(item.category || 'general')}/${encodeURIComponent(item.slug)}?s=1`;
   }
   return '';
 }
@@ -189,7 +206,7 @@ export async function generateAiReply(env, {
 
   const items = Array.isArray(catalog)
     ? catalog
-    : await readBrandCatalog(env, { brandCode, clientId, brandId });
+    : await readBrandCatalog(env, { brandCode, clientId, brandId, hostname });
   const lang = language || detectLanguage(message);
   const system = buildSystemPrompt({
     brandName,

@@ -40,6 +40,12 @@ service = "authworker"
 binding = "CHECKOUT_WORKER"
 service = "checkoutworker"
 
+# Cross-worker credit enforcement when manual courier booking sends WhatsApp/Telegram tracking alerts.
+[[durable_objects.bindings]]
+name = "AI_CREDITS_DO"
+class_name = "AiCreditObject"
+script_name = "socialagent-ai-worker"
+
 # Secrets (Dashboard -> Settings -> Variables and Secrets, never in this file):
 #   JWT_Secret  optional. When present the Worker verifies the session itself; when absent
 #               it delegates to authworker (`/api/auth/me` for owners, `/api/auth/nc/me`

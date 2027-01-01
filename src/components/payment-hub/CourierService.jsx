@@ -18,7 +18,12 @@ import {
   Plus,
   ShieldCheck,
   Clock,
-  Zap
+  Zap,
+  Printer,
+  Edit3,
+  Send,
+  AlertCircle,
+  Code2,
 } from "lucide-react";
 import { showToast } from "./uiBridge";
 import { localDataClient as supabase } from "./uiBridge";
@@ -29,6 +34,289 @@ import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
 import { useLanguage } from "../../context/LanguageContext.jsx";
 // Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
 // no Neon. Provider credentials never come back to the browser (has_api_key only).
+const BULK_PRINT_MAX_ORDERS = 100;
+
+const PHYSICAL_FULFILLMENT_TYPES = new Set([
+  "physical",
+  "physical_cod",
+  "physical_advance",
+  "physical_full_payment",
+  "full_cod",
+  "partial_cod",
+  "just_form",
+  "advance",
+  "cod",
+]);
+
+const NON_SHIPPABLE_TYPES = new Set([
+  "digital",
+  "course",
+  "edtech",
+  "subscription",
+  "service",
+  "saas",
+  "ebook",
+  "pdf",
+]);
+
+function isPhysicalOrder(order) {
+  if (!order || typeof order !== "object") return false;
+  const type = String(order.product_type || order.order_type || "").trim().toLowerCase();
+  const category = String(order.product_category || "").trim().toLowerCase();
+  if (NON_SHIPPABLE_TYPES.has(type) || type.startsWith("digital_") || type.startsWith("course_") || type.startsWith("edtech_")) {
+    return false;
+  }
+  if (category === "digital" || category === "edtech" || category === "course") return false;
+  if (String(order.course_id || "").trim()) return false;
+  if (String(order.drive_url || order?.links?.google_drive_link || order?.delivery?.drive_url || "").trim()) return false;
+  if (String(order.telegram_invite_link || order?.delivery?.telegram_invite_link || "").trim()) return false;
+  if (String(order.digital_access_url || "").trim()) return false;
+  if (PHYSICAL_FULFILLMENT_TYPES.has(type) || type.startsWith("physical_")) return true;
+  if (category === "physical" || category === "ecommerce" || category === "e-commerce") return true;
+  if (order.manual_booking === true || order.is_manual_booking === true) return true;
+  if (!type && !category && String(order.consignment_id || "").trim()) return true;
+  return false;
+}
+
+function normalizeQueueStatus(rawStatus, rawCourierStatus) {
+  const val = String(rawCourierStatus || rawStatus || "").trim().toLowerCase();
+  if (val === "delivered" || val === "completed") return "delivered";
+  if (val === "in_transit" || val === "shipped" || val === "picked_up" || val === "transit") return "in_transit";
+  if (val === "booked" || val === "sent" || val === "dispatched" || val === "created") return "booked";
+  return "pending";
+}
+
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatShortTimestamp(value) {
+  if (!value) return "";
+  try {
+    const dt = new Date(value);
+    if (Number.isNaN(dt.getTime())) return String(value).slice(0, 16);
+    return dt.toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return String(value).slice(0, 16);
+  }
+}
+
+const SAMPLE_MAPPING_VALUES = {
+  invoice_id: "INV-2026-1001",
+  customer_name: "Rahim Ahmed",
+  customer_phone: "01711223344",
+  customer_email: "customer@example.com",
+  delivery_address: "House 12, Road 4, Dhanmondi, Dhaka",
+  city: "Dhaka",
+  postal_code: "1209",
+  country: "BD",
+  item_summary: "Cotton Panjabi (L) x1",
+  order_items: [{ name: "Cotton Panjabi", qty: 1, price: 1250 }],
+  total_amount: 1250,
+  cod_due: 1250,
+  currency: "BDT",
+  weight_grams: 500,
+  note: "Call before delivery",
+};
+
+const COURIER_FIELD_MAPPING_PREVIEWS = {
+  steadfast: [
+    { api_key: "invoice", source: "order_id / invoice_no", sample: "INV-2026-1001" },
+    { api_key: "recipient_name", source: "customer_name", sample: "Rahim Ahmed" },
+    { api_key: "recipient_phone", source: "customer_phone (normalized BD)", sample: "01711223344" },
+    { api_key: "recipient_address", source: "delivery_address", sample: "House 12, Road 4, Dhanmondi, Dhaka" },
+    { api_key: "cod_amount", source: "cod_due (0 for prepaid)", sample: "1250" },
+    { api_key: "note", source: "product_name + order_items", sample: "Cotton Panjabi (L) x1" },
+  ],
+  pathao: [
+    { api_key: "store_id", source: "merchant pathao_store_id", sample: "12345" },
+    { api_key: "merchant_order_id", source: "order_id / invoice_no", sample: "INV-2026-1001" },
+    { api_key: "recipient_name", source: "customer_name", sample: "Rahim Ahmed" },
+    { api_key: "recipient_phone", source: "customer_phone", sample: "01711223344" },
+    { api_key: "recipient_address", source: "delivery_address", sample: "House 12, Road 4, Dhanmondi, Dhaka" },
+    { api_key: "delivery_type", source: "fixed normal delivery", sample: "48" },
+    { api_key: "item_type", source: "fixed parcel type", sample: "2" },
+    { api_key: "item_quantity", source: "sum(order_items.quantity) or 1", sample: "2" },
+    { api_key: "item_weight", source: "weight (KG)", sample: "0.5" },
+    { api_key: "amount_to_collect", source: "cod_due (0 for prepaid)", sample: "1250" },
+    { api_key: "special_instruction", source: "note", sample: "Call before delivery" },
+  ],
+  redx: [
+    { api_key: "customer_name", source: "customer_name", sample: "Rahim Ahmed" },
+    { api_key: "customer_phone", source: "customer_phone", sample: "01711223344" },
+    { api_key: "customer_address", source: "delivery_address", sample: "House 12, Road 4, Dhanmondi, Dhaka" },
+    { api_key: "delivery_area", source: "delivery_zone label", sample: "Dhaka" },
+    { api_key: "delivery_area_id", source: "merchant delivery_area_id", sample: "1" },
+    { api_key: "cash_collection_amount", source: "cod_due (0 for prepaid)", sample: "1250" },
+    { api_key: "parcel_weight", source: "weight × 1000 (GRAMS)", sample: "500" },
+    { api_key: "merchant_invoice_id", source: "order_id / invoice_no", sample: "INV-2026-1001" },
+    { api_key: "value", source: "declared_value / total_amount", sample: "1250" },
+    { api_key: "pickup_store_id", source: "merchant pickup_store_id (optional)", sample: "8821" },
+    { api_key: "instruction", source: "note (optional)", sample: "Handle with care" },
+  ],
+  dhl: [
+    { api_key: "productCode", source: "N (domestic) / P (international)", sample: "P" },
+    { api_key: "customerDetails.shipperDetails", source: "merchant shipper name/phone/address", sample: "Dhaka, BD 1212" },
+    { api_key: "customerDetails.receiverDetails", source: "customer name/phone/address/postal/country", sample: "London, GB SW1A 1AA" },
+    { api_key: "content.packages[0].weight", source: "weight (KG)", sample: "1.2" },
+    { api_key: "content.packages[0].dimensions", source: "length × width × height (CM, default 10×10×10)", sample: "10 × 10 × 10" },
+    { api_key: "content.declaredValue", source: "declared_value + currency", sample: "45.00 USD" },
+  ],
+  fedex: [
+    { api_key: "requestedShipment.serviceType", source: "STANDARD_OVERNIGHT / INTERNATIONAL_PRIORITY", sample: "INTERNATIONAL_PRIORITY" },
+    { api_key: "requestedShipment.shipper", source: "merchant shipper contact + address", sample: "Dhaka, BD 1212" },
+    { api_key: "requestedShipment.recipients[0]", source: "customer contact + address", sample: "New York, US 10001" },
+    { api_key: "requestedPackageLineItems[0].weight", source: "weight (KG)", sample: "1.2" },
+    { api_key: "requestedPackageLineItems[0].dimensions", source: "length × width × height (CM, default 10×10×10)", sample: "10 × 10 × 10" },
+    { api_key: "requestedPackageLineItems[0].declaredValue", source: "declared_value + currency", sample: "45.00 USD" },
+  ],
+  ups: [
+    { api_key: "Shipment.Service.Code", source: "03 (Ground) / 11 (Standard Intl)", sample: "11" },
+    { api_key: "Shipment.Shipper", source: "merchant shipper + account_number", sample: "Dhaka, BD 1212" },
+    { api_key: "Shipment.ShipTo", source: "customer name/phone/address", sample: "Toronto, CA M5V 2T6" },
+    { api_key: "Shipment.Package[0].PackageWeight", source: "weight (KGS)", sample: "1.2" },
+    { api_key: "Shipment.Package[0].Dimensions", source: "length × width × height (CM, default 10×10×10)", sample: "10 × 10 × 10" },
+    { api_key: "PackageServiceOptions.DeclaredValue", source: "declared_value + currency", sample: "45.00 USD" },
+  ],
+  aramex: [
+    { api_key: "Details.ProductGroup / ProductType", source: "DOM/ONP or EXP/PPX", sample: "EXP / PPX" },
+    { api_key: "Shipments[0].Shipper", source: "merchant shipper address + contact", sample: "Dhaka, BD 1212" },
+    { api_key: "Shipments[0].Consignee", source: "customer address + contact", sample: "Dubai, AE 00000" },
+    { api_key: "Details.ActualWeight", source: "weight (KG)", sample: "1.2" },
+    { api_key: "Details.Dimensions", source: "length × width × height (CM, default 10×10×10)", sample: "10 × 10 × 10" },
+    { api_key: "Details.CustomsValueAmount", source: "declared_value + currency", sample: "45.00 USD" },
+  ],
+};
+
+function buildCustomPreviewPayload(mapping = {}) {
+  const out = {};
+  for (const [sourceKey, targetPathRaw] of Object.entries(mapping || {})) {
+    const targetPath = String(targetPathRaw || "").trim();
+    if (!targetPath || !(sourceKey in SAMPLE_MAPPING_VALUES)) continue;
+    const parts = targetPath.split(".").map((p) => p.trim()).filter(Boolean);
+    if (!parts.length || parts.some((p) => p === "__proto__" || p === "constructor" || p === "prototype")) continue;
+    let cursor = out;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!cursor[part] || typeof cursor[part] !== "object") cursor[part] = {};
+      cursor = cursor[part];
+    }
+    cursor[parts[parts.length - 1]] = SAMPLE_MAPPING_VALUES[sourceKey];
+  }
+  return out;
+}
+
+function openBatchPrintSheet(orders = [], brandName = "Social Agent") {
+  const cardsHtml = orders.map((order, idx) => {
+    const invoiceId = escapeHtml(order.invoice_id || order.id || "");
+    const consId = escapeHtml(order.consignment_id || "Pending");
+    const courier = escapeHtml((order.courier || "Pending").toUpperCase());
+    const name = escapeHtml(order.recipient_name || "Customer");
+    const phone = escapeHtml(order.recipient_phone || "");
+    const address = escapeHtml(order.recipient_address || "");
+    const cod = Number(order.cod_amount || 0).toFixed(2);
+    const adv = Number(order.advance_paid || 0).toFixed(2);
+    const weight = Number(order.weight || 0) > 0 ? `${escapeHtml(order.weight)} KG` : "—";
+    const note = escapeHtml(order.note || order.order_items_summary || "");
+    return `
+      <div class="label-card">
+        <div class="card-head">
+          <div>
+            <div class="brand">${escapeHtml(brandName || "Merchant")}</div>
+            <div class="meta">Parcel #${idx + 1} · INV: ${invoiceId}</div>
+          </div>
+          <div class="courier-tag">${courier}</div>
+        </div>
+        <div class="tracking">Consignment / Tracking: <strong>${consId}</strong></div>
+        <div class="recipient">
+          <div><strong>To:</strong> ${name}</div>
+          <div><strong>Phone:</strong> ${phone}</div>
+          <div><strong>Address:</strong> ${address}</div>
+        </div>
+        <div class="amounts">
+          <div><span>COD Due</span><strong>৳${cod}</strong></div>
+          <div><span>Advance Paid</span><strong>৳${adv}</strong></div>
+          <div><span>Weight</span><strong>${weight}</strong></div>
+        </div>
+        ${note ? `<div class="note"><strong>Note:</strong> ${note}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Batch Shipping Labels (${orders.length})</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; padding: 14px; background: #fff; color: #0f172a; }
+    .sheet-title { font-size: 13px; color: #475569; margin-bottom: 10px; display: flex; justify-content: space-between; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .label-card { border: 1.5px solid #0f172a; border-radius: 8px; padding: 10px 12px; page-break-inside: avoid; break-inside: avoid; }
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 6px; }
+    .brand { font-weight: 700; font-size: 14px; }
+    .meta { font-size: 10px; color: #475569; font-family: monospace; margin-top: 2px; }
+    .courier-tag { font-size: 10px; font-weight: 700; border: 1px solid #0f172a; padding: 2px 6px; border-radius: 4px; }
+    .tracking { font-size: 11px; font-family: monospace; background: #f1f5f9; padding: 4px 6px; border-radius: 4px; margin-bottom: 6px; }
+    .recipient { font-size: 11px; line-height: 1.45; margin-bottom: 8px; }
+    .amounts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border-top: 1px dashed #cbd5e1; padding-top: 6px; font-size: 11px; }
+    .amounts span { display: block; font-size: 9px; color: #64748b; text-transform: uppercase; }
+    .note { margin-top: 6px; font-size: 10px; color: #334155; border-top: 1px dashed #cbd5e1; padding-top: 4px; }
+    @media print {
+      body { padding: 4px; }
+      .sheet-title { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet-title">
+    <strong>${escapeHtml(brandName || "Merchant")} — Bulk Shipping Labels</strong>
+    <span>${orders.length} parcel(s) · Printed ${escapeHtml(new Date().toLocaleString())}</span>
+  </div>
+  <div class="grid">${cardsHtml}</div>
+</body>
+</html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    document.body.removeChild(iframe);
+    throw new Error("Print sheet frame could not be opened.");
+  }
+  doc.open();
+  doc.write(html);
+  doc.close();
+  setTimeout(() => {
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } finally {
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      }, 1500);
+    }
+  }, 150);
+}
+
 export default function CourierService({
   brands = [],
   user,
@@ -91,6 +379,7 @@ export default function CourierService({
   const [pathaoRecipientArea, setPathaoRecipientArea] = useState("");
   const [redxAccessToken, setRedxAccessToken] = useState("");
   const [redxDeliveryAreaId, setRedxDeliveryAreaId] = useState("");
+  const [redxPickupStoreId, setRedxPickupStoreId] = useState("");
   const [redxPickupInfo, setRedxPickupInfo] = useState("");
   // International courier credentials (write-only secrets never returned from API)
   const [dhlApiKey, setDhlApiKey] = useState("");
@@ -141,6 +430,17 @@ export default function CourierService({
   const [bookingLoading, setBookingLoading] = useState(false);
   const [parcels, setParcels] = useState([]);
   const [loadingParcels, setLoadingParcels] = useState(false);
+  const [queueFilter, setQueueFilter] = useState("all");
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkPrinting, setBulkPrinting] = useState(false);
+  const [manualBookingTarget, setManualBookingTarget] = useState(null);
+  const [manualCourierName, setManualCourierName] = useState("steadfast");
+  const [manualTrackingId, setManualTrackingId] = useState("");
+  const [manualWeight, setManualWeight] = useState("0.5");
+  const [manualNote, setManualNote] = useState("");
+  const [manualTrackingUrl, setManualTrackingUrl] = useState("");
+  const [manualSendNotify, setManualSendNotify] = useState(false);
+  const [manualSaving, setManualSaving] = useState(false);
   useEffect(() => {
     if (isSharedLocked) {
       setLocalBrandId(String(sharedContext.brandId));
@@ -226,6 +526,7 @@ export default function CourierService({
         setPathaoRecipientZone(config.pathao_recipient_zone || "");
         setPathaoRecipientArea(config.pathao_recipient_area || "");
         setRedxDeliveryAreaId(config.delivery_area_id || config.redx_delivery_area_id || "");
+        setRedxPickupStoreId(config.pickup_store_id || config.redx_pickup_store_id || "");
         setRedxPickupInfo(config.redx_pickup_info || "");
         // International non-secret config
         setAccountNumber(config.account_number || "");
@@ -265,32 +566,227 @@ export default function CourierService({
       const data = await payApi.listCourierBookings(brandId);
       const combinedMap = /* @__PURE__ */ new Map();
       (data.rows || []).forEach((b) => {
-        combinedMap.set(b.consignment_id || b.id, b);
+        if (!isPhysicalOrder(b)) return;
+        const normalized = {
+          ...b,
+          id: b.id,
+          invoice_id: b.invoice_id || "",
+          courier_status: normalizeQueueStatus(b.status, b.courier_status),
+          tracking_sent: Boolean(b.tracking_sent),
+          tracking_sent_at: b.tracking_sent_at || "",
+          printed: Boolean(b.printed),
+          printed_at: b.printed_at || "",
+          weight: Number(b.weight || 0),
+          note: b.note || "",
+          product_type: b.product_type || "physical",
+        };
+        combinedMap.set(normalized.invoice_id || normalized.consignment_id || normalized.id, normalized);
       });
       (data.invoices || []).forEach((inv) => {
-        const key = inv.consignment_id || inv.id;
-        if (!combinedMap.has(key)) {
+        if (!isPhysicalOrder(inv)) return;
+        const key = inv.invoice_no || inv.order_id || inv.consignment_id || inv.id;
+        if (!combinedMap.has(key) && !combinedMap.has(inv.consignment_id)) {
+          const hasConsignment = Boolean(String(inv.consignment_id || "").trim());
           combinedMap.set(key, {
             id: inv.id,
-            consignment_id: inv.consignment_id || `COD-${inv.id.slice(0, 8)}`,
-            courier: inv.courier_name || "Pending Booking",
+            invoice_id: inv.invoice_no || inv.order_id || inv.id,
+            consignment_id: hasConsignment ? inv.consignment_id : "",
+            courier: inv.courier_name || (hasConsignment ? "Booked" : ""),
             recipient_name: inv.customer_name || "Customer",
             recipient_phone: inv.customer_phone || inv.sender_number || "",
+            recipient_email: inv.customer_email || "",
             recipient_address: inv.customer_address || "Address in Invoice",
-            cod_amount: inv.amount || 0,
-            advance_paid: inv.advance_amount || 0,
-            status: inv.consignment_id ? inv.courier_status || "in_transit" : "pending_call",
-            tracking_url: inv.tracking_url || "#",
-            is_invoice_order: true
+            cod_amount: inv.payable_amount ?? inv.amount ?? 0,
+            advance_paid: inv.advance_amount || inv.paid_amount || 0,
+            product_type: inv.product_type || "physical",
+            order_items_summary: inv.product_name || "",
+            weight: 0,
+            note: "",
+            status: hasConsignment ? (inv.courier_status || "booked") : "pending",
+            courier_status: normalizeQueueStatus(hasConsignment ? inv.courier_status || "booked" : "pending", inv.courier_status),
+            tracking_url: inv.tracking_url || "",
+            tracking_sent: false,
+            tracking_sent_at: "",
+            printed: false,
+            printed_at: "",
+            is_invoice_order: true,
           });
         }
       });
-      setParcels(Array.from(combinedMap.values()));
+      const nextList = Array.from(combinedMap.values());
+      setParcels(nextList);
+      setSelectedIds((prev) => prev.filter((id) => nextList.some((row) => String(row.id) === String(id))));
     } catch (e) {
       console.warn("Error fetching parcels:", e);
       showToast(e?.message || "Failed to load courier parcels.", "error");
     } finally {
       setLoadingParcels(false);
+    }
+  };
+
+  const openManualBooking = (parcel) => {
+    setManualBookingTarget(parcel);
+    setManualCourierName(
+      LIVE_PROVIDERS.includes(String(parcel.courier || "").toLowerCase())
+        ? String(parcel.courier).toLowerCase()
+        : (LIVE_PROVIDERS.includes(courierProvider) ? courierProvider : "steadfast"),
+    );
+    setManualTrackingId(parcel.consignment_id && !String(parcel.consignment_id).startsWith("COD-") ? parcel.consignment_id : "");
+    setManualWeight(Number(parcel.weight || 0) > 0 ? String(parcel.weight) : "0.5");
+    setManualNote(parcel.note || parcel.order_items_summary || "");
+    setManualTrackingUrl(parcel.tracking_url && parcel.tracking_url !== "#" ? parcel.tracking_url : "");
+    setManualSendNotify(false);
+  };
+
+  const handleSaveManualBooking = async (e) => {
+    e.preventDefault();
+    if (!manualBookingTarget || !selectedBrandId) return;
+    if (isSharedReadOnly) {
+      showToast("This shared Courier Service page is view-only.", "error");
+      return;
+    }
+    if (!manualCourierName.trim() || !manualTrackingId.trim()) {
+      showToast("Courier name and tracking/consignment ID are required.", "error");
+      return;
+    }
+    setManualSaving(true);
+    try {
+      await verifySharedAccess("edit");
+      const brandId = sharedContext?.brandId || selectedBrandId;
+      const result = await payApi.manualBookCourier({
+        brand_id: brandId,
+        id: manualBookingTarget.id,
+        invoice_id: manualBookingTarget.invoice_id || manualBookingTarget.id,
+        product_type: manualBookingTarget.product_type || "physical",
+        courier: manualCourierName.trim().toLowerCase(),
+        consignment_id: manualTrackingId.trim(),
+        weight: parseFloat(manualWeight) || 0,
+        note: manualNote.trim(),
+        tracking_url: manualTrackingUrl.trim(),
+        recipient_name: manualBookingTarget.recipient_name || "Customer",
+        recipient_phone: manualBookingTarget.recipient_phone || "",
+        recipient_address: manualBookingTarget.recipient_address || "",
+        customer_email: manualBookingTarget.recipient_email || "",
+        cod_amount: Number(manualBookingTarget.cod_amount || 0),
+        advance_paid: Number(manualBookingTarget.advance_paid || 0),
+        order_items_summary: manualBookingTarget.order_items_summary || "",
+        send_tracking_notification: manualSendNotify,
+      });
+      if (!result?.ok || !result?.row) {
+        throw new Error(result?.message || result?.error || "Could not save manual booking.");
+      }
+      const saved = {
+        ...result.row,
+        courier_status: normalizeQueueStatus(result.row.status, result.row.courier_status),
+      };
+      setParcels((prev) => prev.map((row) => (
+        String(row.id) === String(manualBookingTarget.id) || (row.invoice_id && row.invoice_id === saved.invoice_id)
+          ? { ...row, ...saved, is_invoice_order: false }
+          : row
+      )));
+      setManualBookingTarget(null);
+      if (manualSendNotify) {
+        const notif = result.notification;
+        const creditBlocked =
+          notif?.whatsapp?.error === "insufficient_credits"
+          || notif?.telegram?.error === "insufficient_credits";
+        if (saved.tracking_sent) {
+          showToast("Manual booking saved & tracking notification sent!", "success");
+        } else if (creditBlocked) {
+          showToast("Manual booking saved, but tracking notification was blocked (0 credits remaining).", "error");
+        } else {
+          showToast("Manual booking saved. Tracking notification could not be delivered — check notification settings.", "error");
+        }
+      } else {
+        showToast("Manual booking saved and marked Booked.", "success");
+      }
+    } catch (err) {
+      showToast(err?.message || "Failed to save manual booking.", "error");
+    } finally {
+      setManualSaving(false);
+    }
+  };
+
+  const filteredParcels = parcels.filter((parcel) => {
+    const status = normalizeQueueStatus(parcel.status, parcel.courier_status);
+    if (queueFilter === "not_booked") return status === "pending";
+    if (queueFilter === "not_printed") return !parcel.printed;
+    if (queueFilter === "printed") return Boolean(parcel.printed);
+    return true;
+  });
+
+  const filterCounts = {
+    all: parcels.length,
+    not_booked: parcels.filter((p) => normalizeQueueStatus(p.status, p.courier_status) === "pending").length,
+    not_printed: parcels.filter((p) => !p.printed).length,
+    printed: parcels.filter((p) => Boolean(p.printed)).length,
+  };
+
+  const toggleRowSelection = (id) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.length >= BULK_PRINT_MAX_ORDERS) {
+        showToast(`Maximum ${BULK_PRINT_MAX_ORDERS} orders can be selected for bulk print.`, "error");
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    const visibleIds = filteredParcels.map((p) => p.id);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.slice(0, BULK_PRINT_MAX_ORDERS).every((id) => selectedIds.includes(id));
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+      return;
+    }
+    if (visibleIds.length > BULK_PRINT_MAX_ORDERS) {
+      showToast(`Only the first ${BULK_PRINT_MAX_ORDERS} orders were selected (hard limit per print batch).`, "error");
+    }
+    setSelectedIds(visibleIds.slice(0, BULK_PRINT_MAX_ORDERS));
+  };
+
+  const handleBulkPrint = async () => {
+    if (selectedIds.length === 0) {
+      showToast("Select at least one physical order to print.", "error");
+      return;
+    }
+    if (selectedIds.length > BULK_PRINT_MAX_ORDERS) {
+      showToast(`Maximum ${BULK_PRINT_MAX_ORDERS} orders can be printed per batch.`, "error");
+      return;
+    }
+    if (isSharedReadOnly) {
+      showToast("This shared Courier Service page is view-only.", "error");
+      return;
+    }
+    setBulkPrinting(true);
+    try {
+      await verifySharedAccess("edit");
+      const brandId = sharedContext?.brandId || selectedBrandId;
+      const currentBrand = brands.find((b) => b.id === brandId);
+      const selectedOrders = parcels.filter((p) => selectedIds.includes(p.id));
+      const res = await payApi.bulkPrintCourierBookings({
+        brandId,
+        ids: selectedIds,
+        rows: selectedOrders,
+      });
+      if (!res?.ok) {
+        throw new Error(res?.message || res?.error || "Bulk print failed.");
+      }
+      const printedAt = res.printed_at || new Date().toISOString();
+      const printedSet = new Set(res.ids || selectedIds);
+      setParcels((prev) => prev.map((row) => (
+        printedSet.has(row.id)
+          ? { ...row, printed: true, printed_at: printedAt }
+          : row
+      )));
+      openBatchPrintSheet(selectedOrders, currentBrand?.name || "Merchant");
+      showToast(`Prepared ${res.printed_count || selectedOrders.length} label(s) & marked Printed ✓`, "success");
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(err?.message || "Bulk print failed.", "error");
+    } finally {
+      setBulkPrinting(false);
     }
   };
   const handleSaveKeys = async (e) => {
@@ -378,6 +874,7 @@ export default function CourierService({
         access_token: resolvedAccessToken,
         store_id: courierProvider === "pathao" ? pathaoStoreId.trim() : "",
         delivery_area_id: courierProvider === "redx" ? redxDeliveryAreaId.trim() : "",
+        pickup_store_id: courierProvider === "redx" ? redxPickupStoreId.trim() : "",
         account_number: accountNumber.trim(),
         account_pin: courierProvider === "aramex" ? accountPin.trim() : "",
         account_entity: accountEntity.trim(),
@@ -407,6 +904,7 @@ export default function CourierService({
           pathao_recipient_zone: pathaoRecipientZone.trim(),
           pathao_recipient_area: pathaoRecipientArea.trim(),
           delivery_area_id: redxDeliveryAreaId.trim(),
+          pickup_store_id: redxPickupStoreId.trim(),
           redx_pickup_info: redxPickupInfo.trim(),
           account_number: accountNumber.trim(),
           account_entity: accountEntity.trim(),
@@ -537,12 +1035,14 @@ export default function CourierService({
         recipient_address: recipientAddress,
         cod_amount: parseFloat(codAmount) || 0,
         advance_paid: 0,
-        status: "in_transit",
+        status: "booked",
+        courier_status: "booked",
+        weight: parseFloat(parcelWeight) || 0.5,
         tracking_url: booking.data.tracking_url || ""
       };
       const data = await payApi.saveCourierBooking(newBookingRecord);
       if (!data) throw new Error("The courier booking was not returned by the Worker.");
-      setParcels((prev) => [data, ...prev]);
+      setParcels((prev) => [{ ...data, courier_status: normalizeQueueStatus(data.status, data.courier_status) }, ...prev]);
       setShowBookingModal(false);
       setRecipientName("");
       setRecipientPhone("");
@@ -632,125 +1132,227 @@ export default function CourierService({
     /* Tab Content: Parcels */
   }
       {activeTab === "parcels" && <div className="space-y-4">
-          {
-    /* Volume settlement info banner */
-  }
           <div className="p-4 bg-slate-900/40 border border-slate-800 rounded-2xl flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
             <div className="text-xs text-slate-300 leading-relaxed">
-              <span className="font-bold text-white block mb-0.5">Parcel Tracking &amp; Status:</span>
-              Track booked parcels directly using the courier tracking link below. Automated courier delivery webhook sync is coming soon — confirm final delivery status inside your courier portal before manual settlement.
+              <span className="font-bold text-white block mb-0.5">Physical Orders Fulfillment Queue:</span>
+              Only physical E-Commerce orders (full paid, advance, and COD) appear here. Digital products, courses, and invite/Drive links are excluded automatically.
+            </div>
+          </div>
+
+          {/* Filters + Bulk Print Bar */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-900/40 border border-slate-800 rounded-2xl p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: "all", label: `All (${filterCounts.all})` },
+                { id: "not_booked", label: `Not Booked (${filterCounts.not_booked})` },
+                { id: "not_printed", label: `Not Printed (${filterCounts.not_printed})` },
+                { id: "printed", label: `Printed (${filterCounts.printed})` },
+              ].map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setQueueFilter(item.id);
+                    setSelectedIds([]);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${queueFilter === item.id ? "bg-emerald-500 text-slate-950" : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"}`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedIds.length > 0 && (
+                <span className="text-xs text-emerald-300 font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20">
+                  {selectedIds.length} / {BULK_PRINT_MAX_ORDERS} selected
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={bulkPrinting || isSharedReadOnly || selectedIds.length === 0}
+                onClick={handleBulkPrint}
+                className="px-4 py-1.5 bg-indigo-500 hover:bg-indigo-600 text-white font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {bulkPrinting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                Bulk Print (Max {BULK_PRINT_MAX_ORDERS})
+              </button>
             </div>
           </div>
 
           <div className="bg-slate-900/40 border border-slate-800 rounded-2xl overflow-hidden">
             {loadingParcels ? <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
                 <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
-                <span className="text-xs">Loading parcels from database...</span>
-              </div> : parcels.length === 0 ? <div className="p-12 text-center space-y-3">
+                <span className="text-xs">Loading physical orders...</span>
+              </div> : filteredParcels.length === 0 ? <div className="p-12 text-center space-y-3">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mx-auto text-emerald-400">
                   <Truck className="w-6 h-6" />
                 </div>
-                <h4 className="text-sm font-semibold text-white">No Courier Bookings Found</h4>
+                <h4 className="text-sm font-semibold text-white">
+                  {parcels.length === 0 ? "No Physical Orders in Queue" : "No Orders Match This Filter"}
+                </h4>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-                  You haven't booked any parcels yet for this brand. Click <strong>"Book New Parcel"</strong> above to dispatch orders manually, or enable automatic courier booking in Settings.
+                  {parcels.length === 0
+                    ? "Book a physical parcel manually or enable automatic courier booking in Courier API Settings."
+                    : "Switch filter tabs above to view other physical orders."}
                 </p>
-                <button
-    type="button"
-    disabled={isSharedReadOnly}
-    onClick={() => setShowBookingModal(true)}
-    className="px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-  >
+                {parcels.length === 0 && <button
+                  type="button"
+                  disabled={isSharedReadOnly}
+                  onClick={() => setShowBookingModal(true)}
+                  className="px-4 py-2 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                >
                   <Plus className="w-3.5 h-3.5" /> Book First Parcel
-                </button>
+                </button>}
               </div> : <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-800 text-slate-400 bg-slate-950/50">
-                      <th className="p-4 font-semibold">Consignment ID</th>
-                      <th className="p-4 font-semibold">Courier</th>
-                      <th className="p-4 font-semibold">Recipient</th>
-                      <th className="p-4 font-semibold">COD Amount</th>
-                      <th className="p-4 font-semibold">Advance Status</th>
-                      <th className="p-4 font-semibold">Delivery Status</th>
-                      <th className="p-4 font-semibold text-right">Action</th>
+                      <th className="p-3 w-10">
+                        <label className="inline-flex items-center gap-1 cursor-pointer" title={`Select All — max ${BULK_PRINT_MAX_ORDERS}`}>
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredParcels.length > 0
+                              && filteredParcels.slice(0, BULK_PRINT_MAX_ORDERS).every((p) => selectedIds.includes(p.id))
+                            }
+                            onChange={handleToggleSelectAll}
+                            className="rounded border-slate-700 bg-slate-900 accent-emerald-500"
+                          />
+                        </label>
+                      </th>
+                      <th className="p-3 font-semibold">Order / Tracking</th>
+                      <th className="p-3 font-semibold">Courier</th>
+                      <th className="p-3 font-semibold">Recipient</th>
+                      <th className="p-3 font-semibold">COD / Adv</th>
+                      <th className="p-3 font-semibold">Courier Status</th>
+                      <th className="p-3 font-semibold">Tracking Sent</th>
+                      <th className="p-3 font-semibold">Print Status</th>
+                      <th className="p-3 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                    {parcels.map((parcel) => {
-    const consId = parcel.consignment_id || parcel.consignmentId || "N/A";
-    const courierName = parcel.courier || "Steadfast";
-    const recName = parcel.recipient_name || parcel.recipient || "Customer";
-    const recPhone = parcel.recipient_phone || parcel.phone || "";
-    const cod = parcel.cod_amount ?? parcel.codAmount ?? 0;
-    const adv = parcel.advance_paid ?? parcel.advancePaid ?? 0;
-    const isDelivered = (parcel.status || "").toLowerCase() === "delivered";
-    const track = parcel.tracking_url || parcel.trackingUrl || "#";
-    return <tr key={parcel.id || consId} className="hover:bg-slate-800/30 transition-colors">
-                          <td className="p-4">
-                            <span className="font-mono text-white font-bold block">{consId}</span>
-                            <span className="text-[11px] text-slate-500">{parcel.id || ""}</span>
-                          </td>
-                          <td className="p-4">
-                            <span className="inline-flex items-center gap-1 font-medium text-slate-200">
-                              {courierName}
+                    {filteredParcels.map((parcel) => {
+                      const consId = parcel.consignment_id || "";
+                      const courierName = parcel.courier || "—";
+                      const recName = parcel.recipient_name || "Customer";
+                      const recPhone = parcel.recipient_phone || "";
+                      const cod = Number(parcel.cod_amount || 0);
+                      const adv = Number(parcel.advance_paid || 0);
+                      const courierStatus = normalizeQueueStatus(parcel.status, parcel.courier_status);
+                      const track = parcel.tracking_url && parcel.tracking_url !== "#" ? parcel.tracking_url : "";
+                      const isSelected = selectedIds.includes(parcel.id);
+                      const statusMeta = {
+                        pending: { label: "Pending", cls: "bg-slate-800 text-slate-300 border-slate-700" },
+                        booked: { label: "Booked", cls: "bg-cyan-500/10 text-cyan-300 border-cyan-500/20" },
+                        in_transit: { label: "In Transit", cls: "bg-amber-500/10 text-amber-300 border-amber-500/20" },
+                        delivered: { label: "Delivered", cls: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20" },
+                      }[courierStatus];
+                      return <tr key={parcel.id || parcel.invoice_id} className={`hover:bg-slate-800/30 transition-colors ${isSelected ? "bg-emerald-500/5" : ""}`}>
+                        <td className="p-3">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleRowSelection(parcel.id)}
+                            className="rounded border-slate-700 bg-slate-900 accent-emerald-500 cursor-pointer"
+                            aria-label={`Select order ${parcel.invoice_id || parcel.id}`}
+                          />
+                        </td>
+                        <td className="p-3">
+                          <span className="font-mono text-white font-bold block">{consId || "Not Booked"}</span>
+                          <span className="text-[11px] text-slate-500 font-mono">{parcel.invoice_id || parcel.id}</span>
+                        </td>
+                        <td className="p-3">
+                          <span className="font-medium text-slate-200 uppercase text-[11px]">{courierName}</span>
+                          {Number(parcel.weight || 0) > 0 && (
+                            <span className="block text-[10px] text-slate-500 font-mono">{parcel.weight} KG</span>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <span className="text-white font-medium block">{recName}</span>
+                          <span className="text-[11px] text-slate-500 font-mono">{recPhone}</span>
+                        </td>
+                        <td className="p-3">
+                          <span className="font-bold text-white font-mono block">৳{cod}</span>
+                          <span className="text-emerald-400 font-mono text-[10px]">Adv: ৳{adv}</span>
+                        </td>
+                        <td className="p-3">
+                          <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${statusMeta.cls}`}>
+                            {courierStatus === "delivered" ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                            {statusMeta.label}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          {parcel.tracking_sent ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                              <CheckCircle2 className="w-3 h-3" /> Done
                             </span>
-                          </td>
-                          <td className="p-4">
-                            <span className="text-white font-medium block">{recName}</span>
-                            <span className="text-[11px] text-slate-500 font-mono">{recPhone}</span>
-                          </td>
-                          <td className="p-4">
-                            <span className="font-bold text-white font-mono">৳{cod}</span>
-                          </td>
-                          <td className="p-4">
-                            <span className="text-emerald-400 font-semibold font-mono text-[11px]">
-                              ৳{adv} Settled
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+                              Pending
                             </span>
-                          </td>
-                          <td className="p-4">
-                            {isDelivered ? <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                                <CheckCircle2 className="w-3 h-3" /> Delivered
-                              </span> : parcel.status === "pending_call" ? <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                                📞 Call & Confirm COD
-                              </span> : <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                                <Clock className="w-3 h-3" /> In Transit
-                              </span>}
-                          </td>
-                          <td className="p-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {recPhone && <a
-      href={`tel:${recPhone}`}
-      className="inline-flex items-center gap-1 text-xs text-cyan-400 hover:text-cyan-300 font-semibold px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/20 transition-colors"
-      title="Call Customer"
-    >
-                                  📞 Call
-                                </a>}
-                              {parcel.status === "pending_call" ? <button
-      type="button"
-      disabled={isSharedReadOnly}
-      onClick={() => {
-        setRecipientName(recName);
-        setRecipientPhone(recPhone);
-        setRecipientAddress(parcel.recipient_address || "");
-        setCodAmount(String(cod));
-        setShowBookingModal(true);
-      }}
-      className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
-    >
-                                  🚚 Book Courier
-                                </button> : track !== "#" && <a
-      href={track}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 text-xs text-emerald-400 hover:text-emerald-300 font-semibold px-3 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 transition-colors"
-    >
-                                  Track <ExternalLink className="w-3 h-3" />
-                                </a>}
+                          )}
+                        </td>
+                        <td className="p-3">
+                          {parcel.printed ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                                Printed ✓
+                              </span>
+                              {parcel.printed_at && (
+                                <span className="block text-[10px] text-slate-500 mt-0.5 font-mono">
+                                  {formatShortTimestamp(parcel.printed_at)}
+                                </span>
+                              )}
                             </div>
-                          </td>
-                        </tr>;
-  })}
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                              Not Printed
+                            </span>
+                          )}
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {recPhone && <a
+                              href={`tel:${recPhone}`}
+                              className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold px-2 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/20 transition-colors"
+                              title="Call Customer"
+                            >
+                              Call
+                            </a>}
+                            {courierStatus === "pending" ? (
+                              <button
+                                type="button"
+                                disabled={isSharedReadOnly}
+                                onClick={() => openManualBooking(parcel)}
+                                className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Edit3 className="w-3 h-3" /> Manual Book
+                              </button>
+                            ) : track ? (
+                              <a
+                                href={track}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] text-emerald-400 hover:text-emerald-300 font-semibold px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 transition-colors"
+                              >
+                                Track <ExternalLink className="w-3 h-3" />
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isSharedReadOnly}
+                                onClick={() => openManualBooking(parcel)}
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-white font-semibold px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                <Edit3 className="w-3 h-3" /> Edit
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>;
+                    })}
                   </tbody>
                 </table>
               </div>}
@@ -924,18 +1526,18 @@ export default function CourierService({
     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Pickup / Store Note <span className="font-normal text-slate-500">(Optional)</span></label>
+                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Pickup Store ID <span className="font-normal text-slate-500">(Optional)</span></label>
                     <input
-      type="text"
-      value={redxPickupInfo}
-      onChange={(e) => setRedxPickupInfo(e.target.value)}
-      placeholder="Optional pickup store label"
-      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm focus:outline-none"
-    />
+                      type="text"
+                      value={redxPickupStoreId}
+                      onChange={(e) => setRedxPickupStoreId(e.target.value)}
+                      placeholder="e.g. 8821"
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-4 py-2.5 text-white placeholder:text-slate-600 text-sm font-mono focus:outline-none"
+                    />
                   </div>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Uses RedX OpenAPI (<span className="font-mono">https://openapi.redx.com.bd/v1.0.0-beta/parcel</span>). Sends <span className="font-mono">API-ACCESS-TOKEN: Bearer ...</span> automatically and converts parcel weight to grams (default 500 g).
+                  Uses RedX OpenAPI (<span className="font-mono">https://openapi.redx.com.bd/v1.0.0-beta/parcel</span>). Converts parcel weight to grams automatically (default 500 g) and attaches <span className="font-mono">pickup_store_id</span> when provided.
                 </p>
               </div>}
 
@@ -1280,6 +1882,47 @@ export default function CourierService({
                 </div>
               </div>}
 
+            {/* Live Field Mapping Preview for all 8 couriers */}
+            <div className="pt-4 border-t border-slate-800 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Code2 className="w-4 h-4 text-emerald-400" />
+                    Auto-Fill Field Mapping Preview ({courierProvider.toUpperCase()})
+                  </h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Exact payload keys sent automatically when Auto-Book or 1-click booking runs for <strong className="text-slate-200 uppercase">{courierProvider}</strong>.
+                  </p>
+                </div>
+              </div>
+              {courierProvider === "custom" ? (
+                <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-emerald-300 overflow-x-auto leading-relaxed">
+                  {JSON.stringify(buildCustomPreviewPayload(customFieldMapping), null, 2)}
+                </pre>
+              ) : (
+                <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/60">
+                  <table className="w-full text-left text-[11px]">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-slate-400 bg-slate-950">
+                        <th className="px-3 py-2 font-semibold">API Payload Key</th>
+                        <th className="px-3 py-2 font-semibold">Auto-Filled Source</th>
+                        <th className="px-3 py-2 font-semibold">Sample Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {(COURIER_FIELD_MAPPING_PREVIEWS[courierProvider] || []).map((row) => (
+                        <tr key={row.api_key}>
+                          <td className="px-3 py-2 font-mono text-emerald-400">{row.api_key}</td>
+                          <td className="px-3 py-2 text-slate-300">{row.source}</td>
+                          <td className="px-3 py-2 font-mono text-slate-400">{row.sample}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
             {
     /* Courier Automation Toggles: Advance Pay & Full COD */
   }
@@ -1491,6 +2134,140 @@ export default function CourierService({
   >
                   {bookingLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
                   Confirm Booking
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>}
+
+      {/* Manual Courier Booking Modal */}
+      {manualBookingTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-slate-950 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Edit3 className="w-4 h-4 text-emerald-400" />
+                Manual Courier Booking
+              </h3>
+              <button
+                type="button"
+                onClick={() => setManualBookingTarget(null)}
+                className="text-slate-400 hover:text-white text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-900/70 border border-slate-800 text-xs space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-white">{manualBookingTarget.recipient_name}</span>
+                <span className="font-mono text-emerald-400">COD: ৳{Number(manualBookingTarget.cod_amount || 0)}</span>
+              </div>
+              <div className="text-slate-400 font-mono text-[11px]">
+                {manualBookingTarget.recipient_phone} · INV: {manualBookingTarget.invoice_id || manualBookingTarget.id}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveManualBooking} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Courier Name</label>
+                  <select
+                    value={manualCourierName}
+                    onChange={(e) => setManualCourierName(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="steadfast">Steadfast</option>
+                    <option value="pathao">Pathao</option>
+                    <option value="redx">RedX</option>
+                    <option value="dhl">DHL Express</option>
+                    <option value="fedex">FedEx</option>
+                    <option value="ups">UPS</option>
+                    <option value="aramex">Aramex</option>
+                    <option value="custom">Custom Courier</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Weight (KG)</label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    value={manualWeight}
+                    onChange={(e) => setManualWeight(e.target.value)}
+                    placeholder="e.g. 0.5"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Tracking / Consignment ID *</label>
+                <input
+                  type="text"
+                  required
+                  value={manualTrackingId}
+                  onChange={(e) => setManualTrackingId(e.target.value)}
+                  placeholder="Enter courier tracking or consignment ID"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Tracking Link <span className="font-normal text-slate-500">(Optional)</span></label>
+                <input
+                  type="url"
+                  value={manualTrackingUrl}
+                  onChange={(e) => setManualTrackingUrl(e.target.value)}
+                  placeholder="https://tracking.example.com/..."
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Delivery Note</label>
+                <textarea
+                  rows={2}
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="Optional parcel handling or delivery instruction"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-emerald-500 resize-none"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-900/70 border border-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={manualSendNotify}
+                  onChange={(e) => setManualSendNotify(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-700 bg-slate-950 accent-emerald-500"
+                />
+                <div className="text-[11px] leading-relaxed">
+                  <span className="font-bold text-white flex items-center gap-1">
+                    <Send className="w-3 h-3 text-emerald-400" />
+                    Send Tracking Notification
+                  </span>
+                  <span className="text-slate-400 flex items-center gap-1 mt-0.5">
+                    <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
+                    WhatsApp / Telegram notifications deduct 1 credit per send and are blocked automatically when credit balance is 0. Email receipts remain free.
+                  </span>
+                </div>
+              </label>
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setManualBookingTarget(null)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={manualSaving}
+                  className="px-5 py-2 bg-emerald-500 hover:bg-emerald-600 text-slate-950 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {manualSaving ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  Save Booking
                 </button>
               </div>
             </form>

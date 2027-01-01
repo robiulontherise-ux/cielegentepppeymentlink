@@ -250,7 +250,21 @@ test('social paid confirmation text carries the invoice, amount and a thank-you'
 
 test('social paid confirmation is idempotent per invoice_no (retries never double-send)', async () => {
   const kv = makeKv();
-  const env = { HMAC_SECRET: HMAC, BRAND_KV: kv };
+  const env = {
+    HMAC_SECRET: HMAC,
+    BRAND_KV: kv,
+    AI_CREDITS_DO: {
+      idFromName: (n) => n,
+      get: () => ({
+        async fetch() {
+          return new Response(JSON.stringify({ ok: true, view: { credits: 5 } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      }),
+    },
+  };
   // Store the brand's OWN BYOK telegram token (encrypted, exactly as the dashboard saves it).
   const { emptySocialConfig, normalizeSocialConfig, socialConfigKey } = await import('../shared/socialAgent.js');
   const config = normalizeSocialConfig(emptySocialConfig(BRAND), BRAND);

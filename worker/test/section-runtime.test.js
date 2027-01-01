@@ -687,14 +687,19 @@ test('no section worker imports pg / Hyperdrive / a Neon URL', () => {
   assert.deepEqual(offenders, []);
 });
 
-test('the section wrangler files bind KV + the checkoutworker service only', () => {
+test('the section wrangler files bind KV + the checkoutworker service only (plus cross-worker AI_CREDITS_DO on pay-write-worker)', () => {
   for (const dir of SECTION_DIRS) {
     const toml = readFileSync(join(WORKER_ROOT, dir, 'wrangler.toml'), 'utf8');
     assert.match(toml, /SOCIAL_AGENT_WEBSITE_SERVICE_KV/, `${dir} service KV`);
     assert.match(toml, /BRAND_KV/, `${dir} brand KV`);
     assert.match(toml, /service = "authworker"/, `${dir} authworker binding`);
     assert.ok(!/new_sqlite_classes/.test(toml), `${dir} never defines a Durable Object class`);
-    assert.ok(!/durable_objects\.bindings/.test(toml), `${dir} never binds a DO class of its own`);
+    if (dir === 'pay-write-worker') {
+      assert.match(toml, /name\s*=\s*"AI_CREDITS_DO"/, 'pay-write-worker binds cross-worker AI_CREDITS_DO');
+      assert.match(toml, /script_name\s*=\s*"socialagent-ai-worker"/, 'AI_CREDITS_DO must be cross-worker only');
+    } else {
+      assert.ok(!/durable_objects\.bindings/.test(toml), `${dir} never binds a DO class of its own`);
+    }
   }
 });
 

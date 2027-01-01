@@ -262,7 +262,14 @@ export async function getTrackingSettings({ brandId = '', clientId = '' } = {}) 
     exists: false,
     settings: null,
   });
-  return { exists: data.exists === true, settings: data.settings || null, source: data.source };
+  return {
+    exists: data.exists === true,
+    settings: data.settings || null,
+    quota: data.quota || null,
+    connected_channels: Array.isArray(data.connected_channels) ? data.connected_channels : [],
+    social_capi_ready: data.social_capi_ready === true,
+    source: data.source,
+  };
 }
 
 export async function saveTrackingSettings(settings = {}, { brandId = '', clientId = '' } = {}) {
@@ -276,6 +283,17 @@ export async function saveTrackingSettings(settings = {}, { brandId = '', client
     writeMirror('tracking', scopeOf(payload.brand_id, clientId), { ok: true, settings: payload });
     return { ok: true, settings: payload, edge_synced: false, source: 'mirror' };
   }
+}
+
+export async function testTrackingConnection({ brandId = '', eventName = 'PageView', testEventCode = '' } = {}) {
+  return request('write', '/capi-test', {
+    method: 'POST',
+    body: {
+      brand_id: brandId,
+      event_name: eventName,
+      test_event_code: testEventCode,
+    },
+  });
 }
 
 export async function getAgentConfig({ brandId = '', clientId = '', agentType = 'web' } = {}) {
@@ -366,6 +384,7 @@ export default {
   deleteRow,
   getTrackingSettings,
   saveTrackingSettings,
+  testTrackingConnection,
   getAgentConfig,
   saveAgentConfig,
   getPublicSiteSettings,

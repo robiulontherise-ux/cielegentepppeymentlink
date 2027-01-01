@@ -15,6 +15,7 @@
 import { readBrandRecord } from '../../shared/brandStore.js';
 import {
   ORDER_NOTIFY_DEFAULT_FROM,
+  consumeNotificationCredit,
   normalizeOrderNotificationSwitches,
   sendOrderNotification,
 } from '../../shared/orderNotification.js';
@@ -132,6 +133,11 @@ export async function handleSocialPaidConfirm(env, job = {}) {
     : await decryptSecret(env, config.channels[channel]?.page_access_token);
   if (!channelToken) return { ok: false, skipped: true, error: 'channel_token_missing' };
 
+  const credit = await consumeNotificationCredit(env, brandCode, channel, { requireCredits: true });
+  if (!credit.ok) {
+    return { ok: false, skipped: true, error: credit.error || 'insufficient_credits', credits: credit.credits };
+  }
+
   const sent = await sendSocialReply(env, {
     channel,
     recipient: chatId,
@@ -200,7 +206,9 @@ export async function handleOrderNotifyQueue(batch, env) {
         from: ORDER_NOTIFY_EMAIL_FROM,
       });
       const delivered = result?.whatsapp?.ok === true || result?.email?.ok === true || result?.telegram?.ok === true;
-      if (delivered || result?.skipped) message.ack();
+      const blockedForCredits = result?.whatsapp?.error === 'insufficient_credits'
+        || result?.telegram?.error === 'insufficient_credits';
+      if (delivered || result?.skipped || blockedForCredits) message.ack();
       else message.retry();
     } catch {
       message.retry();

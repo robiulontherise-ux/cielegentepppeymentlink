@@ -31,6 +31,7 @@ import {
 } from './meta-webhook.js';
 import { handleSocialApi } from './social.js';
 import { readBrandRecord, normalizeBrandCode } from '../../shared/brandStore.js';
+import { normalizeExternalCatalogProduct, validateSafeCatalogUrl } from '../../shared/canonicalSchema.js';
 import { computeOrderBreakdown } from '../../shared/orderPricing.js';
 import { readAndValidateCoupon } from '../../shared/coupons.js';
 import {
@@ -38,6 +39,12 @@ import {
   signCheckoutSignature,
   verifyCheckoutSignature,
 } from '../../shared/checkoutSignature.js';
+
+const EXTERNAL_CATALOG_PREFIX = 'external_catalog:';
+const MAX_CATALOG_SYNC_BATCH = 200;
+const MAX_EXTERNAL_CATALOG_ITEMS = 500;
+const CATALOG_FEED_TIMEOUT_MS = 5000;
+const MAX_CATALOG_FEED_BYTES = 1024 * 1024;
 
 const INVOICE_PREFIX = 'invoice:';
 const ORDER_PREFIX = 'order:';
@@ -91,6 +98,7 @@ async function handleHealth(request, env) {
       'GET /health',
       'POST /v1/create-checkout',
       'POST /api/checkout',
+      'POST /v1/catalog/sync',
       'GET /v1/invoices/{invoice_no}',
       'GET /v1/orders/{invoice_no}',
       'GET /webhooks/meta/{webhook_code}',
@@ -419,6 +427,131 @@ async function handleGetInvoice(request, env, url, invoiceNo) {
   });
 }
 
+async function handleCatalogSync(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) {
+    return apiError(body.error === 'invalid_json' ? 400 : 413, body.error, 'Send a valid JSON object body.');
+  }
+
+  const requestedCode = normalizeBrandCode(
+    body.value.brand_unique_code || body.value.brand || request.headers.get('x-brand-code') || '',
+  );
+  if (!requestedCode) return apiError(400, 'missing_brand_unique_code', 'brand_unique_code is required.');
+
+  const brand = await readBrandRecord(env, requestedCode);
+  if (!brand.registered) return apiError(404, 'unknown_brand', 'This brand_unique_code is not registered.');
+
+  const apiKey = readBearer(request);
+  if (!apiKey) return apiError(401, 'missing_api_key', 'Send Authorization: Bearer <brand api key>.');
+  if (!brand.apiKey) {
+    return apiError(503, 'brand_api_key_not_configured', 'This brand has no api_key in BRAND_KV yet.');
+  }
+  if (!timingSafeEqualText(apiKey, brand.apiKey)) {
+    return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
+  }
+
+  const kv = env?.BRAND_KV;
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+    return apiError(503, 'brand_kv_not_configured', 'Catalog storage is not configured.');
+  }
+
+  const rawSource = String(body.value.source || 'custom').trim().toLowerCase();
+  const source = rawSource === 'woocommerce' ? 'woocommerce' : 'custom';
+  const replace = body.value.replace === true;
+  let incoming = Array.isArray(body.value.products) ? body.value.products : null;
+
+  if (!incoming && body.value.feed_url) {
+    const safeFeedUrl = validateSafeCatalogUrl(body.value.feed_url);
+    if (!safeFeedUrl) {
+      return apiError(400, 'invalid_feed_url', 'feed_url must be a valid public HTTPS URL.');
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), CATALOG_FEED_TIMEOUT_MS);
+    try {
+      const feedHeaders = { accept: 'application/json' };
+      const feedToken = String(body.value.feed_bearer_token || '').trim();
+      if (feedToken) feedHeaders.authorization = `Bearer ${feedToken}`;
+      const feedRes = await fetch(safeFeedUrl, {
+        method: 'GET',
+        headers: feedHeaders,
+        redirect: 'error',
+        signal: controller.signal,
+      });
+      if (!feedRes.ok) {
+        return apiError(502, 'feed_fetch_failed', `Catalog feed returned HTTP ${feedRes.status}.`);
+      }
+      const text = await feedRes.text();
+      if (text.length > MAX_CATALOG_FEED_BYTES) {
+        return apiError(413, 'feed_too_large', 'Catalog feed response exceeds 1 MB.');
+      }
+      const parsed = JSON.parse(text);
+      incoming = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.products) ? parsed.products : null);
+    } catch {
+      return apiError(502, 'feed_fetch_failed', 'Unable to fetch or parse the catalog feed.');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!Array.isArray(incoming)) {
+    return apiError(400, 'missing_products', 'Provide a products array or a public HTTPS feed_url.');
+  }
+
+  const batch = incoming.slice(0, MAX_CATALOG_SYNC_BATCH);
+  const normalized = [];
+  let rejectedCount = 0;
+  for (const raw of batch) {
+    const item = normalizeExternalCatalogProduct(raw, {
+      source,
+      defaultCurrency: brand.currency || 'BDT',
+    });
+    if (item) normalized.push(item);
+    else rejectedCount += 1;
+  }
+
+  const storageKey = `${EXTERNAL_CATALOG_PREFIX}${brand.brandUniqueCode}`;
+  let existing = [];
+  if (!replace) {
+    try {
+      const rawExisting = await kv.get(storageKey);
+      if (rawExisting) {
+        const parsedExisting = JSON.parse(rawExisting);
+        existing = Array.isArray(parsedExisting?.products) ? parsedExisting.products : [];
+      }
+    } catch {
+      existing = [];
+    }
+  }
+
+  const mergedById = new Map();
+  for (const item of existing) {
+    if (item && item.id) mergedById.set(String(item.id), item);
+  }
+  for (const item of normalized) {
+    mergedById.set(String(item.id), item);
+  }
+  const products = [...mergedById.values()].slice(0, MAX_EXTERNAL_CATALOG_ITEMS);
+  const syncedAt = new Date().toISOString();
+
+  await kv.put(storageKey, JSON.stringify({
+    brand_unique_code: brand.brandUniqueCode,
+    source,
+    count: products.length,
+    synced_at: syncedAt,
+    products,
+  }));
+
+  return jsonResponse({
+    ok: true,
+    brand_unique_code: brand.brandUniqueCode,
+    source,
+    synced_count: normalized.length,
+    rejected_count: rejectedCount,
+    total_catalog_count: products.length,
+    synced_at: syncedAt,
+  });
+}
+
 export async function handleRequest(request, env = {}, ctx = null) {
   // Secret-name compatibility: the shared signing key is documented as `HMAC_SECRET`, but a
   // deployment may have stored it as `hmac_secret` (lowercase). Worker secret names are
@@ -452,11 +585,13 @@ export async function handleRequest(request, env = {}, ctx = null) {
     response = await handleSocialApi(request, env);
   } else if (method === 'POST' && (url.pathname === '/v1/create-checkout' || url.pathname === '/api/checkout')) {
     response = await handleCreateCheckout(request, env);
+  } else if (method === 'POST' && url.pathname === '/v1/catalog/sync') {
+    response = await handleCatalogSync(request, env);
   } else if (method === 'GET' && invoiceNoFromPath !== null) {
     response = await handleGetInvoice(request, env, url, invoiceNoFromPath);
   } else if (invoiceNoFromPath !== null) {
     response = apiError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.', { allow: 'GET' });
-  } else if (['/v1/create-checkout', '/api/checkout', '/health'].includes(url.pathname)) {
+  } else if (['/v1/create-checkout', '/api/checkout', '/v1/catalog/sync', '/health'].includes(url.pathname)) {
     response = apiError(405, 'method_not_allowed', 'Use the documented HTTP method for this endpoint.', {
       allow: url.pathname === '/health' ? 'GET' : 'POST',
     });

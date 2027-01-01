@@ -60,6 +60,11 @@ import {
   sanitizeFieldMapping,
   validateSafeHttpsEndpoint,
 } from '../middle-worker/src/courier.js';
+import {
+  BULK_PRINT_MAX_ORDERS,
+  isPhysicalFulfillmentOrder,
+} from './courierAuto.js';
+import { sendOrderNotification } from './orderNotification.js';
 
 const PAY_KV = (env) => env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
 
@@ -136,6 +141,10 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
     body?.delivery_area_id ?? cfg.delivery_area_id ?? cfg.redx_delivery_area_id ?? '',
     80,
   );
+  const incomingPickupStoreId = trimStr(
+    body?.pickup_store_id ?? cfg.pickup_store_id ?? cfg.redx_pickup_store_id ?? '',
+    80,
+  );
   const incomingMerchantUsername = trimStr(body?.merchant_username ?? cfg.merchant_username ?? '', 120);
   const incomingMerchantPassword = trimStr(body?.merchant_password ?? cfg.merchant_password ?? '', 200);
   const incomingAccountNumber = trimStr(body?.account_number ?? cfg.account_number ?? '', 80);
@@ -160,6 +169,7 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
     store_id: trimStr(safeExisting.store_id, 80),
     access_token: trimStr(safeExisting.access_token, 2000),
     delivery_area_id: trimStr(safeExisting.delivery_area_id, 80),
+    pickup_store_id: trimStr(safeExisting.pickup_store_id, 80),
     paperfly_key: trimStr(safeExisting.paperfly_key, 200),
     merchant_username: trimStr(safeExisting.merchant_username, 120),
     merchant_password: trimStr(safeExisting.merchant_password, 200),
@@ -195,6 +205,7 @@ export function toMiddleCourierConfig(settings = {}, existing = {}, body = {}) {
     const token = incomingAccessToken || incomingApiKey;
     if (token) next.access_token = token;
     if (incomingDeliveryAreaId) next.delivery_area_id = incomingDeliveryAreaId;
+    if (incomingPickupStoreId) next.pickup_store_id = incomingPickupStoreId;
   } else if (rawProvider === 'dhl') {
     if (incomingApiKey) next.api_key = incomingApiKey;
     if (incomingSecretKey) next.secret_key = incomingSecretKey;
@@ -390,15 +401,22 @@ export const PAY_READ_ROUTES = [
       const denied = await requireBrand(env, auth, brandId);
       if (denied) return denied;
       const document = await listDocumentRows(PAY_KV(env), key(clientId, 'courier_bookings'));
-      const rows = document.rows.filter((row) => String(row.brand_id || '') === brandId);
+      const rows = document.rows
+        .filter((row) => String(row.brand_id || '') === brandId)
+        .filter((row) => isPhysicalFulfillmentOrder(row))
+        .map(normalizeCourierBooking);
       const invoices = await callCheckout(env, '/internal/section/invoices/list', {
         body: { client_id: clientId, brand_id: brandId, limit: 200 },
       });
-      const invoiceRows = invoices.ok ? (invoices.data?.rows || []).map(invoiceView) : [];
+      const rawInvoiceRows = invoices.ok && Array.isArray(invoices.data?.rows) ? invoices.data.rows : [];
+      const physicalInvoices = rawInvoiceRows
+        .filter((raw) => isPhysicalFulfillmentOrder(raw))
+        .map(invoiceView);
       return {
         ok: true,
         rows,
-        invoices: invoiceRows.filter((row) => row.consignment_id || row.product_type === 'physical'),
+        invoices: physicalInvoices,
+        max_bulk_print: BULK_PRINT_MAX_ORDERS,
       };
     },
   },
@@ -570,10 +588,11 @@ export const PAY_WRITE_ROUTES = [
       }
 
       const checkoutFields = normalized.custom_fields.map((field) => {
-        const cleanName = field.name.toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';
+        const cleanName = String(field.key || field.name || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'field';
         return {
+          key: cleanName,
           name: cleanName,
-          label: field.name,
+          label: String(field.label || field.name || cleanName).trim().slice(0, 80),
           type: field.type,
           required: field.required === true,
           placeholder: '',
@@ -777,8 +796,8 @@ PAY_WRITE_ROUTES.push(
     handler: async ({ env, auth, clientId, body }) => {
       const op = String(body?.op || 'upsert').toLowerCase();
       const brandId = String(body?.brand_id || body?.row?.brand_id || '').trim();
-      const denied = await requireBrand(env, auth, brandId);
-      if (denied) return denied;
+      const owned = await assertBrandOwned(env, auth, brandId);
+      if (!owned.ok) return owned.response;
       const documentKey = key(clientId, 'courier_bookings');
       if (op === 'delete') {
         const id = String(body?.id || '').trim();
@@ -787,7 +806,190 @@ PAY_WRITE_ROUTES.push(
         if (!result.removed) return jsonError(404, 'row_not_found', 'This booking does not exist.');
         return { ok: true, deleted: id };
       }
-      const row = normalizeCourierBooking({ ...(body?.row || body), brand_id: brandId });
+
+      if (op === 'bulk_print') {
+        const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+        const ids = Array.from(new Set(rawIds.map((item) => trimStr(item, 128)).filter(Boolean)));
+        if (ids.length === 0) {
+          return jsonError(400, 'no_orders_selected', 'Select at least one physical order to print.');
+        }
+        if (ids.length > BULK_PRINT_MAX_ORDERS) {
+          return jsonError(
+            400,
+            'bulk_print_limit_exceeded',
+            `Maximum ${BULK_PRINT_MAX_ORDERS} orders can be printed per batch.`,
+          );
+        }
+        const nowIso = new Date().toISOString();
+        const document = await listDocumentRows(PAY_KV(env), documentKey);
+        const existingRows = Array.isArray(document.rows) ? document.rows.slice() : [];
+        const suppliedRows = Array.isArray(body?.rows) ? body.rows : [];
+        const suppliedById = new Map();
+        for (const candidate of suppliedRows) {
+          if (!candidate || typeof candidate !== 'object') continue;
+          const cid = trimStr(candidate.id || candidate.invoice_id || candidate.order_id, 128);
+          if (cid) suppliedById.set(cid, candidate);
+        }
+
+        const updatedRows = [];
+        for (const id of ids) {
+          const idx = existingRows.findIndex(
+            (r) => String(r.brand_id || '') === brandId && (String(r.id || '') === id || String(r.invoice_id || '') === id),
+          );
+          if (idx >= 0) {
+            const current = existingRows[idx];
+            if (!isPhysicalFulfillmentOrder(current)) continue;
+            const nextRow = normalizeCourierBooking({
+              ...current,
+              brand_id: brandId,
+              printed: true,
+              printed_at: nowIso,
+              updated_at: nowIso,
+            });
+            existingRows[idx] = nextRow;
+            updatedRows.push(nextRow);
+          } else {
+            const candidate = suppliedById.get(id);
+            if (!candidate || !isPhysicalFulfillmentOrder(candidate)) continue;
+            const nextRow = normalizeCourierBooking({
+              ...candidate,
+              id: trimStr(candidate.id, 128) || id,
+              invoice_id: trimStr(candidate.invoice_id || candidate.order_id || id, 128),
+              brand_id: brandId,
+              printed: true,
+              printed_at: nowIso,
+              created_at: trimStr(candidate.created_at, 40) || nowIso,
+              updated_at: nowIso,
+            });
+            existingRows.unshift(nextRow);
+            updatedRows.push(nextRow);
+          }
+        }
+
+        if (updatedRows.length === 0) {
+          return jsonError(400, 'no_physical_orders_matched', 'No eligible physical orders were found to mark printed.');
+        }
+
+        const savedOk = await writeKvJson(PAY_KV(env), documentKey, {
+          rows: existingRows.slice(0, 500),
+          updated_at: nowIso,
+        });
+        if (!savedOk) return jsonError(503, 'kv_write_failed', 'Could not save print status.');
+
+        return {
+          ok: true,
+          printed_count: updatedRows.length,
+          printed_at: nowIso,
+          ids: updatedRows.map((r) => r.id),
+          rows: updatedRows,
+          max_limit: BULK_PRINT_MAX_ORDERS,
+        };
+      }
+
+      if (op === 'manual_book') {
+        const input = body?.row && typeof body.row === 'object' ? { ...body, ...body.row } : (body || {});
+        if (!isPhysicalFulfillmentOrder({ ...input, manual_booking: false, product_type: input.product_type || 'physical' })) {
+          return jsonError(400, 'digital_order_not_shippable', 'Only physical E-Commerce orders can be booked with a courier.');
+        }
+        const courierName = trimStr(input.courier || input.courier_name || input.provider, 24).toLowerCase();
+        const consignmentId = trimStr(input.consignment_id || input.tracking_id || input.tracking_code, 128);
+        if (!courierName) {
+          return jsonError(400, 'missing_courier', 'Courier name is required for manual booking.');
+        }
+        if (!consignmentId) {
+          return jsonError(400, 'missing_consignment_id', 'Tracking or consignment ID is required.');
+        }
+        const targetId = trimStr(input.id, 128);
+        const targetInvoiceId = trimStr(input.invoice_id || input.order_id, 128);
+        const existingDoc = await listDocumentRows(PAY_KV(env), documentKey);
+        const existing = existingDoc.rows.find(
+          (r) => String(r.brand_id || '') === brandId
+            && ((targetId && String(r.id || '') === targetId) || (targetInvoiceId && String(r.invoice_id || '') === targetInvoiceId)),
+        ) || {};
+        const nowIso = new Date().toISOString();
+        const row = normalizeCourierBooking({
+          ...existing,
+          ...input,
+          id: existing.id || targetId || undefined,
+          brand_id: brandId,
+          invoice_id: targetInvoiceId || existing.invoice_id || '',
+          courier: courierName,
+          consignment_id: consignmentId,
+          product_type: input.product_type || existing.product_type || 'physical',
+          status: 'booked',
+          courier_status: 'booked',
+          manual_booking: true,
+          created_at: existing.created_at || nowIso,
+          updated_at: nowIso,
+        });
+        if (!row.recipient_name || !row.recipient_phone) {
+          return jsonError(400, 'incomplete_parcel', 'A recipient name and phone are required.');
+        }
+
+        let notification = null;
+        if (body?.send_tracking_notification === true || input.send_tracking_notification === true) {
+          const brandCode = String(owned.brand?.brand_unique_code || '').trim();
+          const savedNotify = await readSettings(PAY_KV(env), key(clientId, 'notifications', brandId), {});
+          const canonicalBrand = brandCode && env?.BRAND_KV
+            ? await readKvJson(env.BRAND_KV, `brand:${brandCode}`, null)
+            : null;
+          const notifySettings = {
+            ...(canonicalBrand && typeof canonicalBrand === 'object' ? canonicalBrand : {}),
+            ...(savedNotify && typeof savedNotify === 'object' ? savedNotify : {}),
+          };
+          const invoicePayload = {
+            invoice_no: row.invoice_id || row.id,
+            order_id: row.invoice_id || row.id,
+            brand_unique_code: brandCode,
+            product_type: row.product_type,
+            product_name: input.product_name || row.order_items_summary || '',
+            customer_name: row.recipient_name,
+            customer_phone: row.recipient_phone,
+            customer_email: trimStr(input.customer_email || input.recipient_email, 160),
+            customer_telegram_chat_id: trimStr(input.customer_telegram_chat_id, 60),
+            total_amount: row.cod_amount + row.advance_paid,
+            payable_amount: row.cod_amount,
+            paid_amount: row.advance_paid,
+            currency: trimStr(input.currency || owned.brand?.currency || 'BDT', 8).toUpperCase(),
+          };
+          notification = await sendOrderNotification(env, {
+            invoice: invoicePayload,
+            brand: {
+              name: owned.brand?.name || '',
+              clientId,
+              brandUniqueCode: brandCode,
+              hostname: canonicalBrand?.hostname || owned.brand?.hostname || '',
+              raw: notifySettings,
+            },
+            courier: {
+              provider: row.courier,
+              tracking_code: row.consignment_id,
+              consignment_id: row.consignment_id,
+              tracking_url: row.tracking_url,
+            },
+            settings: notifySettings,
+            requireCredits: true,
+          });
+          const delivered = Boolean(
+            notification?.email?.ok
+            || notification?.telegram?.ok
+            || notification?.whatsapp?.ok,
+          );
+          if (delivered) {
+            row.tracking_sent = true;
+            row.tracking_sent_at = nowIso;
+          }
+        }
+
+        const saved = await upsertDocumentRow(PAY_KV(env), documentKey, row, nowIso);
+        return { ok: true, row: saved, notification };
+      }
+
+      const candidate = body?.row || body;
+      if (!isPhysicalFulfillmentOrder({ ...candidate, product_type: candidate?.product_type || 'physical' })) {
+        return jsonError(400, 'digital_order_not_shippable', 'Only physical E-Commerce orders can be added to the courier queue.');
+      }
+      const row = normalizeCourierBooking({ ...candidate, brand_id: brandId });
       if (!row.recipient_name || !row.recipient_phone) {
         return jsonError(400, 'incomplete_parcel', 'A recipient name and phone are required.');
       }
@@ -933,24 +1135,28 @@ PAY_WRITE_ROUTES.push(PAY_SERVICE_ROUTE);
 export function courierParcelRows(bookings = [], invoices = []) {
   const combined = new Map();
   for (const booking of Array.isArray(bookings) ? bookings : []) {
-    combined.set(String(booking.consignment_id || booking.id), booking);
+    if (!isPhysicalFulfillmentOrder(booking)) continue;
+    combined.set(String(booking.consignment_id || booking.id), normalizeCourierBooking(booking));
   }
   for (const invoice of Array.isArray(invoices) ? invoices : []) {
+    if (!isPhysicalFulfillmentOrder(invoice)) continue;
     const key2 = String(invoice.consignment_id || invoice.id);
     if (combined.has(key2)) continue;
-    combined.set(key2, {
+    combined.set(key2, normalizeCourierBooking({
       id: invoice.id,
-      consignment_id: invoice.consignment_id || `COD-${String(invoice.id).slice(0, 8)}`,
-      courier: invoice.courier_name || 'Pending Booking',
+      invoice_id: invoice.invoice_no || invoice.order_id || invoice.id,
+      consignment_id: invoice.consignment_id || '',
+      courier: invoice.courier_name || '',
+      product_type: invoice.product_type || 'physical',
       recipient_name: invoice.customer_name || 'Customer',
       recipient_phone: invoice.customer_phone || invoice.sender_number || '',
       recipient_address: invoice.customer_address || 'Address in Invoice',
-      cod_amount: invoice.amount || 0,
-      advance_paid: invoice.advance_amount || 0,
-      status: invoice.consignment_id ? invoice.courier_status || 'in_transit' : 'pending_call',
-      tracking_url: invoice.tracking_url || '#',
+      cod_amount: invoice.payable_amount ?? invoice.amount ?? 0,
+      advance_paid: invoice.advance_amount || invoice.paid_amount || 0,
+      status: invoice.consignment_id ? invoice.courier_status || 'booked' : 'pending',
+      tracking_url: invoice.tracking_url || '',
       is_invoice_order: true,
-    });
+    }));
   }
   return sortRows([...combined.values()]);
 }
