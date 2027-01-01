@@ -128,6 +128,7 @@ import {
   TEACHER_JOIN_ROLES,
 } from '../../middle-worker/src/edtech.js';
 import { payoutSummaryText } from './influencer-chat-core.js';
+import { diagnoseServiceHost, normalizeHostname } from '../../gateway-worker/src/registry.js';
 
 function jsonResponse(body, status = 200, extra = {}) {
   return new Response(JSON.stringify(body), {
@@ -1995,6 +1996,22 @@ function safeEdtechQuotaSummary(brand, rawQuota) {
   };
 }
 
+// Read-only SuperAdmin diagnostic showing which KV keys exist for a custom domain
+// vs its brand subdomain (no secrets, tokens, or raw KV values ever returned).
+export async function handleAdminDomainDiagnostic(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const hostname = normalizeHostname(url.searchParams.get('hostname') || url.searchParams.get('domain') || '');
+  if (!hostname) {
+    return jsonError(400, 'invalid_hostname', 'Provide a valid hostname query parameter.');
+  }
+  const diagnostic = await diagnoseServiceHost(env, hostname);
+  return jsonResponse({
+    ok: true,
+    ...diagnostic,
+  });
+}
+
 export async function handleAdminEdtechQuotaGet(request, env, url) {
   const auth = await requireSuperAdmin(request, env);
   if (auth.error) return auth.error;
@@ -3022,6 +3039,8 @@ export async function handleRequest(request, env = {}) {
       response = await handleBillingSettingsGet(request, env);
     } else if (method === 'PUT' && path === '/api/access/billing-settings') {
       response = await handleBillingSettingsUpdate(request, env);
+    } else if (method === 'GET' && path === '/api/access/admin/domain-diagnostic') {
+      response = await handleAdminDomainDiagnostic(request, env, url);
     } else if (method === 'GET' && path === '/api/access/admin/edtech/quota') {
       response = await handleAdminEdtechQuotaGet(request, env, url);
     } else if (method === 'POST' && path === '/api/access/admin/edtech/quota') {

@@ -363,11 +363,14 @@ export const SITE_WRITE_ROUTES = [
       const ok = await writeKvJson(SITE_KV(env), key(clientId, brandId, 'domain'), domain);
       if (!ok) return jsonError(503, 'kv_write_failed', 'The domain configuration could not be saved.');
       // The hostname registry read by the No-Code Client Worker / checkoutworker.
+      // Preserve any existing routing fields (client_worker_url, subdomain, mode, brand_unique_code).
+      const existingHostnameRec = (await readKvJson(SITE_KV(env), `section:site:hostname:${domain.hostname}`, null)) || {};
       await writeKvJson(SITE_KV(env), `section:site:hostname:${domain.hostname}`, {
+        ...existingHostnameRec,
         hostname: domain.hostname,
         brand_id: brandId,
         client_id: clientId,
-        status: domain.status === 'active' ? 'on' : 'pending',
+        status: domain.status === 'active' ? 'on' : (existingHostnameRec.status || 'pending'),
         updated_at: domain.updated_at,
       });
       // site_settings + gatewayworker routing record (hostname -> brand_unique_code).
@@ -701,21 +704,43 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
   // NEVER fall back to https://{subdomain} (causes 100:: self-loop / HTTP 522).
   const subdomainWorkerUrl = pickDistinctWorkerUrl(
     existingPoolRecord.client_worker_url,
+    existingPoolRecord.clientWorkerUrl,
     existingPoolRecord.worker_url,
+    existingPoolRecord.workerUrl,
     existingSubBare.client_worker_url,
+    existingSubBare.clientWorkerUrl,
     existingSubBare.worker_url,
+    existingSubBare.workerUrl,
     existingSubInternal.client_worker_url,
+    existingSubInternal.clientWorkerUrl,
     existingSubInternal.worker_url,
+    existingSubInternal.workerUrl,
     fallbackSubBare.client_worker_url,
+    fallbackSubBare.clientWorkerUrl,
     fallbackSubBare.worker_url,
+    fallbackSubBare.workerUrl,
     fallbackSubInternal.client_worker_url,
+    fallbackSubInternal.clientWorkerUrl,
     fallbackSubInternal.worker_url,
+    fallbackSubInternal.workerUrl,
     existingServiceBrand.client_worker_url,
+    existingServiceBrand.clientWorkerUrl,
+    existingServiceBrand.worker_url,
+    existingServiceBrand.workerUrl,
     existingBrandRecord.client_worker_url,
+    existingBrandRecord.clientWorkerUrl,
+    existingBrandRecord.worker_url,
+    existingBrandRecord.workerUrl,
     existingHostBare.client_worker_url,
+    existingHostBare.clientWorkerUrl,
     existingHostBare.worker_url,
+    existingHostBare.workerUrl,
     existingHostInternal.client_worker_url,
+    existingHostInternal.clientWorkerUrl,
+    existingHostInternal.worker_url,
     existingHostAlias.client_worker_url,
+    existingHostAlias.clientWorkerUrl,
+    existingHostAlias.worker_url,
   );
   const resolvedWorkerName = String(
     existingPoolRecord.worker_name
@@ -792,6 +817,23 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     if (subdomainWorkerUrl) subInternal.client_worker_url = subdomainWorkerUrl;
     else delete subInternal.client_worker_url;
     await writeKvJson(kv, subdomainRegistryKey(subdomain), subInternal);
+  }
+  if (code && mode === 'nocode' && (subdomainWorkerUrl || resolvedSubdomain)) {
+    const brandIdx = {
+      ...existingServiceBrand,
+      brand_unique_code: code,
+      ...(resolvedSiteId ? { site_id: resolvedSiteId } : {}),
+      ...(resolvedWorkerName ? { worker_name: resolvedWorkerName } : {}),
+      mode: 'nocode',
+      site_mode: 'nocode',
+      status: 'on',
+      updated_at: stamp,
+    };
+    if (resolvedSubdomain) brandIdx.subdomain = resolvedSubdomain;
+    if (host) brandIdx.custom_domain = host;
+    else if (disconnectingCustomDomain) delete brandIdx.custom_domain;
+    if (subdomainWorkerUrl) brandIdx.client_worker_url = subdomainWorkerUrl;
+    await writeKvJson(kv, `section:site:brand:${code}`, brandIdx);
   }
 
   const targetHosts = [...new Set([...customHostVariants, subdomain].filter(Boolean))];

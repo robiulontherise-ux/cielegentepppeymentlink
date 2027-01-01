@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyHost, handleRequest, isNoStorePath, motherHosts, pagesOriginFor } from '../src/index.js';
-import { pickOriginUrl, readServiceHost, resetHostCache } from '../src/registry.js';
+import { diagnoseServiceHost, pickOriginUrl, readServiceHost, resetHostCache } from '../src/registry.js';
 import { buildTrackerTag, TRACKER_PATH, TRACKER_SCRIPT_PATH } from '../src/tracker.js';
 import { escapeHtml, escapeJsonForScript } from '../../shared/html.js';
 import { isBotUserAgent } from '../src/bot.js';
@@ -1025,3 +1025,74 @@ test('gateway prevents self-looping onto cname.socialagent.site and forwards x-f
     fetcher.restore();
   }
 });
+
+test('rsgedu.online missing client_worker_url resolves via subdomain key (full or short label) without NC_POOL_STATE_KV and forwards rsgedu.online headers', async () => {
+  const cases = [
+    { name: 'full subdomain label', subField: 'rsg.socialagent.site' },
+    { name: 'short subdomain label', subField: 'rsg' },
+  ];
+  for (const tc of cases) {
+    resetHostCache();
+    const { env } = makeEnv({
+      kvRecords: {
+        'rsg.socialagent.site': {
+          hostname: 'rsg.socialagent.site',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+          client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+          secret_token: 'never-leak-this',
+        },
+        'rsgedu.online': {
+          hostname: 'rsgedu.online',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+          subdomain: tc.subField,
+        },
+        'host:rsgedu.online': {
+          hostname: 'rsgedu.online',
+          brand_unique_code: '2-000002',
+          status: 'on',
+          mode: 'nocode',
+          subdomain: tc.subField,
+        },
+      },
+    });
+    // Explicitly match production gatewayworker: NC_POOL_STATE_KV is NOT bound.
+    delete env.NC_POOL_STATE_KV;
+
+    const fetcher = stubFetch(async () => new Response('<html><title>RSG SHOP</title><body>RSG SHOP</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    }));
+    try {
+      const res = await handleRequest(new Request('https://rsgedu.online/courses'), env, makeCtx());
+      assert.equal(res.status, 200, tc.name);
+      assert.match(await res.text(), /RSG SHOP/, tc.name);
+      assert.equal(fetcher.calls.length, 1, tc.name);
+      const sent = fetcher.calls[0];
+      assert.equal(new URL(sent.url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev', tc.name);
+      assert.equal(new URL(sent.url).pathname, '/courses', tc.name);
+      assert.equal(sent.headers.get('x-forwarded-host'), 'rsgedu.online', tc.name);
+      assert.equal(sent.headers.get('x-forwarded-proto'), 'https', tc.name);
+      assert.equal(sent.headers.get('x-social-agent-gateway'), '1', tc.name);
+      assert.equal(sent.headers.get('x-brand-code'), '2-000002', tc.name);
+    } finally {
+      fetcher.restore();
+    }
+
+    const diag = await diagnoseServiceHost(env, 'rsgedu.online');
+    assert.equal(diag.hostname, 'rsgedu.online', tc.name);
+    assert.equal(diag.has_client_worker_url, true, tc.name);
+    assert.equal(diag.matched_brand_code, '2-000002', tc.name);
+    assert.equal(diag.resolved_via, 'subdomain:rsg.socialagent.site', tc.name);
+    assert.equal(diag.client_worker_url_host, 'nc-2-000002.socialagent-pool.workers.dev', tc.name);
+    assert.ok(diag.found_keys.includes('SERVICE_KV:rsgedu.online'), tc.name);
+    assert.ok(diag.found_keys.includes('SERVICE_KV:host:rsgedu.online'), tc.name);
+    assert.ok(diag.found_keys.includes('SERVICE_KV:rsg.socialagent.site'), tc.name);
+    assert.equal(diag.has_pool_kv_binding, false, tc.name);
+    assert.doesNotMatch(JSON.stringify(diag), /never-leak-this|secret_token/);
+  }
+});
+

@@ -934,6 +934,53 @@ test('syncHostRegistries copies client_worker_url, worker_name, subdomain, site_
     assert.equal(parsed.site_id, 'site-rsg-1', hostKey);
     assert.equal(parsed.brand_unique_code, BRAND_CODE, hostKey);
   }
+  const brandIdxRaw = serviceKv.store.get(`section:site:brand:${BRAND_CODE}`);
+  assert.ok(brandIdxRaw, 'expected section:site:brand index key');
+  const brandIdx = JSON.parse(brandIdxRaw);
+  assert.equal(brandIdx.client_worker_url, EXPECTED_WORKER_URL);
+  assert.equal(brandIdx.subdomain, SUB_HOST);
+  assert.equal(brandIdx.custom_domain, 'rsgedu.online');
+});
+
+test('upsertServiceHost mirrors No-Code client_worker_url across host:, www., section:site:hostname:, and section:site:brand: keys and accessmaintainworker gates domain-diagnostic to SuperAdmin', async () => {
+  const { upsertServiceHost } = await import('../middle-worker/src/index.js');
+  const fs = await import('node:fs');
+  const serviceKv = makeKv();
+  const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: serviceKv };
+
+  const ok = await upsertServiceHost(env, {
+    hostname: 'rsgedu.online',
+    brandCode: BRAND_CODE,
+    status: 'on',
+    mode: 'nocode',
+    siteMode: 'nocode',
+    subdomain: SUB_HOST,
+    customDomain: 'rsgedu.online',
+    clientWorkerUrl: EXPECTED_WORKER_URL,
+  });
+  assert.equal(ok, true);
+
+  for (const keyName of [
+    'rsgedu.online',
+    'www.rsgedu.online',
+    'host:rsgedu.online',
+    'host:www.rsgedu.online',
+    'section:site:hostname:rsgedu.online',
+    'section:site:hostname:www.rsgedu.online',
+    `section:site:brand:${BRAND_CODE}`,
+  ]) {
+    const raw = serviceKv.store.get(keyName);
+    assert.ok(raw, `expected KV key ${keyName}`);
+    const parsed = JSON.parse(raw);
+    assert.equal(parsed.client_worker_url, EXPECTED_WORKER_URL, keyName);
+    assert.equal(parsed.brand_unique_code, BRAND_CODE, keyName);
+    assert.equal(parsed.subdomain, SUB_HOST, keyName);
+  }
+
+  const accessSrc = fs.readFileSync(new URL('../accessmaintainworker/src/index.js', import.meta.url), 'utf8');
+  assert.match(accessSrc, /path === '\/api\/access\/admin\/domain-diagnostic'/);
+  assert.match(accessSrc, /export async function handleAdminDomainDiagnostic[\s\S]{0,200}await requireSuperAdmin\(request, env\)/);
+  assert.match(accessSrc, /diagnoseServiceHost\(env, hostname\)/);
 });
 
 test('handleRedeploySite preserves non-empty design_config fields, keeps plain_text bindings when env omits URLs, and leaves BRAND_KV posts intact', async () => {

@@ -475,7 +475,52 @@ export async function upsertServiceHost(env, {
   }
   await kv.put(host, JSON.stringify(record));
   if (record.mode === 'nocode' && record.client_worker_url) {
-    await kv.put(`host:${host}`, JSON.stringify(record)).catch(() => {});
+    const hostApex = host.startsWith('www.') && host.slice(4).includes('.') ? host.slice(4) : host;
+    const isCustomDomain = !hostApex.endsWith('.socialagent.site') && hostApex !== 'socialagent.site';
+    const variants = isCustomDomain
+      ? [...new Set([host, hostApex, hostApex.includes('.') ? `www.${hostApex}` : ''].filter(Boolean))]
+      : [host];
+    const writes = [];
+    for (const variant of variants) {
+      const variantRecord = variant === host
+        ? record
+        : { ...record, hostname: variant, custom_domain: record.custom_domain || hostApex };
+      if (variant !== host) {
+        writes.push(kv.put(variant, JSON.stringify(variantRecord)).catch(() => {}));
+      }
+      writes.push(kv.put(`host:${variant}`, JSON.stringify(variantRecord)).catch(() => {}));
+      if (isCustomDomain) {
+        writes.push(kv.put(`section:site:hostname:${variant}`, JSON.stringify(variantRecord)).catch(() => {}));
+      }
+    }
+    if (brandCode && BRAND_CODE_RE.test(String(brandCode))) {
+      const brandKey = `section:site:brand:${brandCode}`;
+      let existingBrand = {};
+      try {
+        const rawBrand = await kv.get(brandKey);
+        if (rawBrand) {
+          const parsedBrand = JSON.parse(rawBrand);
+          if (parsedBrand && typeof parsedBrand === 'object') existingBrand = parsedBrand;
+        }
+      } catch {
+        existingBrand = {};
+      }
+      const brandRecord = {
+        ...existingBrand,
+        brand_unique_code: brandCode,
+        mode: 'nocode',
+        site_mode: 'nocode',
+        status: record.status,
+        client_worker_url: record.client_worker_url,
+        ...(record.subdomain ? { subdomain: record.subdomain } : {}),
+        ...(record.custom_domain ? { custom_domain: record.custom_domain } : {}),
+        ...(record.worker_name ? { worker_name: record.worker_name } : {}),
+        ...(record.site_id ? { site_id: record.site_id } : {}),
+        updated_at: record.updated_at,
+      };
+      writes.push(kv.put(brandKey, JSON.stringify(brandRecord)).catch(() => {}));
+    }
+    await Promise.all(writes);
   }
   return true;
 }
@@ -642,6 +687,34 @@ async function refreshNoCodeSubdomainRegistry(env, {
   if (siteType && !subRecord.site_type) subRecord.site_type = siteType;
   if (siteName && !subRecord.site_name) subRecord.site_name = siteName;
   await kv.put(subKey, JSON.stringify(subRecord));
+  if (brandCode && BRAND_CODE_RE.test(String(brandCode))) {
+    const brandKey = `section:site:brand:${brandCode}`;
+    let existingBrand = {};
+    try {
+      const rawBrand = await kv.get(brandKey);
+      if (rawBrand) {
+        const parsedBrand = JSON.parse(rawBrand);
+        if (parsedBrand && typeof parsedBrand === 'object') existingBrand = parsedBrand;
+      }
+    } catch {
+      existingBrand = {};
+    }
+    const brandRecord = {
+      ...existingBrand,
+      brand_unique_code: brandCode,
+      subdomain: host,
+      ...(resolvedCustomDomain ? { custom_domain: resolvedCustomDomain } : {}),
+      mode: 'nocode',
+      site_mode: 'nocode',
+      status: status === 'off' ? 'off' : 'on',
+      site_url: resolvedSiteUrl,
+      updated_at: new Date().toISOString(),
+    };
+    if (resolvedWorkerUrl) brandRecord.client_worker_url = resolvedWorkerUrl;
+    if (siteType && !brandRecord.site_type) brandRecord.site_type = siteType;
+    if (siteName && !brandRecord.site_name) brandRecord.site_name = siteName;
+    await kv.put(brandKey, JSON.stringify(brandRecord)).catch(() => {});
+  }
   return true;
 }
 
@@ -4987,6 +5060,39 @@ export async function handleCustomHostname(request, env) {
   const existingRecord = await readServiceHostRecord(env, hostname);
   const rawOriginInput = body.origin_url !== undefined ? body.origin_url : '';
   const routingHintsFull = resolveRoutingHints(existingRecord, check.site, rawOriginInput, env, hostname);
+  // If pool record lacks client_worker_url, also recover the live distinct URL from the
+  // brand's subdomain or section:site:brand:<code> registry entries in SERVICE_KV.
+  if (routingHintsFull.hasNoCodeSite && !routingHintsFull.clientWorkerUrl && env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV) {
+    const svcKv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+    const siteSub = normalizeCustomHostname(routingHintsFull.subdomain || check.site?.subdomain || '');
+    const avoidHosts = [hostname, siteSub].filter(Boolean);
+    const lookupKeys = [
+      ...(siteSub ? [siteSub, `host:${siteSub}`, `section:site:subdomain:${siteSub}`] : []),
+      `section:site:brand:${check.brandCode}`,
+    ];
+    for (const lookupKey of lookupKeys) {
+      const rawLookup = await svcKv.get(lookupKey).catch(() => null);
+      if (!rawLookup) continue;
+      let parsedLookup = null;
+      try { parsedLookup = JSON.parse(rawLookup); } catch { parsedLookup = null; }
+      if (!parsedLookup || typeof parsedLookup !== 'object') continue;
+      const candidateUrl = String(
+        parsedLookup.client_worker_url || parsedLookup.clientWorkerUrl || parsedLookup.worker_url || parsedLookup.workerUrl || '',
+      ).trim();
+      if (candidateUrl && !isSelfLoopWorkerUrl(candidateUrl, avoidHosts)) {
+        try {
+          routingHintsFull.clientWorkerUrl = new URL(candidateUrl).origin;
+        } catch {
+          // ignore malformed URL
+        }
+      }
+      if (!routingHintsFull.subdomain && parsedLookup.subdomain) {
+        const foundSub = normalizeCustomHostname(parsedLookup.subdomain);
+        if (foundSub) routingHintsFull.subdomain = foundSub;
+      }
+      if (routingHintsFull.clientWorkerUrl) break;
+    }
+  }
   const { hasNoCodeSite, ...routingHints } = routingHintsFull;
 
   if (!hasNoCodeSite && (action === 'create' || action === 'sync_brand')) {

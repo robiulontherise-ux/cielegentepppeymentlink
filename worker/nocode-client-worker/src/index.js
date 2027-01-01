@@ -3210,7 +3210,7 @@ async function handleSiteRequest(request, env, ctx) {
         design: design,
         posts: sortPosts(postsRes && postsRes.posts ? postsRes.posts : []),
         loginHref: loginHref,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
       }), 200, { 'cache-control': 'no-store' });
     }
@@ -3218,7 +3218,7 @@ async function handleSiteRequest(request, env, ctx) {
     // ---- /account dashboard (fixed buttons per site_type) ----
     if (url.pathname === '/account' || url.pathname === '/account/') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo, url.hostname, url.origin), 200, { 'cache-control': 'no-store' });
+      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo, publicHost, publicOrigin), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/account/orders') {
@@ -3236,7 +3236,7 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
         brandCode: env.BRAND_UNIQUE_CODE || '',
         orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
@@ -3259,7 +3259,7 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
         items: wlData && Array.isArray(wlData.items) ? wlData.items : [],
       }), 200, { 'cache-control': 'no-store' });
@@ -3287,8 +3287,8 @@ async function handleSiteRequest(request, env, ctx) {
         + '.catch(function(){msg.textContent="Network error. Please refresh.";});'
         + '})();</script>';
       return htmlResponse(renderLayout({
-        title: withSiteTitle('My Results', design, url.hostname),
-        hostname: url.hostname,
+        title: withSiteTitle('My Results', design, publicHost),
+        hostname: publicHost,
         origin: publicOrigin,
         design: design,
         loginHref: loginHref,
@@ -3308,7 +3308,7 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
       }), 200, { 'cache-control': 'no-store' });
     }
@@ -3320,7 +3320,7 @@ async function handleSiteRequest(request, env, ctx) {
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
         title: url.pathname.replace('/account/', '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }),
         activePath: url.pathname,
@@ -3333,7 +3333,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!sessionToken) return Response.redirect(loginHref, 302);
       const courseId = decodeURIComponent(url.pathname.slice('/account/course/'.length)).trim().toLowerCase();
       if (!/^[a-z0-9_-]{1,60}$/.test(courseId)) {
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo, url.hostname, url.origin), 400);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo, publicHost, publicOrigin), 400);
       }
       const accessRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
         headers: {
@@ -3346,14 +3346,14 @@ async function handleSiteRequest(request, env, ctx) {
       if (accessRes.status === 401) return Response.redirect(loginHref, 302);
       if (!accessRes.ok || !accessData || accessData.ok !== true) {
         const message = (accessData && accessData.message) || 'This course is locked for your account.';
-        return htmlResponse(renderLockedPage(design, loginHref, siteType, message, sessionInfo, url.hostname, url.origin), accessRes.status === 404 ? 404 : 403);
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, message, sessionInfo, publicHost, publicOrigin), accessRes.status === 404 ? 404 : 403);
       }
       return htmlResponse(renderCoursePage({
         design: design,
         loginHref: loginHref,
         siteType: siteType,
         userInfo: sessionInfo,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
         course: accessData.course || {},
         admin: accessData.admin === true,
@@ -3393,11 +3393,11 @@ async function handleSiteRequest(request, env, ctx) {
           + '</section>'
         : '';
       const pageTitle = isShop
-        ? withSiteTitle('Products', design, url.hostname)
-        : (selectedCat ? withSiteTitle(heading, design, url.hostname) : withSiteTitle('', design, url.hostname));
+        ? withSiteTitle('Products', design, publicHost)
+        : (selectedCat ? withSiteTitle(heading, design, publicHost) : withSiteTitle('', design, publicHost));
       return htmlResponse(renderLayout({
         title: pageTitle,
-        hostname: url.hostname,
+        hostname: publicHost,
         origin: publicOrigin,
         design: design,
         loginHref: loginHref,
@@ -3424,8 +3424,8 @@ async function handleSiteRequest(request, env, ctx) {
       const post = postRes && postRes.post ? postRes.post : null;
       if (!post || String(post.status || 'published').toLowerCase() === 'draft') {
         return htmlResponse(renderLayout({
-          title: withSiteTitle('Not found', design, url.hostname),
-          hostname: url.hostname,
+          title: withSiteTitle('Not found', design, publicHost),
+          hostname: publicHost,
           origin: publicOrigin,
           design: design,
           loginHref: loginHref,
@@ -3832,8 +3832,8 @@ async function handleSiteRequest(request, env, ctx) {
       })();
       const hasInlineImg = /<img\b/i.test(rawBodyStr);
       return htmlResponse(renderLayout({
-        title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
-        hostname: url.hostname,
+        title: withSiteTitle(post.seoTitle || post.title, design, publicHost),
+        hostname: publicHost,
         origin: publicOrigin,
         design: design,
         loginHref: loginHref,
@@ -4032,7 +4032,8 @@ function renderAgentWidgetHtml(config) {
 // Server-side gate: enabled + hostname match + service ON + credits > 0.
 async function loadAgentWidget(env, request) {
   const url = new URL(request.url);
-  const host = url.hostname.toLowerCase();
+  const publicOrigin = resolvePublicOrigin(request, url);
+  const host = (() => { try { return new URL(publicOrigin).hostname.toLowerCase(); } catch (e) { return url.hostname.toLowerCase(); } })();
   const brandCode = String(env.BRAND_UNIQUE_CODE || '');
   if (!brandCode) return '';
   const cacheKey = brandCode + ':' + host;
@@ -4163,7 +4164,9 @@ async function handleAgentProxy(request, env, url) {
     : null;
   const config = doc && doc.config ? doc.config : {};
   if (config.enabled !== true) return jsonResponse({ ok: false, error: 'service_disabled' }, 403);
-  if (!(await agentHostMatches(env, url.hostname.toLowerCase(), brandCode, config, owner, brandId))) {
+  const proxyPublicOrigin = resolvePublicOrigin(request, url);
+  const proxyHost = (() => { try { return new URL(proxyPublicOrigin).hostname.toLowerCase(); } catch (e) { return url.hostname.toLowerCase(); } })();
+  if (!(await agentHostMatches(env, proxyHost, brandCode, config, owner, brandId))) {
     return jsonResponse({ ok: false, error: 'domain_not_allowed' }, 403);
   }
 
