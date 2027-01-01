@@ -834,6 +834,27 @@ async function syncHostRegistries(env, { clientId, brandId, settings, previousSe
     else if (disconnectingCustomDomain) delete brandIdx.custom_domain;
     if (subdomainWorkerUrl) brandIdx.client_worker_url = subdomainWorkerUrl;
     await writeKvJson(kv, `section:site:brand:${code}`, brandIdx);
+    if (brandKv) {
+      for (const bKey of [`brand:${code}`, `site:${code}`]) {
+        const existingB = await readKvJson(brandKv, bKey, null);
+        if (!existingB && bKey.startsWith('site:')) continue;
+        const nextB = {
+          ...(existingB && typeof existingB === 'object' ? existingB : {}),
+          brand_unique_code: code,
+          ...(resolvedSiteId ? { site_id: resolvedSiteId } : {}),
+          ...(resolvedWorkerName ? { worker_name: resolvedWorkerName } : {}),
+          mode: 'nocode',
+          site_mode: 'nocode',
+          status: 'on',
+          ...(resolvedSubdomain ? { subdomain: resolvedSubdomain } : {}),
+          ...(host ? { custom_domain: host } : {}),
+          ...(subdomainWorkerUrl ? { client_worker_url: subdomainWorkerUrl } : {}),
+          updated_at: stamp,
+        };
+        if (disconnectingCustomDomain && !host) delete nextB.custom_domain;
+        await writeKvJson(brandKv, bKey, nextB);
+      }
+    }
   }
 
   const targetHosts = [...new Set([...customHostVariants, subdomain].filter(Boolean))];

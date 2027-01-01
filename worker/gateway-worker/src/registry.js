@@ -496,6 +496,8 @@ export async function diagnoseServiceHost(env, hostname) {
       matched_brand_code: '',
       matched_subdomain: '',
       has_client_worker_url: false,
+      has_fallback_subdomain: false,
+      target_ready: false,
       resolved_via: 'invalid_hostname',
       record_field_names: [],
       mode: '',
@@ -581,7 +583,7 @@ export async function diagnoseServiceHost(env, hostname) {
   const subQueue = new Set(expandSubdomainCandidates(primarySub, env));
   if (matchedBrandCode) {
     const brandChecks = [
-      ['NC_POOL_STATE_KV', poolKv, `nc:pool:site:${matchedBrandCode}`],
+      ['POOL_KV', poolKv, `nc:pool:site:${matchedBrandCode}`],
       ['SERVICE_KV', serviceKv, `section:site:brand:${matchedBrandCode}`],
       ['BRAND_KV', brandKv, `brand:${matchedBrandCode}`],
       ['BRAND_KV', brandKv, `site:${matchedBrandCode}`],
@@ -622,6 +624,18 @@ export async function diagnoseServiceHost(env, hostname) {
     }
   }
 
+  const finalMode = mode || (resolvedWorkerUrl ? 'nocode' : '');
+  const hasFallbackSubdomain = Boolean(
+    finalMode === 'nocode'
+    && primarySub
+    && !hostVariants.includes(primarySub)
+    && primarySub !== 'cname.socialagent.site'
+    && !isPrivateOrReservedHost(primarySub),
+  );
+  const finalResolvedVia = resolvedWorkerUrl
+    ? resolvedVia
+    : (hasFallbackSubdomain ? `subdomain_route_fallback:${primarySub}` : 'none');
+
   return {
     host,
     hostname: host,
@@ -629,9 +643,11 @@ export async function diagnoseServiceHost(env, hostname) {
     matched_brand_code: matchedBrandCode,
     matched_subdomain: primarySub,
     has_client_worker_url: Boolean(resolvedWorkerUrl),
-    resolved_via: resolvedVia,
+    has_fallback_subdomain: hasFallbackSubdomain,
+    target_ready: Boolean(resolvedWorkerUrl || hasFallbackSubdomain),
+    resolved_via: finalResolvedVia,
     record_field_names: [...recordFieldNames].sort(),
-    mode: mode || (resolvedWorkerUrl ? 'nocode' : ''),
+    mode: finalMode,
     status: status || (foundKeys.size ? 'on' : ''),
     subdomain: primarySub,
     custom_domain: primaryCustom,

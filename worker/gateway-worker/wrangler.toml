@@ -52,6 +52,12 @@ id = "01699c50a3a441f5bed029bc009cfe80"
 binding = "BRAND_KV"
 id = "eb698fbd3df04952beb3b36fd34164b3"
 
+# Read-only access to the existing No-Code site pool registry so custom domains can
+# resolve client_worker_url directly from nc:pool:site:<brand_unique_code>.
+[[kv_namespaces]]
+binding = "NC_POOL_STATE_KV"
+id = "97b15f92bfac45a781d832996403289a"
+
 # Service bindings. Kept in wrangler.toml on purpose: a `wrangler deploy` replaces the
 # Worker's binding list, so dashboard-only service bindings would disappear on the next deploy.
 [[services]]

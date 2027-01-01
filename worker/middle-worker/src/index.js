@@ -714,6 +714,36 @@ async function refreshNoCodeSubdomainRegistry(env, {
     if (siteType && !brandRecord.site_type) brandRecord.site_type = siteType;
     if (siteName && !brandRecord.site_name) brandRecord.site_name = siteName;
     await kv.put(brandKey, JSON.stringify(brandRecord)).catch(() => {});
+
+    const bKv = brandKv(env);
+    if (bKv) {
+      for (const bKey of [`brand:${brandCode}`, `site:${brandCode}`]) {
+        const rawB = await bKv.get(bKey).catch(() => null);
+        if (!rawB && bKey.startsWith('site:')) continue;
+        let baseB = {};
+        if (rawB) {
+          try {
+            const parsedB = JSON.parse(rawB);
+            if (parsedB && typeof parsedB === 'object') baseB = parsedB;
+          } catch {
+            baseB = {};
+          }
+        }
+        const nextB = {
+          ...baseB,
+          brand_unique_code: brandCode,
+          subdomain: host,
+          ...(resolvedCustomDomain ? { custom_domain: resolvedCustomDomain } : {}),
+          mode: 'nocode',
+          site_mode: 'nocode',
+          status: status === 'off' ? 'off' : 'on',
+          site_url: resolvedSiteUrl,
+          ...(resolvedWorkerUrl ? { client_worker_url: resolvedWorkerUrl } : {}),
+          updated_at: new Date().toISOString(),
+        };
+        await bKv.put(bKey, JSON.stringify(nextB)).catch(() => {});
+      }
+    }
   }
   return true;
 }
@@ -1143,14 +1173,50 @@ async function redeploySite(env, site, design, status) {
     status,
   });
   const now = new Date().toISOString();
+  const discoveredDevSub = resolveNoCodeClientWorkerUrl(env, account, site, site.subdomain || '')
+    ? ''
+    : await lookupAccountWorkersDevSubdomain(account, env);
+  const resolvedWorkerUrl = resolveNoCodeClientWorkerUrl(env, account, site, site.subdomain || '', discoveredDevSub);
+  const nextStatus = status === 'off' ? 'off' : 'on';
   const next = {
     ...site,
+    ...(resolvedWorkerUrl ? { client_worker_url: resolvedWorkerUrl } : {}),
     design_config: design,
-    status: status === 'off' ? 'off' : 'on',
+    status: nextStatus,
     last_deployed_at: now,
     updated_at: now,
   };
   await writePool(env, poolKeys.site(site.brand_unique_code), next);
+  const customList = Array.isArray(next.custom_domains)
+    ? next.custom_domains.map((item) => normalizeHostname(typeof item === 'string' ? item : item?.hostname)).filter(Boolean)
+    : [];
+  const primaryCustom = customList[0] || '';
+  if (next.subdomain) {
+    await refreshNoCodeSubdomainRegistry(env, {
+      hostname: next.subdomain,
+      brandCode: next.brand_unique_code,
+      status: nextStatus,
+      siteUrl: next.site_url || `https://${next.subdomain}`,
+      clientWorkerUrl: resolvedWorkerUrl,
+      siteType: next.site_type || '',
+      siteName: design?.siteName || '',
+      customDomain: primaryCustom,
+    }).catch(() => {});
+  }
+  if (resolvedWorkerUrl && customList.length > 0) {
+    await Promise.all(customList.map((customHost) => upsertServiceHost(env, {
+      hostname: customHost,
+      brandCode: next.brand_unique_code,
+      status: nextStatus,
+      siteUrl: `https://${customHost}`,
+      mode: 'nocode',
+      siteMode: 'nocode',
+      subdomain: next.subdomain || '',
+      customDomain: customHost,
+      workerName: next.worker_name || '',
+      clientWorkerUrl: resolvedWorkerUrl,
+    }).catch(() => {})));
+  }
   return next;
 }
 

@@ -94,6 +94,7 @@ const RESERVED_PLATFORM_SUBDOMAINS = new Set([
   'web-ai',
 ]);
 const PASSTHROUGH_LOOP_HEADER = 'x-social-agent-gw-passthrough';
+const GATEWAY_HOP_HEADER = 'x-sa-gw-hop';
 
 export function motherHosts(env = {}) {
   const hosts = new Set(DEFAULT_MOTHER_HOSTS);
@@ -444,42 +445,76 @@ async function proxyOriginOnly(request, record, url) {
 // The runtime renders the storefront and owns its own tracking; the gateway
 // forwards Host + brand code cleanly without DB queries.
 async function serveNoCodeSite(request, env, ctx, record, url) {
-  const target = String(record.clientWorkerUrl || '').trim();
-  if (!target) {
+  const motherApex = normalizeHostname(env?.MOTHER_HOST || 'socialagent.site') || 'socialagent.site';
+  const mothers = motherHosts(env);
+  const currentHostVariants = new Set(hostLookupCandidates(url.hostname));
+  const rawTarget = String(record.clientWorkerUrl || '').trim();
+  const rawSubdomain = normalizeHostname(record.subdomain || '');
+
+  let targetUrl = null;
+  let usingSubdomainFallback = false;
+
+  if (rawTarget) {
+    let parsedTarget;
+    try {
+      parsedTarget = new URL(rawTarget);
+    } catch {
+      return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
+    }
+    if (parsedTarget.protocol !== 'https:' && parsedTarget.protocol !== 'http:') {
+      return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
+    }
+    if (parsedTarget.username || parsedTarget.password || isPrivateOrReservedHost(parsedTarget.hostname)) {
+      return unavailablePage(502);
+    }
+    const targetHost = normalizeHostname(parsedTarget.hostname);
+    const blockedHosts = new Set([
+      ...currentHostVariants,
+      ...hostLookupCandidates(rawSubdomain),
+      ...mothers,
+      `cname.${motherApex}`,
+      'cname.socialagent.site',
+    ]);
+    if (!targetHost || blockedHosts.has(targetHost)) {
+      return unavailablePage(
+        502,
+        'Website Temporarily Unavailable',
+        'This website is temporarily unavailable due to a routing configuration issue. Please contact Social Agent support.',
+      );
+    }
+    targetUrl = parsedTarget;
+  } else if (
+    rawSubdomain
+    && request.headers.get(GATEWAY_HOP_HEADER) !== '1'
+    && !currentHostVariants.has(rawSubdomain)
+    && !mothers.has(rawSubdomain)
+    && !isReservedPlatformHost(rawSubdomain, env)
+    && !isPrivateOrReservedHost(rawSubdomain)
+    && rawSubdomain !== `cname.${motherApex}`
+    && rawSubdomain !== 'cname.socialagent.site'
+  ) {
+    // Fallback: tenant No-Code subdomains carry their own direct zone route to the
+    // brand's Client Worker (so they do not hit gatewayworker). Loop guard x-sa-gw-hop
+    // guarantees zero recursion if a route is ever misconfigured.
+    try {
+      targetUrl = new URL(`https://${rawSubdomain}`);
+      usingSubdomainFallback = true;
+    } catch {
+      targetUrl = null;
+    }
+  }
+
+  if (!targetUrl) {
+    if (request.headers.get(GATEWAY_HOP_HEADER) === '1') {
+      return unavailablePage(502);
+    }
     return errorPage(
       502,
       'No-Code Site Not Configured',
       'This website is still being set up. Please try again shortly or contact Social Agent support.',
     );
   }
-  let targetUrl;
-  try {
-    targetUrl = new URL(target);
-  } catch {
-    return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
-  }
-  if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
-    return unavailablePage(502, 'No-Code Site Not Configured', 'This website is still being set up. Please contact Social Agent support.');
-  }
-  if (targetUrl.username || targetUrl.password || isPrivateOrReservedHost(targetUrl.hostname)) {
-    return unavailablePage(502);
-  }
-  const targetHost = normalizeHostname(targetUrl.hostname);
-  const motherApex = normalizeHostname(env?.MOTHER_HOST || 'socialagent.site') || 'socialagent.site';
-  const blockedHosts = new Set([
-    ...hostLookupCandidates(url.hostname),
-    ...hostLookupCandidates(record.subdomain || ''),
-    ...motherHosts(env),
-    `cname.${motherApex}`,
-    'cname.socialagent.site',
-  ]);
-  if (!targetHost || blockedHosts.has(targetHost)) {
-    return unavailablePage(
-      502,
-      'Website Temporarily Unavailable',
-      'This website is temporarily unavailable due to a routing configuration issue. Please contact Social Agent support.',
-    );
-  }
+
   targetUrl.pathname = url.pathname;
   targetUrl.search = url.search;
 
@@ -492,6 +527,9 @@ async function serveNoCodeSite(request, env, ctx, record, url) {
     headers.set('x-forwarded-proto', 'https');
   }
   headers.set('x-social-agent-gateway', '1');
+  if (usingSubdomainFallback) {
+    headers.set(GATEWAY_HOP_HEADER, '1');
+  }
   if (record.brandUniqueCode) headers.set('x-brand-code', record.brandUniqueCode);
 
   const init = { method: request.method, headers, redirect: 'manual' };
@@ -649,6 +687,9 @@ export async function handleMotherRequest(request, env = {}, url = new URL(reque
 }
 
 export async function handleCustomRequest(request, env = {}, ctx = {}, url = new URL(request.url)) {
+  if (request.headers.get(GATEWAY_HOP_HEADER) === '1') {
+    return unavailablePage(502);
+  }
   const record = await readServiceHost(env, url.hostname);
   if (!record) return serviceSuspendedPage(503);
   if (record.status === 'off') return serviceSuspendedPage(403);

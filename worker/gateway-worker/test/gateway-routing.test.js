@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { classifyHost, handleRequest, isNoStorePath, motherHosts, pagesOriginFor } from '../src/index.js';
 import { diagnoseServiceHost, pickOriginUrl, readServiceHost, resetHostCache } from '../src/registry.js';
 import { buildTrackerTag, TRACKER_PATH, TRACKER_SCRIPT_PATH } from '../src/tracker.js';
@@ -1153,3 +1154,116 @@ test('stale custom-domain record with empty client_worker_url still falls back t
   assert.doesNotMatch(JSON.stringify(diag), /should-never-appear/);
 });
 
+test('rsgedu.online exact live 10-key state (no client_worker_url) serves RSG SHOP via POOL_KV or subdomain fallback with zero loops', async () => {
+  const baseServiceRecords = {
+    'rsgedu.online': { hostname: 'rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'www.rsgedu.online': { hostname: 'www.rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'host:rsgedu.online': { hostname: 'rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'host:www.rsgedu.online': { hostname: 'www.rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'section:site:hostname:rsgedu.online': { hostname: 'rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'section:site:hostname:www.rsgedu.online': { hostname: 'www.rsgedu.online', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+    'rsg.socialagent.site': { hostname: 'rsg.socialagent.site', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site' },
+    'section:site:subdomain:rsg.socialagent.site': { hostname: 'rsg.socialagent.site', brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site' },
+    'section:site:brand:2-000002': { brand_unique_code: '2-000002', status: 'on', mode: 'nocode', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+  };
+  const baseBrandRecords = {
+    'brand:2-000002': { brand_unique_code: '2-000002', site_name: 'RSG SHOP', subdomain: 'rsg.socialagent.site', custom_domain: 'rsgedu.online' },
+  };
+
+  // Sub-case A: NC_POOL_STATE_KV bound and carries client_worker_url.
+  resetHostCache();
+  const poolEnv = makeEnv({ kvRecords: baseServiceRecords }).env;
+  poolEnv.BRAND_KV = makeKv(baseBrandRecords);
+  poolEnv.NC_POOL_STATE_KV = makeKv({
+    'nc:pool:site:2-000002': {
+      brand_unique_code: '2-000002',
+      subdomain: 'rsg.socialagent.site',
+      worker_name: 'nc-2-000002',
+      client_worker_url: 'https://nc-2-000002.socialagent-pool.workers.dev',
+      custom_domains: ['rsgedu.online'],
+      status: 'on',
+    },
+  });
+  let fetcher = stubFetch(async () => new Response('<html><body>RSG SHOP POOL</body></html>', {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const res = await handleRequest(new Request('https://rsgedu.online/'), poolEnv, makeCtx());
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /RSG SHOP POOL/);
+    assert.equal(new URL(fetcher.calls[0].url).origin, 'https://nc-2-000002.socialagent-pool.workers.dev');
+    assert.equal(fetcher.calls[0].headers.get('x-forwarded-host'), 'rsgedu.online');
+  } finally {
+    fetcher.restore();
+  }
+  const poolDiag = await diagnoseServiceHost(poolEnv, 'rsgedu.online');
+  assert.equal(poolDiag.has_pool_kv_binding, true);
+  assert.equal(poolDiag.has_client_worker_url, true);
+  assert.equal(poolDiag.target_ready, true);
+  assert.equal(poolDiag.resolved_via, 'brand:POOL_KV:nc:pool:site:2-000002');
+  assert.ok(poolDiag.found_keys.includes('POOL_KV:nc:pool:site:2-000002'));
+  assert.ok(poolDiag.record_field_names.includes('client_worker_url'));
+  assert.ok(poolDiag.record_field_names.includes('brand_unique_code'));
+
+  // Sub-case B: NO client_worker_url in ANY KV store (exact live screenshot state).
+  resetHostCache();
+  const emptyUrlEnv = makeEnv({ kvRecords: baseServiceRecords }).env;
+  emptyUrlEnv.BRAND_KV = makeKv(baseBrandRecords);
+  emptyUrlEnv.NC_POOL_STATE_KV = makeKv({
+    'nc:pool:site:2-000002': {
+      brand_unique_code: '2-000002',
+      subdomain: 'rsg.socialagent.site',
+      worker_name: 'nc-2-000002',
+      status: 'on',
+    },
+  });
+  fetcher = stubFetch(async () => new Response('<html><body>RSG SHOP SUBDOMAIN</body></html>', {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const res = await handleRequest(new Request('https://rsgedu.online/courses?ref=1'), emptyUrlEnv, makeCtx());
+    assert.equal(res.status, 200);
+    const body = await res.text();
+    assert.match(body, /RSG SHOP SUBDOMAIN/);
+    assert.doesNotMatch(body, /No-Code Site Not Configured/);
+    assert.equal(fetcher.calls.length, 1);
+    const sent = fetcher.calls[0];
+    assert.equal(new URL(sent.url).origin, 'https://rsg.socialagent.site');
+    assert.equal(new URL(sent.url).pathname, '/courses');
+    assert.equal(new URL(sent.url).search, '?ref=1');
+    assert.equal(sent.headers.get('x-forwarded-host'), 'rsgedu.online');
+    assert.equal(sent.headers.get('x-social-agent-gateway'), '1');
+    assert.equal(sent.headers.get('x-sa-gw-hop'), '1');
+    assert.equal(sent.headers.get('x-brand-code'), '2-000002');
+
+    // Sub-case C: Loop guard immediately blocks recursive hop back into gatewayworker.
+    const looped = await handleRequest(new Request('https://rsg.socialagent.site/courses', {
+      headers: { 'x-sa-gw-hop': '1' },
+    }), emptyUrlEnv, makeCtx());
+    assert.equal(looped.status, 502);
+    assert.equal(fetcher.calls.length, 1);
+  } finally {
+    fetcher.restore();
+  }
+  const fallbackDiag = await diagnoseServiceHost(emptyUrlEnv, 'rsgedu.online');
+  assert.equal(fallbackDiag.has_client_worker_url, false);
+  assert.equal(fallbackDiag.has_fallback_subdomain, true);
+  assert.equal(fallbackDiag.target_ready, true);
+  assert.equal(fallbackDiag.resolved_via, 'subdomain_route_fallback:rsg.socialagent.site');
+  assert.equal(fallbackDiag.has_pool_kv_binding, true);
+  assert.ok(fallbackDiag.found_keys.includes('BRAND_KV:brand:2-000002'));
+  assert.ok(fallbackDiag.found_keys.includes('POOL_KV:nc:pool:site:2-000002'));
+  assert.ok(fallbackDiag.record_field_names.includes('subdomain'));
+  assert.ok(fallbackDiag.record_field_names.includes('worker_name'));
+
+  // Ensure both gatewayworker and accessmaintainworker bind the existing NC_POOL_STATE_KV ID.
+  const gwToml = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  const accessToml = readFileSync(new URL('../../accessmaintainworker/wrangler.toml', import.meta.url), 'utf8');
+  const middleToml = readFileSync(new URL('../../middle-worker/wrangler.toml', import.meta.url), 'utf8');
+  const poolIdMatch = middleToml.match(/binding\s*=\s*"NC_POOL_STATE_KV"[\s\S]*?id\s*=\s*"([^"]+)"/);
+  assert.ok(poolIdMatch && poolIdMatch[1]);
+  assert.match(gwToml, new RegExp(`binding\\s*=\\s*"NC_POOL_STATE_KV"[\\s\\S]*?id\\s*=\\s*"${poolIdMatch[1]}"`));
+  assert.match(accessToml, new RegExp(`binding\\s*=\\s*"NC_POOL_STATE_KV"[\\s\\S]*?id\\s*=\\s*"${poolIdMatch[1]}"`));
+});

@@ -2547,15 +2547,15 @@ export default function SuperAdminPanel() {
             )}
             {diagResult && (
               <div className="rounded-lg border border-cyan-500/30 bg-slate-950 p-3 space-y-2.5 text-xs">
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
                     <p className="text-slate-400">Host</p>
                     <p className="mt-0.5 font-mono font-bold text-white break-all">{diagResult.host || diagResult.hostname || '—'}</p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
                     <p className="text-slate-400">Target Configured</p>
-                    <p className={`mt-0.5 font-bold ${diagResult.has_client_worker_url ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {diagResult.has_client_worker_url ? 'Yes' : 'No'}
+                    <p className={`mt-0.5 font-bold ${diagResult.has_client_worker_url ? 'text-emerald-300' : (diagResult.has_fallback_subdomain ? 'text-amber-300' : 'text-rose-300')}`}>
+                      {diagResult.has_client_worker_url ? 'Yes' : (diagResult.has_fallback_subdomain ? 'Via Subdomain' : 'No')}
                     </p>
                   </div>
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
@@ -2565,6 +2565,12 @@ export default function SuperAdminPanel() {
                   <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
                     <p className="text-slate-400">Subdomain</p>
                     <p className="mt-0.5 font-mono font-bold text-white break-all">{diagResult.matched_subdomain || diagResult.subdomain || '—'}</p>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5">
+                    <p className="text-slate-400">Site Pool Store</p>
+                    <p className={`mt-0.5 font-bold ${diagResult.has_pool_kv_binding ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {diagResult.has_pool_kv_binding ? 'Connected' : 'Missing'}
+                    </p>
                   </div>
                 </div>
                 <p className="text-slate-300">
