@@ -496,6 +496,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [showFullPost, setShowFullPost] = useState(false);
   const [showAsLanding, setShowAsLanding] = useState(false);
   const [isCustomPage, setIsCustomPage] = useState(false);
+  const [isEditingPage, setIsEditingPage] = useState(false);
   const [postStatus, setPostStatus] = useState<'published' | 'draft'>('published');
   const [showOnHome, setShowOnHome] = useState(true);
   const [showViews, setShowViews] = useState(true);
@@ -612,7 +613,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         'ডেসক্রিপশন: অরিজিনাল T500 ওয়াটারপ্রুফ স্মার্ট ওয়াচ কিনুন আকর্ষণীয় অফারে। ৭ দিনের রিপ্লেসমেন্ট এবং দ্রুত ক্যাশ অন ডেলিভারি!',
         'কি-ওয়ার্ডস: smart watch price bd, t500 watch, waterproof smartwatch'
       ],
-      tips: 'পোস্ট হিডেন বা কাস্টম পেজ রাখলে গুগল কখনোই তা ইনডেক্স করবে না। পাবলিকলি র‍্যাঙ্ক করাতে চাইলে নিশ্চিত করুন "Make this a Custom Hidden Page" টিক চিহ্নটি আনচেক করা আছে।'
+      tips: 'পাবলিক পোস্টগুলো স্বয়ংক্রিয়ভাবে গুগলে ইনডেক্স হয়। কেবলমাত্র প্রাইভেট/লিংক-অনলি কাস্টম পেজগুলো সার্চ ইঞ্জিনে দেখানো হয় না।'
     },
     seoTitle: {
       title: 'গুগল সার্চ টাইটেল (SEO Title) গাইডলাইন',
@@ -1439,6 +1440,7 @@ ${defaultHomeContent}`
     setShowThumbnail(true);
     setShowFullPost(false);
     setShowAsLanding(false);
+    setIsEditingPage(isPage);
     setIsCustomPage(isPage);
     setPostStatus('published');
     setShowOnHome(!isPage);
@@ -1542,7 +1544,9 @@ Write comprehensive lecture notes, problem sets, and key insights here.
     setPostCategory(p.category_id);
     setPostThumbnail(p.thumbnail);
     setPostContent(p.content);
-    setIsCustomPage(p.is_custom_page ?? false);
+    const editingAsPage = Boolean(p.is_custom_page) || activeTab === 'pages';
+    setIsEditingPage(editingAsPage);
+    setIsCustomPage(editingAsPage ? Boolean((p as any).is_hidden ?? p.is_custom_page ?? true) : false);
     setPostStatus(p.status === 'draft' ? 'draft' : 'published');
     setShowOnHome(p.show_on_home !== false);
     setShowViews(p.show_views !== false);
@@ -1776,8 +1780,8 @@ ${effectiveContent}`
       .filter(Boolean);
 
     // Validate category exists in categories array or set to null
-    const validCategory = categories.find((c) => c.id === postCategory)?.id 
-      || (!isCustomPage && categories.length > 0 ? categories[0].id : null);
+    const validCategory = categories.find((c) => c.id === postCategory)?.id
+      || (!isEditingPage && categories.length > 0 ? categories[0].id : null);
 
     const cleanTitle = (!postTitle || ['untitled', 'untitled post'].includes(postTitle.trim().toLowerCase())) ? '' : postTitle.trim();
 
@@ -1793,7 +1797,7 @@ ${effectiveContent}`
       views_count: editingPost?.views_count || 1,
       format_type: isLiveCode ? 'code' : 'standard',
       code_language: isLiveCode ? (codeLanguage || 'live_html') : undefined,
-      is_custom_page: isCustomPage,
+      is_custom_page: isEditingPage,
       product_type: effectiveProductType,
       product_category_tag: isPhysicalFlow ? productCategoryTag : undefined,
       payment_mode: isPhysicalFlow ? paymentMode : 'full_advance',
@@ -1856,7 +1860,7 @@ ${effectiveContent}`
       seo_title: seoTitle.trim(),
       seo_description: effectiveSummary,
       seo_keywords: tagsArray,
-      is_hidden: isCustomPage,
+      is_hidden: isEditingPage ? isCustomPage : false,
       status: postStatus,
       show_on_home: showOnHome,
       show_views: showViews,
@@ -1939,7 +1943,8 @@ ${effectiveContent}`
             seoDescription: effectiveSummary,
             seoKeywords: tagsArray,
             og_image: newOrUpdatedPost.thumbnail,
-            isHidden: isCustomPage,
+            isHidden: isEditingPage ? isCustomPage : false,
+            is_custom_page: isEditingPage,
             status: postStatus,
             show_on_home: showOnHome,
             show_views: showViews,
@@ -2043,7 +2048,8 @@ ${effectiveContent}`
             price: Number(post.price) || 0,
             thumb_url: post.thumbnail,
             product_type: post.product_type || 'digital',
-            isHidden: Boolean((post as any).is_hidden || post.is_custom_page),
+            isHidden: Boolean(post.is_custom_page && (post as any).is_hidden !== false),
+            is_custom_page: Boolean(post.is_custom_page),
             status: nextStatus,
             show_on_home: nextShowOnHome,
             course_id: post.course_id || undefined,
@@ -3981,13 +3987,15 @@ ${effectiveContent}`
                         <span className="text-[10px] text-slate-400">ছোট ৩-কলামের কার্ডে বন্দি না হয়ে সরাসরি পুরো পেজ জুড়ে লাইভ কোড বা কন্টেন্ট সেন্টারে বড় আকারে প্রদর্শিত হবে।</span>
                       </div>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer sm:col-span-2 mt-1 p-2 bg-indigo-500/10 rounded-lg border border-indigo-500/20">
-                      <input type="checkbox" checked={isCustomPage} onChange={(e) => setIsCustomPage(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
-                      <div>
-                        <span className="text-xs font-bold text-indigo-300 block">Make this a Custom Hidden Page</span>
-                        <span className="text-[10px] text-slate-400">If checked, this post will NOT show on the website. It can only be accessed directly via its link.</span>
-                      </div>
-                    </label>
+                    {isEditingPage && (
+                      <label className="flex items-center gap-2 cursor-pointer sm:col-span-2 mt-1 p-2 bg-indigo-500/10 rounded-lg border border-indigo-500/20">
+                        <input type="checkbox" checked={isCustomPage} onChange={(e) => setIsCustomPage(e.target.checked)} className="text-indigo-500 bg-slate-900 border-slate-700 rounded" />
+                        <div>
+                          <span className="text-xs font-bold text-indigo-300 block">Hidden / Link-Only Page (Private)</span>
+                          <span className="text-[10px] text-slate-400">If checked, this page will NOT show on the website feed or search engines. It can only be accessed directly via its link.</span>
+                        </div>
+                      </label>
+                    )}
                   </div>
                 </div>
               )}
@@ -4003,7 +4011,7 @@ ${effectiveContent}`
                 <div className="flex items-center gap-2 flex-wrap">
                   <Sparkles className="w-4 h-4 text-blue-400 shrink-0" />
                   <span className="text-sm font-bold text-slate-200">SEO &amp; Google Search Preview</span>
-                  {isCustomPage ? (
+                  {isEditingPage && isCustomPage ? (
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
                       No-Index (Hidden Page)
                     </span>
@@ -4018,7 +4026,7 @@ ${effectiveContent}`
 
               {showSeoPanel && (
                 <div className="p-4 border-t border-slate-700/50 bg-slate-900/60">
-                  {isCustomPage ? (
+                  {isEditingPage && isCustomPage ? (
                     <div className="p-4 rounded-xl bg-slate-900/90 border border-amber-500/30 text-amber-300">
                       <div className="flex items-start gap-3">
                         <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 shrink-0">
@@ -4027,10 +4035,10 @@ ${effectiveContent}`
                         <div>
                           <h4 className="text-sm font-bold text-amber-200">🔒 কাস্টম হিডেন পেজ (Auto No-Index সক্রিয়)</h4>
                           <p className="text-xs text-slate-300 mt-1 leading-relaxed">
-                            এই পোস্টটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের Social Agent Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
+                            এই পেজটি একটি গোপন বা কাস্টম পেজ হিসেবে চিহ্নিত। এটি ওয়েবসাইটের পাবলিক ফিডে থাকবে না এবং আমাদের Social Agent Server SEO Engine স্বয়ংক্রিয়ভাবে <code className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-[11px]">&lt;meta name="robots" content="noindex, nofollow" /&gt;</code> ট্যাগ যুক্ত করে দেবে। ফলে কোনো সার্চ ইঞ্জিন (Google, Bing) এটি ইনডেক্স বা পাবলিক সার্চে আনবে না।
                           </p>
                           <p className="text-[11px] text-slate-400 mt-1.5">
-                            💡 আপনি যদি এটিকে গুগলে র‍্যাঙ্ক করাতে চান এবং সার্চে প্রদর্শন করতে চান, তবে ওপরের ডিসপ্লে সেটিংস থেকে <strong>"Make this a Custom Hidden Page"</strong> অপশনটির টিক তুলে দিন।
+                            💡 আপনি যদি এটিকে গুগলে র‍্যাঙ্ক করাতে চান এবং সার্চে প্রদর্শন করতে চান, তবে ওপরের ডিসপ্লে সেটিংস থেকে <strong>"Hidden / Link-Only Page (Private)"</strong> অপশনটির টিক তুলে দিন।
                           </p>
                         </div>
                       </div>

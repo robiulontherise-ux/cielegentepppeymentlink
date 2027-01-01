@@ -1521,7 +1521,7 @@ export function normalizePostStatus(value, fallback = 'published') {
 
 export function filterPublicPosts(list) {
   return (Array.isArray(list) ? list : []).filter(
-    (item) => item && item.isHidden !== true && normalizePostStatus(item.status) !== 'draft' && item.show_on_home !== false,
+    (item) => item && !(item.isHidden === true && item.is_custom_page !== false) && normalizePostStatus(item.status) !== 'draft' && item.show_on_home !== false,
   );
 }
 
@@ -3488,6 +3488,12 @@ async function requireOwnedSite(request, env) {
   return { auth, site, brandCode };
 }
 
+export async function handleAdminSession(request, env) {
+  const check = await requireOwnedSite(request, env);
+  if (check.error) return check.error;
+  return json({ ok: true, owner: true }, 200, request, env);
+}
+
 async function saveDesignAndRedeploy(request, env, check, design) {
   try {
     const saved = await redeploySite(env, check.site, design, check.site.status);
@@ -3621,8 +3627,11 @@ function parsePostFields(body, existing, siteType = '') {
   const productCategory = ['ecommerce', 'edtech'].includes(categoryInput)
     ? categoryInput
     : (normalizeSiteType(siteType) || DEFAULT_SITE_TYPE);
+  const hasExplicitCustomPage = body.is_custom_page !== undefined ? body.is_custom_page : base.is_custom_page;
+  const isCustomPageFlag = hasExplicitCustomPage === true || hasExplicitCustomPage === 'true' || hasExplicitCustomPage === 1 || hasExplicitCustomPage === '1';
   const hiddenInput = body.isHidden !== undefined ? body.isHidden : base.isHidden;
-  const isHidden = hiddenInput === true || hiddenInput === 'true' || hiddenInput === 1 || hiddenInput === '1';
+  const rawIsHidden = hiddenInput === true || hiddenInput === 'true' || hiddenInput === 1 || hiddenInput === '1';
+  const isHidden = hasExplicitCustomPage === false ? false : rawIsHidden;
   // Inventory: -1 means "unlimited". `stock_auto_decrement` / `stock_block_when_zero`
   // are the automation flags consumed by /api/nc/v1/internal/inventory/order-paid.
   const stockInput = body.stock !== undefined ? body.stock : base.stock;
@@ -3732,6 +3741,7 @@ function parsePostFields(body, existing, siteType = '') {
     variants: variantCfg.variants,
     customer_fields: variantCfg.customer_fields,
     isHidden,
+    ...(hasExplicitCustomPage !== undefined ? { is_custom_page: isCustomPageFlag } : {}),
     status: normalizePostStatus(body.status !== undefined ? body.status : base.status, 'published'),
     show_on_home: body.show_on_home !== undefined
       ? !(body.show_on_home === false || body.show_on_home === 'false' || body.show_on_home === 0 || body.show_on_home === '0')
@@ -7051,7 +7061,9 @@ export async function handleAccountCourses(request, env) {
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  const isOwner = site.owner_email === auth.email;
+  const ownerEmail = String(site.owner_email || '').trim().toLowerCase();
+  const authEmail = String(auth.email || '').trim().toLowerCase();
+  const isOwner = ownerEmail !== '' && ownerEmail === authEmail;
   const ids = await readBrandKv(env, courseKeys.index(brandCode), []);
   const list = Array.isArray(ids) ? ids : [];
   const courses = [];
@@ -7061,13 +7073,13 @@ export async function handleAccountCourses(request, env) {
     const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
     if (!course) continue;
     const courseState = normalizeCourseState(course.state, 'active');
-    const email = String(auth.email || '').trim().toLowerCase();
+    const email = authEmail;
     const revoked = Array.isArray(course.revoked_access) ? course.revoked_access : [];
     if (!isOwner && revoked.includes(email)) continue;
     if (!isOwner) {
       const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
       if (!kvGrant || kvGrant.status !== 'active') {
-        const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
+        const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status').catch(() => null);
         const entry = access?.data?.access || null;
         if (!access || !access.ok || !entry || entry.status !== 'active') continue;
       }
@@ -7574,8 +7586,9 @@ export async function handleAccountResults(request, env) {
   if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ message: 'Site not found.' }, 404, request, env);
-  const isOwner = site.owner_email === auth.email;
+  const ownerEmail = String(site.owner_email || '').trim().toLowerCase();
   const studentId = String(auth.email || '').trim().toLowerCase();
+  const isOwner = ownerEmail !== '' && ownerEmail === studentId;
   const ids = await readBrandKv(env, courseKeys.index(brandCode), []);
   const results = [];
   for (const rawId of (Array.isArray(ids) ? ids : []).slice(0, 100)) {
@@ -7592,8 +7605,8 @@ export async function handleAccountResults(request, env) {
     const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(brandCode, courseId), null));
     for (const exam of doc.groups) {
       if (!isOwner && exam.status === 'draft') continue;
-      const storedRows = await readExamResults(env, { brand: brandCode, courseId, examId: exam.id });
-      const mine = storedRows
+      const storedRows = await readExamResults(env, { brand: brandCode, courseId, examId: exam.id }).catch(() => []);
+      const mine = (Array.isArray(storedRows) ? storedRows : [])
         .filter((row) => String(row?.student_id || '').toLowerCase() === studentId)
         .sort((a, b) => String(b?.submitted_at || '').localeCompare(String(a?.submitted_at || '')));
       const latest = mine[0] || null;
@@ -7879,6 +7892,7 @@ export default {
       }
 
       // E. Admin panel updates (JWT + ownership)
+      if (method === 'GET' && pathname === '/api/nc/v1/admin/session') return await handleAdminSession(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/design') return await handleAdminUpdateDesign(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/categories') return await handleAdminSaveCategories(request, env);
       if (method === 'POST' && pathname === '/api/nc/v1/admin/social') return await handleAdminSaveSocial(request, env);

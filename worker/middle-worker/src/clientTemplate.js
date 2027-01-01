@@ -507,20 +507,20 @@ function accountButtons(env) {
 // Display-only JWT payload reader for the header menu label and Admin Panel visibility.
 // Never used for authorization — every protected API re-verifies the JWT on the Middle Worker.
 function decodeSessionInfo(token) {
-  const empty = { label: '', isAdminEligible: false };
+  const empty = { label: '', isAdminEligible: false, isOwner: false };
   if (!token) return empty;
   let raw = String(token);
   try { raw = decodeURIComponent(raw); } catch (e) { /* keep raw */ }
   const parts = raw.split('.');
   if (parts.length !== 3) {
-    return { label: 'My Account', isAdminEligible: true };
+    return { label: 'My Account', isAdminEligible: false, isOwner: false };
   }
   try {
     const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const pad = b64.length % 4 ? '='.repeat(4 - (b64.length % 4)) : '';
     const payload = JSON.parse(atob(b64 + pad));
     if (!payload || typeof payload !== 'object') {
-      return { label: 'My Account', isAdminEligible: true };
+      return { label: 'My Account', isAdminEligible: false, isOwner: false };
     }
     const name = typeof payload.telegram_name === 'string' ? payload.telegram_name.trim() : '';
     const email = typeof payload.email === 'string'
@@ -528,12 +528,10 @@ function decodeSessionInfo(token) {
       : (typeof payload.sub === 'string' ? payload.sub.trim() : '');
     const isSyntheticTg = email.indexOf('telegram-') === 0 && email.indexOf('@users.invalid') > 0;
     const label = name || (!isSyntheticTg ? email : 'Telegram Account') || 'My Account';
-    const role = typeof payload.role === 'string' ? payload.role.trim().toLowerCase() : '';
-    const isTgOnly = payload.auth_provider === 'telegram' || isSyntheticTg;
-    const isAdminEligible = role !== 'customer' && role !== 'student' && !isTgOnly;
-    return { label: label.slice(0, 64), isAdminEligible: isAdminEligible };
+    // Never grant admin visibility from client-decoded JWT claims alone; server verifies ownership.
+    return { label: label.slice(0, 64), isAdminEligible: false, isOwner: false };
   } catch (e) {
-    return { label: 'My Account', isAdminEligible: true };
+    return { label: 'My Account', isAdminEligible: false, isOwner: false };
   }
 }
 
@@ -1197,7 +1195,7 @@ function sortPosts(posts) {
 function publicPosts(posts) {
   return sortPosts(posts).filter((post) => (
     post
-    && post.isHidden !== true
+    && !(post.isHidden === true && post.is_custom_page !== false)
     && String(post.status || 'published').toLowerCase() !== 'draft'
     && post.show_on_home !== false
   ));
@@ -1518,9 +1516,9 @@ function renderLayout(options) {
 
   const safeLoginHref = String(loginHref || '');
   const signupHref = safeLoginHref + (safeLoginHref.indexOf('?') >= 0 ? '&' : '?') + 'tab=signup';
-  const info = options.userInfo || { label: 'My Account', isAdminEligible: activeUser };
+  const info = options.userInfo || { label: 'My Account', isAdminEligible: false, isOwner: false };
   const userLabel = String(info.label || 'My Account').slice(0, 64);
-  const showAdminInMenu = Boolean(info.isAdminEligible);
+  const showAdminInMenu = Boolean(info.isOwner === true);
   const menuButtons = ACCOUNT_BUTTONS[siteType] || ACCOUNT_BUTTONS.ecommerce;
   const menuLinksHtml = menuButtons.map((button) => (
     '<a class="acct-menu-item" role="menuitem" href="' + button.href + '">' + escHtml(button.label) + '</a>'
@@ -2819,16 +2817,16 @@ function renderAccountPage(options) {
 }
 
 const ACCOUNT_PLACEHOLDERS = {
-  '/account/orders': 'Your orders will appear here.',
-  '/account/wishlist': 'Products you saved for later.',
-  '/account/access': 'Active course / product access will appear here.',
+  '/account/orders': 'No orders yet.',
+  '/account/wishlist': 'No saved items yet.',
+  '/account/access': 'No access yet. Active course or product access will appear here.',
 };
 
 function renderWishlistPage(options) {
   const items = Array.isArray(options.items) ? options.items : [];
   let body = '';
   if (!items.length) {
-    body = '<div class="empty">Your wishlist is empty. Save products with the heart button to revisit or buy them anytime.</div>';
+    body = '<div class="empty">No saved items yet.</div>';
   } else {
     body = '<div class="wishlist-grid" id="sa-wishlist-grid">' + items.map((it) => {
       const slug = String((it && it.slug) || '').trim().toLowerCase();
@@ -2856,7 +2854,7 @@ function renderWishlistPage(options) {
     + '.then(function(r){if(!r.ok)throw new Error("err");'
     + 'var card=document.querySelector("[data-wl-card=\\""+slug+"\\"]");if(card)card.remove();'
     + 'var grid=document.getElementById("sa-wishlist-grid");'
-    + 'if(grid&&!grid.children.length){grid.outerHTML="<div class=\\"empty\\">Your wishlist is empty. Save products with the heart button to revisit or buy them anytime.</div>";}'
+    + 'if(grid&&!grid.children.length){grid.outerHTML="<div class=\\"empty\\">No saved items yet.</div>";}'
     + '}).catch(function(){btn.disabled=false;});'
     + '});});})();</script>';
   }
@@ -2878,7 +2876,7 @@ function renderAccountHome(design, loginHref, siteType, userInfo, hostname, orig
     '<a class="panel" href="' + button.href + '"><h2>' + escHtml(button.label) + '</h2>'
     + '<p class="muted">' + escHtml(ACCOUNT_PLACEHOLDERS[button.href] || 'Open ' + button.label) + '</p></a>'
   )).join('');
-  const showAdmin = !userInfo || userInfo.isAdminEligible !== false;
+  const showAdmin = Boolean(userInfo && userInfo.isOwner === true);
   return renderAccountPage({
     design: design,
     loginHref: loginHref,
@@ -2889,7 +2887,7 @@ function renderAccountHome(design, loginHref, siteType, userInfo, hostname, orig
     title: 'My Account',
     activePath: '/account',
     body: '<div class="grid2">' + cards + '</div>'
-      + (showAdmin ? '<p class="hint" style="margin-top:18px"><a class="btn-ghost btn-sm" href="/admin">Admin Panel</a></p>' : ''),
+      + (showAdmin ? '<p class="hint" style="margin-top:18px"><a class="btn-ghost btn-sm" href="/admin">Open Admin Panel</a></p>' : ''),
   });
 }
 
@@ -2913,19 +2911,23 @@ function courseStateView(options) {
 
 function renderMyCoursesPage(options) {
   const design = options.design;
-  const body = '<section class="hero"><h1>My Courses</h1>'
+  const initialTab = (options && ['recorded', 'live', 'exams', 'archive'].indexOf(options.initialTab) >= 0) ? options.initialTab : 'recorded';
+  const activePath = (options && options.activePath) || (initialTab === 'exams' ? '/account/exams' : '/account/courses');
+  const pageTitle = initialTab === 'exams' ? 'Exams' : (initialTab === 'live' ? 'Live Classes' : 'My Courses');
+  const btnCls = function (tab) { return tab === initialTab ? 'btn-primary' : 'btn-ghost'; };
+  const body = '<section class="hero"><h1>' + escHtml(pageTitle) + '</h1>'
     + '<p>Recorded classes, live classes, exams and your archive — all in one place.</p></section>'
-    + renderAccountNav(options.siteType, '/account/courses')
+    + renderAccountNav(options.siteType, activePath)
     + '<div class="panel"><div class="row" role="tablist" aria-label="My Courses tabs">'
-    + '<button type="button" class="btn-primary" data-courses-tab="recorded">Recorded Classes</button>'
-    + '<button type="button" class="btn-ghost" data-courses-tab="live">Live Classes</button>'
-    + '<button type="button" class="btn-ghost" data-courses-tab="exams">Exams</button>'
-    + '<button type="button" class="btn-ghost" data-courses-tab="archive">Archive</button>'
-    + '</div><div id="coursesMsg" class="hint">Loading your courses...</div>'
+    + '<button type="button" class="' + btnCls('recorded') + '" data-courses-tab="recorded">Recorded Classes</button>'
+    + '<button type="button" class="' + btnCls('live') + '" data-courses-tab="live">Live Classes</button>'
+    + '<button type="button" class="' + btnCls('exams') + '" data-courses-tab="exams">Exams</button>'
+    + '<button type="button" class="' + btnCls('archive') + '" data-courses-tab="archive">Archive</button>'
+    + '</div><div id="coursesMsg" class="hint">Loading...</div>'
     + '<div id="coursesList"></div></div>'
-    + buildMyCoursesScript();
+    + buildMyCoursesScript(initialTab);
   return renderLayout({
-    title: withSiteTitle('My Courses', design, options.hostname || ''),
+    title: withSiteTitle(pageTitle, design, options.hostname || ''),
     hostname: options.hostname || '',
     origin: options.origin || '',
     design: design,
@@ -2934,46 +2936,48 @@ function renderMyCoursesPage(options) {
     userInfo: options.userInfo,
     siteType: options.siteType,
     noindex: true,
-    body: renderAccountNav(options.siteType, '/account/courses') + body,
+    body: body,
   });
 }
 
-function buildMyCoursesScript() {
+function buildMyCoursesScript(initialTab) {
+  const safeTab = ['recorded', 'live', 'exams', 'archive'].indexOf(initialTab) >= 0 ? initialTab : 'recorded';
   return '<script>(function(){'
     + 'var listEl=document.getElementById("coursesList"),msgEl=document.getElementById("coursesMsg");'
-    + 'var courses=[];var activeTab="recorded";'
+    + 'var courses=[];var activeTab=' + JSON.stringify(safeTab) + ';'
+    + 'function emptyMsg(){return activeTab==="exams"?"No exams yet. Available course exams will appear here.":"No courses yet. Purchased courses will appear here.";}'
     + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
     + 'function card(c){'
     + 'var href="/account/course/"+encodeURIComponent(c.course_id);'
     + 'var live=c.live||{};var exams=Array.isArray(c.exams)?c.exams:[];'
     + 'var examHtml=exams.length?exams.map(function(e){return "<span class=pill>"+esc(e.title)+" ("+Number(e.duration_mins||0)+"m)</span>";}).join(" "):"<span class=pill>No exam published yet</span>";'
     + 'return "<div class=panel><h3>"+esc(c.title||c.course_id)+"</h3>"'
-    + '"<p class=row><span class=pill>Recorded: "+Number(c.lessons_count||0)+" lessons</span>"'
-    +'"<span class=pill>"+(c.archived?"Archived":(c.state||"active"))+"</span></p>"'
-    +'"<p class=hint>Live: "+(live.scheduled?esc(live.schedule_at||"Scheduled"):"Not scheduled")+"</p>"'
-    +'"<p class=row>"+examHtml+"</p>"'
-    +'"<p class=row><a class=btn-primary href="+href+">Open Course</a>"'
-    +(c.can_join_live&&live.scheduled?'"<button type=button class=btn-ghost data-join-live data-course="+encodeURIComponent(c.course_id)+">Join Live Class</button>"':"")
-    +'</p></div>";}'
+    + '+"<p class=row><span class=pill>Recorded: "+Number(c.lessons_count||0)+" lessons</span>"'
+    + '+"<span class=pill>"+(c.archived?"Archived":(c.state||"active"))+"</span></p>"'
+    + '+"<p class=hint>Live: "+(live.scheduled?esc(live.schedule_at||"Scheduled"):"Not scheduled")+"</p>"'
+    + '+"<p class=row>"+examHtml+"</p>"'
+    + '+"<p class=row><a class=btn-primary href="+href+">Open Course</a>"'
+    + '+(c.can_join_live&&live.scheduled?"<button type=button class=btn-ghost data-join-live data-course="+encodeURIComponent(c.course_id)+">Join Live Class</button>":"")'
+    + '+"</p></div>";}'
     + 'function render(){'
     + 'var rows=courses.filter(function(c){'
-    +'if(activeTab==="archive")return c.archived===true||c.state==="archived";'
-    +'if(c.archived===true||c.state==="archived")return false;'
-    +'if(activeTab==="live")return !!(c.live&&c.live.scheduled);'
-    +'if(activeTab==="exams")return Array.isArray(c.exams)&&c.exams.length>0;'
-    +'return true;});'
-    + 'if(!rows.length){listEl.innerHTML="<div class=empty>No courses here yet.</div>";return;}'
+    + 'if(activeTab==="archive")return c.archived===true||c.state==="archived";'
+    + 'if(c.archived===true||c.state==="archived")return false;'
+    + 'if(activeTab==="live")return !!(c.live&&c.live.scheduled);'
+    + 'if(activeTab==="exams")return Array.isArray(c.exams)&&c.exams.length>0;'
+    + 'return true;});'
+    + 'if(!rows.length){listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";return;}'
     + 'listEl.innerHTML=rows.map(card).join("");'
     + 'listEl.querySelectorAll("[data-join-live]").forEach(function(btn){btn.addEventListener("click",function(){'
-    +'window.location.href="/account/course/"+btn.getAttribute("data-course");});});}'
+    + 'window.location.href="/account/course/"+btn.getAttribute("data-course");});});}'
     + 'document.querySelectorAll("[data-courses-tab]").forEach(function(btn){btn.addEventListener("click",function(){'
-    +'activeTab=btn.getAttribute("data-courses-tab");'
-    +'document.querySelectorAll("[data-courses-tab]").forEach(function(b){b.className=b===btn?"btn-primary":"btn-ghost";});render();});});'
+    + 'activeTab=btn.getAttribute("data-courses-tab");'
+    + 'document.querySelectorAll("[data-courses-tab]").forEach(function(b){b.className=b===btn?"btn-primary":"btn-ghost";});render();});});'
     + 'fetch("/account/api/courses",{credentials:"same-origin",headers:{"x-requested-with":"nc-courses"}})'
-    + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,data:d||{}};});})'
-    + '.then(function(r){if(!r.ok||!r.data||r.data.ok!==true){msgEl.textContent=(r.data&&r.data.message)||"Could not load your courses.";return;}'
-    +'courses=Array.isArray(r.data.courses)?r.data.courses:[];msgEl.textContent=courses.length?courses.length+" course(s)":"";render();})'
-    + '.catch(function(){msgEl.textContent="Network error. Please refresh.";});'
+    + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,data:d||{}};});})'
+    + '.then(function(r){if(!r.ok||!r.data||r.data.ok!==true){courses=[];msgEl.textContent="";listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";return;}'
+    + 'courses=Array.isArray(r.data.courses)?r.data.courses:[];msgEl.textContent=courses.length?courses.length+" course(s)":"";render();})'
+    + '.catch(function(){courses=[];msgEl.textContent="";listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";});'
     + '})();</script>';
 }
 
@@ -3629,6 +3633,30 @@ export default {
   },
 };
 
+async function verifySiteOwner(env, sessionToken) {
+  if (!sessionToken) return false;
+  const middleBase = getMiddleBase(env);
+  if (!middleBase || !env || !env.BRAND_UNIQUE_CODE) return false;
+  let bearer = String(sessionToken);
+  try { bearer = decodeURIComponent(bearer); } catch (e) { /* keep raw */ }
+  try {
+    const res = await fetch(middleBase + '/api/nc/v1/admin/session', {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer ' + bearer,
+        'x-brand-code': String(env.BRAND_UNIQUE_CODE || ''),
+        'x-worker-key': String(env.WORKER_API_KEY || ''),
+        accept: 'application/json',
+      },
+    });
+    if (!res || !res.ok) return false;
+    const data = await res.json().catch(() => null);
+    return Boolean(data && data.ok === true && data.owner === true);
+  } catch (e) {
+    return false;
+  }
+}
+
 async function handleSiteRequest(request, env, ctx) {
   const url = new URL(request.url);
   const publicOrigin = resolvePublicOrigin(request, url);
@@ -3850,7 +3878,7 @@ async function handleSiteRequest(request, env, ctx) {
       if (!data || !data.token) return Response.redirect(loginHref, 302);
       const cookie = SESSION_COOKIE + '=' + encodeURIComponent(data.token) + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000';
       const safeNext = safeNextRedirect(next);
-      const location = safeNext ? safeNext + '#ct=' + encodeURIComponent(data.token) : '/admin';
+      const location = safeNext ? safeNext + '#ct=' + encodeURIComponent(data.token) : '/account';
       return new Response(null, { status: 302, headers: { location: location, 'set-cookie': cookie } });
     }
 
@@ -3865,42 +3893,60 @@ async function handleSiteRequest(request, env, ctx) {
       const origin = request.headers.get('origin');
       if (origin && origin !== publicOrigin && origin !== url.origin) return jsonResponse({ message: 'Origin mismatch.' }, 403);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) return jsonResponse({ message: 'Service temporarily unavailable.' }, 503);
       const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/');
       const contentType = request.headers.get('content-type') || 'application/json';
       const isMultipart = contentType.toLowerCase().indexOf('multipart/form-data') === 0;
-      const upstream = await fetch(getMiddleBase(env) + subPath, {
-        method: request.method,
-        headers: {
-          'content-type': contentType,
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          'x-worker-key': env.WORKER_API_KEY || '',
-        },
-        // Multipart (thumbnail / exam PDF) is streamed through untouched; JSON is text.
-        body: request.method === 'GET' ? undefined : (isMultipart ? request.body : await request.text()),
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      try {
+        const upstream = await fetch(middleBase + subPath, {
+          method: request.method,
+          headers: {
+            'content-type': contentType,
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+            'x-worker-key': env.WORKER_API_KEY || '',
+          },
+          // Multipart (thumbnail / exam PDF) is streamed through untouched; JSON is text.
+          body: request.method === 'GET' ? undefined : (isMultipart ? request.body : await request.text()),
+        });
+        return new Response(await upstream.text(), {
+          status: upstream.status,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+        });
+      } catch (e) {
+        return jsonResponse({ message: 'Service temporarily unavailable.' }, 502);
+      }
     }
 
     // Customer orders (invoice info + Complete badge + client-side PDF).
     if (url.pathname === '/account/api/orders') {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
-      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/orders', {
-        method: 'GET',
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) return jsonResponse({ ok: true, orders: [] }, 200);
+      try {
+        const upstream = await fetch(middleBase + '/api/nc/v1/account/orders', {
+          method: 'GET',
+          headers: {
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+            accept: 'application/json',
+          },
+        });
+        if (upstream.status === 401 || upstream.status === 403) {
+          return new Response(await upstream.text(), {
+            status: upstream.status,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        }
+        if (upstream.status === 404 || !upstream.ok) return jsonResponse({ ok: true, orders: [] }, 200);
+        const data = await upstream.json().catch(() => null);
+        if (!data || typeof data !== 'object') return jsonResponse({ ok: true, orders: [] }, 200);
+        return jsonResponse({ ok: true, orders: Array.isArray(data.orders) ? data.orders : [] }, 200);
+      } catch (e) {
+        return jsonResponse({ ok: true, orders: [] }, 200);
+      }
     }
 
     // Customer-side account API (1-time Telegram invite) — same JWT, no WORKER_API_KEY exposed.
@@ -3913,59 +3959,94 @@ async function handleSiteRequest(request, env, ctx) {
       let parsed = {};
       try { parsed = JSON.parse(payload || '{}'); } catch (e) { parsed = {}; }
       const target = 'https://socialagent.site/api/customer/write/orders/cancel';
-      const upstream = await fetch(target, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-requested-with': 'sa-section',
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-        },
-        body: JSON.stringify({
-          brand_id: env.BRAND_UNIQUE_CODE || '',
-          brand_unique_code: env.BRAND_UNIQUE_CODE || '',
-          order_id: String((parsed && parsed.order_id) || '').slice(0, 128),
-        }),
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      try {
+        const upstream = await fetch(target, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'sa-section',
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+          },
+          body: JSON.stringify({
+            brand_id: env.BRAND_UNIQUE_CODE || '',
+            brand_unique_code: env.BRAND_UNIQUE_CODE || '',
+            order_id: String((parsed && parsed.order_id) || '').slice(0, 128),
+          }),
+        });
+        return new Response(await upstream.text(), {
+          status: upstream.status,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+        });
+      } catch (e) {
+        return jsonResponse({ ok: false, message: 'Unable to cancel order right now.' }, 502);
+      }
     }
 
     // My Courses list (4-tab UI) — student's own JWT to the Middle Worker.
     if (url.pathname === '/account/api/courses') {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
-      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/courses', {
-        method: 'GET',
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) return jsonResponse({ ok: true, courses: [] }, 200);
+      try {
+        const upstream = await fetch(middleBase + '/api/nc/v1/account/courses', {
+          method: 'GET',
+          headers: {
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+            accept: 'application/json',
+          },
+        });
+        if (upstream.status === 401 || upstream.status === 403) {
+          return new Response(await upstream.text(), {
+            status: upstream.status,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        }
+        if (upstream.status === 404 || !upstream.ok) return jsonResponse({ ok: true, courses: [] }, 200);
+        const data = await upstream.json().catch(() => null);
+        if (!data || typeof data !== 'object') return jsonResponse({ ok: true, courses: [] }, 200);
+        return jsonResponse({
+          ok: true,
+          admin: data.admin === true,
+          courses: Array.isArray(data.courses) ? data.courses : [],
+        }, 200);
+      } catch (e) {
+        return jsonResponse({ ok: true, courses: [] }, 200);
+      }
     }
 
     // Student Results summary — proxies score, pass_marks & pass/fail/pending status.
     if (url.pathname === '/account/api/results') {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
-      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/account/results', {
-        method: 'GET',
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) return jsonResponse({ ok: true, results: [] }, 200);
+      try {
+        const upstream = await fetch(middleBase + '/api/nc/v1/account/results', {
+          method: 'GET',
+          headers: {
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+            accept: 'application/json',
+          },
+        });
+        if (upstream.status === 401 || upstream.status === 403) {
+          return new Response(await upstream.text(), {
+            status: upstream.status,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        }
+        if (upstream.status === 404 || !upstream.ok) return jsonResponse({ ok: true, results: [] }, 200);
+        const data = await upstream.json().catch(() => null);
+        if (!data || typeof data !== 'object') return jsonResponse({ ok: true, results: [] }, 200);
+        return jsonResponse({
+          ok: true,
+          results: Array.isArray(data.results) ? data.results : [],
+        }, 200);
+      } catch (e) {
+        return jsonResponse({ ok: true, results: [] }, 200);
+      }
     }
 
     // Exam engine (start / submit / result / leaderboard / report) — student's own JWT.
@@ -3974,19 +4055,31 @@ async function handleSiteRequest(request, env, ctx) {
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const action = url.pathname.slice('/account/api/exams/'.length);
       if (!/^(start|submit|result|leaderboard|report|reports)$/.test(action)) return jsonResponse({ message: 'Unknown exam action.' }, 404);
-      const upstream = await fetch(getMiddleBase(env) + '/api/nc/v1/exams/' + action + url.search, {
-        method: request.method,
-        headers: {
-          'content-type': 'application/json',
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-        },
-        body: request.method === 'GET' ? undefined : await request.text(),
-      });
-      return new Response(await upstream.text(), {
-        status: upstream.status,
-        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-      });
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) {
+        return action === 'result' || action === 'reports' || action === 'leaderboard'
+          ? jsonResponse({ ok: true, attempt: null, reports: [], leaderboard: [] }, 200)
+          : jsonResponse({ ok: false, message: 'Exam service temporarily unavailable.' }, 503);
+      }
+      try {
+        const upstream = await fetch(middleBase + '/api/nc/v1/exams/' + action + url.search, {
+          method: request.method,
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+          },
+          body: request.method === 'GET' ? undefined : await request.text(),
+        });
+        return new Response(await upstream.text(), {
+          status: upstream.status,
+          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+        });
+      } catch (e) {
+        return action === 'result' || action === 'reports' || action === 'leaderboard'
+          ? jsonResponse({ ok: true, attempt: null, reports: [], leaderboard: [] }, 200)
+          : jsonResponse({ ok: false, message: 'Exam service temporarily unavailable.' }, 502);
+      }
     }
 
     // Logged-in Web AI history — student's own JWT to authworker (strict ownership there).
@@ -4099,9 +4192,14 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       });
     }
 
-    if (url.pathname === '/admin') {
+    if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      const postsRes = await fetchMiddleData(env, '/api/nc/v1/posts?include_hidden=1', ctx);
+      const isOwner = await verifySiteOwner(env, sessionToken);
+      if (!isOwner) return new Response(null, { status: 302, headers: { location: '/account', 'cache-control': 'no-store' } });
+      if (url.pathname !== '/admin' && url.pathname !== '/admin/') {
+        return new Response(null, { status: 302, headers: { location: '/admin', 'cache-control': 'no-store' } });
+      }
+      const postsRes = await fetchMiddleData(env, '/api/nc/v1/posts?include_hidden=1', ctx).catch(() => null);
       return htmlResponse(renderAdminHtml({
         design: design,
         posts: sortPosts(postsRes && postsRes.posts ? postsRes.posts : []),
@@ -4114,19 +4212,33 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
     // ---- /account dashboard (fixed buttons per site_type) ----
     if (url.pathname === '/account' || url.pathname === '/account/') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      return htmlResponse(renderAccountHome(design, loginHref, siteType, sessionInfo, publicHost, publicOrigin), 200, { 'cache-control': 'no-store' });
+      const isOwner = await verifySiteOwner(env, sessionToken);
+      const accountUserInfo = Object.assign({}, sessionInfo, { isAdminEligible: isOwner, isOwner: isOwner });
+      return htmlResponse(renderAccountHome(design, loginHref, siteType, accountUserInfo, publicHost, publicOrigin), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/account/orders') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      const ordersRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/orders', {
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      });
-      const ordersData = await ordersRes.json().catch(() => ({}));
+      let orders = [];
+      const middleBase = getMiddleBase(env);
+      if (middleBase) {
+        try {
+          const ordersRes = await fetch(middleBase + '/api/nc/v1/account/orders', {
+            headers: {
+              authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+              'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+              accept: 'application/json',
+            },
+          });
+          if (ordersRes.status === 401) return Response.redirect(loginHref, 302);
+          if (ordersRes.ok) {
+            const ordersData = await ordersRes.json().catch(() => ({}));
+            orders = ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [];
+          }
+        } catch (e) {
+          orders = [];
+        }
+      }
       return htmlResponse(renderOrdersPage({
         design: design,
         loginHref: loginHref,
@@ -4135,21 +4247,30 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         hostname: publicHost,
         origin: publicOrigin,
         brandCode: env.BRAND_UNIQUE_CODE || '',
-        orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
+        orders: orders,
       }), 200, { 'cache-control': 'no-store' });
     }
 
     if (url.pathname === '/account/wishlist') {
       if (siteType !== 'ecommerce') return new Response('Not found', { status: 404 });
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      const wlRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/wishlist', {
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      }).catch(() => null);
-      const wlData = wlRes ? await wlRes.json().catch(() => ({})) : {};
+      let items = [];
+      const middleBase = getMiddleBase(env);
+      if (middleBase) {
+        try {
+          const wlRes = await fetch(middleBase + '/api/nc/v1/account/wishlist', {
+            headers: {
+              authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+              'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+              accept: 'application/json',
+            },
+          }).catch(() => null);
+          const wlData = wlRes && wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
+          items = wlData && Array.isArray(wlData.items) ? wlData.items : [];
+        } catch (e) {
+          items = [];
+        }
+      }
       return htmlResponse(renderWishlistPage({
         design: design,
         loginHref: loginHref,
@@ -4157,7 +4278,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         userInfo: sessionInfo,
         hostname: publicHost,
         origin: publicOrigin,
-        items: wlData && Array.isArray(wlData.items) ? wlData.items : [],
+        items: items,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -4170,17 +4291,18 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         + '<script>(function(){'
         + 'var list=document.getElementById("resultsList"),msg=document.getElementById("resultsMsg");'
         + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
+        + 'var emptyHtml="<div class=empty>No exam results yet. Completed exams will appear here.</div>";'
         + 'fetch("/account/api/results",{credentials:"same-origin",headers:{"x-requested-with":"nc-results"}})'
         + '.then(function(r){return r.json().catch(function(){return {};});})'
-        + '.then(function(d){if(!d||!d.ok){msg.textContent=(d&&d.message)||"Could not load results.";return;}'
+        + '.then(function(d){if(!d||!d.ok){msg.textContent="";list.innerHTML=emptyHtml;return;}'
         + 'var rows=Array.isArray(d.results)?d.results:[];msg.textContent=rows.length?rows.length+" exam(s)":"";'
-        + 'if(!rows.length){list.innerHTML="<div class=empty>No exam results yet.</div>";return;}'
+        + 'if(!rows.length){list.innerHTML=emptyHtml;return;}'
         + 'list.innerHTML=rows.map(function(r){var st=String(r.result_status||"pending").toLowerCase();'
         + 'var badge=st==="pass"?"Pass":(st==="fail"?"Fail":(st==="completed"?"Completed":(st==="not_attempted"?"Not Attempted":"Pending")));'
         + 'var score=r.score===null||r.score===undefined?"—":(r.score+" / "+(r.max_marks||0));'
         + 'var pm=Number(r.pass_marks)>0?(" · Pass mark: "+r.pass_marks):"";'
         + 'return "<div class=panel><h3>"+esc(r.exam_title)+"</h3><p class=hint>"+esc(r.course_title)+" · "+esc(String(r.mode||"mcq").toUpperCase())+pm+"</p><p class=row><span class=pill>Score: "+esc(score)+"</span><span class=pill>"+badge+"</span></p></div>";}).join("");})'
-        + '.catch(function(){msg.textContent="Network error. Please refresh.";});'
+        + '.catch(function(){msg.textContent="";list.innerHTML=emptyHtml;});'
         + '})();</script>';
       return htmlResponse(renderLayout({
         title: withSiteTitle('My Results', design, publicHost),
@@ -4199,6 +4321,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
     // ---- My Courses (4 tabs) + Exams shortcuts (same real page) ----
     if (url.pathname === '/account/courses' || url.pathname === '/account/classes' || url.pathname === '/account/live-class' || url.pathname === '/account/exams') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
+      const initialTab = url.pathname === '/account/exams' ? 'exams' : (url.pathname === '/account/live-class' ? 'live' : 'recorded');
       return htmlResponse(renderMyCoursesPage({
         design: design,
         loginHref: loginHref,
@@ -4206,6 +4329,8 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         userInfo: sessionInfo,
         hostname: publicHost,
         origin: publicOrigin,
+        initialTab: initialTab,
+        activePath: url.pathname,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -4231,13 +4356,22 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       if (!/^[a-z0-9_-]{1,60}$/.test(courseId)) {
         return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Invalid course id.', sessionInfo, publicHost, publicOrigin), 400);
       }
-      const accessRes = await fetch(getMiddleBase(env) + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
-        headers: {
-          authorization: 'Bearer ' + decodeURIComponent(sessionToken),
-          'x-brand-code': env.BRAND_UNIQUE_CODE || '',
-          accept: 'application/json',
-        },
-      });
+      const middleBase = getMiddleBase(env);
+      if (!middleBase) {
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Course service is temporarily unavailable.', sessionInfo, publicHost, publicOrigin), 503);
+      }
+      let accessRes;
+      try {
+        accessRes = await fetch(middleBase + '/api/nc/v1/account/course/' + encodeURIComponent(courseId), {
+          headers: {
+            authorization: 'Bearer ' + decodeURIComponent(sessionToken),
+            'x-brand-code': env.BRAND_UNIQUE_CODE || '',
+            accept: 'application/json',
+          },
+        });
+      } catch (e) {
+        return htmlResponse(renderLockedPage(design, loginHref, siteType, 'Course service is temporarily unavailable.', sessionInfo, publicHost, publicOrigin), 502);
+      }
       const accessData = await accessRes.json().catch(() => ({}));
       if (accessRes.status === 401) return Response.redirect(loginHref, 302);
       if (!accessRes.ok || !accessData || accessData.ok !== true) {

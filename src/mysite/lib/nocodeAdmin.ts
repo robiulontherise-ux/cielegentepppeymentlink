@@ -168,6 +168,7 @@ export interface NcPostPayload {
   seoKeywords?: string[] | string;
   og_image?: string;
   isHidden?: boolean;
+  is_custom_page?: boolean;
   status?: 'published' | 'draft';
   show_on_home?: boolean;
   serial?: number;

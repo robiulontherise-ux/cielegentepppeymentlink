@@ -89,6 +89,9 @@ async function withRuntime(fn) {
       return jsonResponse({ ok: true, categories: ['digital', 'physical'], posts: POSTS.filter((item) => item.isHidden !== true) });
     }
     if (href.includes('/api/nc/v1/brand')) return jsonResponse({ ok: true, brand: { brand_unique_code: BRAND } });
+    if (href.includes('/api/nc/v1/admin/session')) {
+      return jsonResponse({ ok: true, owner: true });
+    }
     return jsonResponse({ ok: true });
   };
   try {
@@ -208,7 +211,7 @@ test('home page renders worker-embedded categories, order button, login link, de
     assert.doesNotMatch(authHeader, /href="\/account\/courses">My Courses</);
     assert.doesNotMatch(authHeader, /href="\/account\/exams">Exams</);
     assert.doesNotMatch(authHeader, /href="\/account\/results">Results</);
-    assert.match(authHeader, /href="\/admin">Admin Panel</);
+    assert.doesNotMatch(authHeader, /href="\/admin">Admin Panel</, 'storefront header hides Admin Panel until server verifies ownership');
     assert.match(authHeader, /href="\/logout">Logout</);
     assert.doesNotMatch(authFooter, /Dashboard|My Account|Admin Panel|Logout/);
 
@@ -239,12 +242,12 @@ test('home page renders worker-embedded categories, order button, login link, de
     }
     assert.doesNotMatch(edtechHeader, /href="\/admin">Admin Panel</, 'Telegram customer menu hides Admin Panel');
 
-    // /account keeps Admin Panel accessible off the footer and exposes a subtle Back to Home link.
+    // /account keeps Open Admin Panel accessible for verified owner off the footer and exposes a subtle Back to Home link.
     const acctRes = await worker.fetch(new Request('https://shop.example/account', {
       headers: { cookie: 'nc_session=fake-session-token' },
     }), makeEnv(), { waitUntil() {} });
     const acctHtml = await acctRes.text();
-    assert.match(acctHtml, /href="\/admin">Admin Panel</);
+    assert.match(acctHtml, /href="\/admin">Open Admin Panel</);
     assert.match(acctHtml, /href="\/">Back to Home</);
 
     // posts_index serial/position decides the order: #1 First Post before #2 Second Post.
@@ -379,7 +382,7 @@ test('/auth/callback honours a safe ?next= checkout redirect', async () => {
       makeEnv({ AUTH_EXCHANGE_URL: 'https://socialagent.site/api/auth/nc/exchange' }),
       { waitUntil() {} },
     );
-    assert.equal(unsafe.headers.get('location'), '/admin');
+    assert.equal(unsafe.headers.get('location'), '/account');
   } finally {
     globalThis.fetch = originalFetch;
   }
