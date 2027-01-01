@@ -40,6 +40,7 @@ export const SERVICE_IDS = Object.freeze([
   'edtech_mcq_extra_exam',
   'edtech_omr_page',
   'edtech_cq_page',
+  'verified_reviews',
 ]);
 
 export const DEFAULT_SERVICES = Object.freeze([
@@ -66,6 +67,7 @@ export const DEFAULT_SERVICES = Object.freeze([
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, days: 30, serial: 21 },
   { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_page', exact_bdt: 2.5, days: 30, serial: 22 },
   { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, available: true, visible: true, global_enabled: true, category: 'edtech', billing_unit: 'per_page', exact_bdt: 6.25, days: 30, serial: 23 },
+  { id: 'verified_reviews', name: 'Verified Reviews', price: 250, available: true, visible: true, global_enabled: true, category: 'ecommerce', billing_unit: 'monthly', days: 30, serial: 24 },
 ]);
 
 export const DEFAULT_COMBOS = Object.freeze([

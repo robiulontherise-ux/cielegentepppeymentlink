@@ -364,6 +364,7 @@ export const PLATFORM_SERVICES = [
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', billingUnit: 'per_extra_exam', freeQuota: 10, visible: true },
   { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, priceUsd: 0.02, exactBdt: 2.5, currency: 'BDT', category: 'edtech', billingUnit: 'per_page', visible: true },
   { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, priceUsd: 0.05, exactBdt: 6.25, currency: 'BDT', category: 'edtech', billingUnit: 'per_page', visible: true },
+  { id: 'verified_reviews', name: 'Verified Reviews', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', days: 30, visible: true },
 ];
 
 export const EDTECH_EXAM_RATES = Object.freeze({

@@ -15,6 +15,9 @@ import {
   handleAdminModerateReview,
   handleAdminDeleteReview,
 } from '../middle-worker/src/index.js';
+import { PLATFORM_SERVICES } from '../../src/lib/pricingCatalog.js';
+import { SERVICE_KV_TARGETS, UNIFIED_PLATFORM_SERVICES } from '../billing-worker/src/pricing-core.js';
+import { SERVICE_IDS, DEFAULT_SERVICES } from '../accessmaintainworker/src/pricing.js';
 
 const BRAND = '12-000012';
 const OTHER_BRAND = '99-999999';
@@ -741,3 +744,114 @@ test('Generated client worker and dashboard proxy allowlist are synced for Phase
   assert.match(sectionSiteSrc, /\/nc-admin\/reviews/);
   assert.match(sectionSiteSrc, /\/nc-admin\/reviews\/moderate/);
 });
+
+test('verified_reviews pricing parity across all 4 catalogs (BDT 250 / USD 2 / 30 days)', async () => {
+  const seed = JSON.parse(await readFile(new URL('../docs/platform-pricing.seed.json', import.meta.url), 'utf8'));
+  const cat = PLATFORM_SERVICES.find((s) => s.id === 'verified_reviews');
+  const billing = UNIFIED_PLATFORM_SERVICES.find((s) => s.id === 'verified_reviews');
+  const access = DEFAULT_SERVICES.find((s) => s.id === 'verified_reviews');
+  const seeded = seed.services.find((s) => s.id === 'verified_reviews');
+
+  assert.ok(cat && billing && access && seeded, 'verified_reviews must exist in all 4 pricing sources');
+  assert.equal(cat.price, 250);
+  assert.equal(cat.priceUsd, 2);
+  assert.equal(cat.days, 30);
+  assert.equal(billing.price, 250);
+  assert.equal(billing.price_usd, 2);
+  assert.equal(billing.price_bdt, 250);
+  assert.equal(SERVICE_KV_TARGETS.verified_reviews, 'service');
+  assert.equal(access.price, 250);
+  assert.equal(access.days, 30);
+  assert.ok(SERVICE_IDS.includes('verified_reviews'));
+  assert.equal(seeded.price, 250);
+});
+
+test('verified_reviews subscription gating preserves stored data in Admin and enriches target metadata for filtering', async () => {
+  const { env, poolKv, brandKv } = setupReviewEnv();
+  const serviceKv = createMockKv();
+  env.SOCIAL_AGENT_WEBSITE_SERVICE_KV = serviceKv;
+  const site = JSON.parse(poolKv.store.get(`nc:pool:site:${BRAND}`));
+  site.client_id = 'client-rev-1';
+  poolKv.store.set(`nc:pool:site:${BRAND}`, JSON.stringify(site));
+
+  // Seed one stored approved review on smart-watch
+  brandKv.store.set(`reviews:${BRAND}`, JSON.stringify([
+    {
+      id: 'rev_seed_1',
+      brand_code: BRAND,
+      target_type: 'post',
+      target_id: 'smart-watch',
+      user_id: 'buyer@example.com',
+      reviewer_name: 'Rafi',
+      invoice_id: 'INV-SEED-1',
+      rating: 5,
+      comment: 'Solid build quality!',
+      status: 'approved',
+      verified_purchase: true,
+      created_at: '2027-01-01T00:00:00.000Z',
+    },
+  ]));
+
+  // Mark client subscription expired
+  await serviceKv.put('client:client-rev-1:services', {
+    services: {
+      verified_reviews: { status: 'off', expires_at: '2020-01-01T00:00:00.000Z' },
+    },
+  });
+
+  // Public GET stays non-crashing and hides reviews while inactive
+  const pubUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/reviews?target_type=post&target_id=smart-watch&brand=${BRAND}`);
+  const pubRes = await handleGetReviews(new Request(pubUrl.toString()), env, pubUrl);
+  assert.equal(pubRes.status, 200);
+  const pubData = await pubRes.json();
+  assert.equal(pubData.subscription_active, false);
+  assert.equal(pubData.reviews_enabled, false);
+  assert.equal(pubData.review_count, 0);
+  assert.deepEqual(pubData.reviews, []);
+
+  // Submit review blocked while inactive (402)
+  const buyerToken = signTestJwt({ sub: 'buyer@example.com', brand_unique_code: BRAND });
+  const submitRes = await handleSubmitReview(
+    new Request('https://nc-middle.socialagent.site/api/nc/v1/reviews', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-brand-code': BRAND, authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ target_type: 'post', target_id: 'smart-watch', invoice_id: 'INV-1234', rating: 5, comment: 'Trying while expired' }),
+    }),
+    env,
+  );
+  assert.equal(submitRes.status, 402);
+
+  // Admin list still preserves stored data (read-only) with target_title, target_reviews_enabled, targets[], and subscription.active=false
+  const ownerToken = signTestJwt({ sub: 'owner@example.com' });
+  const adminUrl = new URL('https://nc-middle.socialagent.site/api/nc/v1/admin/reviews');
+  const adminRes = await handleAdminListReviews(
+    new Request(adminUrl.toString(), { headers: { authorization: `Bearer ${ownerToken}`, 'x-brand-code': BRAND } }),
+    env,
+    adminUrl,
+  );
+  assert.equal(adminRes.status, 200);
+  const adminData = await adminRes.json();
+  assert.equal(adminData.subscription.active, false);
+  assert.equal(adminData.subscription.price_bdt, 250);
+  assert.equal(adminData.reviews.length, 1);
+  assert.equal(adminData.reviews[0].target_title, 'Smart Watch Pro');
+  assert.equal(adminData.reviews[0].target_reviews_enabled, true);
+  assert.equal(adminData.targets.length, 1);
+  assert.equal(adminData.targets[0].title, 'Smart Watch Pro');
+  assert.doesNotMatch(JSON.stringify(adminData), /buyer@example\.com/);
+
+  // Global OFF returns 403 on submit
+  await serviceKv.put('platform:pricing', {
+    services: [{ id: 'verified_reviews', price: 250, available: true, visible: true, global_enabled: false }],
+  });
+  const globalOffRes = await handleSubmitReview(
+    new Request('https://nc-middle.socialagent.site/api/nc/v1/reviews', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-brand-code': BRAND, authorization: `Bearer ${buyerToken}` },
+      body: JSON.stringify({ target_type: 'post', target_id: 'smart-watch', invoice_id: 'INV-1234', rating: 5, comment: 'Global off' }),
+    }),
+    env,
+  );
+  assert.equal(globalOffRes.status, 403);
+});
+

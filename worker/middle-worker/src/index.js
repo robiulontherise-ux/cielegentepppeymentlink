@@ -2885,23 +2885,45 @@ export async function handleGetReviews(request, env, url) {
   }
   const site = workerSite || await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ ok: false, message: 'Site not found.' }, 404, request, env);
+  const sub = await checkServiceActive(env, {
+    serviceId: 'verified_reviews',
+    clientId: String(site?.client_id || '').trim(),
+    requireRecord: false,
+  });
   const targetType = normalizeReviewTargetType(url?.searchParams?.get('target_type'), 'post');
   const rawTargetId = String(url?.searchParams?.get('target_id') || '').trim().toLowerCase();
   if (!rawTargetId || !SLUG_RE.test(rawTargetId)) {
     return json({ ok: false, message: 'Valid target_id is required.' }, 400, request, env);
   }
   const target = await resolveReviewTargetRecord(env, brandCode, targetType, rawTargetId);
-  const reviewsEnabled = target ? target.record.reviews_enabled !== false : true;
+  const itemReviewsEnabled = target ? target.record.reviews_enabled !== false : true;
   const canonicalType = target ? target.canonicalType : targetType;
+  const moderation = normalizeReviewModeration(site?.design_config?.reviewsModeration);
+  if (!sub.allowed) {
+    return json({
+      ok: true,
+      brand_code: brandCode,
+      target_type: canonicalType,
+      target_id: rawTargetId,
+      reviews_enabled: false,
+      subscription_active: false,
+      subscription_state: sub.state,
+      subscription_reason: sub.reason,
+      moderation,
+      average_rating: 0,
+      review_count: 0,
+      reviews: [],
+    }, 200, request, env);
+  }
   const allReviews = await readBrandReviews(env, brandCode);
   const summary = summarizeApprovedReviews(allReviews, canonicalType, rawTargetId);
-  const moderation = normalizeReviewModeration(site?.design_config?.reviewsModeration);
   return json({
     ok: true,
     brand_code: brandCode,
     target_type: canonicalType,
     target_id: rawTargetId,
-    reviews_enabled: reviewsEnabled,
+    reviews_enabled: itemReviewsEnabled,
+    subscription_active: true,
     moderation,
     average_rating: summary.average_rating,
     review_count: summary.review_count,
@@ -2924,6 +2946,22 @@ export async function handleSubmitReview(request, env) {
   }
   const site = await readPool(env, poolKeys.site(brandCode), null);
   if (!site) return json({ ok: false, message: 'Site not found.' }, 404, request, env);
+
+  const sub = await checkServiceActive(env, {
+    serviceId: 'verified_reviews',
+    clientId: String(site?.client_id || '').trim(),
+    requireRecord: false,
+  });
+  if (!sub.allowed) {
+    return json({
+      ok: false,
+      error: sub.reason || 'subscription_inactive',
+      state: sub.state,
+      message: sub.reason === 'service_disabled'
+        ? 'Verified Reviews add-on is currently paused globally.'
+        : 'Verified Reviews add-on is inactive or expired. Ask the store owner to enable or renew it in Service & Billing.',
+    }, sub.http_status || 402, request, env);
+  }
 
   const clientIp = String(request.headers.get('x-sa-viewer-ip') || request.headers.get('cf-connecting-ip') || '').split(',')[0].trim();
   const rlOk = await checkReviewRateLimit(env, brandCode, `${auth.email}:${clientIp}`);
@@ -3029,26 +3067,68 @@ export async function handleSubmitReview(request, env) {
 export async function handleAdminListReviews(request, env, url) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
+  const sub = await checkServiceActive(env, {
+    serviceId: 'verified_reviews',
+    clientId: String(check.site?.client_id || '').trim(),
+    requireRecord: false,
+  });
   const all = await readBrandReviews(env, check.brandCode);
   const filterStatus = String(url?.searchParams?.get('status') || '').trim().toLowerCase();
   const filterType = String(url?.searchParams?.get('target_type') || '').trim().toLowerCase();
   const filterId = String(url?.searchParams?.get('target_id') || '').trim().toLowerCase();
   const counts = { total: all.length, approved: 0, pending: 0, hidden: 0 };
+  const targetMap = new Map();
   for (const r of all) {
     if (r?.status === 'approved') counts.approved += 1;
     else if (r?.status === 'hidden') counts.hidden += 1;
     else counts.pending += 1;
+    if (!r || !r.target_id) continue;
+    const tType = normalizeReviewTargetType(r.target_type);
+    const tId = String(r.target_id || '').trim().toLowerCase();
+    const key = `${tType}:${tId}`;
+    const existing = targetMap.get(key) || { target_type: tType, target_id: tId, title: tId, reviews_enabled: true, count: 0 };
+    existing.count += 1;
+    targetMap.set(key, existing);
   }
+  await Promise.all(Array.from(targetMap.values()).map(async (entry) => {
+    const resolved = await resolveReviewTargetRecord(env, check.brandCode, entry.target_type, entry.target_id).catch(() => null);
+    if (resolved && resolved.record) {
+      entry.title = String(resolved.record.title || resolved.record.name || entry.target_id).trim() || entry.target_id;
+      entry.reviews_enabled = resolved.record.reviews_enabled !== false;
+    }
+  }));
+  const targets = Array.from(targetMap.values()).sort((a, b) => a.title.localeCompare(b.title));
   const filtered = all
     .filter((r) => !filterStatus || r.status === filterStatus)
     .filter((r) => !filterType || normalizeReviewTargetType(r.target_type) === filterType)
     .filter((r) => !filterId || String(r.target_id || '').toLowerCase() === filterId)
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
-    .map(adminReviewView);
+    .map((r) => {
+      const view = adminReviewView(r);
+      if (!view) return null;
+      const meta = targetMap.get(`${view.target_type}:${view.target_id.toLowerCase()}`);
+      return {
+        ...view,
+        target_title: meta ? meta.title : view.target_id,
+        target_reviews_enabled: meta ? meta.reviews_enabled : true,
+      };
+    })
+    .filter(Boolean);
   return json({
     ok: true,
     moderation: normalizeReviewModeration(check.site?.design_config?.reviewsModeration),
     counts,
+    targets,
+    subscription: {
+      service_id: 'verified_reviews',
+      active: sub.allowed,
+      state: sub.state,
+      reason: sub.reason,
+      days_left: sub.days_left ?? null,
+      expires_at: sub.expires_at ?? null,
+      price_bdt: 250,
+      price_usd: 2,
+    },
     reviews: filtered,
   }, 200, request, env);
 }
@@ -6612,22 +6692,25 @@ export async function handleAccountCourse(request, env, courseIdParam) {
 
   const loadCourseChatSummary = async () => {
     const stub = getCourseChatStub(env, brandCode, courseId);
-    if (!stub) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+    if (!stub) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group'), post_count: 0, pinned_notice: '' };
     try {
       const res = await stub.fetch(new Request('https://course-chat.internal/state', {
         method: 'GET',
         headers: buildChatDoHeaders({ role: 'student', userKey: '', courseId, courseTitle: course?.title || '' }),
       }));
-      if (!res.ok) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+      if (!res.ok) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group'), post_count: 0, pinned_notice: '' };
       const data = await res.json().catch(() => null);
       const s = data?.settings || {};
+      const msgs = Array.isArray(data?.messages) ? data.messages : [];
       return {
         enabled: s.enabled === true,
         students_can_chat: s.students_can_chat !== false,
-        group_name: String(s.group_name || course?.title || 'Course Group Chat'),
+        group_name: String(s.group_name || course?.title || 'Course Group'),
+        post_count: msgs.length,
+        pinned_notice: String(s.pinned_notice || '').slice(0, 280),
       };
     } catch {
-      return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+      return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group'), post_count: 0, pinned_notice: '' };
     }
   };
 
@@ -6801,7 +6884,7 @@ async function copyChatCorsResponse(upstream, request, env) {
   return new Response(text, { status: upstream.status, headers });
 }
 
-function buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, upgrade }) {
+function buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, avatarUrl, upgrade }) {
   const headers = new Headers();
   headers.set('content-type', 'application/json');
   headers.set('x-chat-role', role === 'teacher' ? 'teacher' : 'student');
@@ -6809,6 +6892,7 @@ function buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName,
   if (courseId) headers.set('x-chat-course-id', courseId);
   if (courseTitle) headers.set('x-chat-course-title', String(courseTitle).slice(0, 80));
   if (displayName) headers.set('x-chat-display-name', String(displayName).slice(0, 80));
+  if (avatarUrl) headers.set('x-chat-avatar-url', String(avatarUrl).slice(0, 500));
   if (upgrade) headers.set('upgrade', 'websocket');
   return headers;
 }
@@ -6823,7 +6907,7 @@ export async function handleAccountCourseChat(request, env, courseIdParam, url, 
   if (access.error) return access.error;
 
   const stub = getCourseChatStub(env, access.brandCode, courseId);
-  if (!stub) return json({ message: 'Group chat service is temporarily unavailable.' }, 503, request, env);
+  if (!stub) return json({ message: 'Group service is temporarily unavailable.' }, 503, request, env);
 
   const course = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
   const courseTitle = String(course?.title || `Course ${courseId}`).trim();
@@ -6832,9 +6916,10 @@ export async function handleAccountCourseChat(request, env, courseIdParam, url, 
 
   if (wantsWs) {
     const displayName = String(url?.searchParams?.get('display_name') || '').trim();
+    const avatarUrl = String(url?.searchParams?.get('avatar_url') || '').trim();
     const doReq = new Request('https://course-chat.internal/ws', {
       method: 'GET',
-      headers: buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, upgrade: true }),
+      headers: buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, avatarUrl, upgrade: true }),
     });
     const upstream = await stub.fetch(doReq);
     return copyChatCorsResponse(upstream, request, env);
@@ -6862,7 +6947,36 @@ export async function handleAccountCourseChat(request, env, courseIdParam, url, 
 
   if (request.method === 'POST') {
     const body = await readJson(request);
-    const doReq = new Request('https://course-chat.internal/message', {
+    const action = String(body.action || 'send_message').trim().toLowerCase();
+    let endpoint = '/message';
+    let payload = {
+      text: body.text,
+      display_name: body.display_name || '',
+      avatar_url: body.avatar_url || '',
+      is_notice: role === 'teacher' && body.is_notice === true,
+    };
+    if (action === 'update_profile' || action === 'profile') {
+      endpoint = '/profile';
+      payload = {
+        display_name: body.display_name,
+        avatar_url: body.avatar_url,
+      };
+    } else if (action === 'react' || action === 'reaction') {
+      endpoint = '/react';
+      payload = {
+        post_id: body.post_id || body.message_id || '',
+        reaction: body.reaction || '',
+      };
+    } else if (action === 'add_comment' || action === 'comment') {
+      endpoint = '/comment';
+      payload = {
+        post_id: body.post_id || body.message_id || '',
+        text: body.text,
+        display_name: body.display_name || '',
+        avatar_url: body.avatar_url || '',
+      };
+    }
+    const doReq = new Request(`https://course-chat.internal${endpoint}`, {
       method: 'POST',
       headers: buildChatDoHeaders({
         role,
@@ -6870,12 +6984,9 @@ export async function handleAccountCourseChat(request, env, courseIdParam, url, 
         courseId,
         courseTitle,
         displayName: body.display_name || '',
+        avatarUrl: body.avatar_url || '',
       }),
-      body: JSON.stringify({
-        text: body.text,
-        display_name: body.display_name || '',
-        is_notice: role === 'teacher' && body.is_notice === true,
-      }),
+      body: JSON.stringify(payload),
     });
     const upstream = await stub.fetch(doReq);
     return copyChatCorsResponse(upstream, request, env);
@@ -6894,7 +7005,7 @@ export async function handleAdminCourseChat(request, env, courseIdParam, url, { 
   if (check.error) return check.error;
 
   const stub = getCourseChatStub(env, check.brandCode, courseId);
-  if (!stub) return json({ message: 'Group chat service is temporarily unavailable.' }, 503, request, env);
+  if (!stub) return json({ message: 'Group service is temporarily unavailable.' }, 503, request, env);
 
   const course = await readBrandKv(env, courseKeys.course(check.brandCode, courseId), null);
   const courseTitle = String(course?.title || `Course ${courseId}`).trim();
@@ -6902,9 +7013,10 @@ export async function handleAdminCourseChat(request, env, courseIdParam, url, { 
 
   if (wantsWs) {
     const displayName = String(url?.searchParams?.get('display_name') || '').trim();
+    const avatarUrl = String(url?.searchParams?.get('avatar_url') || '').trim();
     const doReq = new Request('https://course-chat.internal/ws', {
       method: 'GET',
-      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle, displayName, upgrade: true }),
+      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle, displayName, avatarUrl, upgrade: true }),
     });
     const upstream = await stub.fetch(doReq);
     return copyChatCorsResponse(upstream, request, env);
@@ -6929,11 +7041,38 @@ export async function handleAdminCourseChat(request, env, courseIdParam, url, { 
       payload = {
         text: body.text,
         display_name: body.display_name || 'Instructor',
+        avatar_url: body.avatar_url || '',
         is_notice: body.is_notice === true,
+      };
+    } else if (action === 'update_profile' || action === 'profile') {
+      endpoint = '/profile';
+      payload = {
+        display_name: body.display_name || 'Instructor',
+        avatar_url: body.avatar_url,
+      };
+    } else if (action === 'react' || action === 'reaction') {
+      endpoint = '/react';
+      payload = {
+        post_id: body.post_id || body.message_id || '',
+        reaction: body.reaction || '',
+      };
+    } else if (action === 'add_comment' || action === 'comment') {
+      endpoint = '/comment';
+      payload = {
+        post_id: body.post_id || body.message_id || '',
+        text: body.text,
+        display_name: body.display_name || 'Instructor',
+        avatar_url: body.avatar_url || '',
+      };
+    } else if (action === 'delete_comment') {
+      endpoint = '/comment/delete';
+      payload = {
+        post_id: body.post_id || body.message_id || '',
+        comment_id: body.comment_id || '',
       };
     } else if (action === 'delete_message' || action === 'delete') {
       endpoint = '/delete';
-      payload = { message_id: body.message_id };
+      payload = { message_id: body.message_id || body.post_id };
     } else if (action === 'mute_user' || action === 'mute') {
       endpoint = '/mute';
       payload = { user_key: body.user_key, display_name: body.display_name || 'Student' };
@@ -6951,7 +7090,14 @@ export async function handleAdminCourseChat(request, env, courseIdParam, url, { 
     }
     const doReq = new Request(`https://course-chat.internal${endpoint}`, {
       method: 'POST',
-      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle }),
+      headers: buildChatDoHeaders({
+        role: 'teacher',
+        userKey,
+        courseId,
+        courseTitle,
+        displayName: body.display_name || '',
+        avatarUrl: body.avatar_url || '',
+      }),
       body: JSON.stringify(payload),
     });
     const upstream = await stub.fetch(doReq);
@@ -8206,6 +8352,87 @@ export async function handleAccountCourses(request, env) {
   return json({ ok: true, admin: isOwner, courses }, 200, request, env);
 }
 
+// GET /api/nc/v1/account/groups -> lists every enrolled course's community group separately.
+export async function handleAccountGroups(request, env) {
+  const auth = await authenticateUser(request, env);
+  if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
+  const brandCode = String(request.headers.get('x-brand-code') || auth.brandCode || '').trim();
+  if (!BRAND_CODE_RE.test(brandCode)) return json({ message: 'Valid x-brand-code header is required.' }, 400, request, env);
+  const site = await readPool(env, poolKeys.site(brandCode), null);
+  if (!site) return json({ message: 'Site not found.' }, 404, request, env);
+  const ownerEmail = String(site.owner_email || '').trim().toLowerCase();
+  const authEmail = String(auth.email || '').trim().toLowerCase();
+  const isOwner = ownerEmail !== '' && ownerEmail === authEmail;
+  const userKey = await hashCourseChatUserKey(auth.email || auth.telegramChatId || '');
+  const ids = await readBrandKv(env, courseKeys.index(brandCode), []);
+  const list = Array.isArray(ids) ? ids : [];
+  const groups = [];
+  for (const rawId of list.slice(0, 200)) {
+    const courseId = normalizeCourseId(rawId);
+    if (!courseId) continue;
+    const course = await readBrandKv(env, courseKeys.course(brandCode, courseId), null);
+    if (!course) continue;
+    const revoked = Array.isArray(course.revoked_access) ? course.revoked_access : [];
+    if (!isOwner && revoked.includes(authEmail)) continue;
+    if (!isOwner) {
+      const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
+      if (!kvGrant || kvGrant.status !== 'active') {
+        const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status').catch(() => null);
+        const entry = access?.data?.access || null;
+        if (!access || !access.ok || !entry || entry.status !== 'active') continue;
+      }
+    }
+    const courseTitle = String(course.title || `Course ${courseId}`).trim();
+    const stub = getCourseChatStub(env, brandCode, courseId);
+    let summary = {
+      course_id: courseId,
+      course_title: courseTitle,
+      group_name: `${courseTitle} Group`,
+      enabled: false,
+      students_can_chat: true,
+      post_count: 0,
+      pinned_notice: '',
+      updated_at: '',
+      is_muted: false,
+      admin: isOwner,
+    };
+    if (stub) {
+      try {
+        const res = await stub.fetch(new Request('https://course-chat.internal/state', {
+          method: 'GET',
+          headers: buildChatDoHeaders({
+            role: isOwner ? 'teacher' : 'student',
+            userKey,
+            courseId,
+            courseTitle,
+          }),
+        }));
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const s = data?.settings || {};
+          const msgs = Array.isArray(data?.messages) ? data.messages : [];
+          summary = {
+            course_id: courseId,
+            course_title: courseTitle,
+            group_name: String(s.group_name || `${courseTitle} Group`),
+            enabled: s.enabled === true,
+            students_can_chat: s.students_can_chat !== false,
+            post_count: msgs.length,
+            pinned_notice: String(s.pinned_notice || '').slice(0, 280),
+            updated_at: String(s.updated_at || msgs[msgs.length - 1]?.created_at || ''),
+            is_muted: data?.is_muted === true,
+            admin: isOwner,
+          };
+        }
+      } catch {
+        // Leave default summary if group state is temporarily unavailable.
+      }
+    }
+    groups.push(summary);
+  }
+  return json({ ok: true, admin: isOwner, groups }, 200, request, env);
+}
+
 // GET /api/nc/v1/account/course/:course_id/exam-pdf?exam_id= -> protected in-page PDF.
 // Access-gated exactly like the course page; the PDF is streamed same-origin with
 // no-store so the raw teacher URL is never handed to the browser.
@@ -9228,6 +9455,7 @@ export default {
         return await handleAccountCourseTelegram(request, env, decodeURIComponent(accountCourseTelegramMatch[1]));
       }
       if (method === 'GET' && pathname === '/api/nc/v1/account/courses') return await handleAccountCourses(request, env);
+      if (method === 'GET' && pathname === '/api/nc/v1/account/groups') return await handleAccountGroups(request, env);
       const accountCourseLiveJoinMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/live-join$/);
       if (accountCourseLiveJoinMatch && method === 'GET') {
         return await handleAccountCourseLiveJoin(request, env, decodeURIComponent(accountCourseLiveJoinMatch[1]));

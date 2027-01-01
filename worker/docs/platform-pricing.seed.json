@@ -19,7 +19,8 @@
     { "id": "edtech_r2_storage_10gb", "name": "Recorded Video Upload Storage (10 GB)", "price": 2000, "category": "edtech", "available": true, "visible": true },
     { "id": "edtech_r2_storage_50gb", "name": "Recorded Video Upload Storage (50 GB)", "price": 10000, "category": "edtech", "available": true, "visible": true },
     { "id": "edtech_r2_storage_100gb", "name": "Recorded Video Upload Storage (100 GB)", "price": 20000, "category": "edtech", "available": true, "visible": true },
-    { "id": "course_chat", "name": "Course Group Chat (per course)", "price": 250, "category": "edtech", "available": true, "visible": true }
+    { "id": "course_chat", "name": "Course Group Chat (per course)", "price": 250, "category": "edtech", "available": true, "visible": true },
+    { "id": "verified_reviews", "name": "Verified Reviews", "price": 250, "category": "ecommerce", "available": true, "visible": true }
   ],
   "combos": [
     { "id": "ecom_recommended", "name": "E-Com Recommended", "price": 2600, "includes": ["social_bot_base", "order_mode_payment_link", "social_capi", "site_payment", "cname_edge_cache", "site_capi"] },

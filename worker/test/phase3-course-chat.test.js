@@ -16,8 +16,14 @@ import {
   hashCourseChatUserKey,
   muteCourseChatUser,
   publicChatStateView,
+  publicCommentView,
   publicMessageView,
   unmuteCourseChatUser,
+  updateCourseChatProfile,
+  toggleCourseChatReaction,
+  addCourseChatComment,
+  deleteCourseChatComment,
+  validateSafeAvatarUrl,
 } from '../middle-worker/src/courseChat.js';
 import { PLATFORM_SERVICES } from '../../src/lib/pricingCatalog.js';
 import { SERVICE_KV_TARGETS, UNIFIED_PLATFORM_SERVICES } from '../billing-worker/src/pricing-core.js';
@@ -90,12 +96,59 @@ function createCourseChatNamespace() {
               sender_role: role,
               user_key: userKey,
               display_name: body.display_name || request.headers.get('x-chat-display-name') || '',
+              avatar_url: body.avatar_url || request.headers.get('x-chat-avatar-url') || '',
               text: body.text,
               is_notice: body.is_notice === true,
             }, { courseTitle });
             if (!res.ok) return j({ ok: false, code: res.code, message: res.message }, res.status);
             room.state = res.state;
-            return j({ ok: true, message: publicMessageView(res.message, { isTeacher: role === 'teacher' }) }, 201);
+            return j({ ok: true, message: publicMessageView(res.message, { isTeacher: role === 'teacher', viewerUserKey: userKey }) }, 201);
+          }
+          if (request.method === 'POST' && url.pathname === '/profile') {
+            const res = updateCourseChatProfile(room.state, {
+              user_key: userKey,
+              display_name: body.display_name || request.headers.get('x-chat-display-name') || '',
+              avatar_url: body.avatar_url !== undefined ? body.avatar_url : (request.headers.get('x-chat-avatar-url') || ''),
+            }, { courseTitle });
+            if (!res.ok) return j({ ok: false, code: res.code, message: res.message }, res.status);
+            room.state = res.state;
+            return j({ ok: true, profile: res.profile });
+          }
+          if (request.method === 'POST' && url.pathname === '/react') {
+            const res = toggleCourseChatReaction(room.state, {
+              post_id: body.post_id || body.message_id || '',
+              user_key: userKey,
+              sender_role: role,
+              reaction: body.reaction || '',
+            }, { courseTitle });
+            if (!res.ok) return j({ ok: false, code: res.code, message: res.message }, res.status);
+            room.state = res.state;
+            return j({ ok: true, post_id: res.post_id, reaction_counts: res.reaction_counts, my_reaction: res.my_reaction });
+          }
+          if (request.method === 'POST' && url.pathname === '/comment') {
+            const res = addCourseChatComment(room.state, {
+              post_id: body.post_id || body.message_id || '',
+              sender_role: role,
+              user_key: userKey,
+              display_name: body.display_name || request.headers.get('x-chat-display-name') || '',
+              avatar_url: body.avatar_url || request.headers.get('x-chat-avatar-url') || '',
+              text: body.text,
+            }, { courseTitle });
+            if (!res.ok) return j({ ok: false, code: res.code, message: res.message }, res.status);
+            room.state = res.state;
+            return j({ ok: true, post_id: res.post_id, comment: publicCommentView(res.comment, { isTeacher: role === 'teacher' }) }, 201);
+          }
+          if (request.method === 'POST' && url.pathname === '/comment/delete') {
+            if (role !== 'teacher') return j({ ok: false, message: 'Teacher access required.' }, 403);
+            const res = deleteCourseChatComment(
+              room.state,
+              body.message_id || body.post_id || '',
+              body.comment_id || '',
+              { courseTitle },
+            );
+            if (!res.ok) return j({ ok: false, code: res.code, message: res.message }, res.status);
+            room.state = res.state;
+            return j({ ok: true, post_id: res.post_id, comment_id: res.comment_id });
           }
           if (request.method === 'POST' && url.pathname === '/delete') {
             if (role !== 'teacher') return j({ ok: false, message: 'Teacher access required.' }, 403);
@@ -466,9 +519,11 @@ test('DO binding, worker-entry export, index.js purity, rebuilt client template,
   assert.match(doSrc, /async\s+webSocketClose\(/);
   assert.match(doSrc, /async\s+webSocketError\(/);
 
-  // Rebuilt client worker includes Group Chat modal, Display Name gate & WS proxy
+  // Rebuilt client worker includes Groups tab, Course Group modal, Display Name & Avatar gate, and WS proxy
   assert.match(rebuiltClient, /cgNameGate/);
-  assert.match(rebuiltClient, /cgOpenBtn/);
+  assert.match(rebuiltClient, /cgAvatarInput/);
+  assert.match(rebuiltClient, /\/account\/groups/);
+  assert.match(rebuiltClient, /\/account\/api\/groups/);
   assert.match(rebuiltClient, /\/chat\/ws/);
   assert.match(rebuiltClient, /Notice-only mode/);
 
@@ -477,3 +532,171 @@ test('DO binding, worker-entry export, index.js purity, rebuilt client template,
     assert.doesNotMatch(adminPanel, forbidden);
   }
 });
+
+test('Facebook Group community: separate /account/groups cards, https avatars, reactions dedupe/switch, threaded comments, and mute blocks all', async () => {
+  const { env, secret, brandKv, poolKv, courseChatNs } = makeTestEnv();
+  const brand = 'edtech_comm_1';
+  const c1 = 'math-101';
+  const c2 = 'phys-202';
+  await poolKv.put(`nc:pool:site:${brand}`, {
+    brand_unique_code: brand,
+    owner_email: 'owner@example.com',
+    site_type: 'edtech',
+  });
+  await brandKv.put(`courses_index:${brand}`, [c1, c2]);
+  await brandKv.put(`course:${brand}:${c1}`, { course_id: c1, title: 'Higher Math', state: 'active' });
+  await brandKv.put(`course:${brand}:${c2}`, { course_id: c2, title: 'Physics Pro', state: 'active' });
+  await brandKv.put(`access:${brand}:student@example.com:${c1}`, { status: 'active', course_id: c1 });
+  await brandKv.put(`access:${brand}:student@example.com:${c2}`, { status: 'active', course_id: c2 });
+
+  const ownerJwt = await signJwt(secret, 'owner@example.com');
+  const studentJwt = await signJwt(secret, 'student@example.com');
+
+  const call = (path, { method = 'GET', token = '', body = undefined } = {}) => {
+    const headers = { 'x-brand-code': brand };
+    if (token) headers.authorization = `Bearer ${token}`;
+    if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      headers['x-requested-with'] = 'nc-test';
+    }
+    return worker.fetch(new Request(`https://nc-middle.socialagent.site${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    }), env);
+  };
+
+  // Avatar URL validator strictly allows https:// without credentials
+  assert.equal(validateSafeAvatarUrl('https://cdn.example.com/pic.png').ok, true);
+  assert.equal(validateSafeAvatarUrl('http://cdn.example.com/pic.png').ok, false);
+  assert.equal(validateSafeAvatarUrl('javascript:alert(1)').ok, false);
+  assert.equal(validateSafeAvatarUrl('https://user:pass@cdn.example.com/a.png').ok, false);
+
+  // Enable both course groups with distinct notices & post in c1
+  await call(`/api/nc/v1/admin/courses/${c1}/chat`, {
+    method: 'POST', token: ownerJwt,
+    body: { action: 'settings', enabled: true, students_can_chat: true, group_name: 'Math Circle', pinned_notice: 'Live class 8 PM' },
+  });
+  await call(`/api/nc/v1/admin/courses/${c2}/chat`, {
+    method: 'POST', token: ownerJwt,
+    body: { action: 'settings', enabled: true, students_can_chat: false, group_name: 'Physics Hub', pinned_notice: 'Quiz Friday' },
+  });
+
+  // Display name rejects < and >
+  const xssName = await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'update_profile', display_name: '<b>Bob</b>', avatar_url: 'https://cdn.example.com/bob.png' },
+  });
+  assert.equal(xssName.status, 400);
+
+  // Bad avatar URL rejected
+  const badAvatar = await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'update_profile', display_name: 'Ayesha', avatar_url: 'http://insecure.example/a.png' },
+  });
+  assert.equal(badAvatar.status, 400);
+
+  // Valid profile update works
+  const goodProf = await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'update_profile', display_name: 'Ayesha', avatar_url: 'https://cdn.example.com/ayesha.png' },
+  });
+  assert.equal(goodProf.status, 200);
+
+  // Student posts in c1
+  const postRes = await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'send_message', display_name: 'Ayesha', text: 'When is chapter 3 live?' },
+  });
+  assert.equal(postRes.status, 201);
+  const postId = (await postRes.json()).message.id;
+
+  // Separate Groups endpoint lists BOTH enrolled groups independently
+  const groupsRes = await call('/api/nc/v1/account/groups', { token: studentJwt });
+  assert.equal(groupsRes.status, 200);
+  const groupsData = await groupsRes.json();
+  assert.equal(groupsData.groups.length, 2);
+  const g1 = groupsData.groups.find((g) => g.course_id === c1);
+  const g2 = groupsData.groups.find((g) => g.course_id === c2);
+  assert.equal(g1.group_name, 'Math Circle');
+  assert.equal(g1.post_count, 1);
+  assert.equal(g1.pinned_notice, 'Live class 8 PM');
+  assert.equal(g2.group_name, 'Physics Hub');
+  assert.equal(g2.post_count, 0);
+  assert.equal(g2.pinned_notice, 'Quiz Friday');
+  assert.equal(g2.students_can_chat, false);
+
+  // Like -> Love switch -> Love toggle off (deduplicated per user_key)
+  const r1 = await (await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'react', post_id: postId, reaction: 'like' },
+  })).json();
+  assert.deepEqual(r1.reaction_counts, { like: 1, love: 0 });
+  assert.equal(r1.my_reaction, 'like');
+
+  const r2 = await (await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'react', post_id: postId, reaction: 'love' },
+  })).json();
+  assert.deepEqual(r2.reaction_counts, { like: 0, love: 1 });
+  assert.equal(r2.my_reaction, 'love');
+
+  const r3 = await (await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'react', post_id: postId, reaction: 'love' },
+  })).json();
+  assert.deepEqual(r3.reaction_counts, { like: 0, love: 0 });
+  assert.equal(r3.my_reaction, '');
+
+  // Threaded comment with XSS escaped + zero email leakage
+  const cmtRes = await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'add_comment', post_id: postId, display_name: 'Ayesha', text: 'Reply <script>x()</script>' },
+  });
+  assert.equal(cmtRes.status, 201);
+  const cmt = (await cmtRes.json()).comment;
+  assert.ok(!cmt.text.includes('<script>'));
+  assert.ok(cmt.text.includes('&lt;script&gt;'));
+  assert.equal(cmt.user_key, undefined); // never exposed to students
+
+  // Notice-only blocks student comments in c2
+  const tPostC2 = await (await call(`/api/nc/v1/admin/courses/${c2}/chat`, {
+    method: 'POST', token: ownerJwt,
+    body: { action: 'send_message', text: 'Exam notice', is_notice: true },
+  })).json();
+  const cmtBlocked = await call(`/api/nc/v1/account/course/${c2}/chat`, {
+    method: 'POST', token: studentJwt,
+    body: { action: 'add_comment', post_id: tPostC2.message.id, display_name: 'Ayesha', text: 'Trying to comment' },
+  });
+  assert.equal(cmtBlocked.status, 403);
+  assert.equal((await cmtBlocked.json()).code, 'chat_notice_only');
+
+  // Mute student -> blocks posting, commenting, AND reacting
+  const adminState = await (await call(`/api/nc/v1/admin/courses/${c1}/chat`, { token: ownerJwt })).json();
+  const studentKey = adminState.messages.find((m) => m.id === postId).user_key;
+  await call(`/api/nc/v1/admin/courses/${c1}/chat`, {
+    method: 'POST', token: ownerJwt, body: { action: 'mute_user', user_key: studentKey, display_name: 'Ayesha' },
+  });
+  assert.equal((await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'react', post_id: postId, reaction: 'like' },
+  })).status, 403);
+  assert.equal((await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'add_comment', post_id: postId, display_name: 'Ayesha', text: 'Muted reply' },
+  })).status, 403);
+
+  // Unmute reverses mute; teacher deletes comment
+  await call(`/api/nc/v1/admin/courses/${c1}/chat`, {
+    method: 'POST', token: ownerJwt, body: { action: 'unmute_user', user_key: studentKey },
+  });
+  assert.equal((await call(`/api/nc/v1/account/course/${c1}/chat`, {
+    method: 'POST', token: studentJwt, body: { action: 'react', post_id: postId, reaction: 'like' },
+  })).status, 200);
+
+  const delCmt = await call(`/api/nc/v1/admin/courses/${c1}/chat`, {
+    method: 'POST', token: ownerJwt, body: { action: 'delete_comment', post_id: postId, comment_id: cmt.id },
+  });
+  assert.equal(delCmt.status, 200);
+
+  // Zero raw email stored anywhere in room state
+  const rawRoom = JSON.stringify(courseChatNs.rooms.get(`course_chat:${brand}:${c1}`).state);
+  assert.ok(!rawRoom.includes('student@example.com'));
+  assert.ok(!rawRoom.includes('owner@example.com'));
+});
+

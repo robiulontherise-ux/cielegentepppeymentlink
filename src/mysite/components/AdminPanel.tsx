@@ -692,6 +692,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   });
   const [reviewModeration, setReviewModeration] = useState<'auto' | 'approve_first'>('auto');
   const [reviewFilterStatus, setReviewFilterStatus] = useState<string>('');
+  const [reviewFilterTarget, setReviewFilterTarget] = useState<string>('');
+  const [reviewTargets, setReviewTargets] = useState<Array<{ target_type: string; target_id: string; title: string; reviews_enabled: boolean; count: number }>>([]);
+  const [reviewSubscription, setReviewSubscription] = useState<{ active: boolean; state: string; reason?: string; price_bdt?: number; price_usd?: number } | null>(null);
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -1299,7 +1302,7 @@ ${defaultHomeContent}`
     }
   }, [activeTab, designerSiteKind]);
 
-  const loadAdminReviews = async (statusFilter = reviewFilterStatus) => {
+  const loadAdminReviews = async (statusFilter = reviewFilterStatus, targetFilter = reviewFilterTarget) => {
     const ncSite = siteSettings as any;
     if (!ncIsSiteConfigured(ncSite)) {
       setAdminReviews([]);
@@ -1309,13 +1312,24 @@ ${defaultHomeContent}`
     setLoadingReviews(true);
     setReviewError(null);
     try {
-      const res = await ncListReviews(ncSite, statusFilter ? { status: statusFilter } : undefined);
+      const params: { status?: string; target_type?: string; target_id?: string } = {};
+      if (statusFilter) params.status = statusFilter;
+      if (targetFilter) {
+        const sep = targetFilter.indexOf(':');
+        if (sep > 0) {
+          params.target_type = targetFilter.slice(0, sep);
+          params.target_id = targetFilter.slice(sep + 1);
+        }
+      }
+      const res = await ncListReviews(ncSite, Object.keys(params).length > 0 ? params : undefined);
       if (!res.ok) {
         setReviewError(res.data?.message || `Failed to load reviews (HTTP ${res.status}).`);
         return;
       }
       setAdminReviews(Array.isArray(res.data?.reviews) ? res.data.reviews : []);
       if (res.data?.counts) setReviewCounts(res.data.counts);
+      if (Array.isArray(res.data?.targets)) setReviewTargets(res.data.targets);
+      if (res.data?.subscription) setReviewSubscription(res.data.subscription);
       if (res.data?.moderation === 'approve_first' || res.data?.moderation === 'auto') {
         setReviewModeration(res.data.moderation);
       }
@@ -1328,9 +1342,9 @@ ${defaultHomeContent}`
 
   useEffect(() => {
     if (activeTab === 'reviews') {
-      void loadAdminReviews(reviewFilterStatus);
+      void loadAdminReviews(reviewFilterStatus, reviewFilterTarget);
     }
-  }, [activeTab, reviewFilterStatus]);
+  }, [activeTab, reviewFilterStatus, reviewFilterTarget]);
 
   const handleSaveReviewModeration = async (nextMode: 'auto' | 'approve_first') => {
     const ncSite = siteSettings as any;
@@ -3959,6 +3973,20 @@ ${effectiveContent}`
                   <option value="approve_first">Approve First</option>
                 </select>
                 <select
+                  aria-label="Filter by Post, Course, or Page"
+                  value={reviewFilterTarget}
+                  onChange={(e) => setReviewFilterTarget(e.target.value)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 max-w-[220px]"
+                >
+                  <option value="">All Posts / Courses / Pages</option>
+                  {reviewTargets.map((t) => (
+                    <option key={`${t.target_type}:${t.target_id}`} value={`${t.target_type}:${t.target_id}`}>
+                      [{t.target_type}] {t.title} ({t.count})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Filter by review status"
                   value={reviewFilterStatus}
                   onChange={(e) => setReviewFilterStatus(e.target.value)}
                   className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
@@ -3970,13 +3998,32 @@ ${effectiveContent}`
                 </select>
                 <button
                   type="button"
-                  onClick={() => void loadAdminReviews(reviewFilterStatus)}
+                  onClick={() => void loadAdminReviews(reviewFilterStatus, reviewFilterTarget)}
                   className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-100 cursor-pointer"
                 >
                   Refresh
                 </button>
               </div>
             </div>
+
+            {reviewSubscription && !reviewSubscription.active && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/35 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold text-amber-200">
+                    Enable / Renew Verified Reviews (৳{reviewSubscription.price_bdt ?? 250} / ${reviewSubscription.price_usd ?? 2} per month)
+                  </div>
+                  <div className="text-[11px] text-amber-100/80">
+                    Your existing review history is preserved safely below in read-only mode. Renew in Service &amp; Billing to show reviews publicly and accept new verified submissions.
+                  </div>
+                </div>
+                <a
+                  href="/dashboard?tab=billing"
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap"
+                >
+                  Enable / Renew Verified Reviews
+                </a>
+              </div>
+            )}
 
             {reviewError && (
               <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-200">
@@ -4019,11 +4066,20 @@ ${effectiveContent}`
                           }`}>
                             {rev.status}
                           </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            rev.target_reviews_enabled === false
+                              ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                              : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          }`}>
+                            Item Reviews {rev.target_reviews_enabled === false ? 'OFF' : 'ON'}
+                          </span>
                         </div>
-                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2 font-mono">
-                          <span>{rev.target_type}: {rev.target_id}</span>
+                        <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 uppercase text-[10px] font-bold">{rev.target_type}</span>
+                          <span className="text-slate-200 font-medium">{rev.target_title || rev.target_id}</span>
+                          <span className="font-mono text-slate-500">({rev.target_id})</span>
                           <span>•</span>
-                          <span>Invoice: {rev.invoice_id}</span>
+                          <span className="font-mono">Invoice: {rev.invoice_id}</span>
                           {rev.created_at && (
                             <>
                               <span>•</span>

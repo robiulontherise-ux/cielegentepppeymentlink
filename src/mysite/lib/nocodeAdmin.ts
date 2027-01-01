@@ -1030,8 +1030,29 @@ export interface NcAdminReviewItem {
   comment: string;
   status: 'approved' | 'pending' | 'hidden';
   verified_purchase?: boolean;
+  target_title?: string;
+  target_reviews_enabled?: boolean;
   created_at: string;
   updated_at?: string;
+}
+
+export interface NcReviewTargetSummary {
+  target_type: 'post' | 'course' | 'page';
+  target_id: string;
+  title: string;
+  reviews_enabled: boolean;
+  count: number;
+}
+
+export interface NcReviewSubscriptionInfo {
+  service_id: string;
+  active: boolean;
+  state: string;
+  reason?: string;
+  days_left?: number | null;
+  expires_at?: string | null;
+  price_bdt?: number;
+  price_usd?: number;
 }
 
 export function ncListReviews(
@@ -1047,6 +1068,8 @@ export function ncListReviews(
     ok: boolean;
     moderation?: 'auto' | 'approve_first';
     counts?: { total: number; approved: number; pending: number; hidden: number };
+    targets?: NcReviewTargetSummary[];
+    subscription?: NcReviewSubscriptionInfo;
     reviews?: NcAdminReviewItem[];
     message?: string;
   }>(`/api/nc/v1/admin/reviews${query}`, { method: 'GET', site });
@@ -1083,13 +1106,38 @@ export interface NcCourseChatSettings {
   updated_at?: string;
 }
 
+export interface NcCourseChatComment {
+  id: string;
+  post_id: string;
+  sender_role: 'teacher' | 'student';
+  user_key?: string;
+  display_name: string;
+  avatar_url?: string;
+  text: string;
+  created_at: string;
+}
+
+export interface NcCourseChatReactionCounts {
+  like: number;
+  love: number;
+}
+
+export interface NcCourseChatProfile {
+  display_name: string;
+  avatar_url: string;
+}
+
 export interface NcCourseChatMessage {
   id: string;
   sender_role: 'teacher' | 'student';
   user_key?: string;
   display_name: string;
+  avatar_url?: string;
   text: string;
   is_notice?: boolean;
+  reaction_counts?: NcCourseChatReactionCounts;
+  my_reaction?: 'like' | 'love' | '';
+  comments?: NcCourseChatComment[];
   created_at: string;
 }
 
@@ -1105,6 +1153,7 @@ export interface NcCourseChatState {
   role?: 'teacher' | 'student';
   settings?: NcCourseChatSettings;
   is_muted?: boolean;
+  my_profile?: NcCourseChatProfile | null;
   messages?: NcCourseChatMessage[];
   muted_users?: NcCourseChatMutedUser[];
   code?: string;
@@ -1133,7 +1182,11 @@ export function ncCourseChatAction(
   site: NcSiteRef | null,
   courseId: string,
   payload:
-    | { action: 'send_message'; text: string; display_name?: string; is_notice?: boolean }
+    | { action: 'send_message'; text: string; display_name?: string; avatar_url?: string; is_notice?: boolean }
+    | { action: 'update_profile'; display_name: string; avatar_url?: string }
+    | { action: 'react'; post_id: string; reaction: 'like' | 'love' | '' }
+    | { action: 'add_comment'; post_id: string; text: string; display_name?: string; avatar_url?: string }
+    | { action: 'delete_comment'; post_id: string; comment_id: string }
     | { action: 'delete_message'; message_id: string }
     | { action: 'mute_user'; user_key: string; display_name?: string }
     | { action: 'unmute_user'; user_key: string },
@@ -1141,6 +1194,12 @@ export function ncCourseChatAction(
   return ncRequest<{
     ok: boolean;
     message?: NcCourseChatMessage | string;
+    comment?: NcCourseChatComment;
+    profile?: NcCourseChatProfile;
+    post_id?: string;
+    comment_id?: string;
+    reaction_counts?: NcCourseChatReactionCounts;
+    my_reaction?: 'like' | 'love' | '';
     deleted_id?: string;
     muted_users?: NcCourseChatMutedUser[];
     code?: string;
@@ -1150,7 +1209,12 @@ export function ncCourseChatAction(
   );
 }
 
-export function ncBuildCourseChatWsUrl(site: NcSiteRef | null, courseId: string, displayName = ''): string {
+export function ncBuildCourseChatWsUrl(
+  site: NcSiteRef | null,
+  courseId: string,
+  displayName = '',
+  avatarUrl = '',
+): string {
   if (!MIDDLE_WORKER_URL || !courseId) return '';
   const wsBase = MIDDLE_WORKER_URL.replace(/^http/i, 'ws');
   const qs = new URLSearchParams();
@@ -1159,6 +1223,7 @@ export function ncBuildCourseChatWsUrl(site: NcSiteRef | null, courseId: string,
   const token = getNcSessionToken();
   if (token) qs.set('token', token);
   if (displayName.trim()) qs.set('display_name', displayName.trim().slice(0, 40));
+  if (avatarUrl.trim() && /^https:\/\//i.test(avatarUrl.trim())) qs.set('avatar_url', avatarUrl.trim().slice(0, 500));
   return `${wsBase}/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}/chat/ws?${qs.toString()}`;
 }
 

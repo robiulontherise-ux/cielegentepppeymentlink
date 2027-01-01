@@ -62,6 +62,7 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   edtech_mcq_extra_exam: 'brand',
   edtech_omr_page: 'brand',
   edtech_cq_page: 'brand',
+  verified_reviews: 'service',
 });
 
 // PDF / Phase 1 dependency rules (enforced server-side, never in the browser):
@@ -258,6 +259,7 @@ export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, available: true, visible: true, global_enabled: true },
   { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, price_usd: 0.02, price_bdt: 5, exact_bdt: 2.5, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
   { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, price_usd: 0.05, price_bdt: 10, exact_bdt: 6.25, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
+  { id: 'verified_reviews', name: 'Verified Reviews', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
 ]);
 
 // Legacy service keys retained strictly for backward-compatibility with existing
