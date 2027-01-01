@@ -16,6 +16,8 @@ import {
 import { validatePaylinkPayload } from '../checkout-worker/src/paylink.js';
 import { buildCourierParcel } from '../checkout-worker/src/courier-auto.js';
 import { renderStep1Page } from '../checkout-worker/src/pages.js';
+import { normalizeCategory, normalizeSiteSettings, publicSiteSettings } from '../shared/sectionStore.js';
+import { buildMiddleDesignPayload } from '../shared/sectionSite.js';
 
 const BRAND = '12-000012';
 
@@ -174,7 +176,85 @@ test('AdminPanel removes Display & Privacy Settings clutter and enforces Pages p
   assert.match(adminSrc, /Below Ad Banner/);
   assert.match(adminSrc, /Below Products Grid/);
   assert.match(adminSrc, /Add 16:9 Banner/);
-  assert.match(adminSrc, /Show Featured Categories Section/);
+  assert.match(adminSrc, /Show Featured Categories/);
+  assert.match(adminSrc, /Step 1 &mdash; Top Category Bar|Step 1 — Top Category Bar/);
+  assert.match(adminSrc, /Step 2 — Ad Banner Slider/);
+  assert.match(adminSrc, /Step 3 &mdash; Featured Categories Carousel|Step 3 — Featured Categories Carousel/);
+  assert.match(adminSrc, /Show Text Name on Desktop/);
+  assert.match(adminSrc, /Show Text Name on Mobile/);
+  assert.match(adminSrc, /Desktop Preview/);
+  assert.match(adminSrc, /Mobile Preview/);
+  assert.match(adminSrc, /handleUploadAdBanner/);
+  assert.doesNotMatch(adminSrc, /Show Hero Heading on Home/);
+  assert.doesNotMatch(adminSrc, /Text Size: Small/);
+  assert.doesNotMatch(adminSrc, /Leave blank for clean feed/);
+});
+
+test('16:9 Ad Banners (with 2s interval), unrestricted category limits, category color/font, and featured_display_mode round-trip through sectionStore & buildMiddleDesignPayload', async () => {
+  const saved = normalizeSiteSettings({
+    brand_unique_code: BRAND,
+    site_name: 'Banner Test Shop',
+    ad_banners_enabled: true,
+    ad_banners_direction: 'rtl',
+    ad_banners_interval_sec: 2,
+    ad_banners_pause_on_hover: true,
+    ad_banners: [
+      { id: 'b1', image_url: 'https://cdn.example/hero-1.jpg', link_url: 'https://shop.example/sale', order_index: 1 },
+      { id: 'bad', image_url: 'http://insecure.example/bad.jpg', order_index: 2 },
+    ],
+    category_desktop_max: 14,
+    category_mobile_max: 0,
+    category_text_color: '#10b981',
+    category_font_size: 16,
+    featured_categories_enabled: true,
+    featured_categories_title: 'Popular Picks',
+    featured_categories_auto_slide: true,
+  });
+
+  const pub = publicSiteSettings(saved);
+  assert.equal(pub.ad_banners_enabled, true);
+  assert.equal(pub.ad_banners_interval_sec, 2);
+  assert.equal(pub.ad_banners_direction, 'rtl');
+  assert.equal(pub.ad_banners.length, 1);
+  assert.equal(pub.ad_banners[0].image_url, 'https://cdn.example/hero-1.jpg');
+  assert.equal(pub.category_desktop_max, 14);
+  assert.equal(pub.category_mobile_max, 0);
+  assert.equal(pub.category_text_color, '#10b981');
+  assert.equal(pub.category_font_size, 16);
+
+  const cat = normalizeCategory({
+    id: 'cat-shoes',
+    name: 'Shoes',
+    slug: 'shoes',
+    order_index: 1,
+    featured: true,
+    featured_order: 1,
+    featured_image: 'https://cdn.example/shoes.png',
+    featured_display_mode: 'image',
+    icon_name: '👟',
+  });
+  assert.equal(cat.featured_display_mode, 'image');
+  assert.equal(cat.featured_show_name, false);
+
+  const payload = buildMiddleDesignPayload(saved, { categories: [cat] });
+  assert.equal(payload.adBannersEnabled, true);
+  assert.equal(payload.adBannersIntervalSec, 2);
+  assert.equal(payload.adBanners.length, 1);
+  assert.equal(payload.categoryDesktopMax, 14);
+  assert.equal(payload.categoryMobileMax, 0);
+  assert.equal(payload.categoryTextColor, '#10b981');
+  assert.equal(payload.categoryFontSize, 16);
+  assert.equal(payload.categories[0].featured_display_mode, 'image');
+  assert.equal(payload.categories[0].featured, true);
+
+  const baked = sanitizeDesign(payload, DEFAULT_DESIGN);
+  const html = await fetchHomeHtml(baked);
+  assert.match(html, /id="ncAdBanner"/);
+  assert.match(html, /data-interval="2000"/);
+  assert.match(html, /https:\/\/cdn\.example\/hero-1\.jpg/);
+  assert.match(html, /--cat-font-size:16px;--cat-color:#10b981/);
+  assert.match(html, /data-feat-mode="image"/);
+  assert.doesNotMatch(html, /class="feat-cat-name"/);
 });
 
 test('E-commerce 3 payment modes (full_payment, advance_cod, full_cod), fixed/% math, digital/course blocking, courier remaining_cod, and Step 1 selector', () => {

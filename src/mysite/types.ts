@@ -16,6 +16,7 @@ export interface Category {
   featured_order?: number;
   featured_image?: string;
   featured_show_name?: boolean;
+  featured_display_mode?: 'icon' | 'icon_text' | 'image' | 'image_text';
   featured_text_color?: string;
   featured_text_size?: 'small' | 'normal' | 'large';
   featured_text_bold?: boolean;
@@ -241,10 +242,12 @@ export interface SiteSettings {
   category_mobile_max?: number;
   category_show_names_desktop?: boolean;
   category_show_names_mobile?: boolean;
+  category_text_color?: string;
+  category_font_size?: number;
   ad_banners_enabled?: boolean;
   ad_banners?: AdBanner[];
   ad_banners_direction?: 'ltr' | 'rtl';
-  ad_banners_interval_sec?: 3 | 5 | 7 | 10;
+  ad_banners_interval_sec?: 2 | 3 | 5 | 7 | 10;
   ad_banners_pause_on_hover?: boolean;
   featured_categories_enabled?: boolean;
   featured_categories_title?: string;

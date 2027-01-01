@@ -174,13 +174,15 @@ export const Navbar: React.FC<NavbarProps> = ({
     .filter((c) => !c.parent_id)
     .slice()
     .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
-  const catDesktopMax = Math.max(1, Math.min(10, Math.trunc(Number(siteSettings?.category_desktop_max) || 8)));
+  const catDesktopMax = Math.max(1, Math.trunc(Number(siteSettings?.category_desktop_max) || 8));
   const catMobileMax = Number.isFinite(Number(siteSettings?.category_mobile_max))
-    ? Math.max(0, Math.min(4, Math.trunc(Number(siteSettings?.category_mobile_max))))
+    ? Math.max(0, Math.trunc(Number(siteSettings?.category_mobile_max)))
     : 3;
   const catGlobalMode = siteSettings?.category_display_mode || 'text';
   const catShowNamesDesktop = siteSettings?.category_show_names_desktop !== false;
   const catShowNamesMobile = siteSettings?.category_show_names_mobile !== false;
+  const catTextColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.category_text_color || '') ? siteSettings!.category_text_color! : '';
+  const catFontSizePx = Math.max(12, Math.min(20, Math.trunc(Number(siteSettings?.category_font_size) || 14)));
 
   const renderCategoryContent = (cat: Category, compact = false) => {
     const mode = cat.display_mode || catGlobalMode || 'text';
@@ -193,7 +195,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       ? ''
       : `${catShowNamesDesktop ? 'sm:inline' : 'sm:hidden'} ${catShowNamesMobile ? 'inline' : 'hidden'}`;
     return (
-      <span className="flex items-center gap-1.5">
+      <span
+        className="flex items-center gap-1.5"
+        style={{ fontSize: `${catFontSizePx}px`, ...(catTextColor ? { color: catTextColor } : {}) }}
+      >
         {showMediaImg && (
           <img
             src={cat.icon_image}

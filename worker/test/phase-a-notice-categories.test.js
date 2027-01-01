@@ -119,8 +119,8 @@ test('Notice Bar renders above Category Bar, supports text/image/both, sanitizes
   assert.equal(dirty.noticeFontSize, 28);
   assert.equal(dirty.noticeImageWidth, 1200);
   assert.equal(dirty.noticeImageHeight, 16);
-  assert.equal(dirty.categoryDesktopMax, 10);
-  assert.equal(dirty.categoryMobileMax, 4);
+  assert.equal(dirty.categoryDesktopMax, 42);
+  assert.equal(dirty.categoryMobileMax, 9);
 
   const bothDesign = sanitizeDesign({
     ...DEFAULT_DESIGN,
@@ -193,16 +193,17 @@ test('Category Bar removes forced All pill, clamps desktop/mobile max, renders o
     ...DEFAULT_DESIGN,
     categories,
     categoryDisplayMode: 'text',
-    categoryDesktopMax: 8,
+    categoryDesktopMax: 15,
     categoryMobileMax: 0,
+    categoryTextColor: '#34d399',
+    categoryFontSize: 16,
   });
 
   const html = await fetchHomeHtml(design);
   assert.doesNotMatch(html, /href="\/">All<\/a>/);
   assert.match(html, /class="cat-bar-shell mob-zero"/);
-  assert.match(html, /data-dt-max="8" data-mb-max="0"/);
-  assert.match(html, /id="ncCatPrev"/);
-  assert.match(html, /id="ncCatNext"/);
+  assert.match(html, /data-dt-max="15" data-mb-max="0"/);
+  assert.match(html, /--cat-font-size:16px;--cat-color:#34d399/);
   assert.match(html, /class="cat-drop"/);
   assert.match(html, /\.cat-drop\{display:none;position:fixed;/);
   assert.match(html, /id="ncCatDrawer"/);
@@ -210,6 +211,11 @@ test('Category Bar removes forced All pill, clamps desktop/mobile max, renders o
   assert.match(html, /Sub 1A/);
   assert.match(html, /class="cat-ico" aria-hidden="true">🔥<\/span>/);
   assert.match(html, /placeDrop\(it\)/);
+
+  // Overflow arrows render when root categories exceed Desktop Max Visible.
+  const overflowHtml = await fetchHomeHtml(sanitizeDesign({ ...design, categoryDesktopMax: 8 }));
+  assert.match(overflowHtml, /id="ncCatPrev"/);
+  assert.match(overflowHtml, /id="ncCatNext"/);
 
   // Zero-category fallback still avoids broken All button.
   const emptyHtml = await fetchHomeHtml({ ...DEFAULT_DESIGN, categories: [] });

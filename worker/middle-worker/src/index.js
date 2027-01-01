@@ -3568,7 +3568,14 @@ function mergeDesignPreservingExisting(existingDesign, incomingDesign) {
     if (typeof v === 'string' && v.trim() === '' && typeof merged[k] === 'string' && merged[k].trim() !== '') {
       continue;
     }
-    if (Array.isArray(v) && v.length === 0 && Array.isArray(merged[k]) && merged[k].length > 0) {
+    if (
+      Array.isArray(v)
+      && v.length === 0
+      && Array.isArray(merged[k])
+      && merged[k].length > 0
+      && k !== 'adBanners'
+      && k !== 'ad_banners'
+    ) {
       continue;
     }
     merged[k] = v;

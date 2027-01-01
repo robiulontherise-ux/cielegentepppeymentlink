@@ -1638,7 +1638,7 @@ function mapTextSizeToClient(size) {
   return 'md';
 }
 
-function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = null } = {}) {
+export function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = null } = {}) {
   const socialLinks = Array.isArray(settings.social_links) && settings.social_links.length
     ? settings.social_links
     : (Array.isArray(settings.footer_buttons) ? settings.footer_buttons : [])
@@ -1665,14 +1665,36 @@ function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = nu
     siteNameBold: settings.site_name_bold !== false,
     siteNameFontStyle: settings.site_name_font_style || 'sans',
     noticeEnabled: settings.notice_enabled === true,
+    noticeMode: settings.notice_mode || 'text',
     noticeText: settings.notice_text ?? '',
+    noticeLink: settings.notice_link ?? '',
+    noticeImageUrl: settings.notice_image_url ?? '',
+    noticeImageWidth: Number(settings.notice_image_width) || 120,
+    noticeImageHeight: Number(settings.notice_image_height) || 32,
     noticeDirection: settings.notice_direction || 'left',
     noticeSpeed: settings.notice_speed || 'normal',
     noticeBgColor: settings.notice_bg_color || '#0f172a',
     noticeTextColor: settings.notice_text_color || '#f8fafc',
     noticeSize: settings.notice_size || 'normal',
+    noticeFontSize: Number(settings.notice_font_size) || 14,
     noticeBold: settings.notice_bold === true,
+    noticeFontWeight: Number(settings.notice_font_weight) || (settings.notice_bold ? 700 : 500),
     noticeFontStyle: settings.notice_font_style || 'sans',
+    categoryDisplayMode: settings.category_display_mode || 'text',
+    categoryDesktopMax: Math.max(1, Math.trunc(Number(settings.category_desktop_max) || 8)),
+    categoryMobileMax: Number.isFinite(Number(settings.category_mobile_max)) ? Math.max(0, Math.trunc(Number(settings.category_mobile_max))) : 3,
+    categoryShowNamesDesktop: settings.category_show_names_desktop !== false,
+    categoryShowNamesMobile: settings.category_show_names_mobile !== false,
+    categoryTextColor: settings.category_text_color ?? '',
+    categoryFontSize: Math.max(12, Math.min(20, Math.trunc(Number(settings.category_font_size) || 14))),
+    adBannersEnabled: settings.ad_banners_enabled === true,
+    adBanners: Array.isArray(settings.ad_banners) ? settings.ad_banners : [],
+    adBannersDirection: settings.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr',
+    adBannersIntervalSec: [2, 3, 5, 7, 10].includes(Number(settings.ad_banners_interval_sec)) ? Number(settings.ad_banners_interval_sec) : 5,
+    adBannersPauseOnHover: settings.ad_banners_pause_on_hover !== false,
+    featuredCategoriesEnabled: settings.featured_categories_enabled !== false,
+    featuredCategoriesTitle: settings.featured_categories_title || 'Featured Categories',
+    featuredCategoriesAutoSlide: settings.featured_categories_auto_slide === true,
     postStyle: settings.post_style || 'seamless',
     edtechCarousel: settings.edtech_carousel === true,
     primaryColor: settings.primary_color,
@@ -1698,13 +1720,20 @@ function buildMiddleDesignPayload(settings, { brandLogoUrl = '', categories = nu
     mobileCols: settings.mobile_cols,
     desktopCols: settings.desktop_cols,
   };
-  if (Array.isArray(categories)) {
+  if (Array.isArray(categories) && categories.length > 0) {
     payload.categories = categories
-      .map((cat) => ({
-        id: String(cat?.slug || cat?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40),
-        name: String(cat?.name || '').trim().slice(0, 60),
-      }))
-      .filter((cat) => cat.id && cat.name);
+      .map((cat) => {
+        const id = String(cat?.slug || cat?.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+        const name = String(cat?.name || '').trim().slice(0, 60);
+        if (!id || !name) return null;
+        return {
+          ...cat,
+          id,
+          slug: String(cat?.slug || id).trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40) || id,
+          name,
+        };
+      })
+      .filter(Boolean);
   }
   return payload;
 }

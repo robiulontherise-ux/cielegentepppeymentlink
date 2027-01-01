@@ -416,11 +416,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       : 'text'
   );
   const [categoryDesktopMax, setCategoryDesktopMax] = useState<number>(
-    Math.max(1, Math.min(10, Number(siteSettings?.category_desktop_max) || 8))
+    Math.max(1, Math.trunc(Number(siteSettings?.category_desktop_max) || 8))
   );
   const [categoryMobileMax, setCategoryMobileMax] = useState<number>(
     Number.isFinite(Number(siteSettings?.category_mobile_max))
-      ? Math.max(0, Math.min(4, Number(siteSettings!.category_mobile_max)))
+      ? Math.max(0, Math.trunc(Number(siteSettings!.category_mobile_max)))
       : 3
   );
   const [categoryShowNamesDesktop, setCategoryShowNamesDesktop] = useState<boolean>(
@@ -429,6 +429,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [categoryShowNamesMobile, setCategoryShowNamesMobile] = useState<boolean>(
     siteSettings?.category_show_names_mobile !== false
   );
+  const [categoryTextColor, setCategoryTextColor] = useState<string>(
+    siteSettings?.category_text_color || ''
+  );
+  const [categoryFontSize, setCategoryFontSize] = useState<number>(
+    Math.max(12, Math.min(20, Math.trunc(Number(siteSettings?.category_font_size) || 14)))
+  );
+  const [catPreviewMode, setCatPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
   const [adBannersEnabled, setAdBannersEnabled] = useState<boolean>(
     siteSettings?.ad_banners_enabled === true
   );
@@ -438,14 +445,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [adBannersDirection, setAdBannersDirection] = useState<'ltr' | 'rtl'>(
     siteSettings?.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr'
   );
-  const [adBannersIntervalSec, setAdBannersIntervalSec] = useState<3 | 5 | 7 | 10>(
-    ([3, 5, 7, 10].includes(Number(siteSettings?.ad_banners_interval_sec))
+  const [adBannersIntervalSec, setAdBannersIntervalSec] = useState<2 | 3 | 5 | 7 | 10>(
+    ([2, 3, 5, 7, 10].includes(Number(siteSettings?.ad_banners_interval_sec))
       ? Number(siteSettings!.ad_banners_interval_sec)
-      : 5) as 3 | 5 | 7 | 10
+      : 5) as 2 | 3 | 5 | 7 | 10
   );
   const [adBannersPauseOnHover, setAdBannersPauseOnHover] = useState<boolean>(
     siteSettings?.ad_banners_pause_on_hover !== false
   );
+  const [adBannerUploadingIdx, setAdBannerUploadingIdx] = useState<number | null>(null);
+  const [adBannerUploadError, setAdBannerUploadError] = useState<string>('');
   const [featuredCategoriesEnabled, setFeaturedCategoriesEnabled] = useState<boolean>(
     siteSettings?.featured_categories_enabled !== false
   );
@@ -856,21 +865,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           ? siteSettings.category_display_mode
           : 'text'
       );
-      setCategoryDesktopMax(Math.max(1, Math.min(10, Number(siteSettings.category_desktop_max) || 8)));
+      setCategoryDesktopMax(Math.max(1, Math.trunc(Number(siteSettings.category_desktop_max) || 8)));
       setCategoryMobileMax(
         Number.isFinite(Number(siteSettings.category_mobile_max))
-          ? Math.max(0, Math.min(4, Number(siteSettings.category_mobile_max)))
+          ? Math.max(0, Math.trunc(Number(siteSettings.category_mobile_max)))
           : 3
       );
       setCategoryShowNamesDesktop(siteSettings.category_show_names_desktop !== false);
       setCategoryShowNamesMobile(siteSettings.category_show_names_mobile !== false);
+      setCategoryTextColor(siteSettings.category_text_color || '');
+      setCategoryFontSize(Math.max(12, Math.min(20, Math.trunc(Number(siteSettings.category_font_size) || 14))));
       setAdBannersEnabled(siteSettings.ad_banners_enabled === true);
       setAdBanners(Array.isArray(siteSettings.ad_banners) ? siteSettings.ad_banners : []);
       setAdBannersDirection(siteSettings.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr');
       setAdBannersIntervalSec(
-        ([3, 5, 7, 10].includes(Number(siteSettings.ad_banners_interval_sec))
+        ([2, 3, 5, 7, 10].includes(Number(siteSettings.ad_banners_interval_sec))
           ? Number(siteSettings.ad_banners_interval_sec)
-          : 5) as 3 | 5 | 7 | 10
+          : 5) as 2 | 3 | 5 | 7 | 10
       );
       setAdBannersPauseOnHover(siteSettings.ad_banners_pause_on_hover !== false);
       setFeaturedCategoriesEnabled(siteSettings.featured_categories_enabled !== false);
@@ -970,10 +981,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       notice_font_weight: noticeFontWeight,
       notice_font_style: noticeFontStyle,
       category_display_mode: categoryDisplayMode,
-      category_desktop_max: Math.max(1, Math.min(10, Math.round(Number(categoryDesktopMax) || 8))),
-      category_mobile_max: Math.max(0, Math.min(4, Math.round(Number(categoryMobileMax)))),
+      category_desktop_max: Math.max(1, Math.round(Number(categoryDesktopMax) || 8)),
+      category_mobile_max: Math.max(0, Number.isFinite(Number(categoryMobileMax)) ? Math.round(Number(categoryMobileMax)) : 3),
       category_show_names_desktop: categoryShowNamesDesktop,
       category_show_names_mobile: categoryShowNamesMobile,
+      category_text_color: /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor.trim()) ? categoryTextColor.trim() : '',
+      category_font_size: Math.max(12, Math.min(20, Math.round(Number(categoryFontSize) || 14))),
       ad_banners_enabled: adBannersEnabled,
       ad_banners: adBanners
         .filter((b) => b && /^https:\/\//i.test(String(b.image_url || '').trim()))
@@ -1494,6 +1507,7 @@ ${defaultHomeContent}`
   const [catFeaturedOrder, setCatFeaturedOrder] = useState(1);
   const [catFeaturedImage, setCatFeaturedImage] = useState('');
   const [catFeaturedShowName, setCatFeaturedShowName] = useState(true);
+  const [catFeaturedDisplayMode, setCatFeaturedDisplayMode] = useState<'icon' | 'icon_text' | 'image' | 'image_text'>('icon_text');
   const [catFeaturedTextColor, setCatFeaturedTextColor] = useState('');
   const [catFeaturedTextSize, setCatFeaturedTextSize] = useState<'small' | 'normal' | 'large'>('normal');
   const [catFeaturedTextBold, setCatFeaturedTextBold] = useState(false);
@@ -2356,11 +2370,231 @@ ${effectiveContent}`
     setCatFeaturedOrder(1);
     setCatFeaturedImage('');
     setCatFeaturedShowName(true);
+    setCatFeaturedDisplayMode('icon_text');
     setCatFeaturedTextColor('');
     setCatFeaturedTextSize('normal');
     setCatFeaturedTextBold(false);
     setCatFormError('');
   };
+
+  // Shared 16:9 Ad Banner upload handler (fixes missing ncSite reference & reads res.data.url).
+  const handleUploadAdBanner = async (idx: number, file: File) => {
+    const ncSite = siteSettings as any;
+    if (!siteSettings || !ncIsSiteConfigured(ncSite)) {
+      setAdBannerUploadError('Banner upload requires a connected site. Paste a safe https:// image URL instead.');
+      return;
+    }
+    setAdBannerUploadingIdx(idx);
+    setAdBannerUploadError('');
+    try {
+      const up = await ncUploadFile(ncSite, file);
+      const uploadedUrl = String((up?.data as any)?.url || '').trim();
+      if (up.ok && /^https:\/\//i.test(uploadedUrl)) {
+        setAdBanners((prev) => prev.map((b, i) => (i === idx ? { ...b, image_url: uploadedUrl } : b)));
+        setAdBannersEnabled(true);
+        showNotice('16:9 banner uploaded! Click Save to publish it to your live site.');
+      } else {
+        setAdBannerUploadError((up?.data as any)?.message || 'Banner upload failed. Use a JPG, PNG, or WebP image (max 3 MB) or paste an https:// URL.');
+      }
+    } catch (err: any) {
+      setAdBannerUploadError(err?.message || 'Banner upload failed. Please try again.');
+    } finally {
+      setAdBannerUploadingIdx(null);
+    }
+  };
+
+  // Single shared 16:9 Ad Banner editor used in both Categories (Step 2) and Settings (4b).
+  const renderAdBannerEditor = (heading: string, showSaveButton = false) => (
+    <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span className="text-xs font-bold text-white block">{heading}</span>
+          <span className="text-[11px] text-slate-400">
+            Displays directly below the Top Category Bar at a fixed 16:9 ratio. Add unlimited posters; auto-hides when OFF or empty.
+          </span>
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={adBannersEnabled}
+              onChange={(e) => setAdBannersEnabled(e.target.checked)}
+              className="w-4 h-4 accent-emerald-500"
+            />
+            <span>Enabled</span>
+          </label>
+          {showSaveButton && onSaveSiteSettings && (
+            <button
+              type="button"
+              disabled={isSavingSettings}
+              onClick={handleSaveSettingsSubmit}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Save className="w-3 h-3" />
+              <span>{isSavingSettings ? 'Saving...' : 'Save Banners'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {!adBannersEnabled && adBanners.length > 0 && (
+        <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 text-[11px] text-amber-200">
+          Turn <strong>Enabled</strong> ON so your uploaded banners show on the live site.
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div>
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Slide Direction</label>
+          <select
+            value={adBannersDirection}
+            onChange={(e) => setAdBannersDirection(e.target.value === 'rtl' ? 'rtl' : 'ltr')}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+          >
+            <option value="ltr">Left &rarr; Right</option>
+            <option value="rtl">Right &rarr; Left</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Auto-Slide Timer</label>
+          <select
+            value={adBannersIntervalSec}
+            onChange={(e) => setAdBannersIntervalSec(Number(e.target.value) as 2 | 3 | 5 | 7 | 10)}
+            className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+          >
+            <option value={2}>2 seconds</option>
+            <option value={3}>3 seconds</option>
+            <option value={5}>5 seconds</option>
+            <option value={7}>7 seconds</option>
+            <option value={10}>10 seconds</option>
+          </select>
+        </div>
+        <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px]">
+          <span className="text-xs text-slate-200">Pause on Hover</span>
+          <input
+            type="checkbox"
+            checked={adBannersPauseOnHover}
+            onChange={(e) => setAdBannersPauseOnHover(e.target.checked)}
+            className="w-4 h-4 accent-emerald-500"
+          />
+        </label>
+      </div>
+
+      {adBannerUploadError && (
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200">
+          {adBannerUploadError}
+        </div>
+      )}
+
+      <div className="space-y-2.5">
+        {adBanners.map((banner, idx) => (
+          <div key={banner.id || idx} className="rounded-lg bg-slate-900 border border-slate-800 p-2.5 space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+              <div className="sm:col-span-5">
+                <input
+                  type="url"
+                  value={banner.image_url}
+                  onChange={(e) => {
+                    const next = adBanners.slice();
+                    next[idx] = { ...banner, image_url: e.target.value };
+                    setAdBanners(next);
+                  }}
+                  placeholder="https://... (16:9 image URL)"
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <input
+                  type="url"
+                  value={banner.link_url || ''}
+                  onChange={(e) => {
+                    const next = adBanners.slice();
+                    next[idx] = { ...banner, link_url: e.target.value };
+                    setAdBanners(next);
+                  }}
+                  placeholder="Optional click link (https://...)"
+                  className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                />
+              </div>
+              <div className="sm:col-span-3 flex items-center justify-end gap-1">
+                <label className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer whitespace-nowrap">
+                  {adBannerUploadingIdx === idx ? 'Uploading...' : 'Upload'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={adBannerUploadingIdx !== null}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) await handleUploadAdBanner(idx, file);
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => {
+                    const next = adBanners.slice();
+                    [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                    setAdBanners(next);
+                  }}
+                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40 cursor-pointer"
+                  title="Move Up"
+                >
+                  &uarr;
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === adBanners.length - 1}
+                  onClick={() => {
+                    const next = adBanners.slice();
+                    [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                    setAdBanners(next);
+                  }}
+                  className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40 cursor-pointer"
+                  title="Move Down"
+                >
+                  &darr;
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdBanners(adBanners.filter((_, i) => i !== idx))}
+                  className="px-2 py-1 rounded bg-rose-900/50 hover:bg-rose-800 text-[11px] text-rose-200 cursor-pointer"
+                  title="Remove Banner"
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+            {banner.image_url && /^https:\/\//i.test(banner.image_url.trim()) && (
+              <div className="w-full max-w-[260px] rounded-lg overflow-hidden border border-slate-700 bg-slate-950" style={{ aspectRatio: '16 / 9' }}>
+                <img
+                  src={banner.image_url.trim()}
+                  alt={banner.alt || `Banner ${idx + 1}`}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setAdBannerUploadError('');
+            setAdBanners((prev) => [
+              ...prev,
+              { id: `banner_${Date.now()}_${prev.length + 1}`, image_url: '', link_url: '', alt: '', order_index: prev.length + 1 },
+            ]);
+            if (adBanners.length === 0) setAdBannersEnabled(true);
+          }}
+          className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200 cursor-pointer"
+        >
+          + Add 16:9 Banner
+        </button>
+      </div>
+    </div>
+  );
 
   const handleUploadCategoryAsset = async (field: 'icon' | 'featured', file: File) => {
     if (!siteSettings || !ncIsSiteConfigured(siteSettings as any)) {
@@ -2423,7 +2657,8 @@ ${effectiveContent}`
       featured: catFeatured,
       featured_order: Math.max(1, Math.min(999, Math.round(Number(catFeaturedOrder) || 1))),
       featured_image: catFeaturedImage.trim() || undefined,
-      featured_show_name: catFeaturedShowName,
+      featured_show_name: catFeaturedDisplayMode === 'icon_text' || catFeaturedDisplayMode === 'image_text',
+      featured_display_mode: catFeaturedDisplayMode,
       featured_text_color: /^#[0-9a-fA-F]{3,8}$/.test(catFeaturedTextColor.trim()) ? catFeaturedTextColor.trim() : undefined,
       featured_text_size: catFeaturedTextSize,
       featured_text_bold: catFeaturedTextBold,
@@ -2922,29 +3157,28 @@ ${effectiveContent}`
         {/* TAB 2: DYNAMIC NAVBAR CATEGORY MANAGER */}
         {activeTab === 'categories' && (
           <div className="space-y-6">
-            {/* Category Bar Layout Settings */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            {/* Step 1 — Top Category Bar */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-white">Category Bar Layout &amp; Responsive Controls</h3>
-                  <p className="text-xs text-slate-400">
-                    The forced &ldquo;All&rdquo; pill is removed — clicking your logo/brand returns visitors to all items.
+                  <h3 className="text-sm font-bold text-white">Step 1 &mdash; Top Category Bar</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Displays below the Header. If the Notice Bar is ON, Category Bar moves below it; when Notice Bar is OFF, Category Bar rises into its place.
                   </p>
                 </div>
                 {onSaveSiteSettings && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await onSaveSiteSettings(buildSettingsPayload());
-                      showNotice('Category Bar layout saved!');
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    disabled={isSavingSettings}
+                    onClick={handleSaveSettingsSubmit}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>Save Layout Settings</span>
+                    <span>{isSavingSettings ? 'Saving...' : 'Save Settings'}</span>
                   </button>
                 )}
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-300 mb-1">Default Display Mode</label>
@@ -2961,50 +3195,183 @@ ${effectiveContent}`
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Desktop Max Visible (1–10)</label>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Desktop Max Visible</label>
                   <input
                     type="number"
                     min={1}
-                    max={10}
                     value={categoryDesktopMax}
-                    onChange={(e) => setCategoryDesktopMax(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+                    onChange={(e) => setCategoryDesktopMax(Math.max(1, Math.trunc(Number(e.target.value) || 1)))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
+                  <p className="text-[10px] text-slate-500 mt-0.5">Any positive count. Extra items slide with arrows.</p>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Mobile Max Visible (0–4)</label>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Mobile Max Visible</label>
                   <input
                     type="number"
                     min={0}
-                    max={4}
                     value={categoryMobileMax}
-                    onChange={(e) => setCategoryMobileMax(Math.max(0, Math.min(4, Number(e.target.value))))}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === '') { setCategoryMobileMax(0); return; }
+                      setCategoryMobileMax(Math.max(0, Math.trunc(Number(raw) || 0)));
+                    }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
-                  <p className="text-[10px] text-slate-500 mt-0.5">0 = Hide row, all in left &equiv; drawer</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">0 keeps all categories inside the left &equiv; drawer.</p>
                 </div>
-                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer self-end h-[38px]">
-                  <span className="text-xs text-slate-200">Desktop Names</span>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Category Text Color</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={/^#[0-9a-fA-F]{6}$/.test(categoryTextColor) ? categoryTextColor : '#f4f4f5'}
+                      onChange={(e) => setCategoryTextColor(e.target.value)}
+                      className="w-9 h-[38px] rounded-lg bg-slate-950 border border-slate-800 p-0.5 cursor-pointer shrink-0"
+                    />
+                    <input
+                      type="text"
+                      value={categoryTextColor}
+                      onChange={(e) => setCategoryTextColor(e.target.value)}
+                      placeholder="Theme default"
+                      className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Category Font Size ({categoryFontSize}px)</label>
+                  <select
+                    value={categoryFontSize}
+                    onChange={(e) => setCategoryFontSize(Math.max(12, Math.min(20, Number(e.target.value) || 14)))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                  >
+                    {[12, 13, 14, 15, 16, 17, 18, 19, 20].map((px) => (
+                      <option key={px} value={px}>{px}px</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                  <span>
+                    <span className="text-xs font-medium text-slate-200 block">Show Text Name on Desktop</span>
+                    <span className="text-[10px] text-slate-500">Turn OFF for compact icon/image pills on larger screens.</span>
+                  </span>
                   <input
                     type="checkbox"
                     checked={categoryShowNamesDesktop}
                     onChange={(e) => setCategoryShowNamesDesktop(e.target.checked)}
-                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
                   />
                 </label>
-                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer self-end h-[38px]">
-                  <span className="text-xs text-slate-200">Mobile Names</span>
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
+                  <span>
+                    <span className="text-xs font-medium text-slate-200 block">Show Text Name on Mobile</span>
+                    <span className="text-[10px] text-slate-500">Turn OFF to show only icons or thumbnails on phone screens.</span>
+                  </span>
                   <input
                     type="checkbox"
                     checked={categoryShowNamesMobile}
                     onChange={(e) => setCategoryShowNamesMobile(e.target.checked)}
-                    className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                    className="w-4 h-4 accent-indigo-500 cursor-pointer shrink-0"
                   />
                 </label>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 mt-3 border-t border-slate-800">
-                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[38px]">
-                  <span className="text-xs text-slate-200">Show Featured Categories Section</span>
+
+              {/* Live Preview (Desktop | Mobile) */}
+              {(() => {
+                const rootPreviewCats = categories
+                  .filter((c) => !c.parent_id)
+                  .slice()
+                  .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                const maxVis = catPreviewMode === 'desktop' ? Math.max(1, categoryDesktopMax) : Math.max(0, categoryMobileMax);
+                const visibleCats = rootPreviewCats.slice(0, maxVis);
+                const overflowCount = Math.max(0, rootPreviewCats.length - visibleCats.length);
+                const showNameNow = catPreviewMode === 'desktop' ? categoryShowNamesDesktop : categoryShowNamesMobile;
+                return (
+                  <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">Live Preview</span>
+                      <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setCatPreviewMode('desktop')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${catPreviewMode === 'desktop' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                        >
+                          Desktop Preview
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCatPreviewMode('mobile')}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${catPreviewMode === 'mobile' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+                        >
+                          Mobile Preview
+                        </button>
+                      </div>
+                    </div>
+                    <div
+                      className={`rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 flex items-center gap-2 overflow-x-auto ${catPreviewMode === 'mobile' ? 'max-w-[390px]' : 'w-full'}`}
+                    >
+                      {catPreviewMode === 'mobile' && (
+                        <span className="w-8 h-8 rounded-lg border border-slate-700 bg-slate-950 text-slate-200 flex items-center justify-center text-sm shrink-0" title="Category drawer">
+                          &equiv;
+                        </span>
+                      )}
+                      {rootPreviewCats.length === 0 ? (
+                        <span className="text-[11px] text-slate-500">Create a category below to preview your Category Bar.</span>
+                      ) : maxVis === 0 ? (
+                        <span className="text-[11px] text-slate-400">All {rootPreviewCats.length} categories fold into the left &equiv; drawer on mobile.</span>
+                      ) : (
+                        <>
+                          {visibleCats.map((cat) => {
+                            const mode = cat.display_mode || categoryDisplayMode || 'text';
+                            const showImg = Boolean(cat.icon_image) && (mode === 'image' || mode === 'image_text' || (!cat.icon_name && (mode === 'icon' || mode === 'icon_text')));
+                            const showIco = !showImg && Boolean(cat.icon_name) && (mode === 'icon' || mode === 'icon_text');
+                            const wantsText = mode === 'text' || mode === 'icon_text' || mode === 'image_text' || (!showImg && !showIco);
+                            return (
+                              <span
+                                key={cat.id}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 whitespace-nowrap shrink-0"
+                                style={{
+                                  fontSize: `${categoryFontSize}px`,
+                                  color: /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor) ? categoryTextColor : '#e2e8f0',
+                                }}
+                              >
+                                {showImg && <img src={cat.icon_image} alt="" className="w-4 h-4 rounded object-cover" />}
+                                {showIco && <span className="text-sm leading-none">{cat.icon_name}</span>}
+                                {wantsText && showNameNow && <span>{cat.name}</span>}
+                                {!showNameNow && !showImg && !showIco && <span>{cat.name.charAt(0).toUpperCase()}</span>}
+                              </span>
+                            );
+                          })}
+                          {overflowCount > 0 && (
+                            <span className="text-[10px] font-semibold px-2 py-1 rounded bg-slate-800 text-slate-300 shrink-0">
+                              {catPreviewMode === 'desktop' ? `+${overflowCount} slide →` : `+${overflowCount} in ≡`}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Step 2 — Shared 16:9 Ad Banner Slider */}
+            {renderAdBannerEditor('Step 2 — Ad Banner Slider (16:9 Posters)', true)}
+
+            {/* Step 3 — Featured Categories Carousel */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">Step 3 &mdash; Featured Categories Carousel</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Shows below the Ad Banner (or directly below the Category Bar if no Banner is added). First create categories below, then enable &ldquo;Featured&rdquo; on the categories you want highlighted.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[40px]">
+                  <span className="text-xs text-slate-200">Show Featured Categories</span>
                   <input
                     type="checkbox"
                     checked={featuredCategoriesEnabled}
@@ -3018,12 +3385,12 @@ ${effectiveContent}`
                     maxLength={80}
                     value={featuredCategoriesTitle}
                     onChange={(e) => setFeaturedCategoriesTitle(e.target.value)}
-                    placeholder="Featured Categories"
-                    className="w-full h-[38px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                    placeholder="Section Title (e.g. Featured Categories)"
+                    className="w-full h-[40px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100"
                   />
                 </div>
-                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[38px]">
-                  <span className="text-xs text-slate-200">Auto-slide Carousel</span>
+                <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer h-[40px]">
+                  <span className="text-xs text-slate-200">Auto-Slide Featured Cards</span>
                   <input
                     type="checkbox"
                     checked={featuredCategoriesAutoSlide}
@@ -3170,23 +3537,26 @@ ${effectiveContent}`
                     />
                   </div>
 
-                  {/* Featured Categories Block */}
+                  {/* Featured Categories Block (for existing categories or after creating) */}
                   <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-white">Featured Categories</span>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <span className="text-[11px] text-slate-300">Show in Featured Categories</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-white block">Featured on Home</span>
+                        <span className="text-[10px] text-slate-400">Highlight this category in the Featured Categories carousel.</span>
+                      </div>
+                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
+                        <span className="text-[11px] text-slate-300">Featured</span>
                         <input
                           type="checkbox"
                           checked={catFeatured}
                           onChange={(e) => setCatFeatured(e.target.checked)}
-                          className="w-4 h-4 accent-indigo-500 cursor-pointer"
+                          className="w-4 h-4 accent-emerald-500 cursor-pointer"
                         />
                       </label>
                     </div>
                     {catFeatured && (
                       <div className="space-y-3 pt-1">
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-[11px] text-slate-400 mb-1">Featured Order</label>
                             <input
@@ -3198,39 +3568,75 @@ ${effectiveContent}`
                               className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
                             />
                           </div>
-                          <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px]">
-                            <span className="text-[11px] text-slate-200">Show Name</span>
-                            <input
-                              type="checkbox"
-                              checked={catFeaturedShowName}
-                              onChange={(e) => setCatFeaturedShowName(e.target.checked)}
-                              className="w-4 h-4 accent-indigo-500 cursor-pointer"
-                            />
-                          </label>
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">Featured Display Mode</label>
+                            <select
+                              value={catFeaturedDisplayMode}
+                              onChange={(e) => {
+                                const mode = e.target.value as 'icon' | 'icon_text' | 'image' | 'image_text';
+                                setCatFeaturedDisplayMode(mode);
+                                setCatFeaturedShowName(mode === 'icon_text' || mode === 'image_text');
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              <option value="icon">Icon only</option>
+                              <option value="icon_text">Icon + Name</option>
+                              <option value="image">Image only</option>
+                              <option value="image_text">Image + Name</option>
+                            </select>
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-[11px] text-slate-400 mb-1">Featured Card Image / Icon</label>
-                          <div className="flex gap-2">
-                            <input
-                              type="url"
-                              placeholder="https://example.com/featured-card.png"
-                              value={catFeaturedImage}
-                              onChange={(e) => setCatFeaturedImage(e.target.value)}
-                              className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            />
-                            <label className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0">
-                              {catUploadingField === 'featured' ? '...' : 'Upload'}
+                        {(catFeaturedDisplayMode === 'image' || catFeaturedDisplayMode === 'image_text') && (
+                          <div>
+                            <label className="block text-[11px] text-slate-400 mb-1">Featured Card Image (auto-sized square)</label>
+                            <div className="flex gap-2">
                               <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (f) handleUploadCategoryAsset('featured', f);
-                                  e.target.value = '';
-                                }}
+                                type="url"
+                                placeholder="https://example.com/featured-card.png"
+                                value={catFeaturedImage}
+                                onChange={(e) => setCatFeaturedImage(e.target.value)}
+                                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
                               />
-                            </label>
+                              <label className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0">
+                                {catUploadingField === 'featured' ? '...' : 'Upload'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    if (f) handleUploadCategoryAsset('featured', f);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
+                          <div className={`w-12 h-12 shrink-0 flex items-center justify-center bg-slate-950 border border-slate-700 overflow-hidden ${catFeaturedDisplayMode === 'icon' || catFeaturedDisplayMode === 'icon_text' ? 'rounded-full text-xl' : 'rounded-xl'}`}>
+                            {(catFeaturedDisplayMode === 'image' || catFeaturedDisplayMode === 'image_text') && (catFeaturedImage || catIconImage) ? (
+                              <img src={catFeaturedImage || catIconImage} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <span>{catIconName || (catName ? catName.charAt(0).toUpperCase() : '★')}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-slate-400 block">Auto-sized Preview</span>
+                            {(catFeaturedDisplayMode === 'icon_text' || catFeaturedDisplayMode === 'image_text') ? (
+                              <span
+                                className="block truncate"
+                                style={{
+                                  color: /^#[0-9a-fA-F]{3,8}$/.test(catFeaturedTextColor) ? catFeaturedTextColor : ( /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor) ? categoryTextColor : '#f1f5f9'),
+                                  fontWeight: catFeaturedTextBold ? 700 : 500,
+                                  fontSize: catFeaturedTextSize === 'small' ? '12px' : (catFeaturedTextSize === 'large' ? '16px' : `${categoryFontSize}px`),
+                                }}
+                              >
+                                {catName || 'Category Name'}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-500">Name hidden</span>
+                            )}
                           </div>
                         </div>
                         <div className="grid grid-cols-3 gap-2">
@@ -3346,6 +3752,11 @@ ${effectiveContent}`
                     setCatFeaturedOrder(Number(cat.featured_order) || 1);
                     setCatFeaturedImage(cat.featured_image || '');
                     setCatFeaturedShowName(cat.featured_show_name !== false);
+                    setCatFeaturedDisplayMode(
+                      cat.featured_display_mode && ['icon', 'icon_text', 'image', 'image_text'].includes(cat.featured_display_mode)
+                        ? cat.featured_display_mode
+                        : (cat.featured_image ? (cat.featured_show_name !== false ? 'image_text' : 'image') : (cat.featured_show_name !== false ? 'icon_text' : 'icon'))
+                    );
                     setCatFeaturedTextColor(cat.featured_text_color || '');
                     setCatFeaturedTextSize(cat.featured_text_size || 'normal');
                     setCatFeaturedTextBold(cat.featured_text_bold === true);
@@ -4275,183 +4686,43 @@ ${effectiveContent}`
                 )}
               </div>
 
-              {/* 4b. UNLIMITED 16:9 AD BANNER SLIDER */}
-              <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className="text-xs font-bold text-white block">4b. 16:9 Ad Banner Slider (Below Category Bar)</span>
-                    <span className="text-[11px] text-slate-400">Add unlimited 16:9 promotional banners. Auto-hidden when OFF or empty.</span>
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={adBannersEnabled}
-                      onChange={(e) => setAdBannersEnabled(e.target.checked)}
-                      className="w-4 h-4 accent-emerald-500"
-                    />
-                    <span>Enabled</span>
-                  </label>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Slide Direction</label>
-                    <select
-                      value={adBannersDirection}
-                      onChange={(e) => setAdBannersDirection(e.target.value === 'rtl' ? 'rtl' : 'ltr')}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                    >
-                      <option value="ltr">Left to Right</option>
-                      <option value="rtl">Right to Left</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Auto-Slide Interval</label>
-                    <select
-                      value={adBannersIntervalSec}
-                      onChange={(e) => setAdBannersIntervalSec(Number(e.target.value) as 3 | 5 | 7 | 10)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                    >
-                      <option value={3}>3 seconds</option>
-                      <option value={5}>5 seconds</option>
-                      <option value={7}>7 seconds</option>
-                      <option value={10}>10 seconds</option>
-                    </select>
-                  </div>
-                  <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px]">
-                    <span className="text-xs text-slate-200">Pause on Hover</span>
-                    <input
-                      type="checkbox"
-                      checked={adBannersPauseOnHover}
-                      onChange={(e) => setAdBannersPauseOnHover(e.target.checked)}
-                      className="w-4 h-4 accent-emerald-500"
-                    />
-                  </label>
-                </div>
-                <div className="space-y-2">
-                  {adBanners.map((banner, idx) => (
-                    <div key={banner.id || idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-lg bg-slate-900 border border-slate-800 items-center">
-                      <div className="sm:col-span-5">
-                        <input
-                          type="url"
-                          value={banner.image_url}
-                          onChange={(e) => {
-                            const next = adBanners.slice();
-                            next[idx] = { ...banner, image_url: e.target.value };
-                            setAdBanners(next);
-                          }}
-                          placeholder="https://... (16:9 image URL)"
-                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                        />
-                      </div>
-                      <div className="sm:col-span-4">
-                        <input
-                          type="url"
-                          value={banner.link_url || ''}
-                          onChange={(e) => {
-                            const next = adBanners.slice();
-                            next[idx] = { ...banner, link_url: e.target.value };
-                            setAdBanners(next);
-                          }}
-                          placeholder="Optional link (https://...)"
-                          className="w-full px-2.5 py-1.5 rounded bg-slate-950 border border-slate-700 text-xs text-slate-100"
-                        />
-                      </div>
-                      <div className="sm:col-span-3 flex items-center justify-end gap-1">
-                        <label className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">
-                          Upload
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              e.target.value = '';
-                              if (!file || !ncIsSiteConfigured(ncSite)) return;
-                              const res = await ncUploadFile(ncSite, file);
-                              if (res.ok && res.url) {
-                                const next = adBanners.slice();
-                                next[idx] = { ...banner, image_url: res.url };
-                                setAdBanners(next);
-                              }
-                            }}
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => {
-                            const next = adBanners.slice();
-                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-                            setAdBanners(next);
-                          }}
-                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40"
-                          title="Move Up"
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === adBanners.length - 1}
-                          onClick={() => {
-                            const next = adBanners.slice();
-                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-                            setAdBanners(next);
-                          }}
-                          className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 disabled:opacity-40"
-                          title="Move Down"
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAdBanners(adBanners.filter((_, i) => i !== idx))}
-                          className="px-2 py-1 rounded bg-rose-900/50 hover:bg-rose-800 text-[11px] text-rose-200"
-                          title="Remove Banner"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setAdBanners([...adBanners, { id: `banner_${Date.now()}_${adBanners.length + 1}`, image_url: '', link_url: '', alt: '', order_index: adBanners.length + 1 }])}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-xs font-semibold text-emerald-200"
-                  >
-                    + Add 16:9 Banner
-                  </button>
-                </div>
-              </div>
+              {/* 4b. UNLIMITED 16:9 AD BANNER SLIDER (SHARED CONFIG WITH CATEGORIES TAB) */}
+              {renderAdBannerEditor('4b. 16:9 Ad Banner Slider (Below Category Bar)', false)}
 
               {/* 5. LAYOUT & THEME */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
-                <div className="text-xs font-bold text-white">5. Layout &amp; Theme</div>
+                <div>
+                  <div className="text-xs font-bold text-white">5. Layout &amp; Theme</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Choose how many cards appear per row on Desktop and Mobile, card style, and site theme colors.
+                  </p>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Post Style</label>
+                    <label className="block text-[10px] text-slate-400 mb-1">Post / Card Style</label>
                     <select value={postStyle} onChange={(e) => setPostStyle(e.target.value as 'seamless' | 'boxed')} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
                       <option value="seamless">Seamless (Flat)</option>
                       <option value="boxed">Boxed (Card)</option>
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Desktop Columns</label>
+                    <label className="block text-[10px] text-slate-400 mb-1">Desktop Columns per Row</label>
                     <select value={desktopCols} onChange={(e) => setDesktopCols(Number(e.target.value))} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
-                      {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n} / row</option>)}
+                      {[2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} / row</option>)}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-400 mb-1">Mobile Columns</label>
+                    <label className="block text-[10px] text-slate-400 mb-1">Mobile Columns per Row</label>
                     <select value={mobileCols} onChange={(e) => setMobileCols(Number(e.target.value))} className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
-                      {[1, 2, 3].map((n) => <option key={n} value={n}>{n} / row</option>)}
+                      {[1, 2].map((n) => <option key={n} value={n}>{n} / row</option>)}
                     </select>
                   </div>
                 </div>
                 {designerSiteKind === 'edtech' && (
                   <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 cursor-pointer">
                     <span>
-                      <strong className="text-emerald-300">Horizontal Carousel / Slide Row</strong>
-                      <span className="block text-[10px] text-slate-400">Smooth horizontal scroll/slide row for course cards on desktop &amp; mobile.</span>
+                      <strong className="text-emerald-300">Row Slide / Carousel (Course Cards)</strong>
+                      <span className="block text-[10px] text-slate-400">When ON, the course card row scrolls sideways in a single sliding row instead of wrapping onto multiple rows.</span>
                     </span>
                     <input
                       type="checkbox"
@@ -4461,23 +4732,6 @@ ${effectiveContent}`
                     />
                   </label>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-900/60 border border-slate-700/70 cursor-pointer">
-                    <span className="text-xs text-slate-200">Show Hero Heading on Home</span>
-                    <input type="checkbox" checked={showHeroHeading} onChange={(e) => setShowHeroHeading(e.target.checked)} className="w-4 h-4 accent-indigo-500 cursor-pointer" />
-                  </label>
-                  <div>
-                    <select value={textSize} onChange={(e) => setTextSize(e.target.value)} className="w-full px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100">
-                      <option value="small">Text Size: Small</option>
-                      <option value="normal">Text Size: Normal</option>
-                      <option value="large">Text Size: Large</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] text-slate-400 mb-1">Tagline (Optional subtitle under header)</label>
-                  <input type="text" value={tagline} onChange={(e) => setTagline(e.target.value)} placeholder="Leave blank for clean feed" className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
-                </div>
 
                 {/* Quick Theme Presets */}
                 <div className="flex flex-wrap gap-1.5">

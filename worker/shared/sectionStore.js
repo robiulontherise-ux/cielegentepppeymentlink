@@ -113,6 +113,92 @@ function safeUrl(value) {
   }
 }
 
+function safeHttpsUrl(value, max = 500) {
+  const raw = text(value, max);
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.toString().slice(0, max) : '';
+  } catch {
+    return '';
+  }
+}
+
+const BANNER_INTERVALS = [2, 3, 5, 7, 10];
+const CATEGORY_DISPLAY_MODES = ['text', 'icon', 'image', 'icon_text', 'image_text'];
+const FEATURED_DISPLAY_MODES = ['icon', 'icon_text', 'image', 'image_text'];
+const NOTICE_MODES = ['text', 'image', 'both'];
+const NOTICE_WEIGHTS = [400, 500, 600, 700, 800];
+
+function safeAdBannerInterval(value, fallback = 5) {
+  const n = Math.trunc(Number(value));
+  return BANNER_INTERVALS.includes(n) ? n : fallback;
+}
+
+function safeAdBannerDirection(value, fallback = 'ltr') {
+  const raw = lower(value, 16);
+  if (raw === 'rtl' || raw === 'right-to-left' || raw === 'right') return 'rtl';
+  if (raw === 'ltr' || raw === 'left-to-right' || raw === 'left') return 'ltr';
+  return fallback;
+}
+
+function safeAdBannersList(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') continue;
+    const imageUrl = safeHttpsUrl(item.image_url ?? item.imageUrl ?? '', 500);
+    if (!imageUrl) continue;
+    const linkUrl = safeHttpsUrl(item.link_url ?? item.linkUrl ?? '', 500);
+    const id = String(item.id || `banner_${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `banner_${i + 1}`;
+    const rawOrder = Number(item.order_index ?? item.order);
+    const orderIndex = Number.isFinite(rawOrder) && rawOrder >= 1 ? Math.trunc(rawOrder) : i + 1;
+    out.push({
+      id,
+      image_url: imageUrl,
+      ...(linkUrl ? { link_url: linkUrl } : {}),
+      ...(text(item.alt, 120) ? { alt: text(item.alt, 120) } : {}),
+      order_index: orderIndex,
+    });
+  }
+  return out
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((b, idx) => ({ ...b, order_index: idx + 1 }));
+}
+
+function safeCategoryMax(value, minValue, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Math.trunc(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(minValue, n);
+}
+
+function safeCategoryFontSize(value, fallback = 14) {
+  const n = Math.trunc(Number(value));
+  if (!Number.isFinite(n) || n < 12) return n > 0 ? 12 : fallback;
+  return Math.min(20, n);
+}
+
+function safeEnum(value, allowed, fallback) {
+  const raw = lower(value, 24);
+  return allowed.includes(raw) ? raw : fallback;
+}
+
+function safeNoticeWeight(value, fallback = 500) {
+  const n = Math.trunc(Number(value));
+  return NOTICE_WEIGHTS.includes(n) ? n : fallback;
+}
+
+function deriveFeaturedDisplayMode(row = {}) {
+  const raw = lower(row.featured_display_mode ?? row.featuredDisplayMode, 24);
+  if (FEATURED_DISPLAY_MODES.includes(raw)) return raw;
+  const hasImg = Boolean(safeHttpsUrl(row.featured_image || row.icon_image || ''));
+  const showName = flag(row.featured_show_name, true);
+  if (hasImg) return showName ? 'image_text' : 'image';
+  return showName ? 'icon_text' : 'icon';
+}
+
 export function newRowId(prefix = 'row') {
   const random = typeof crypto !== 'undefined' && crypto.randomUUID
     ? crypto.randomUUID()
@@ -689,12 +775,30 @@ export function normalizeProduct(row = {}) {
 }
 
 export function normalizeCategory(row = {}) {
+  const featuredDisplayMode = deriveFeaturedDisplayMode(row);
+  const featuredShowName = row.featured_show_name !== undefined
+    ? flag(row.featured_show_name, true)
+    : (featuredDisplayMode === 'icon_text' || featuredDisplayMode === 'image_text');
   return {
     id: normalizeRowId(row.id) || newRowId('cat'),
     brand_id: text(row.brand_id, 120),
     name: text(row.name, 120),
     slug: SLUG_RE.test(text(row.slug, 120)) ? text(row.slug, 120) : '',
     order_index: int(row.order_index, 0, 10000),
+    parent_id: row.parent_id ? normalizeRowId(row.parent_id) || null : null,
+    description: text(row.description, 500),
+    display_mode: CATEGORY_DISPLAY_MODES.includes(lower(row.display_mode, 24)) ? lower(row.display_mode, 24) : undefined,
+    icon_name: text(row.icon_name, 40) || undefined,
+    icon_image: safeHttpsUrl(row.icon_image, 500) || undefined,
+    custom_badge: text(row.custom_badge, 24) || undefined,
+    featured: flag(row.featured, false),
+    featured_order: Math.max(1, int(row.featured_order, 1, 999) || 1),
+    featured_image: safeHttpsUrl(row.featured_image, 500) || undefined,
+    featured_show_name: featuredShowName,
+    featured_display_mode: featuredDisplayMode,
+    featured_text_color: optionalHexColor(row.featured_text_color, '') || undefined,
+    featured_text_size: ['small', 'normal', 'large'].includes(lower(row.featured_text_size, 16)) ? lower(row.featured_text_size, 16) : 'normal',
+    featured_text_bold: flag(row.featured_text_bold, false),
     active: flag(row.active, true),
     created_at: text(row.created_at, 40),
     updated_at: text(row.updated_at, 40),
@@ -1187,14 +1291,36 @@ export function normalizeSiteSettings(row = {}) {
     site_name_bold: flag(source.site_name_bold ?? source.siteNameBold, true),
     site_name_font_style: fontStyleValue(source.site_name_font_style ?? source.siteNameFontStyle, 'sans'),
     notice_enabled: flag(source.notice_enabled ?? source.noticeEnabled, false),
+    notice_mode: safeEnum(source.notice_mode ?? source.noticeMode, NOTICE_MODES, 'text'),
     notice_text: text(source.notice_text ?? source.noticeText, 300),
+    notice_link: safeHttpsUrl(source.notice_link ?? source.noticeLink, 500),
+    notice_image_url: safeHttpsUrl(source.notice_image_url ?? source.noticeImageUrl, 500),
+    notice_image_width: Math.max(16, Math.min(1200, Math.trunc(Number(source.notice_image_width ?? source.noticeImageWidth) || 120))),
+    notice_image_height: Math.max(16, Math.min(160, Math.trunc(Number(source.notice_image_height ?? source.noticeImageHeight) || 32))),
     notice_direction: noticeDirectionValue(source.notice_direction ?? source.noticeDirection, 'left'),
     notice_speed: noticeSpeedValue(source.notice_speed ?? source.noticeSpeed, 'normal'),
     notice_bg_color: hexColor(source.notice_bg_color ?? source.noticeBgColor, '#0f172a'),
     notice_text_color: hexColor(source.notice_text_color ?? source.noticeTextColor, '#f8fafc'),
     notice_size: nameSizeValue(source.notice_size ?? source.noticeSize, 'normal'),
+    notice_font_size: Math.max(10, Math.min(28, Math.trunc(Number(source.notice_font_size ?? source.noticeFontSize) || 14))),
     notice_bold: flag(source.notice_bold ?? source.noticeBold, false),
+    notice_font_weight: safeNoticeWeight(source.notice_font_weight ?? source.noticeFontWeight, flag(source.notice_bold ?? source.noticeBold, false) ? 700 : 500),
     notice_font_style: fontStyleValue(source.notice_font_style ?? source.noticeFontStyle, 'sans'),
+    category_display_mode: safeEnum(source.category_display_mode ?? source.categoryDisplayMode, CATEGORY_DISPLAY_MODES, 'text'),
+    category_desktop_max: safeCategoryMax(source.category_desktop_max ?? source.categoryDesktopMax, 1, 8),
+    category_mobile_max: safeCategoryMax(source.category_mobile_max ?? source.categoryMobileMax, 0, 3),
+    category_show_names_desktop: flag(source.category_show_names_desktop ?? source.categoryShowNamesDesktop, true),
+    category_show_names_mobile: flag(source.category_show_names_mobile ?? source.categoryShowNamesMobile, true),
+    category_text_color: optionalHexColor(source.category_text_color ?? source.categoryTextColor, ''),
+    category_font_size: safeCategoryFontSize(source.category_font_size ?? source.categoryFontSize, 14),
+    ad_banners_enabled: flag(source.ad_banners_enabled ?? source.adBannersEnabled, false),
+    ad_banners: safeAdBannersList(source.ad_banners ?? source.adBanners),
+    ad_banners_direction: safeAdBannerDirection(source.ad_banners_direction ?? source.adBannersDirection, 'ltr'),
+    ad_banners_interval_sec: safeAdBannerInterval(source.ad_banners_interval_sec ?? source.adBannersIntervalSec, 5),
+    ad_banners_pause_on_hover: flag(source.ad_banners_pause_on_hover ?? source.adBannersPauseOnHover, true),
+    featured_categories_enabled: flag(source.featured_categories_enabled ?? source.featuredCategoriesEnabled, true),
+    featured_categories_title: text(source.featured_categories_title ?? source.featuredCategoriesTitle, 80) || 'Featured Categories',
+    featured_categories_auto_slide: flag(source.featured_categories_auto_slide ?? source.featuredCategoriesAutoSlide, false),
     post_style: postStyleValue(source.post_style ?? source.postStyle, 'seamless'),
     edtech_carousel: flag(source.edtech_carousel ?? source.edtechCarousel, false),
     primary_color: hexColor(source.primary_color ?? source.primaryColor, '#10b981'),
@@ -1268,14 +1394,36 @@ export function publicSiteSettings(row = {}) {
     site_name_bold: settings.site_name_bold,
     site_name_font_style: settings.site_name_font_style,
     notice_enabled: settings.notice_enabled,
+    notice_mode: settings.notice_mode,
     notice_text: settings.notice_text,
+    notice_link: settings.notice_link,
+    notice_image_url: settings.notice_image_url,
+    notice_image_width: settings.notice_image_width,
+    notice_image_height: settings.notice_image_height,
     notice_direction: settings.notice_direction,
     notice_speed: settings.notice_speed,
     notice_bg_color: settings.notice_bg_color,
     notice_text_color: settings.notice_text_color,
     notice_size: settings.notice_size,
+    notice_font_size: settings.notice_font_size,
     notice_bold: settings.notice_bold,
+    notice_font_weight: settings.notice_font_weight,
     notice_font_style: settings.notice_font_style,
+    category_display_mode: settings.category_display_mode,
+    category_desktop_max: settings.category_desktop_max,
+    category_mobile_max: settings.category_mobile_max,
+    category_show_names_desktop: settings.category_show_names_desktop,
+    category_show_names_mobile: settings.category_show_names_mobile,
+    category_text_color: settings.category_text_color,
+    category_font_size: settings.category_font_size,
+    ad_banners_enabled: settings.ad_banners_enabled,
+    ad_banners: settings.ad_banners,
+    ad_banners_direction: settings.ad_banners_direction,
+    ad_banners_interval_sec: settings.ad_banners_interval_sec,
+    ad_banners_pause_on_hover: settings.ad_banners_pause_on_hover,
+    featured_categories_enabled: settings.featured_categories_enabled,
+    featured_categories_title: settings.featured_categories_title,
+    featured_categories_auto_slide: settings.featured_categories_auto_slide,
     post_style: settings.post_style,
     edtech_carousel: settings.edtech_carousel === true,
     primary_color: settings.primary_color,
