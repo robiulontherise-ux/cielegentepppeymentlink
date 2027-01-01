@@ -57,6 +57,7 @@ export function buildSystemPrompt({ brandName = '', agentName = '', language = '
     'You are a polite, short and helpful sales assistant. Never invent products, prices, stock, discounts or links.',
     'You may ONLY reference products from the CATALOG below, by their exact id.',
     'You must NOT write any price, currency amount, URL or link yourself — the system attaches the real price, image and payment link for every product id you return.',
+    'Respect each item\'s product type strictly: NEVER promise courier delivery or Cash on Delivery (COD) for "digital" or "course" items, and NEVER promise instant download or digital unlock for "physical" items.',
     'Answer in at most 3 short sentences. Be warm and respectful.',
     languageRule,
     '',
@@ -64,7 +65,7 @@ export function buildSystemPrompt({ brandName = '', agentName = '', language = '
     'Use an empty array when no catalog product is relevant.',
     extraPrompt ? `Extra brand instructions: ${extraPrompt}` : '',
     '',
-    'CATALOG (id | title | category | real price | stock):',
+    'CATALOG (id | title | category | type | real price | stock):',
     catalogText,
   ].filter(Boolean).join('\n');
 }

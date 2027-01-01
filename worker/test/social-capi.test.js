@@ -266,7 +266,7 @@ test('GET/POST /tracking-settings and POST /capi-test handle Social CAPI without
 
 test('MySiteWorkspace separates Social CAPI mode from Site CAPI mode', () => {
   const workspaceSrc = fs.readFileSync(
-    path.join(process.cwd(), 'src/components/my-site/MySiteWorkspace.jsx'),
+    new URL('../../src/components/my-site/MySiteWorkspace.jsx', import.meta.url),
     'utf8',
   );
   assert.match(workspaceSrc, /mode=\{activeSubSection === 'Social CAPI' \? 'social' : 'site'\}/);

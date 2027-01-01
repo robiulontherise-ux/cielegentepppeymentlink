@@ -181,14 +181,17 @@ export async function runFulfillment(env, invoice) {
   if (!invoice?.invoice_no) return { skipped: true, reason: 'missing_invoice' };
   if (invoice.fulfilled_at) return { skipped: true, reason: 'already_fulfilled' };
 
-  const digitalAllowed = isDigitalOrder(invoice) && invoice.status === 'paid';
+  const isDigital = isDigitalOrder(invoice);
+  const digitalAllowed = isDigital && invoice.status === 'paid';
   const [noCode, webhook, delivery, courier] = await Promise.all([
     runNoCodeHook(env, invoice),
     sendSignedWebhook(env, invoice),
     digitalAllowed
       ? deliverDigital(env, invoice)
-      : Promise.resolve({ skipped: true, reason: isDigitalOrder(invoice) ? 'not_paid' : 'physical_order', drive_url: '', telegram_invite_link: '' }),
-    maybeAutoBookCourier(env, invoice),
+      : Promise.resolve({ skipped: true, reason: isDigital ? 'not_paid' : 'physical_order', drive_url: '', telegram_invite_link: '' }),
+    isDigital
+      ? Promise.resolve({ status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' })
+      : maybeAutoBookCourier(env, invoice),
   ]);
 
   // Customer order notification (only when the merchant switched it ON). Queued on
@@ -200,7 +203,7 @@ export async function runFulfillment(env, invoice) {
     notification = await enqueueOrderNotification(env, {
       invoice,
       brand,
-      courier,
+      courier: isDigital ? null : courier,
       digitalAccessUrl: digitalAllowed ? (delivery?.drive_url || delivery?.telegram_invite_link || '') : '',
     });
   } catch (error) {
@@ -221,8 +224,8 @@ export async function runFulfillment(env, invoice) {
     ...invoice,
     fulfillment: { no_code: noCode, webhook, delivery, notification, social_confirm: socialConfirm },
     delivery,
-    courier,
-    courier_status: courier?.status || PENDING_COURIER_FALLBACK,
+    courier: isDigital ? null : courier,
+    courier_status: isDigital ? 'not_applicable' : (courier?.status || PENDING_COURIER_FALLBACK),
     order_notification: notification,
     social_paid_confirm: socialConfirm,
     fulfilled_at: new Date().toISOString(),

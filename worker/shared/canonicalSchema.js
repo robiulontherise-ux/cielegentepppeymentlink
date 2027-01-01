@@ -343,6 +343,33 @@ export function validateSafeCatalogUrl(rawUrl) {
   }
 }
 
+export function normalizeCatalogProductType(rawType, raw = {}) {
+  const type = cleanText(rawType, 32).toLowerCase();
+  const category = cleanText(raw?.product_category ?? raw?.category, 32).toLowerCase();
+  if (
+    type === 'course'
+    || type.startsWith('course_')
+    || type === 'edtech'
+    || type.startsWith('edtech_')
+    || category === 'course'
+    || category === 'edtech'
+    || String(raw?.course_id || '').trim()
+    || String(raw?.row_type || '').trim().toLowerCase() === 'course'
+  ) {
+    return 'course';
+  }
+  if (
+    type === 'digital'
+    || type.startsWith('digital_')
+    || ['virtual', 'downloadable', 'download', 'ebook', 'pdf', 'saas', 'subscription', 'service', 'membership'].includes(type)
+    || raw?.is_virtual === true
+    || raw?.is_downloadable === true
+  ) {
+    return 'digital';
+  }
+  return 'physical';
+}
+
 export function normalizeExternalCatalogProduct(raw = {}, { source = 'custom', defaultCurrency = 'BDT' } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const id = cleanText(raw.id ?? raw.sku ?? raw.slug, 120);
@@ -366,8 +393,7 @@ export function normalizeExternalCatalogProduct(raw = {}, { source = 'custom', d
     ? Math.trunc(numericStock)
     : (stockStatus === 'outofstock' ? 0 : -1);
 
-  const rawType = cleanText(raw.product_type ?? raw.type, 32).toLowerCase();
-  const productType = rawType || 'physical';
+  const productType = normalizeCatalogProductType(raw.product_type ?? raw.type, raw);
 
   return {
     id,

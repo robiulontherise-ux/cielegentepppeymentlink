@@ -1,5 +1,3 @@
-import JSZip from 'jszip';
-
 export const WORDPRESS_PLUGIN_PHP_CODE = `<?php
 /**
  * Plugin Name: Social Agent Smart Dual-Gateway for WooCommerce
@@ -179,7 +177,7 @@ function socialagent_init_smart_gateway_class() {
 
             foreach ($items as $item) {
                 $product = $item->get_product();
-                $item_is_digital = $product && !$product->needs_shipping() && ($product->is_virtual() || $product->is_downloadable());
+                $item_is_digital = $product && ($product->is_virtual() || $product->is_downloadable());
                 $qty = max(1, (int) $item->get_quantity());
                 $line_total = (float) $item->get_total();
                 $cart[] = array(
@@ -637,6 +635,8 @@ function socialagent_rest_list_products($request) {
         }
         $description_short = mb_substr(trim(wp_strip_all_tags((string) $raw_desc)), 0, 280);
 
+        $item_is_digital = ($product->is_virtual() || $product->is_downloadable());
+
         $items[] = array(
             'id'                => (string) $product_id,
             'title'             => (string) $product->get_name(),
@@ -645,6 +645,7 @@ function socialagent_rest_list_products($request) {
             'currency'          => (string) $currency,
             'stock_status'      => (string) $product->get_stock_status(),
             'category'          => $primary_category,
+            'product_type'      => $item_is_digital ? 'digital' : 'physical',
             'description_short' => $description_short,
             'image_url'         => $image_url ? esc_url_raw($image_url) : '',
             'product_url'       => esc_url_raw((string) get_permalink($product_id)),
@@ -696,6 +697,7 @@ Social Agent Smart Dual-Gateway connects WooCommerce stores directly to the live
  * Generates and downloads a clean socialagent-woocommerce.zip file directly in the browser
  */
 export async function downloadWordPressPluginZip() {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
 
   // Create folder inside zip

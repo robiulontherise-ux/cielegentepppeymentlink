@@ -5,7 +5,7 @@
 // returned ids with the REAL catalog rows read from BRAND_KV and the Worker itself
 // attaches price / stock / image / Gadget authenticity + the server-signed `?s=1` link.
 
-import { validateSafeCatalogUrl } from './canonicalSchema.js';
+import { normalizeCatalogProductType, validateSafeCatalogUrl } from './canonicalSchema.js';
 
 export const CATALOG_LIMIT = 60;
 export const MAX_REPLY_CHARS = 1200;
@@ -51,10 +51,13 @@ export function normalizeCatalogItem(row = {}) {
   const slug = slugOf(row.slug);
   const id = slug || text(row.id, 120);
   if (!id) return null;
-  const type = text(row.type || row.product_type, 24).toLowerCase();
+  const rawType = text(row.product_type || row.type, 32).toLowerCase();
   const authenticity = text(row.authenticity_type, 24).toLowerCase();
   const courseId = text(row.course_id, 60);
-  const isCourse = type === 'course' || row.row_type === 'course' || Boolean(courseId);
+  const isCourse = rawType === 'course' || row.row_type === 'course' || Boolean(courseId);
+  const normalizedType = rawType
+    ? normalizeCatalogProductType(rawType, row)
+    : (isCourse ? 'course' : 'digital');
   const stockStatusRaw = text(row.stock_status, 24).toLowerCase();
   const stock = stockOf(row.stock);
   const stockStatus = stockStatusRaw || (stock === 0 ? 'outofstock' : 'instock');
@@ -67,7 +70,8 @@ export function normalizeCatalogItem(row = {}) {
     sku: text(row.sku, 80),
     title: text(row.title || row.name, 160),
     category: slugOf(row.category_slug || row.category) || 'general',
-    type: type || (isCourse ? 'course' : 'digital'),
+    type: normalizedType,
+    product_type: normalizedType,
     price: money(row.price),
     currency: text(row.currency, 8).toUpperCase() || 'BDT',
     stock,
@@ -111,11 +115,11 @@ export function buildCatalog({ posts = [], details = [], products = [] } = {}) {
   return out.slice(0, CATALOG_LIMIT);
 }
 
-// Compact catalog text for the system prompt: id + title + category + REAL price + stock.
+// Compact catalog text for the system prompt: id + title + category + type + REAL price + stock.
 export function catalogPromptText(catalog = []) {
   const lines = (Array.isArray(catalog) ? catalog : [])
     .slice(0, CATALOG_LIMIT)
-    .map((item) => `${item.id} | ${item.title} | ${item.category} | ${item.price} ${item.currency} | stock:${item.stock < 0 ? 'unknown' : item.stock}`);
+    .map((item) => `${item.id} | ${item.title} | ${item.category} | type:${item.product_type || item.type || 'digital'} | ${item.price} ${item.currency} | stock:${item.stock < 0 ? 'unknown' : item.stock}`);
   return lines.length ? lines.join('\n') : '(no products in the catalog yet)';
 }
 
@@ -188,7 +192,7 @@ export function buildProductCards(items = [], { linkFor = () => '' } = {}) {
     stock: item.stock,
     image: item.image,
     authenticity: AUTHENTICITY_LABELS[item.authenticity] || '',
-    product_type: item.type || 'digital',
+    product_type: item.product_type || item.type || 'digital',
     requires_login: Boolean(item.requires_login),
     source: item.source || '',
     product_url: item.product_url || '',

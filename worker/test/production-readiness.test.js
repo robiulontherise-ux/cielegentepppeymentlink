@@ -5,8 +5,11 @@ import { test } from 'node:test';
 import apiWorker from '../api-worker/src/index.js';
 import { validateCheckoutPayload } from '../api-worker/src/checkout.js';
 import { readBrandCatalog } from '../ai-worker/src/catalog-store.js';
-import { buildCatalogLink } from '../ai-worker/src/engine.js';
-import { buildCourierParcel } from '../checkout-worker/src/courier-auto.js';
+import { buildCatalogLink, buildSystemPrompt } from '../ai-worker/src/engine.js';
+import { catalogPromptText, normalizeCatalogItem } from '../shared/aiCatalog.js';
+import { buildCourierParcel, maybeAutoBookCourier } from '../checkout-worker/src/courier-auto.js';
+import { runFulfillment } from '../checkout-worker/src/fulfillment.js';
+import { buildOrderNotifyJob } from '../checkout-worker/src/order-notify-queue.js';
 import {
   CANONICAL_FIELD_KEYS,
   extractCanonicalOrderFields,
@@ -75,8 +78,8 @@ function makeCreditsDo(initialBalance = 2) {
 // ---------------------------------------------------------------------------
 
 test('Phase 1: checkout-worker and pay-write-worker both bind cross-worker AI_CREDITS_DO', () => {
-  const checkoutToml = readFileSync('worker/checkout-worker/wrangler.toml', 'utf8');
-  const payWriteToml = readFileSync('worker/pay-write-worker/wrangler.toml', 'utf8');
+  const checkoutToml = readFileSync(new URL('../checkout-worker/wrangler.toml', import.meta.url), 'utf8');
+  const payWriteToml = readFileSync(new URL('../pay-write-worker/wrangler.toml', import.meta.url), 'utf8');
 
   for (const [name, content] of [['checkout-worker', checkoutToml], ['pay-write-worker', payWriteToml]]) {
     assert.match(content, /name\s*=\s*"AI_CREDITS_DO"/, `${name} must bind AI_CREDITS_DO`);
@@ -356,4 +359,153 @@ test('Phase 4: WooCommerce plugin v2.9.0 includes safe authenticated catalog end
   const opens = (WORDPRESS_PLUGIN_PHP_CODE.match(/\{/g) || []).length;
   const closes = (WORDPRESS_PLUGIN_PHP_CODE.match(/\}/g) || []).length;
   assert.equal(opens, closes, 'PHP braces must be balanced');
+
+  // Exports product_type ('digital' for virtual/downloadable, 'physical' otherwise)
+  assert.match(WORDPRESS_PLUGIN_PHP_CODE, /'product_type'\s*=>\s*\$item_is_digital\s*\?\s*'digital'\s*:\s*'physical'/);
+  assert.match(WORDPRESS_PLUGIN_PHP_CODE, /\$product->is_virtual\(\)\s*\|\|\s*\$product->is_downloadable\(\)/);
+  assert.match(WORDPRESS_PLUGIN_PHP_CODE, /\$payload\['product_type'\]\s*=\s*'digital'/);
 });
+
+test('Phase 2: /v1/catalog/sync preserves product_type and Social AI prompt gates fulfillment promises', async () => {
+  const brandKv = makeKv({
+    [`brand:${BRAND_CODE}`]: {
+      brand_unique_code: BRAND_CODE,
+      api_key: API_KEY,
+      currency: 'BDT',
+      registered: true,
+    },
+  });
+  const env = { BRAND_KV: brandKv, HMAC_SECRET: HMAC };
+
+  const syncRes = await apiWorker.fetch(new Request('https://api.socialagent.site/v1/catalog/sync', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${API_KEY}`,
+      'x-brand-code': BRAND_CODE,
+    },
+    body: JSON.stringify({
+      brand_unique_code: BRAND_CODE,
+      source: 'woocommerce',
+      products: [
+        { id: 'P1', title: 'Cotton Shirt', price: 950, product_type: 'physical', product_url: 'https://shop.example.com/p/shirt' },
+        { id: 'D1', title: 'PDF Guide', price: 290, product_type: 'ebook', product_url: 'https://shop.example.com/p/guide' },
+        { id: 'C1', title: 'Live Batch', price: 1500, product_type: 'course', product_url: 'https://shop.example.com/p/batch' },
+      ],
+    }),
+  }), env);
+  assert.equal(syncRes.status, 200);
+
+  const stored = JSON.parse(await brandKv.get(`external_catalog:${BRAND_CODE}`));
+  const byId = Object.fromEntries(stored.products.map((p) => [p.id, p]));
+  assert.equal(byId.P1.product_type, 'physical');
+  assert.equal(byId.D1.product_type, 'digital');
+  assert.equal(byId.C1.product_type, 'course');
+
+  const catalog = stored.products.map((p) => normalizeCatalogItem(p));
+  const catalogText = catalogPromptText(catalog);
+  assert.match(catalogText, /P1 \| .* \| type:physical \|/);
+  assert.match(catalogText, /D1 \| .* \| type:digital \|/);
+  assert.match(catalogText, /C1 \| .* \| type:course \|/);
+
+  const prompt = buildSystemPrompt({ brandName: 'Demo', catalogText });
+  assert.match(prompt, /NEVER promise courier delivery or Cash on Delivery \(COD\) for "digital" or "course"/);
+  assert.match(prompt, /NEVER promise instant download or digital unlock for "physical"/);
+});
+
+test('Phase 2: digital/course skips courier even with Auto-Book ON; physical_advance books first and attaches tracking', async () => {
+  const courierCalls = [];
+  const queuedJobs = [];
+  const makeTestEnv = () => ({
+    BRAND_KV: makeKv({
+      [`brand:${BRAND_CODE}`]: {
+        brand_unique_code: BRAND_CODE,
+        name: 'Test Store',
+        order_notification_email: true,
+        order_notification_telegram: false,
+        registered: true,
+      },
+    }),
+    HMAC_SECRET: HMAC,
+    AI_CREDITS_DO: makeCreditsDo(5),
+    ORDER_NOTIFY_QUEUE: {
+      async send(job) {
+        queuedJobs.push(job);
+      },
+    },
+    NC_MIDDLE_WORKER: {
+      async fetch(req) {
+        const body = await req.json();
+        courierCalls.push(body);
+        return new Response(JSON.stringify({
+          status: 'courier_booked',
+          provider: 'steadfast',
+          tracking_code: 'TRK-9901',
+          tracking_url: 'https://track.example.com/TRK-9901',
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    },
+  });
+
+  // Digital and course orders skip courier even when all auto-book flags are ON
+  for (const type of ['digital', 'course']) {
+    const env = makeTestEnv();
+    const direct = await maybeAutoBookCourier(env, {
+      invoice_no: `INV-${type}`,
+      product_type: type,
+      courier_auto: { full_cod: true, partial_cod: true, prepaid: true },
+    });
+    assert.equal(direct.skipped, true);
+
+    await runFulfillment(env, {
+      invoice_no: `INV-FUL-${type}`,
+      brand_unique_code: BRAND_CODE,
+      product_type: type,
+      status: 'paid',
+      customer_email: 'buyer@example.com',
+      drive_url: 'https://drive.google.com/file/d/abc',
+      courier_auto: { full_cod: true, partial_cod: true, prepaid: true },
+    });
+  }
+  assert.equal(courierCalls.length, 0, 'digital/course orders must never invoke courier booking');
+  assert.equal(queuedJobs.length, 2, 'digital/course orders must still enqueue notification');
+  for (const job of queuedJobs) {
+    assert.equal(job.courier, null);
+    assert.equal(job.digital_access_url, 'https://drive.google.com/file/d/abc');
+  }
+
+  // Physical advance books courier first and attaches tracking link to the notification job
+  const physEnv = makeTestEnv();
+  await runFulfillment(physEnv, {
+    invoice_no: 'INV-PHYS-ADV',
+    brand_unique_code: BRAND_CODE,
+    product_type: 'physical_advance',
+    status: 'paid',
+    product_name: 'Winter Jacket',
+    customer_name: 'Rahim',
+    customer_phone: '01711223344',
+    customer_email: 'rahim@example.com',
+    recipient_address: 'Dhanmondi, Dhaka',
+    total_amount: 2000,
+    cod_due: 1500,
+    paid_amount: 500,
+    drive_url: 'https://should-not-leak.example.com/file',
+    courier_auto: { partial_cod: true },
+  });
+  assert.equal(courierCalls.length, 1);
+  assert.equal(queuedJobs.length, 3);
+  const physJob = queuedJobs[2];
+  assert.equal(physJob.courier?.provider, 'steadfast');
+  assert.equal(physJob.courier?.tracking_code, 'TRK-9901');
+  assert.equal(physJob.courier?.tracking_url, 'https://track.example.com/TRK-9901');
+  assert.equal(physJob.digital_access_url, '');
+
+  // Direct buildOrderNotifyJob sanity check prevents cross-contamination
+  const leakedDigital = buildOrderNotifyJob(
+    { invoice_no: 'INV-D-GUARD', product_type: 'course' },
+    { courier: { provider: 'steadfast', tracking_code: 'TRK-X' }, digitalAccessUrl: 'https://course.example/a' },
+  );
+  assert.equal(leakedDigital.courier, null);
+  assert.equal(leakedDigital.digital_access_url, 'https://course.example/a');
+});
+

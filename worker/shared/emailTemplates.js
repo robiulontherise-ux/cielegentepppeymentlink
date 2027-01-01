@@ -235,8 +235,8 @@ export function buildBillingActivationTelegram({
 
 // ---------- 3) Customer order notification ----------
 
-export const PHYSICAL_PRODUCT_TYPES = Object.freeze(['full_cod', 'partial_cod', 'prepaid', 'physical_cod', 'physical_advance', 'physical_full_payment', 'just_form']);
-export const DIGITAL_PRODUCT_TYPES = Object.freeze(['digital', 'digital_product', 'course', 'membership', 'download']);
+export const PHYSICAL_PRODUCT_TYPES = Object.freeze(['physical', 'full_cod', 'partial_cod', 'prepaid', 'physical_cod', 'physical_advance', 'physical_full_payment', 'just_form']);
+export const DIGITAL_PRODUCT_TYPES = Object.freeze(['digital', 'digital_product', 'course', 'edtech', 'membership', 'download']);
 
 export function isPhysicalProduct(productType) {
   return PHYSICAL_PRODUCT_TYPES.includes(String(productType || '').trim().toLowerCase());

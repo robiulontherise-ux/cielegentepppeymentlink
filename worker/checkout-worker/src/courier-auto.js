@@ -15,7 +15,7 @@
 import { currentTimestamp } from '../../shared/checkoutSignature.js';
 import { shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
 import { formatOrderItemsNote, sanitizeStoredOrderItems } from '../../shared/productVariants.js';
-import { extractCanonicalOrderFields } from '../../shared/canonicalSchema.js';
+import { extractCanonicalOrderFields, isNonShippableOrder } from '../../shared/canonicalSchema.js';
 
 export const PENDING_COURIER = 'pending_courier';
 export const COURIER_BOOKED = 'courier_booked';
@@ -147,6 +147,9 @@ export function buildCourierParcel(invoice) {
 // Returns `{ status, ... }`. Never throws: a courier problem must not fail a payment.
 export async function maybeAutoBookCourier(env, invoice) {
   if (!invoice?.invoice_no) return { status: PENDING_COURIER, reason: 'missing_invoice' };
+  if (isNonShippableOrder(invoice)) {
+    return { status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' };
+  }
 
   const decision = shouldAutoBook(invoice.product_type, invoice.courier_auto);
   if (!decision.auto) {

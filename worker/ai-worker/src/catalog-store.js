@@ -33,6 +33,7 @@ function attachNoCodeProductUrl(row, host) {
       ...row,
       course_id: courseId,
       type: 'course',
+      product_type: 'course',
       requires_login: true,
       source: row.source || 'nocode',
       product_url: `https://${host}/course/${encodeURIComponent(courseId)}`,

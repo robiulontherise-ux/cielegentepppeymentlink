@@ -19,6 +19,7 @@ import {
 } from './emailTemplates.js';
 import { resolveAlertTarget, sendTelegramAlert } from './alertTarget.js';
 import { AI_ACTIONS, signedAiHeaders } from './aiSignature.js';
+import { isNonShippableOrder } from './canonicalSchema.js';
 
 export const SUPPORT_PAGE_DEFAULT = 'https://socialagent.site/api/support-call/page';
 // Customer ORDER receipts are sent from the payments mailbox. OTP mail keeps
@@ -195,10 +196,10 @@ function buildTemplateVars(invoice, payload) {
   };
 }
 
-function pickTemplateText(settings = {}, productType = '', payload = {}, vars = {}) {
+function pickTemplateText(settings = {}, productType = '', payload = {}, vars = {}, invoice = {}) {
   const templates = settings?.templates && typeof settings.templates === 'object' ? settings.templates : {};
-  const isDigital = ['digital', 'course', 'edtech'].includes(productType);
-  const due = Number(vars.due_amount) || 0;
+  const isDigital = isNonShippableOrder({ ...invoice, product_type: productType });
+  const due = Number(invoice?.cod_due) || 0;
   const custom = isDigital
     ? templates.digital_delivery
     : (due > 0 && !vars.trx_id ? templates.order_created : templates.payment_success);
@@ -287,13 +288,17 @@ export async function sendOrderNotification(env, {
   const orderSummary = buildOrderSummary(invoice);
   const reportUrl = supportPageUrl(env, invoiceId);
   const callUrl = reportUrl;
-  const accessUrl = String(
-    digitalAccessUrl
-    || invoice?.delivery?.drive_url
-    || invoice?.links?.google_drive_link
-    || invoice?.drive_url
-    || '',
-  ).trim();
+  const isDigital = isNonShippableOrder(invoice);
+  const accessUrl = isDigital
+    ? String(
+      digitalAccessUrl
+      || invoice?.delivery?.drive_url
+      || invoice?.links?.google_drive_link
+      || invoice?.drive_url
+      || '',
+    ).trim()
+    : '';
+  const hasCourierData = !isDigital && courier && (courier.tracking_code || courier.consignment_id || courier.tracking_url);
 
   const payload = {
     brandName,
@@ -301,8 +306,13 @@ export async function sendOrderNotification(env, {
     invoiceId,
     orderSummary,
     productType,
-    courier: courier && courier.tracking_code
-      ? { provider: courier.provider, tracking_code: courier.tracking_code, tracking_url: courier.tracking_url || '', consignment_id: courier.consignment_id || '' }
+    courier: hasCourierData
+      ? {
+        provider: courier.provider,
+        tracking_code: courier.tracking_code || courier.consignment_id || '',
+        tracking_url: courier.tracking_url || '',
+        consignment_id: courier.consignment_id || '',
+      }
       : null,
     digitalAccessUrl: accessUrl,
     reportUrl,
@@ -356,7 +366,7 @@ export async function sendOrderNotification(env, {
   const attemptWhatsApp = async () => {
     const credit = await consumeNotificationCredit(env, brandCode, 'whatsapp', { requireCredits });
     if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits };
-    const text = pickTemplateText(source, productType, payload, vars);
+    const text = pickTemplateText(source, productType, payload, vars, invoice);
     const sent = await sendWhatsAppOrderNotification(env, {
       brandCode,
       to: customerPhone,
@@ -366,7 +376,7 @@ export async function sendOrderNotification(env, {
   };
 
   const attemptTelegramCustomerOrMerchant = async () => {
-    const text = pickTemplateText(source, productType, payload, vars);
+    const text = pickTemplateText(source, productType, payload, vars, invoice);
     if (customerChatId) {
       const credit = await consumeNotificationCredit(env, brandCode, 'telegram', { requireCredits });
       if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits, target: 'customer' };

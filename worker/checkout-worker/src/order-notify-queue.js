@@ -21,6 +21,7 @@ import {
 } from '../../shared/orderNotification.js';
 import { readKvJson, writeKvJson } from '../../shared/sectionRuntime.js';
 import { decryptSecret, normalizeSocialConfig, socialConfigKey } from '../../shared/socialAgent.js';
+import { isNonShippableOrder } from '../../shared/canonicalSchema.js';
 import { sendSocialReply } from '../../ai-worker/src/social-send.js';
 
 export const ORDER_NOTIFY_QUEUE = 'order-notify-queue';
@@ -45,10 +46,12 @@ export function buildOrderNotifyJob(invoice, { courier = null, digitalAccessUrl 
       quantity: Number(item?.quantity || item?.qty) || 1,
     }))
     : [];
+  const isDigital = isNonShippableOrder(invoice);
+  const hasCourier = !isDigital && courier && (courier.tracking_code || courier.consignment_id || courier.tracking_url);
   return {
     type: 'order_notify',
     brand_unique_code: text(invoice?.brand_unique_code, 64),
-    courier: courier && (courier.tracking_code || courier.consignment_id)
+    courier: hasCourier
       ? {
         provider: text(courier.provider, 40),
         tracking_code: text(courier.tracking_code || courier.consignment_id, 120),
@@ -56,7 +59,7 @@ export function buildOrderNotifyJob(invoice, { courier = null, digitalAccessUrl 
         tracking_url: text(courier.tracking_url, 300),
       }
       : null,
-    digital_access_url: text(digitalAccessUrl, 500),
+    digital_access_url: isDigital ? text(digitalAccessUrl, 500) : '',
     invoice: {
       invoice_no: text(invoice?.invoice_no, 80),
       order_id: text(invoice?.order_id, 80),
