@@ -15,10 +15,17 @@ preview_urls = true
 # `cname.socialagent.site/*` is the "Worker as fallback origin" route: without it the
 # fallback origin has no origin to fetch and every custom hostname answers 522. The
 # request keeps the customer Host header, so the KV `hostname` lookup below still runs.
+# `*/*` is required so Cloudflare for SaaS custom hostnames (e.g. rsgedu.online)
+# keep hitting gatewayworker after every `wrangler deploy`. Without it, `wrangler deploy`
+# wipes any dashboard-added `*/*` trigger and custom hostnames hit the AAAA 100:: fallback
+# origin with no Worker attached -> Error 522.
+# Reserved platform subdomains (api., checkout., billing., nc-middle., brand-assets.,
+# site-assets., etc.) are explicitly passed through in src/index.js with a loop guard.
 routes = [
   { pattern = "socialagent.site/*", zone_name = "socialagent.site" },
   { pattern = "www.socialagent.site/*", zone_name = "socialagent.site" },
   { pattern = "cname.socialagent.site/*", zone_name = "socialagent.site" },
+  { pattern = "*/*", zone_name = "socialagent.site" },
 ]
 
 [vars]

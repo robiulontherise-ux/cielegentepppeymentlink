@@ -695,6 +695,9 @@ export const DEFAULT_ROOM_LAYOUT = Object.freeze({
   pip_shape: 'circle',           // 'circle' | 'square'
   pip_size: 'medium',            // 'small' | 'medium' | 'large'
   pip_corner: 'bottom-right',    // 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center'
+  pip_x: 86,                     // normalized center X (0-100%)
+  pip_y: 80,                     // normalized center Y (0-100%)
+  pip_width_pct: 20,             // overlay width as % of stage (12-40%)
   panel_position: 'right',       // 'right' | 'left' | 'bottom' | 'hidden'
 });
 
@@ -703,9 +706,28 @@ const PIP_SHAPES = new Set(['circle', 'square']);
 const PIP_SIZES = new Set(['small', 'medium', 'large']);
 const PIP_CORNERS = new Set(['bottom-right', 'bottom-left', 'top-right', 'top-left', 'center']);
 const PANEL_POSITIONS = new Set(['right', 'left', 'bottom', 'hidden']);
+const PIP_CORNER_COORDS = Object.freeze({
+  'bottom-right': { x: 86, y: 80 },
+  'bottom-left': { x: 14, y: 80 },
+  'top-right': { x: 86, y: 20 },
+  'top-left': { x: 14, y: 24 },
+  center: { x: 50, y: 50 },
+});
+const PIP_SIZE_WIDTH_PCT = Object.freeze({
+  small: 14,
+  medium: 20,
+  large: 30,
+});
 export const ROOM_CHAT_MAX_MESSAGES = 100;
 export const ROOM_CHAT_MAX_LENGTH = 500;
 export const ROOM_CHAT_RATE_MS = 1500;
+
+function clampNumber(value, min, max, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(Math.min(max, Math.max(min, num)) * 10) / 10;
+}
 
 export function speakerQueueFullMessage(serial) {
   const num = Math.max(1, Math.floor(Number(serial) || 1));
@@ -728,11 +750,18 @@ export function normalizeRoomLayout(raw) {
   const pipSize = String(src.pip_size || '').toLowerCase();
   const pipCorner = String(src.pip_corner || '').toLowerCase();
   const panelPosition = String(src.panel_position || '').toLowerCase();
+  const resolvedCorner = PIP_CORNERS.has(pipCorner) ? pipCorner : DEFAULT_ROOM_LAYOUT.pip_corner;
+  const resolvedSize = PIP_SIZES.has(pipSize) ? pipSize : DEFAULT_ROOM_LAYOUT.pip_size;
+  const cornerDefault = PIP_CORNER_COORDS[resolvedCorner] || { x: DEFAULT_ROOM_LAYOUT.pip_x, y: DEFAULT_ROOM_LAYOUT.pip_y };
+  const sizeDefault = PIP_SIZE_WIDTH_PCT[resolvedSize] || DEFAULT_ROOM_LAYOUT.pip_width_pct;
   return {
     solo_mode: SOLO_MODES.has(soloMode) ? soloMode : DEFAULT_ROOM_LAYOUT.solo_mode,
     pip_shape: PIP_SHAPES.has(pipShape) ? pipShape : DEFAULT_ROOM_LAYOUT.pip_shape,
-    pip_size: PIP_SIZES.has(pipSize) ? pipSize : DEFAULT_ROOM_LAYOUT.pip_size,
-    pip_corner: PIP_CORNERS.has(pipCorner) ? pipCorner : DEFAULT_ROOM_LAYOUT.pip_corner,
+    pip_size: resolvedSize,
+    pip_corner: resolvedCorner,
+    pip_x: clampNumber(src.pip_x, 0, 100, cornerDefault.x),
+    pip_y: clampNumber(src.pip_y, 0, 100, cornerDefault.y),
+    pip_width_pct: clampNumber(src.pip_width_pct, 12, 40, sizeDefault),
     panel_position: PANEL_POSITIONS.has(panelPosition) ? panelPosition : DEFAULT_ROOM_LAYOUT.panel_position,
   };
 }
@@ -911,7 +940,25 @@ export function applyRoomPermissions(state, patch = {}) {
 
 export function applyRoomLayout(state, patch = {}) {
   const base = normalizeRoomState(state);
-  const nextLayout = normalizeRoomLayout({ ...base.layout, ...(patch && typeof patch === 'object' ? patch : {}) });
+  const src = patch && typeof patch === 'object' ? { ...patch } : {};
+  const merged = { ...base.layout, ...src };
+  const hasExplicitCoords = src.pip_x !== undefined || src.pip_y !== undefined;
+  if (!hasExplicitCoords && typeof src.pip_corner === 'string') {
+    const cornerKey = src.pip_corner.trim().toLowerCase();
+    const coords = PIP_CORNER_COORDS[cornerKey];
+    if (coords) {
+      merged.pip_x = coords.x;
+      merged.pip_y = coords.y;
+    }
+  }
+  const hasExplicitWidth = src.pip_width_pct !== undefined;
+  if (!hasExplicitWidth && typeof src.pip_size === 'string') {
+    const sizeKey = src.pip_size.trim().toLowerCase();
+    if (PIP_SIZE_WIDTH_PCT[sizeKey]) {
+      merged.pip_width_pct = PIP_SIZE_WIDTH_PCT[sizeKey];
+    }
+  }
+  const nextLayout = normalizeRoomLayout(merged);
   return { ok: true, state: { ...base, layout: nextLayout }, layout: nextLayout };
 }
 

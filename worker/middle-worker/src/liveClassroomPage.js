@@ -26,6 +26,19 @@ function safeScriptJson(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
+function safeHttpsUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.length > 500) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.username || parsed.password) return '';
+    return parsed.toString().slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
 const ROOM_STYLE = `
   :root {
     color-scheme: dark;
@@ -217,34 +230,58 @@ const ROOM_STYLE = `
     z-index: 4;
   }
 
-  /* PiP Teacher Camera Overlay during Screen Share */
+  /* Floating Teacher Face Overlay during Screen / Window / Tab Share */
   .pip-overlay {
     display: none;
     position: absolute;
     z-index: 6;
     overflow: hidden;
-    border: 2px solid rgba(14, 165, 233, 0.85);
+    border: 2px solid rgba(14, 165, 233, 0.9);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
     background: #09101f;
     align-items: center;
     justify-content: center;
+    transform: translate(-50%, -50%);
+    min-width: 72px;
+    max-width: 44%;
+    touch-action: none;
+    user-select: none;
   }
   .pip-overlay.active { display: flex; }
-  .pip-overlay video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pip-overlay.is-draggable { cursor: grab; }
+  .pip-overlay.is-dragging { cursor: grabbing; box-shadow: 0 16px 40px rgba(14, 165, 233, 0.35); }
+  .pip-overlay video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
   .pip-overlay.mirror video { transform: scaleX(-1); }
   .pip-shape-circle { border-radius: 50%; aspect-ratio: 1 / 1; }
-  .pip-shape-square { border-radius: 12px; aspect-ratio: 16 / 10; }
-  .pip-size-small.pip-shape-circle { width: 96px; }
-  .pip-size-medium.pip-shape-circle { width: 140px; }
-  .pip-size-large.pip-shape-circle { width: 200px; }
-  .pip-size-small.pip-shape-square { width: 140px; }
-  .pip-size-medium.pip-shape-square { width: 210px; }
-  .pip-size-large.pip-shape-square { width: 290px; }
-  .pip-corner-bottom-right { right: 14px; bottom: 14px; }
-  .pip-corner-bottom-left { left: 14px; bottom: 14px; }
-  .pip-corner-top-right { right: 14px; top: 14px; }
-  .pip-corner-top-left { left: 14px; top: 44px; }
-  .pip-corner-center { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .pip-shape-square { border-radius: 14px; aspect-ratio: 1 / 1; }
+  .pip-resize-handle {
+    display: none;
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 18px;
+    height: 18px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    background: rgba(2, 6, 23, 0.8);
+    cursor: nwse-resize;
+    z-index: 8;
+    touch-action: none;
+  }
+  .pip-resize-handle::after {
+    content: "";
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid #e2e8f0;
+    border-bottom: 2px solid #e2e8f0;
+  }
+  .pip-overlay.is-draggable .pip-resize-handle { display: block; }
+  .pip-shape-circle .pip-resize-handle { right: 10%; bottom: 10%; }
+  .toolbar-range { width: 88px; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+  .toolbar-val { font-size: 0.72rem; color: #cbd5e1; min-width: 30px; font-variant-numeric: tabular-nums; }
 
   /* Video Grid + Teacher Solo Layouts */
   .grid {
@@ -555,6 +592,7 @@ const ROOM_SCRIPT = `
   var screenLabel = document.getElementById('screen-label');
   var pipOverlay = document.getElementById('pip-overlay');
   var pipVideo = document.getElementById('pip-video');
+  var pipResizeHandle = document.getElementById('pip-resize-handle');
   var audioBin = document.getElementById('audio-bin');
 
   var hostToolbar = document.getElementById('host-toolbar');
@@ -564,6 +602,8 @@ const ROOM_SCRIPT = `
   var soloLayoutBtns = document.querySelectorAll('[data-solo]');
   var pipShapeBtns = document.querySelectorAll('[data-pip-shape]');
   var pipSizeBtns = document.querySelectorAll('[data-pip-size]');
+  var pipSizeSlider = document.getElementById('pip-size-slider');
+  var pipSizeLabel = document.getElementById('pip-size-label');
   var pipCornerSelect = document.getElementById('pip-corner-select');
   var panelPosSelect = document.getElementById('panel-pos-select');
 
@@ -593,7 +633,18 @@ const ROOM_SCRIPT = `
   var canPublish = currentRole === 'host' || currentRole === 'speaker';
   var currentAuthToken = cfg.authToken || '';
   var permissions = Object.assign({ allow_self_unmute: false, allow_hand_raise: true, allow_chat: true }, cfg.permissions || {});
-  var layout = Object.assign({ solo_mode: 'rounded', pip_shape: 'circle', pip_size: 'medium', pip_corner: 'bottom-right', panel_position: 'right' }, cfg.layout || {});
+  var layout = Object.assign({
+    solo_mode: 'rounded',
+    pip_shape: 'circle',
+    pip_size: 'medium',
+    pip_corner: 'bottom-right',
+    pip_x: 86,
+    pip_y: 80,
+    pip_width_pct: 20,
+    panel_position: 'right'
+  }, cfg.layout || {});
+  var hostParticipantId = String(cfg.hostParticipantId || '');
+  var pipDragging = false;
   var chatMessages = Array.isArray(cfg.chat) ? cfg.chat.slice() : [];
   var handRaised = Boolean(cfg.handRaised);
   var sideOpen = true;
@@ -633,27 +684,94 @@ const ROOM_SCRIPT = `
     }
   }
 
+  function clampNum(v, min, max, fallback) {
+    var n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.round(Math.min(max, Math.max(min, n)) * 10) / 10;
+  }
+
+  function resolveTeacherOverlayParticipant() {
+    if (!meeting) return null;
+    if (isHost && meeting.self) {
+      return { id: '__self__', participant: meeting.self, isSelf: true };
+    }
+    var joinedObj = meeting.participants && meeting.participants.joined;
+    var list = joinedObj && typeof joinedObj.toArray === 'function' ? joinedObj.toArray() : [];
+    for (var i = 0; i < list.length; i += 1) {
+      var p = list[i];
+      if (!p) continue;
+      var pid = String(p.id || p.customParticipantId || '');
+      var customId = String(p.customParticipantId || '');
+      var preset = String(p.presetName || '').toLowerCase();
+      if ((hostParticipantId && (pid === hostParticipantId || customId === hostParticipantId)) || preset.indexOf('host') >= 0) {
+        return { id: pid || 'remote', participant: p, isSelf: false };
+      }
+    }
+    if (screenOwnerId && screenOwnerId !== '__self__') {
+      for (var j = 0; j < list.length; j += 1) {
+        var sp = list[j];
+        var spId = String((sp && (sp.id || sp.customParticipantId)) || '');
+        if (spId && spId === screenOwnerId) {
+          return { id: spId, participant: sp, isSelf: false };
+        }
+      }
+    }
+    return null;
+  }
+
   function applyLayoutClasses() {
     gridEl.classList.remove('layout-solo-circle', 'layout-solo-rounded', 'layout-solo-fullscreen');
     gridEl.classList.add('layout-solo-' + (layout.solo_mode || 'rounded'));
 
+    var pipX = clampNum(layout.pip_x, 0, 100, 86);
+    var pipY = clampNum(layout.pip_y, 0, 100, 80);
+    var pipW = clampNum(layout.pip_width_pct, 12, 40, 20);
+
     if (pipOverlay) {
       pipOverlay.className = 'pip-overlay pip-shape-' + (layout.pip_shape || 'circle')
-        + ' pip-size-' + (layout.pip_size || 'medium')
-        + ' pip-corner-' + (layout.pip_corner || 'bottom-right');
-      var selfHostTile = isHost ? tiles.get('__self__') : null;
-      var hasHostCam = Boolean(screenOwnerId && meeting && meeting.self && meeting.self.videoEnabled && meeting.self.videoTrack && isHost);
+        + (isHost ? ' is-draggable' : '')
+        + (pipDragging ? ' is-dragging' : '');
+      pipOverlay.style.left = pipX + '%';
+      pipOverlay.style.top = pipY + '%';
+      pipOverlay.style.width = pipW + '%';
+      pipOverlay.style.right = 'auto';
+      pipOverlay.style.bottom = 'auto';
+
+      var teacher = screenOwnerId ? resolveTeacherOverlayParticipant() : null;
+      var teacherTrack = teacher && teacher.participant && teacher.participant.videoEnabled && teacher.participant.videoTrack
+        ? teacher.participant.videoTrack
+        : null;
+      var hasHostCam = Boolean(screenOwnerId && teacherTrack);
+      var currentTrack = pipVideo && pipVideo.srcObject && typeof pipVideo.srcObject.getVideoTracks === 'function'
+        ? pipVideo.srcObject.getVideoTracks()[0]
+        : null;
+
       if (hasHostCam) {
-        pipVideo.srcObject = new MediaStream([meeting.self.videoTrack]);
-        pipVideo.play().catch(function () {});
-        pipOverlay.classList.add('active', 'mirror');
+        if (currentTrack !== teacherTrack) {
+          pipVideo.srcObject = new MediaStream([teacherTrack]);
+          pipVideo.play().catch(function () {});
+        }
+        pipOverlay.classList.add('active');
+        pipOverlay.classList.toggle('mirror', Boolean(teacher && teacher.isSelf));
       } else {
-        pipVideo.srcObject = null;
-        pipOverlay.classList.remove('active');
+        if (pipVideo.srcObject) pipVideo.srcObject = null;
+        pipOverlay.classList.remove('active', 'mirror');
       }
-      if (selfHostTile) {
-        selfHostTile.el.style.display = hasHostCam ? 'none' : '';
-      }
+
+      tiles.forEach(function (entry, tileId) {
+        if (teacher && tileId === teacher.id && hasHostCam) {
+          entry.el.style.display = 'none';
+        } else if (entry.el.style.display === 'none') {
+          entry.el.style.display = '';
+        }
+      });
+    }
+
+    if (pipSizeSlider && !pipDragging) {
+      pipSizeSlider.value = String(Math.round(pipW));
+    }
+    if (pipSizeLabel) {
+      pipSizeLabel.textContent = Math.round(pipW) + '%';
     }
 
     if (workspaceEl) {
@@ -1041,9 +1159,16 @@ const ROOM_SCRIPT = `
   async function applyServerSync(data) {
     if (!data || typeof data !== 'object') return;
     if (data.permissions) permissions = Object.assign({}, permissions, data.permissions);
-    if (data.layout) layout = Object.assign({}, layout, data.layout);
+    if (data.layout && !pipDragging) layout = Object.assign({}, layout, data.layout);
     if (Array.isArray(data.chat)) renderChat(data.chat);
     if (data.presence) {
+      var pList = Array.isArray(data.presence.participants) ? data.presence.participants : [];
+      for (var hi = 0; hi < pList.length; hi += 1) {
+        if (pList[hi] && pList[hi].role === 'host' && pList[hi].participant_id) {
+          hostParticipantId = String(pList[hi].participant_id);
+          break;
+        }
+      }
       updateCount(data.presence);
       renderParticipants(data.presence);
     }
@@ -1414,10 +1539,85 @@ const ROOM_SCRIPT = `
       sendAction({ action: 'update_layout', pip_corner: pipCornerSelect.value });
     });
   }
+  if (pipSizeSlider) {
+    pipSizeSlider.addEventListener('input', function () {
+      if (!isHost) return;
+      layout.pip_width_pct = clampNum(pipSizeSlider.value, 12, 40, 20);
+      applyLayoutClasses();
+    });
+    pipSizeSlider.addEventListener('change', function () {
+      if (!isHost) return;
+      var w = clampNum(pipSizeSlider.value, 12, 40, 20);
+      layout.pip_width_pct = w;
+      sendAction({ action: 'update_layout', pip_width_pct: w });
+    });
+  }
   if (panelPosSelect) {
     panelPosSelect.addEventListener('change', function () {
       sendAction({ action: 'update_layout', panel_position: panelPosSelect.value });
     });
+  }
+
+  // Host-only drag-to-move and corner drag-to-resize for the floating Face Overlay.
+  if (pipOverlay && screenStage) {
+    var dragMode = '';
+    var startX = 0;
+    var startY = 0;
+    var startPipX = 86;
+    var startPipY = 80;
+    var startPipW = 20;
+
+    function finishPipGesture(e) {
+      if (!dragMode) return;
+      var mode = dragMode;
+      dragMode = '';
+      pipDragging = false;
+      try { if (e && e.pointerId !== undefined) pipOverlay.releasePointerCapture(e.pointerId); } catch (err) {}
+      applyLayoutClasses();
+      if (mode === 'resize') {
+        sendAction({ action: 'update_layout', pip_width_pct: clampNum(layout.pip_width_pct, 12, 40, 20) });
+      } else {
+        sendAction({
+          action: 'update_layout',
+          pip_x: clampNum(layout.pip_x, 0, 100, 86),
+          pip_y: clampNum(layout.pip_y, 0, 100, 80),
+        });
+      }
+    }
+
+    pipOverlay.addEventListener('pointerdown', function (e) {
+      if (!isHost || (e.button !== undefined && e.button !== 0)) return;
+      dragMode = (pipResizeHandle && (e.target === pipResizeHandle || pipResizeHandle.contains(e.target))) ? 'resize' : 'move';
+      pipDragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      startPipX = clampNum(layout.pip_x, 0, 100, 86);
+      startPipY = clampNum(layout.pip_y, 0, 100, 80);
+      startPipW = clampNum(layout.pip_width_pct, 12, 40, 20);
+      try { pipOverlay.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      e.stopPropagation();
+      applyLayoutClasses();
+    });
+
+    pipOverlay.addEventListener('pointermove', function (e) {
+      if (!dragMode || !isHost) return;
+      var rect = screenStage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var dx = e.clientX - startX;
+      var dy = e.clientY - startY;
+      if (dragMode === 'resize') {
+        var deltaPct = (dx / rect.width) * 100;
+        layout.pip_width_pct = clampNum(startPipW + deltaPct, 12, 40, 20);
+      } else {
+        layout.pip_x = clampNum(startPipX + (dx / rect.width) * 100, 0, 100, 86);
+        layout.pip_y = clampNum(startPipY + (dy / rect.height) * 100, 0, 100, 80);
+      }
+      applyLayoutClasses();
+    });
+
+    pipOverlay.addEventListener('pointerup', finishPipGesture);
+    pipOverlay.addEventListener('pointercancel', finishPipGesture);
   }
 
   window.addEventListener('pagehide', function () {
@@ -1486,6 +1686,8 @@ export function renderLiveClassroomErrorPage({
 export function renderLiveClassroomPage({
   title = 'Live Classroom',
   courseTitle = '',
+  brandName = '',
+  brandFaviconUrl = '',
   participantName = 'Participant',
   role = 'listener',
   downgraded = false,
@@ -1497,6 +1699,7 @@ export function renderLiveClassroomPage({
   chat = null,
   authToken = '',
   participantId = '',
+  hostParticipantId = '',
   pingUrl = '',
   actionUrl = '',
   mediaError = '',
@@ -1507,6 +1710,20 @@ export function renderLiveClassroomPage({
   const pingWindowSeconds = Math.max(30, Number(presence?.ping_window_seconds) || 60);
   const initialCount = Math.max(0, Number(presence?.active) || 0);
   const speakerMax = Math.max(1, Number(presence?.speaker_max) || 20);
+  const safeBrandName = String(brandName || '').trim().slice(0, 120);
+  const safeFavicon = safeHttpsUrl(brandFaviconUrl);
+  const pageTitle = safeBrandName ? `${safeBrandName} — ${title}` : `${title} · Live Classroom`;
+  const normalizedInitLayout = {
+    solo_mode: 'rounded',
+    pip_shape: 'circle',
+    pip_size: 'medium',
+    pip_corner: 'bottom-right',
+    pip_x: 86,
+    pip_y: 80,
+    pip_width_pct: 20,
+    panel_position: 'right',
+    ...(layout && typeof layout === 'object' ? layout : {}),
+  };
   const config = {
     role: safeRole,
     downgraded: Boolean(downgraded),
@@ -1514,6 +1731,7 @@ export function renderLiveClassroomPage({
     queueMessage: String(queueMessage || '').slice(0, 300),
     participantName: String(participantName || 'Participant').slice(0, 120),
     participantId: String(participantId || '').slice(0, 80),
+    hostParticipantId: String(hostParticipantId || '').slice(0, 80),
     authToken: roomReady ? String(authToken || '') : '',
     pingUrl: String(pingUrl || ''),
     actionUrl: String(actionUrl || pingUrl || ''),
@@ -1522,7 +1740,7 @@ export function renderLiveClassroomPage({
     speakerMax,
     initialPresence: presence || { active: initialCount, speakers: 0, speaker_max: speakerMax, participants: [], hand_queue: [] },
     permissions: permissions || { allow_self_unmute: false, allow_hand_raise: true, allow_chat: true },
-    layout: layout || { solo_mode: 'rounded', pip_shape: 'circle', pip_size: 'medium', pip_corner: 'bottom-right', panel_position: 'right' },
+    layout: normalizedInitLayout,
     chat: Array.isArray(chat) ? chat : [],
     roomReady: Boolean(roomReady && authToken),
     mediaError: String(mediaError || '').slice(0, 240),
@@ -1534,7 +1752,8 @@ export function renderLiveClassroomPage({
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="robots" content="noindex,nofollow" />
-<title>${escapeHtml(title)} · Live Classroom</title>
+<title>${escapeHtml(pageTitle)}</title>
+${safeFavicon ? `<link rel="icon" href="${escapeHtml(safeFavicon)}" />\n<link rel="apple-touch-icon" href="${escapeHtml(safeFavicon)}" />` : ''}
 <style>${ROOM_STYLE}</style>
 </head>
 <body>
@@ -1559,19 +1778,21 @@ export function renderLiveClassroomPage({
       <button id="toggle-chat" type="button" class="chip-btn on">Chat: ON</button>
     </div>
     <div class="toolbar-group">
-      <span class="toolbar-label">Teacher View:</span>
+      <span class="toolbar-label">Camera Layout:</span>
       <button type="button" class="chip-btn" data-solo="circle">Circle</button>
       <button type="button" class="chip-btn sel" data-solo="rounded">Rounded</button>
       <button type="button" class="chip-btn" data-solo="fullscreen">Full Screen</button>
     </div>
     <div class="toolbar-group">
-      <span class="toolbar-label">PiP:</span>
+      <span class="toolbar-label">Face Overlay (on Screen Share):</span>
       <button type="button" class="chip-btn sel" data-pip-shape="circle">Circle</button>
       <button type="button" class="chip-btn" data-pip-shape="square">Square</button>
       <button type="button" class="chip-btn" data-pip-size="small">S</button>
       <button type="button" class="chip-btn sel" data-pip-size="medium">M</button>
       <button type="button" class="chip-btn" data-pip-size="large">L</button>
-      <select id="pip-corner-select" class="toolbar-select" aria-label="Camera overlay corner">
+      <input id="pip-size-slider" class="toolbar-range" type="range" min="12" max="40" step="1" value="${Math.round(Number(normalizedInitLayout.pip_width_pct) || 20)}" aria-label="Face overlay size percentage" />
+      <span id="pip-size-label" class="toolbar-val">${Math.round(Number(normalizedInitLayout.pip_width_pct) || 20)}%</span>
+      <select id="pip-corner-select" class="toolbar-select" aria-label="Face overlay preset position">
         <option value="bottom-right">Bottom-Right</option>
         <option value="bottom-left">Bottom-Left</option>
         <option value="top-right">Top-Right</option>
@@ -1605,8 +1826,9 @@ export function renderLiveClassroomPage({
       <section id="screen-stage" class="screen-stage" aria-label="Shared screen">
         <div id="screen-label" class="screen-label">Screen share</div>
         <video id="screen-video" autoplay playsinline></video>
-        <div id="pip-overlay" class="pip-overlay pip-shape-circle pip-size-medium pip-corner-bottom-right" aria-label="Teacher camera overlay">
+        <div id="pip-overlay" class="pip-overlay pip-shape-${escapeHtml(normalizedInitLayout.pip_shape || 'circle')}${safeRole === 'host' ? ' is-draggable' : ''}" style="left:${Number(normalizedInitLayout.pip_x ?? 86)}%;top:${Number(normalizedInitLayout.pip_y ?? 80)}%;width:${Number(normalizedInitLayout.pip_width_pct ?? 20)}%;" aria-label="Teacher face overlay">
           <video id="pip-video" autoplay playsinline muted></video>
+          <div id="pip-resize-handle" class="pip-resize-handle" title="Drag to resize"></div>
         </div>
       </section>
 

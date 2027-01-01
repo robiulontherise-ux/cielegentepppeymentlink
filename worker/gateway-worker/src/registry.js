@@ -139,6 +139,7 @@ export function isSafeOriginUrl(value, requestHostname = '') {
   if (isPrivateOrReservedHost(parsed.hostname)) return false;
   const targetHost = normalizeHostname(parsed.hostname);
   if (!targetHost) return false;
+  if (targetHost === 'cname.socialagent.site') return false;
   if (requestHostname) {
     const blocked = new Set(hostLookupCandidates(requestHostname));
     if (blocked.has(targetHost)) return false;
@@ -156,6 +157,7 @@ function isDistinctWorkerUrl(candidateUrl, hostsToAvoid = []) {
     return false;
   }
   if (!targetHost || isPrivateOrReservedHost(targetHost)) return false;
+  if (targetHost === 'cname.socialagent.site') return false;
   const blocked = new Set();
   for (const item of Array.isArray(hostsToAvoid) ? hostsToAvoid : [hostsToAvoid]) {
     for (const variant of hostLookupCandidates(item)) blocked.add(variant);

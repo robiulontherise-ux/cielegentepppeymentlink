@@ -176,8 +176,25 @@ function getMiddleBase(env) {
   return String(env.MIDDLE_WORKER_URL || '').replace(/\/+$/, '');
 }
 
-function getLoginLink(env, requestUrl) {
-  return (requestUrl && requestUrl.origin ? requestUrl.origin : '') + '/login';
+function resolvePublicOrigin(request, requestUrl) {
+  const fallback = requestUrl && requestUrl.origin ? requestUrl.origin : '';
+  if (!request || !request.headers) return fallback;
+  if (request.headers.get('x-social-agent-gateway') !== '1') return fallback;
+  const rawHost = String(request.headers.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!rawHost || rawHost.length > 253 || !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(rawHost)) return fallback;
+  if (rawHost === 'localhost' || rawHost.endsWith('.localhost') || rawHost.endsWith('.local') || rawHost.endsWith('.internal')) return fallback;
+  const rawProto = String(request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const proto = rawProto === 'http' || rawProto === 'https' ? rawProto : (requestUrl && requestUrl.protocol === 'http:' ? 'http' : 'https');
+  try {
+    return new URL(proto + '://' + rawHost).origin;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function getLoginLink(env, requestUrl, publicOrigin) {
+  const origin = publicOrigin || (requestUrl && requestUrl.origin ? requestUrl.origin : '');
+  return origin + '/login';
 }
 
 const NC_AUTH_PROXY_PATHS = new Set([
@@ -192,13 +209,14 @@ const NC_AUTH_PROXY_PATHS = new Set([
   '/api/auth/nc/telegram/verify',
 ]);
 
-function resolveAuthReturnTo(rawReturnTo, requestUrl) {
-  const fallback = requestUrl.origin + '/auth/callback';
+function resolveAuthReturnTo(rawReturnTo, requestUrl, publicOrigin) {
+  const origin = publicOrigin || (requestUrl && requestUrl.origin ? requestUrl.origin : '');
+  const fallback = origin + '/auth/callback';
   const raw = String(rawReturnTo || '').trim();
   if (!raw) return fallback;
   try {
     const parsed = new URL(raw);
-    if (parsed.origin !== requestUrl.origin) return fallback;
+    if (parsed.origin !== origin) return fallback;
     if (parsed.pathname !== '/auth/callback') return fallback;
     const next = parsed.searchParams.get('next') || '';
     return next ? fallback + '?next=' + encodeURIComponent(next) : fallback;
@@ -1532,9 +1550,9 @@ function renderBrandedAuthUi(opts) {
     + 'if(overlay)overlay.addEventListener("click",function(e){if(e.target===overlay)closeModal();});'
     + 'document.addEventListener("keydown",function(e){if(e.key==="Escape"&&overlay&&!overlay.classList.contains("nc-auth-hide"))closeModal();});'
     + 'var tbtns=document.querySelectorAll("[data-nc-tab]");for(var b=0;b<tbtns.length;b++){tbtns[b].addEventListener("click",function(e){switchTab(e.currentTarget.getAttribute("data-nc-tab"));});}'
-    + 'function post(p,body){return fetch(p,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,data:d||{}};});});}'
+    + 'function post(p,body){return fetch(p,{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","accept":"application/json"},body:JSON.stringify(body)}).then(function(r){return r.text().then(function(txt){var d={},nonJson=false;if(txt){try{var parsed=JSON.parse(txt);if(parsed&&typeof parsed==="object")d=parsed;else nonJson=true;}catch(e){nonJson=true;}}return {ok:r.ok,status:r.status,data:d,nonJson:nonJson};});});}'
     + 'function finish(r){if(r.ok&&r.data.redirect_url){st.tgDone=true;stopPoll();clearTg();show("Success — redirecting...",true);location.href=r.data.redirect_url;return true;}return false;}'
-    + 'function fail(r,fb){show((r.data&&r.data.message)||fb||"Something went wrong. Please try again.",false);}'
+    + 'function fail(r,fb){var base=(r.data&&r.data.message)||fb||"Something went wrong. Please try again.";var code=(r.data&&(r.data.error||r.data.code||r.data.state))||(r.nonJson?("NON_JSON_"+r.status):(!r.ok?("HTTP_"+r.status):""));if(code&&base.indexOf(String(code))===-1){base=base+" [code: "+code+"]";}show(base,false);}'
     + 'var sf=document.getElementById("ncSigninForm");if(sf)sf.addEventListener("submit",function(e){e.preventDefault();show("Signing in...",true);post("/api/auth/nc/login",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:document.getElementById("ncSigninEmail").value.trim(),password:document.getElementById("ncSigninPass").value}).then(function(r){if(!finish(r))fail(r,"Unable to sign in.");});});'
     + 'var sue=document.getElementById("ncSignupEmailForm");if(sue)sue.addEventListener("submit",function(e){e.preventDefault();show("Sending code...",true);var em=document.getElementById("ncSignupEmail").value.trim();post("/api/auth/nc/signup/request-code",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:em}).then(function(r){if(r.ok){st.signupEmail=em;step("ncSignup",2);show("Verification code sent to your email.",true);return;}if(r.data.code==="ACCOUNT_EXISTS"){document.getElementById("ncSigninEmail").value=em;switchTab("signin");show("This email already has an account — please sign in.",false);return;}fail(r,"Unable to send the verification code.");});});'
     + 'var suc=document.getElementById("ncSignupCodeForm");if(suc)suc.addEventListener("submit",function(e){e.preventDefault();show("Verifying...",true);post("/api/auth/nc/signup/verify-code",{brand_unique_code:CFG.brand,return_to:CFG.returnTo,email:st.signupEmail,code:document.getElementById("ncSignupCode").value.trim()}).then(function(r){if(r.ok&&r.data.setupToken){st.signupToken=r.data.setupToken;step("ncSignup",3);show("Email confirmed — choose your password.",true);return;}fail(r,"The verification code is invalid or expired.");});});'
@@ -1548,7 +1566,7 @@ function renderBrandedAuthUi(opts) {
     + 'function startPoll(){stopPoll();st.tgTimer=setInterval(function(){st.tgTries+=1;if(st.tgTries>40){resetTg();show("Telegram confirmation timed out. Please try again.",false);return;}checkTg(false);},3000);}'
     + 'function activateTg(id,url,exp){st.tgChallengeId=id;st.tgLoginUrl=url;saveTg(id,url,exp);if(tgOpen){tgOpen.setAttribute("href",url);tgOpen.classList.remove("nc-auth-hide");}if(tgBtn)tgBtn.disabled=false;setTgLabel("I clicked Start — Verify & Sign In");}'
     + 'var saved=loadTg();if(saved){activateTg(saved.id,saved.url,saved.exp);if(overlay)openModal("signin");show("Returned from Telegram? Click \\"I clicked Start — Verify & Sign In\\" to continue.",true);startPoll();}'
-    + 'if(tgBtn)tgBtn.addEventListener("click",function(){if(st.tgChallengeId){checkTg(true);return;}tgBtn.disabled=true;show("Creating your Telegram login link...",true);post("/api/auth/nc/telegram/request-link",{brand_unique_code:CFG.brand,return_to:CFG.returnTo}).then(function(r){var lu=r.data&&typeof r.data.login_url==="string"?r.data.login_url:"";var ci=r.data&&typeof r.data.challenge_id==="string"?r.data.challenge_id:"";if(r.ok&&ci&&lu.indexOf("https://t.me/")===0){activateTg(ci,lu,r.data.expires_at);startPoll();show("Telegram opened. Tap Start in the bot, then click \\"I clicked Start — Verify & Sign In\\".",true);if(isMob){location.href=lu;}else{try{window.open(lu,"_blank","noopener,noreferrer");}catch(e){}}return;}resetTg();fail(r,(r.data&&r.data.error)||"Telegram login is unavailable right now.");}).catch(function(){resetTg();show("Unable to reach the server. Please try again.",false);});});'
+    + 'if(tgBtn)tgBtn.addEventListener("click",function(){if(st.tgChallengeId){checkTg(true);return;}tgBtn.disabled=true;show("Creating your Telegram login link...",true);post("/api/auth/nc/telegram/request-link",{brand_unique_code:CFG.brand,return_to:CFG.returnTo}).then(function(r){var lu=r.data&&typeof r.data.login_url==="string"?r.data.login_url:"";var ci=r.data&&typeof r.data.challenge_id==="string"?r.data.challenge_id:"";if(r.ok&&ci&&lu.indexOf("https://t.me/")===0){activateTg(ci,lu,r.data.expires_at);startPoll();show("Telegram opened. Tap Start in the bot, then click \\"I clicked Start — Verify & Sign In\\".",true);if(isMob){location.href=lu;}else{try{window.open(lu,"_blank","noopener,noreferrer");}catch(e){}}return;}resetTg();var dg=(r.data&&(r.data.error||r.data.code||r.data.state))||(r.nonJson?("NON_JSON_"+r.status):(r.ok?"INVALID_LINK_SHAPE":("HTTP_"+r.status)));var msgTxt=(r.data&&r.data.message)||"Telegram login is unavailable right now.";if(dg&&msgTxt.indexOf(String(dg))===-1){msgTxt=msgTxt+" [code: "+dg+"]";}show(msgTxt,false);}).catch(function(){resetTg();show("Unable to reach the server. Please try again. [code: NETWORK_ERROR]",false);});});'
     + '})();</script>';
 }
 
@@ -2718,8 +2736,10 @@ export default {
 
 async function handleSiteRequest(request, env, ctx) {
   const url = new URL(request.url);
+  const publicOrigin = resolvePublicOrigin(request, url);
+  const publicHost = (() => { try { return new URL(publicOrigin).hostname; } catch (e) { return url.hostname; } })();
   const design = getThemeDesign(env);
-  const loginHref = getLoginLink(env, url);
+  const loginHref = getLoginLink(env, url, publicOrigin);
   const sessionToken = readCookie(request, SESSION_COOKIE);
   const sessionInfo = decodeSessionInfo(sessionToken);
 
@@ -2802,13 +2822,15 @@ async function handleSiteRequest(request, env, ctx) {
     // Same-origin auth proxy: keeps Telegram flow cookie first-party on the tenant origin.
     if (request.method === 'POST' && NC_AUTH_PROXY_PATHS.has(url.pathname)) {
       const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) {
-        return jsonResponse({ ok: false, message: 'Origin mismatch.' }, 403);
+      if (origin && origin !== publicOrigin && origin !== url.origin) {
+        return jsonResponse({ ok: false, error: 'ORIGIN_MISMATCH', message: 'Origin mismatch.' }, 403);
       }
       const authOrigin = authOriginOf(env);
-      if (!authOrigin || !env.BRAND_UNIQUE_CODE) {
-        return jsonResponse({ ok: false, message: 'Sign in service is not configured.' }, 503);
+      const hasAuthService = Boolean(env.AUTH_WORKER && typeof env.AUTH_WORKER.fetch === 'function');
+      if ((!authOrigin && !hasAuthService) || !env.BRAND_UNIQUE_CODE) {
+        return jsonResponse({ ok: false, error: 'AUTH_NOT_CONFIGURED', message: 'Sign in service is not configured.' }, 503);
       }
+      const effectiveAuthOrigin = authOrigin || 'https://auth.internal';
       let payload = {};
       try {
         const parsed = await request.json();
@@ -2817,10 +2839,12 @@ async function handleSiteRequest(request, env, ctx) {
         payload = {};
       }
       payload.brand_unique_code = String(env.BRAND_UNIQUE_CODE).trim();
-      payload.return_to = resolveAuthReturnTo(payload.return_to, url);
+      payload.return_to = resolveAuthReturnTo(payload.return_to, url, publicOrigin);
       const upHeaders = new Headers({
         'content-type': 'application/json',
-        origin: authOrigin,
+        accept: 'application/json',
+        'x-requested-with': 'nc-auth-proxy',
+        origin: effectiveAuthOrigin,
       });
       const cookieHdr = request.headers.get('cookie');
       if (cookieHdr) upHeaders.set('cookie', cookieHdr);
@@ -2828,17 +2852,48 @@ async function handleSiteRequest(request, env, ctx) {
       if (clientIp) upHeaders.set('cf-connecting-ip', clientIp);
       const uaHdr = request.headers.get('user-agent');
       if (uaHdr) upHeaders.set('user-agent', uaHdr);
-      const upstream = await fetch(authOrigin + url.pathname, {
+      const upstreamInit = {
         method: 'POST',
         headers: upHeaders,
         body: JSON.stringify(payload),
-      });
+      };
+      const upstreamUrl = effectiveAuthOrigin + url.pathname;
+      let upstream;
+      try {
+        upstream = hasAuthService
+          ? await env.AUTH_WORKER.fetch(new Request(upstreamUrl, upstreamInit))
+          : await fetch(upstreamUrl, upstreamInit);
+      } catch (e) {
+        return jsonResponse({
+          ok: false,
+          error: 'AUTH_UPSTREAM_UNREACHABLE',
+          message: 'Sign-in service is temporarily unreachable. Please try again. [code: AUTH_UPSTREAM_UNREACHABLE]',
+        }, 502);
+      }
+      const upstreamText = await upstream.text();
+      let isValidJson = false;
+      if (upstreamText) {
+        try {
+          const parsedUp = JSON.parse(upstreamText);
+          isValidJson = Boolean(parsedUp && typeof parsedUp === 'object');
+        } catch (e) {
+          isValidJson = false;
+        }
+      }
+      if (!isValidJson) {
+        const code = 'AUTH_UPSTREAM_HTTP_' + upstream.status;
+        return jsonResponse({
+          ok: false,
+          error: code,
+          message: 'Sign-in service returned an unexpected response. [code: ' + code + ']',
+        }, upstream.status >= 400 ? upstream.status : 502);
+      }
       const respHeaders = new Headers({
-        'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+        'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
       });
       copySetCookies(upstream.headers, respHeaders);
-      return new Response(await upstream.text(), {
+      return new Response(upstreamText, {
         status: upstream.status,
         headers: respHeaders,
       });
@@ -2848,11 +2903,11 @@ async function handleSiteRequest(request, env, ctx) {
       const rawTab = String(url.searchParams.get('tab') || '').trim().toLowerCase();
       const initialTab = rawTab === 'signup' ? 'signup' : (rawTab === 'forgot' ? 'forgot' : 'signin');
       const nextParam = url.searchParams.get('next') || '';
-      const loginReturnTo = url.origin + '/auth/callback' + (nextParam ? '?next=' + encodeURIComponent(nextParam) : '');
+      const loginReturnTo = publicOrigin + '/auth/callback' + (nextParam ? '?next=' + encodeURIComponent(nextParam) : '');
       return htmlResponse(renderLayout({
-        title: withSiteTitle(initialTab === 'signup' ? 'Sign Up' : (initialTab === 'forgot' ? 'Reset Password' : 'Sign In'), design, url.hostname),
-        hostname: url.hostname,
-        origin: url.origin,
+        title: withSiteTitle(initialTab === 'signup' ? 'Sign Up' : (initialTab === 'forgot' ? 'Reset Password' : 'Sign In'), design, publicHost),
+        hostname: publicHost,
+        origin: publicOrigin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -2873,18 +2928,28 @@ async function handleSiteRequest(request, env, ctx) {
     if (url.pathname === '/auth/callback') {
       const code = url.searchParams.get('code') || '';
       const next = url.searchParams.get('next') || '';
-      const selfReturnTo = url.origin + '/auth/callback' + (next ? '?next=' + encodeURIComponent(next) : '');
+      const selfReturnTo = publicOrigin + '/auth/callback' + (next ? '?next=' + encodeURIComponent(next) : '');
       const exchangeUrl = getExchangeUrl(env);
-      if (!code || !exchangeUrl || !env.BRAND_UNIQUE_CODE) return Response.redirect(loginHref, 302);
-      const res = await fetch(exchangeUrl, {
+      const hasAuthService = Boolean(env.AUTH_WORKER && typeof env.AUTH_WORKER.fetch === 'function');
+      if (!code || (!exchangeUrl && !hasAuthService) || !env.BRAND_UNIQUE_CODE) return Response.redirect(loginHref, 302);
+      const exchangeTarget = exchangeUrl || 'https://auth.internal/api/auth/nc/exchange';
+      const exchangeInit = {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({
           code: code,
           brand_unique_code: env.BRAND_UNIQUE_CODE,
           return_to: selfReturnTo,
         }),
-      });
+      };
+      let res;
+      try {
+        res = hasAuthService
+          ? await env.AUTH_WORKER.fetch(new Request(exchangeTarget, exchangeInit))
+          : await fetch(exchangeTarget, exchangeInit);
+      } catch (e) {
+        return Response.redirect(loginHref, 302);
+      }
       if (!res.ok) return Response.redirect(loginHref, 302);
       const data = await res.json().catch(() => ({}));
       if (!data || !data.token) return Response.redirect(loginHref, 302);
@@ -2903,7 +2968,7 @@ async function handleSiteRequest(request, env, ctx) {
     if (url.pathname.startsWith('/admin/api/')) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
       const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) return jsonResponse({ message: 'Origin mismatch.' }, 403);
+      if (origin && origin !== publicOrigin && origin !== url.origin) return jsonResponse({ message: 'Origin mismatch.' }, 403);
       if (!request.headers.get('x-requested-with')) return jsonResponse({ message: 'Missing header.' }, 403);
       const subPath = url.pathname.replace('/admin/api/', '/api/nc/v1/admin/');
       const contentType = request.headers.get('content-type') || 'application/json';
@@ -3119,10 +3184,10 @@ async function handleSiteRequest(request, env, ctx) {
       const sitemapRes = await fetchMiddleData(env, '/api/nc/v1/sitemap', ctx);
       const posts = (sitemapRes && sitemapRes.posts) || [];
       const cats = (sitemapRes && sitemapRes.categories) || [];
-      const entries = ['<url><loc>' + escXml(url.origin + '/') + '</loc></url>']
-        .concat(cats.map((cat) => '<url><loc>' + escXml(url.origin + '/category/' + encodeURIComponent(cat)) + '</loc></url>'))
+      const entries = ['<url><loc>' + escXml(publicOrigin + '/') + '</loc></url>']
+        .concat(cats.map((cat) => '<url><loc>' + escXml(publicOrigin + '/category/' + encodeURIComponent(cat)) + '</loc></url>'))
         .concat(posts.map((post) => '<url><loc>'
-          + escXml(url.origin + '/category/' + encodeURIComponent(post.category || 'general') + '/' + encodeURIComponent(post.slug))
+          + escXml(publicOrigin + '/category/' + encodeURIComponent(post.category || 'general') + '/' + encodeURIComponent(post.slug))
           + '</loc></url>'));
       const xml = '<?xml version="1.0" encoding="UTF-8"?>'
         + '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries.join('') + '</urlset>';
@@ -3132,7 +3197,7 @@ async function handleSiteRequest(request, env, ctx) {
     }
 
     if (url.pathname === '/robots.txt') {
-      const robots = 'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /account\nSitemap: ' + url.origin + '/sitemap.xml\n';
+      const robots = 'User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /account\nSitemap: ' + publicOrigin + '/sitemap.xml\n';
       return new Response(robots, {
         headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=300' },
       });
@@ -3146,7 +3211,7 @@ async function handleSiteRequest(request, env, ctx) {
         posts: sortPosts(postsRes && postsRes.posts ? postsRes.posts : []),
         loginHref: loginHref,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -3172,7 +3237,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         userInfo: sessionInfo,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         brandCode: env.BRAND_UNIQUE_CODE || '',
         orders: ordersData && Array.isArray(ordersData.orders) ? ordersData.orders : [],
       }), 200, { 'cache-control': 'no-store' });
@@ -3195,7 +3260,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         userInfo: sessionInfo,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         items: wlData && Array.isArray(wlData.items) ? wlData.items : [],
       }), 200, { 'cache-control': 'no-store' });
     }
@@ -3224,7 +3289,7 @@ async function handleSiteRequest(request, env, ctx) {
       return htmlResponse(renderLayout({
         title: withSiteTitle('My Results', design, url.hostname),
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         design: design,
         loginHref: loginHref,
         activeUser: true,
@@ -3244,7 +3309,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         userInfo: sessionInfo,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
       }), 200, { 'cache-control': 'no-store' });
     }
 
@@ -3256,7 +3321,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         userInfo: sessionInfo,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         title: url.pathname.replace('/account/', '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }),
         activePath: url.pathname,
         body: '<div class="empty">' + escHtml(ACCOUNT_PLACEHOLDERS[url.pathname]) + '</div>',
@@ -3289,7 +3354,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         userInfo: sessionInfo,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         course: accessData.course || {},
         admin: accessData.admin === true,
         progress: accessData.progress || {},
@@ -3333,14 +3398,14 @@ async function handleSiteRequest(request, env, ctx) {
       return htmlResponse(renderLayout({
         title: pageTitle,
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
         userInfo: sessionInfo,
         activeCat: selectedCat,
         siteType: siteType,
-        canonical: url.origin + url.pathname,
+        canonical: publicOrigin + url.pathname,
         body: hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design),
       }));
     }
@@ -3361,7 +3426,7 @@ async function handleSiteRequest(request, env, ctx) {
         return htmlResponse(renderLayout({
           title: withSiteTitle('Not found', design, url.hostname),
           hostname: url.hostname,
-          origin: url.origin,
+          origin: publicOrigin,
           design: design,
           loginHref: loginHref,
           activeUser: Boolean(sessionToken),
@@ -3382,7 +3447,7 @@ async function handleSiteRequest(request, env, ctx) {
         if (!courseTargetPath) return loginHref;
         const base = String(loginHref || '/login');
         const sep = base.indexOf('?') >= 0 ? '&' : '?';
-        return base + sep + 'return_to=' + encodeURIComponent(url.origin + courseTargetPath);
+        return base + sep + 'return_to=' + encodeURIComponent(publicOrigin + courseTargetPath);
       })();
       const accessHtml = post.course_id
         ? '<div class="row" style="margin-top:16px"><a class="btn-primary" href="'
@@ -3769,7 +3834,7 @@ async function handleSiteRequest(request, env, ctx) {
       return htmlResponse(renderLayout({
         title: withSiteTitle(post.seoTitle || post.title, design, url.hostname),
         hostname: url.hostname,
-        origin: url.origin,
+        origin: publicOrigin,
         design: design,
         loginHref: loginHref,
         activeUser: Boolean(sessionToken),
@@ -3777,7 +3842,7 @@ async function handleSiteRequest(request, env, ctx) {
         siteType: siteType,
         post: post,
         noindex: post.isHidden === true,
-        canonical: url.origin + postHref(post),
+        canonical: publicOrigin + postHref(post),
         body: '<article class="post-box">'
           + promoVideoHtml
           + (!hasVariants && !promoIsDirect && !hasInlineImg && thumb ? '<img class="post-cover" src="' + escHtml(safeUrl(thumb)) + '" alt="' + escHtml(post.title) + '" />' : '')

@@ -92,16 +92,29 @@ function parseSafeReturnTo(rawReturnTo) {
 
 export async function readServiceHost(env, hostname) {
   const kv = env.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
-  const host = String(hostname || '').trim().toLowerCase();
+  const host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
   if (!kv || !HOSTNAME_RE.test(host)) return null;
-  const raw = await kv.get(host);
+
+  const apex = host.startsWith('www.') && host.slice(4).includes('.') ? host.slice(4) : host;
+  const www = apex && apex.includes('.') ? `www.${apex}` : '';
+  const hostVariants = [...new Set([host, apex, www].filter(Boolean))];
+
+  let raw = null;
+  let matchedHost = host;
+  for (const candidate of hostVariants) {
+    raw = (await kv.get(candidate)) || (await kv.get(`host:${candidate}`));
+    if (raw) {
+      matchedHost = candidate;
+      break;
+    }
+  }
   if (!raw) return null;
 
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
       return {
-        hostname: host,
+        hostname: matchedHost,
         brandUniqueCode: String(parsed.brand_unique_code || parsed.brand || '').trim(),
         status: String(parsed.status || 'on').trim().toLowerCase() || 'on',
       };
@@ -110,7 +123,7 @@ export async function readServiceHost(env, hostname) {
     // Not JSON: fall through to the legacy bare-brand-code format.
   }
   const legacyBrand = String(raw).trim();
-  return { hostname: host, brandUniqueCode: legacyBrand, status: 'on' };
+  return { hostname: matchedHost, brandUniqueCode: legacyBrand, status: 'on' };
 }
 
 export async function verifyServiceHost(env, brandCode, hostname) {

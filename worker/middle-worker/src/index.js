@@ -956,6 +956,7 @@ export async function deployClientWorkerScript({ env, account, workerName, brand
   if (account.accountId === String(env.MAIN_CF_ACCOUNT_ID || MAIN_CF_ACCOUNT_ID)) {
     bindings.push({ type: 'kv_namespace', name: 'BRAND_KV', namespace_id: CLIENT_WORKER_BRAND_KV_ID });
     bindings.push({ type: 'kv_namespace', name: 'SOCIAL_AGENT_WEBSITE_SERVICE_KV', namespace_id: CLIENT_WORKER_SERVICE_KV_ID });
+    bindings.push({ type: 'service', name: 'AUTH_WORKER', service: 'authworker' });
   }
   if (workerKey) {
     bindings.push({ type: 'secret_text', name: 'WORKER_API_KEY', text: workerKey });
@@ -5726,7 +5727,32 @@ export async function handleLiveJoin(request, env, url) {
   const layout = normalizeRoomLayout(state?.layout);
   const chat = Array.isArray(state?.chat) ? state.chat.slice(-100) : [];
 
-  const course = await readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null);
+  const [course, brandRecord, siteRecord] = await Promise.all([
+    readBrandKv(env, courseKeys.course(claims.brand, claims.course_id), null).catch(() => null),
+    readBrandKv(env, `brand:${claims.brand}`, null).catch(() => null),
+    readPool(env, poolKeys.site(claims.brand), null).catch(() => null),
+  ]);
+  const siteDesign = siteRecord?.design_config && typeof siteRecord.design_config === 'object'
+    ? siteRecord.design_config
+    : {};
+  const brandName = String(
+    siteDesign.siteName
+      || brandRecord?.brand_name
+      || brandRecord?.name
+      || brandRecord?.site_name
+      || '',
+  ).trim();
+  const brandFaviconUrl = String(
+    siteDesign.faviconUrl
+      || siteDesign.logoUrl
+      || brandRecord?.favicon_url
+      || brandRecord?.logo_url
+      || '',
+  ).trim();
+  const hostEntry = Array.isArray(state?.participants)
+    ? state.participants.find((item) => item && item.role === 'host' && item.participant_id)
+    : null;
+  const hostParticipantId = hostEntry ? String(hostEntry.participant_id) : (role === 'host' ? claims.participant_id : '');
   const roomCtx = resolveLiveRoomContext(course, claims.live_class_id || '');
   const meetingId = String(claims.meeting_id || roomCtx.meetingId || '').trim();
   const roomTitle = roomCtx.liveTitle || 'Live Classroom';
@@ -5755,6 +5781,8 @@ export async function handleLiveJoin(request, env, url) {
     return classroomHtmlResponse(renderLiveClassroomPage({
       title: roomTitle,
       courseTitle: roomCtx.courseTitle,
+      brandName,
+      brandFaviconUrl,
       participantName,
       role,
       downgraded,
@@ -5766,6 +5794,7 @@ export async function handleLiveJoin(request, env, url) {
       chat,
       authToken: roomReady ? participantResult.authToken : '',
       participantId: claims.participant_id,
+      hostParticipantId,
       pingUrl,
       actionUrl,
       mediaError,
@@ -5776,11 +5805,14 @@ export async function handleLiveJoin(request, env, url) {
   return json({
     ok: true,
     brand_unique_code: claims.brand,
+    brand_name: brandName,
+    brand_favicon_url: brandFaviconUrl,
     course_id: claims.course_id,
     role,
     requested_role: claims.role,
     downgraded,
     participant_id: claims.participant_id,
+    host_participant_id: hostParticipantId,
     name: claims.name || '',
     queue_position: queuePosition,
     queue_message: queueMessage,

@@ -75,6 +75,26 @@ const HOP_BY_HOP_HEADERS = [
   'upgrade',
 ];
 
+const RESERVED_PLATFORM_SUBDOMAINS = new Set([
+  'api',
+  'checkout',
+  'billing',
+  'nc-middle',
+  'brand-assets',
+  'site-assets',
+  'email',
+  'mail',
+  'support',
+  'baileys',
+  'rizon',
+  'sandbox',
+  'access',
+  'seo',
+  'ai',
+  'web-ai',
+]);
+const PASSTHROUGH_LOOP_HEADER = 'x-social-agent-gw-passthrough';
+
 export function motherHosts(env = {}) {
   const hosts = new Set(DEFAULT_MOTHER_HOSTS);
   for (const key of ['MOTHER_HOST', 'MOTHER_WWW_HOST']) {
@@ -82,6 +102,18 @@ export function motherHosts(env = {}) {
     if (value) hosts.add(value);
   }
   return hosts;
+}
+
+export function isReservedPlatformHost(hostname, env = {}) {
+  const host = normalizeHostname(hostname);
+  if (!host) return false;
+  const motherApex = normalizeHostname(env?.MOTHER_HOST || 'socialagent.site') || 'socialagent.site';
+  const suffix = `.${motherApex}`;
+  if (!host.endsWith(suffix)) return false;
+  const prefix = host.slice(0, -suffix.length);
+  if (!prefix) return false;
+  const firstLabel = prefix.split('.')[0];
+  return RESERVED_PLATFORM_SUBDOMAINS.has(prefix) || RESERVED_PLATFORM_SUBDOMAINS.has(firstLabel);
 }
 
 export function classifyHost(hostname, env = {}) {
@@ -433,9 +465,13 @@ async function serveNoCodeSite(request, env, ctx, record, url) {
     return unavailablePage(502);
   }
   const targetHost = normalizeHostname(targetUrl.hostname);
+  const motherApex = normalizeHostname(env?.MOTHER_HOST || 'socialagent.site') || 'socialagent.site';
   const blockedHosts = new Set([
     ...hostLookupCandidates(url.hostname),
     ...hostLookupCandidates(record.subdomain || ''),
+    ...motherHosts(env),
+    `cname.${motherApex}`,
+    'cname.socialagent.site',
   ]);
   if (!targetHost || blockedHosts.has(targetHost)) {
     return unavailablePage(
@@ -450,6 +486,11 @@ async function serveNoCodeSite(request, env, ctx, record, url) {
   const headers = new Headers(request.headers);
   for (const name of STRIPPED_REQUEST_HEADERS) headers.delete(name);
   headers.set('x-forwarded-host', url.hostname);
+  try {
+    headers.set('x-forwarded-proto', url.protocol.replace(':', ''));
+  } catch {
+    headers.set('x-forwarded-proto', 'https');
+  }
   headers.set('x-social-agent-gateway', '1');
   if (record.brandUniqueCode) headers.set('x-brand-code', record.brandUniqueCode);
 
@@ -629,10 +670,35 @@ export async function handleCustomRequest(request, env = {}, ctx = {}, url = new
   return serveCustomSite(request, env, ctx, record, url);
 }
 
+async function passThroughReservedHost(request) {
+  if (request.headers.get(PASSTHROUGH_LOOP_HEADER) === '1') {
+    return unavailablePage(502);
+  }
+  const headers = new Headers(request.headers);
+  headers.set(PASSTHROUGH_LOOP_HEADER, '1');
+  const init = { method: request.method, headers, redirect: 'manual' };
+  if (request.method !== 'GET' && request.method !== 'HEAD' && request.body) {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
+  try {
+    const response = await fetchWithTimeout(new Request(request.url, init));
+    if (isUpstreamUnavailableStatus(response.status)) {
+      return unavailablePage(502);
+    }
+    return response;
+  } catch {
+    return unavailablePage(502);
+  }
+}
+
 export async function handleRequest(request, env = {}, ctx = {}) {
   const url = new URL(request.url);
   if (classifyHost(url.hostname, env) === 'mother') {
     return handleMotherRequest(request, env, url);
+  }
+  if (isReservedPlatformHost(url.hostname, env)) {
+    return passThroughReservedHost(request);
   }
   return handleCustomRequest(request, env, ctx, url);
 }

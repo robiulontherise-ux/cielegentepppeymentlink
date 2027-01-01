@@ -956,6 +956,86 @@ test('No-Code client worker renders in-tab tenant-branded auth UI and proxies Te
   }
 });
 
+test('custom-domain Telegram login proxy trusts gateway x-forwarded-host, prefers AUTH_WORKER binding, and exposes safe diagnostic code on non-JSON upstream errors', async () => {
+  const { default: worker } = await import('../nocode-client-worker/src/index.js');
+  const serviceCalls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error('external fetch should not be called when AUTH_WORKER is bound');
+  };
 
+  try {
+    const envWithBinding = {
+      BRAND_UNIQUE_CODE: BRAND,
+      AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+      AUTH_WORKER: {
+        async fetch(req) {
+          const parsedUrl = new URL(req.url);
+          const body = await req.json();
+          serviceCalls.push({ pathname: parsedUrl.pathname, body, accept: req.headers.get('accept') });
+          if (parsedUrl.pathname === '/api/auth/nc/telegram/request-link') {
+            return new Response(JSON.stringify({
+              ok: true,
+              challenge_id: '22222222-2222-4222-8222-222222222222',
+              login_url: 'https://t.me/AgentofAuth_bot?start=custom_tok_1',
+              expires_at: Date.now() + 300000,
+            }), {
+              status: 200,
+              headers: {
+                'content-type': 'application/json',
+                'set-cookie': '__Host-sa_tg_flow=custom_flow_tok; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=300',
+              },
+            });
+          }
+          if (parsedUrl.pathname === '/api/auth/nc/telegram/verify') {
+            return new Response('<html><title>522 Connection timed out</title></html>', {
+              status: 522,
+              headers: { 'content-type': 'text/html' },
+            });
+          }
+          return new Response('{}', { status: 404 });
+        },
+      },
+    };
 
+    // Custom domain proxied through gatewayworker arrives on *.workers.dev with x-forwarded-host
+    const reqRes = await worker.fetch(new Request('https://nc-2-000002.socialagent-pool.workers.dev/api/auth/nc/telegram/request-link', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://rsgedu.online',
+        'x-forwarded-host': 'rsgedu.online',
+        'x-forwarded-proto': 'https',
+        'x-social-agent-gateway': '1',
+      },
+      body: JSON.stringify({ return_to: 'https://rsgedu.online/auth/callback' }),
+    }), envWithBinding, { waitUntil() {} });
+    assert.equal(reqRes.status, 200);
+    assert.match(reqRes.headers.get('set-cookie') || '', /^__Host-sa_tg_flow=custom_flow_tok/);
+    const reqBody = await reqRes.json();
+    assert.equal(reqBody.login_url, 'https://t.me/AgentofAuth_bot?start=custom_tok_1');
+    assert.equal(serviceCalls[0].body.return_to, 'https://rsgedu.online/auth/callback');
+    assert.equal(serviceCalls[0].body.brand_unique_code, BRAND);
+    assert.equal(serviceCalls[0].accept, 'application/json');
 
+    // Non-JSON HTML error page from upstream surfaces a safe diagnostic code instead of blind generic text
+    const badRes = await worker.fetch(new Request('https://nc-2-000002.socialagent-pool.workers.dev/api/auth/nc/telegram/verify', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://rsgedu.online',
+        'x-forwarded-host': 'rsgedu.online',
+        'x-forwarded-proto': 'https',
+        'x-social-agent-gateway': '1',
+      },
+      body: JSON.stringify({ challenge_id: '22222222-2222-4222-8222-222222222222' }),
+    }), envWithBinding, { waitUntil() {} });
+    assert.equal(badRes.status, 522);
+    const badBody = await badRes.json();
+    assert.equal(badBody.ok, false);
+    assert.equal(badBody.error, 'AUTH_UPSTREAM_HTTP_522');
+    assert.match(badBody.message, /AUTH_UPSTREAM_HTTP_522/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

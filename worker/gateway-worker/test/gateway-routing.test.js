@@ -946,3 +946,82 @@ test('unconfigured custom domain No-Code HTML is white-labeled with zero interna
   }
 });
 
+test('wrangler.toml persistently declares */* custom-hostname route to prevent 522 after deploy', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const tomlPath = path.resolve(import.meta.dirname, '../wrangler.toml');
+  const content = fs.readFileSync(tomlPath, 'utf8');
+  assert.match(content, /pattern\s*=\s*"\*\/\*",\s*zone_name\s*=\s*"socialagent\.site"/);
+});
+
+test('reserved platform subdomains pass through cleanly instead of returning 503 Service Suspended', async () => {
+  resetHostCache();
+  const { env } = makeEnv();
+  const reservedHosts = [
+    'api.socialagent.site',
+    'checkout.socialagent.site',
+    'billing.socialagent.site',
+    'nc-middle.socialagent.site',
+    'brand-assets.socialagent.site',
+    'site-assets.socialagent.site',
+  ];
+  const fetcher = stubFetch(async (req) => new Response(`ok:${new URL(req.url).hostname}`, {
+    status: 200,
+    headers: { 'content-type': 'text/plain' },
+  }));
+  try {
+    for (const host of reservedHosts) {
+      const res = await handleRequest(new Request(`https://${host}/health`), env, makeCtx());
+      assert.equal(res.status, 200, host);
+      assert.equal(await res.text(), `ok:${host}`, host);
+    }
+    // Loop guard prevents infinite passthrough recursion
+    const loopedRes = await handleRequest(new Request('https://api.socialagent.site/health', {
+      headers: { 'x-social-agent-gw-passthrough': '1' },
+    }), env, makeCtx());
+    assert.equal(loopedRes.status, 502);
+  } finally {
+    fetcher.restore();
+  }
+});
+
+test('gateway prevents self-looping onto cname.socialagent.site and forwards x-forwarded-proto for No-Code sites', async () => {
+  resetHostCache();
+  const { env } = makeEnv({
+    kvRecords: {
+      'host:loop.example.com': {
+        hostname: 'loop.example.com',
+        brand_unique_code: '2-000111',
+        status: 'on',
+        mode: 'nocode',
+        client_worker_url: 'https://cname.socialagent.site',
+      },
+      'host:good.example.com': {
+        hostname: 'good.example.com',
+        brand_unique_code: '2-000222',
+        status: 'on',
+        mode: 'nocode',
+        client_worker_url: 'https://nc-2-000222.socialagent-pool.workers.dev',
+      },
+    },
+  });
+  const fetcher = stubFetch(async () => new Response('<html>ok</html>', {
+    status: 200,
+    headers: { 'content-type': 'text/html' },
+  }));
+  try {
+    const loopRes = await handleRequest(new Request('https://loop.example.com/'), env, makeCtx());
+    assert.equal(loopRes.status, 502);
+    assert.equal(fetcher.calls.length, 0);
+
+    const goodRes = await handleRequest(new Request('https://good.example.com/'), env, makeCtx());
+    assert.equal(goodRes.status, 200);
+    assert.equal(fetcher.calls.length, 1);
+    const reqSent = fetcher.calls[0];
+    assert.equal(reqSent.headers.get('x-forwarded-host'), 'good.example.com');
+    assert.equal(reqSent.headers.get('x-forwarded-proto'), 'https');
+    assert.equal(reqSent.headers.get('x-social-agent-gateway'), '1');
+  } finally {
+    fetcher.restore();
+  }
+});

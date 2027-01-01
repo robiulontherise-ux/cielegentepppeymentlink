@@ -827,6 +827,9 @@ test('Live classroom permissions (all 3 OFF), layout controls, chat rules, moder
       pip_shape: 'square',
       pip_size: 'large',
       pip_corner: 'top-left',
+      pip_x: 14,
+      pip_y: 24,
+      pip_width_pct: 30,
       panel_position: 'bottom',
     });
 
@@ -864,4 +867,80 @@ test('Live classroom permissions (all 3 OFF), layout controls, chat rules, moder
   }
 });
 
+test('Live classroom renders Brand title, safe https favicon, friendly labels, clamped face overlay coordinates, and student-visible overlay', async () => {
+  const env = makeEnv();
+  await env.BRAND_KV.put(`brand:${BRAND}`, JSON.stringify({
+    brand_name: 'RSG Academy',
+    favicon_url: 'https://rsgedu.online/favicon.png',
+  }));
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    success: true,
+    result: { token: 'overlay_test_jwt' },
+  }), { status: 201, headers: { 'content-type': 'application/json' } });
 
+  try {
+    const host = buildTeacherJoinClaims({
+      brand: BRAND, courseId: COURSE, role: 'host', name: 'Teacher', meetingId: 'mtg-live-001', liveClassId: 'live-1',
+    });
+    const hostTok = await signTeacherJoinToken(host.claims, HMAC_SECRET);
+
+    // Save clamped custom face overlay coords via handleLiveAction
+    const actUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/action?token=${encodeURIComponent(hostTok)}`);
+    const actRes = await handleLiveAction(new Request(actUrl.toString(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'update_layout',
+        pip_x: 150,         // clamped to 100
+        pip_y: -12,         // clamped to 0
+        pip_width_pct: 55,  // clamped to 40
+        pip_shape: 'square',
+      }),
+    }), env, actUrl);
+    assert.equal(actRes.status, 200);
+    const savedLayout = (await actRes.json()).layout;
+    assert.equal(savedLayout.pip_x, 100);
+    assert.equal(savedLayout.pip_y, 0);
+    assert.equal(savedLayout.pip_width_pct, 40);
+    assert.equal(savedLayout.pip_shape, 'square');
+
+    // Render HTML for student
+    const student = buildTeacherJoinClaims({
+      brand: BRAND, courseId: COURSE, role: 'listener', name: 'Student B', meetingId: 'mtg-live-001', liveClassId: 'live-1',
+    });
+    const studentTok = await signTeacherJoinToken(student.claims, HMAC_SECRET);
+    const joinUrl = new URL(`https://nc-middle.socialagent.site/api/nc/v1/live/join?token=${encodeURIComponent(studentTok)}`);
+    const htmlRes = await handleLiveJoin(new Request(joinUrl.toString(), {
+      headers: { accept: 'text/html' },
+    }), env, joinUrl);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+
+    assert.match(html, /<title>RSG Academy — Chapter 1 Live<\/title>/);
+    assert.match(html, /<link rel="icon" href="https:\/\/rsgedu\.online\/favicon\.png" \/>/);
+    assert.match(html, /Camera Layout:/);
+    assert.match(html, /Face Overlay \(on Screen Share\):/);
+    assert.doesNotMatch(html, /Teacher View:/);
+    assert.doesNotMatch(html, />PiP:</);
+    assert.match(html, /id="pip-size-slider"/);
+    assert.match(html, /id="pip-resize-handle"/);
+    assert.match(html, /left:100%;top:0%;width:40%;/);
+    // Critical regression check: overlay visibility MUST NOT be gated by && isHost
+    assert.doesNotMatch(html, /var hasHostCam = Boolean\(screenOwnerId && meeting && meeting\.self && meeting\.self\.videoEnabled && meeting\.self\.videoTrack && isHost\)/);
+    assert.match(html, /resolveTeacherOverlayParticipant/);
+
+    // Unsafe favicon protocols are rejected cleanly
+    await env.BRAND_KV.put(`brand:${BRAND}`, JSON.stringify({
+      brand_name: 'RSG Academy',
+      favicon_url: 'javascript:alert(1)',
+    }));
+    const unsafeHtml = await (await handleLiveJoin(new Request(joinUrl.toString(), {
+      headers: { accept: 'text/html' },
+    }), env, joinUrl)).text();
+    assert.doesNotMatch(unsafeHtml, /<link rel="icon"/);
+    assert.doesNotMatch(unsafeHtml, /javascript:alert/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

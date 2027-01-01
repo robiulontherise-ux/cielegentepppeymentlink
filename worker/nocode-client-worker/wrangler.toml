@@ -37,7 +37,11 @@ id = "eb698fbd3df04952beb3b36fd34164b3"
 binding = "SOCIAL_AGENT_WEBSITE_SERVICE_KV"
 id = "01699c50a3a441f5bed029bc009cfe80"
 
-# Optional service binding (same account only); the signed AI_WORKER_URL is the fallback.
+# Optional service bindings (same account only); URL endpoints remain as fallbacks.
+[[services]]
+binding = "AUTH_WORKER"
+service = "authworker"
+
 [[services]]
 binding = "AI_WORKER"
 service = "socialagent-ai-worker"
