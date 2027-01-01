@@ -8,8 +8,9 @@ import {
   Minus,
   RefreshCw,
   Search,
+  ShieldAlert,
 } from 'lucide-react';
-import { fetchAdminSubscriptionsOverview } from './accessClient';
+import { fetchAdminSubscriptionsOverview, revokeAdminInvoiceService } from './accessClient';
 
 const CATEGORY_META = [
   {
@@ -293,6 +294,12 @@ export default function BrandRunningSubscriptionsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const [revokeBrandCode, setRevokeBrandCode] = useState('');
+  const [revokeInvoiceId, setRevokeInvoiceId] = useState('');
+  const [revokeConfirmed, setRevokeConfirmed] = useState(false);
+  const [revokeBusy, setRevokeBusy] = useState(false);
+  const [revokeFeedback, setRevokeFeedback] = useState(null);
 
   const loadOverview = useCallback(async (targetMonth) => {
     setLoading(true);
@@ -316,6 +323,46 @@ export default function BrandRunningSubscriptionsTab() {
   useEffect(() => {
     void loadOverview(month);
   }, [month, loadOverview]);
+
+  async function handleRevokeInvoice(event) {
+    event.preventDefault();
+    const cleanBrand = revokeBrandCode.trim();
+    const cleanInvoice = revokeInvoiceId.trim();
+    if (!cleanBrand || !cleanInvoice || !revokeConfirmed) return;
+    setRevokeBusy(true);
+    setRevokeFeedback(null);
+    try {
+      const res = await revokeAdminInvoiceService({
+        brand_code: cleanBrand,
+        invoice_id: cleanInvoice,
+        confirm: true,
+      });
+      if (!res.ok) {
+        setRevokeFeedback({
+          type: 'error',
+          message: res.data?.message || res.data?.error || 'Could not revoke this invoice.',
+        });
+      } else {
+        const list = Array.isArray(res.data?.revoked_services) && res.data.revoked_services.length
+          ? res.data.revoked_services.join(', ')
+          : 'none active';
+        setRevokeFeedback({
+          type: 'success',
+          message: `Revoked ${cleanInvoice} on brand ${cleanBrand}. Cleared services: ${list}. Brand profile, posts, courses, and domain were left untouched.`,
+        });
+        setRevokeConfirmed(false);
+        setRevokeInvoiceId('');
+        await loadOverview(month);
+      }
+    } catch {
+      setRevokeFeedback({
+        type: 'error',
+        message: 'Could not reach the server to revoke this invoice.',
+      });
+    } finally {
+      setRevokeBusy(false);
+    }
+  }
 
   const summary = data?.summary || {
     current_month_total_brands: 0,
@@ -381,6 +428,91 @@ export default function BrandRunningSubscriptionsTab() {
           {error}
         </div>
       )}
+
+      {/* Compact SuperAdmin Test Invoice Revocation Control */}
+      <div className="rounded-xl border border-amber-500/30 bg-amber-950/15 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            <span>Revoke / Reset Erroneous Test Invoice</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setRevokeOpen((prev) => !prev);
+              setRevokeFeedback(null);
+            }}
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/20"
+          >
+            {revokeOpen ? 'Hide' : 'Open Tool'}
+          </button>
+        </div>
+
+        {revokeOpen && (
+          <form onSubmit={handleRevokeInvoice} className="mt-3 space-y-3 border-t border-amber-500/20 pt-3">
+            <p className="text-xs text-amber-100/85">
+              Revokes only the services activated by this invoice — does NOT delete the brand, posts, courses, or domain.
+            </p>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <label className="grid gap-1 text-[11px] font-semibold text-slate-300">
+                <span>Brand Code</span>
+                <input
+                  type="text"
+                  value={revokeBrandCode}
+                  onChange={(event) => setRevokeBrandCode(event.target.value)}
+                  placeholder="2-000002"
+                  autoComplete="off"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 outline-none focus:border-amber-400"
+                />
+              </label>
+              <label className="grid gap-1 text-[11px] font-semibold text-slate-300">
+                <span>Invoice ID</span>
+                <input
+                  type="text"
+                  value={revokeInvoiceId}
+                  onChange={(event) => setRevokeInvoiceId(event.target.value)}
+                  placeholder="BIL-20270101-88A6705C"
+                  autoComplete="off"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder:text-slate-500 outline-none focus:border-amber-400"
+                />
+              </label>
+            </div>
+            <label className="flex items-start gap-2 text-xs text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={revokeConfirmed}
+                onChange={(event) => setRevokeConfirmed(event.target.checked)}
+                className="mt-0.5 accent-amber-500"
+              />
+              <span>
+                I confirm: mark this exact invoice as revoked and clear only the active services it granted on the specified brand.
+              </span>
+            </label>
+            {revokeFeedback && (
+              <div
+                role={revokeFeedback.type === 'error' ? 'alert' : 'status'}
+                className={`rounded-lg border px-3 py-2 text-xs ${
+                  revokeFeedback.type === 'error'
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                }`}
+              >
+                {revokeFeedback.message}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={revokeBusy || !revokeBrandCode.trim() || !revokeInvoiceId.trim() || !revokeConfirmed}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {revokeBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldAlert className="h-3.5 w-3.5" />}
+                {revokeBusy ? 'Revoking…' : 'Revoke Invoice Services'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
 
       {/* Top KPI Summary Cards */}
       <div className="grid gap-3 md:grid-cols-2">

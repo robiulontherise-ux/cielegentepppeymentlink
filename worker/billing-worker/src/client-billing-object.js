@@ -21,6 +21,8 @@ import {
   listBillingInvoices,
   markBillingInvoicePaid,
   nextBillingAlarmAt,
+  removeRevokedServicesFromKvs,
+  revokeBillingInvoice,
   sanitizeBillingState,
   upsertBillingInvoice,
 } from './pricing-core.js';
@@ -167,6 +169,27 @@ export class ClientBillingObject extends DurableObject {
     const saved = await this.saveState(applied.state);
     const kv = await applyServiceStateToKvs(this.env, this.clientId, [applied.entry]).catch(() => ({ ok: false }));
     return { ok: true, entry: applied.entry, services: saved.services, kv };
+  }
+
+  async revokeInvoice({ invoice_no, brand_code = '' } = {}) {
+    const state = await this.loadState();
+    const result = revokeBillingInvoice(state, invoice_no, { brandCode: brand_code });
+    if (!result.ok) return { ok: false, error: result.error };
+    const saved = await this.saveState(result.state);
+    const kv = await removeRevokedServicesFromKvs(
+      this.env,
+      this.clientId,
+      result.revoked_services,
+      invoice_no,
+    ).catch(() => ({ ok: false, removed: [] }));
+    return {
+      ok: true,
+      already: result.already === true,
+      invoice: result.invoice,
+      revoked_services: result.revoked_services,
+      services: saved.services,
+      kv,
+    };
   }
 
   // ---------- alarm: pending expiry + per-service 30-day expiry ----------

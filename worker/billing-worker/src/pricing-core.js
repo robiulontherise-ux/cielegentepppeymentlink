@@ -212,7 +212,7 @@ export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
 });
 
 const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
-const STATUSES = new Set(['pending', 'paid', 'cancelled', 'expired']);
+const STATUSES = new Set(['pending', 'paid', 'cancelled', 'expired', 'revoked']);
 
 function text(value, max = 160) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -592,6 +592,64 @@ export function cancelBillingInvoice(state, invoiceNo, { now = Date.now(), statu
   };
 }
 
+// Safely revoke ONE erroneous/test invoice for an exact brand_code and remove ONLY
+// the service entitlements granted by that invoice (never touches other invoices,
+// brands, posts, pages, courses, or domains).
+export function revokeBillingInvoice(state, invoiceNo, { brandCode = '', now = Date.now() } = {}) {
+  const current = sanitizeBillingState(state);
+  const key = text(invoiceNo, 128);
+  const requestedBrand = text(brandCode, 80);
+  if (!key) return { ok: false, error: 'invalid_invoice_id', state: current, invoice: null, revoked_services: [] };
+  if (!requestedBrand) return { ok: false, error: 'invalid_brand_code', state: current, invoice: null, revoked_services: [] };
+  const existing = current.invoices[key] || null;
+  if (!existing) return { ok: false, error: 'invoice_not_found', state: current, invoice: null, revoked_services: [] };
+
+  const invoiceBrand = text(existing?.meta?.brand_unique_code || existing?.brand_unique_code || '', 80);
+  if (invoiceBrand && invoiceBrand.toLowerCase() !== requestedBrand.toLowerCase()) {
+    return { ok: false, error: 'brand_mismatch', state: current, invoice: existing, revoked_services: [] };
+  }
+
+  const nowIso = new Date(now).toISOString();
+  const already = existing.status === 'revoked';
+  const revoked = {
+    ...existing,
+    status: 'revoked',
+    paid_at: '',
+    revoked_at: already && existing.revoked_at ? existing.revoked_at : nowIso,
+    updated_at: nowIso,
+  };
+
+  const services = { ...current.services };
+  const reminders = { ...current.reminders };
+  const itemIds = new Set(
+    (Array.isArray(existing.items) ? existing.items : [])
+      .map((item) => text(item?.service_id || item?.id || '', 64).toLowerCase())
+      .filter((id) => Boolean(id) && SERVICE_ID_RE.test(id)),
+  );
+  const revokedServices = new Set();
+
+  for (const [serviceId, entry] of Object.entries(services)) {
+    const entryInv = text(entry?.invoice_no || '', 128);
+    if (entryInv === key || (itemIds.has(serviceId) && !entryInv)) {
+      delete services[serviceId];
+      delete reminders[serviceId];
+      revokedServices.add(serviceId);
+    }
+  }
+  for (const serviceId of itemIds) {
+    if (!services[serviceId]) revokedServices.add(serviceId);
+  }
+
+  return {
+    ok: true,
+    error: '',
+    already,
+    state: { ...current, invoices: { ...current.invoices, [key]: revoked }, services, reminders },
+    invoice: revoked,
+    revoked_services: [...revokedServices],
+  };
+}
+
 export function expirePendingInvoices(state, now = Date.now()) {
   const current = sanitizeBillingState(state);
   const expired = [];
@@ -950,6 +1008,59 @@ export async function applyServiceStateToKvs(env, clientId, entries = []) {
     ok = ok && results.brand.ok === true;
   }
   return { ok, results, groups: Object.keys(groups).filter((key) => groups[key].length) };
+}
+
+// Deletes ONLY service entries tied to `invoiceNo` from `client:{clientId}:services`
+// across both KV namespaces so My Active Services immediately stops displaying them.
+export async function removeRevokedServicesFromKvs(env, clientId, serviceIds = [], invoiceNo = '') {
+  const safeClient = text(clientId, 120);
+  const safeInvoice = text(invoiceNo, 128);
+  if (!safeClient || !safeInvoice) return { ok: false, error: 'invalid_input', removed: [] };
+  const candidateIds = new Set(
+    (Array.isArray(serviceIds) ? serviceIds : [])
+      .map((id) => text(id, 64).toLowerCase())
+      .filter((id) => Boolean(id) && SERVICE_ID_RE.test(id)),
+  );
+  const key = serviceStateKey(safeClient);
+  const nowIso = new Date().toISOString();
+  const removed = new Set();
+  const results = {};
+
+  for (const [label, kv] of [
+    ['service', env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV],
+    ['brand', env?.BRAND_KV],
+  ]) {
+    if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') continue;
+    try {
+      const raw = await kv.get(key);
+      if (!raw) {
+        results[label] = { ok: true, changed: false, removed: [] };
+        continue;
+      }
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (!parsed || typeof parsed !== 'object' || !parsed.services || typeof parsed.services !== 'object') {
+        results[label] = { ok: true, changed: false, removed: [] };
+        continue;
+      }
+      const nextServices = { ...parsed.services };
+      const localRemoved = [];
+      for (const [serviceId, entry] of Object.entries(nextServices)) {
+        const entryInv = text(entry?.invoice_no || '', 128);
+        if (entryInv === safeInvoice || (candidateIds.has(serviceId) && !entryInv)) {
+          delete nextServices[serviceId];
+          localRemoved.push(serviceId);
+          removed.add(serviceId);
+        }
+      }
+      if (localRemoved.length > 0) {
+        await kv.put(key, JSON.stringify({ client_id: safeClient, services: nextServices, updated_at: nowIso }));
+      }
+      results[label] = { ok: true, changed: localRemoved.length > 0, removed: localRemoved };
+    } catch (error) {
+      results[label] = { ok: false, error: String(error?.message || error) };
+    }
+  }
+  return { ok: Object.values(results).every((r) => r.ok !== false), removed: [...removed], results };
 }
 
 // HMAC signature over the server pricing catalogue. The browser cannot verify it

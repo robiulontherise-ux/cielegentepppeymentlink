@@ -82,6 +82,10 @@ export const overrideAdminService = (payload) => accessRequest('/admin/services/
   method: 'POST',
   body: payload,
 });
+export const revokeAdminInvoiceService = (payload) => accessRequest('/admin/services/revoke-invoice', {
+  method: 'POST',
+  body: payload,
+});
 export const fetchPayMethodConfig = () => accessRequest('/pay-methods');
 export const updatePayMethodConfig = (payload) => accessRequest('/pay-methods', { method: 'PUT', body: payload });
 export const uploadPayMethodQr = (payload) => accessRequest('/pay-methods/qr', { method: 'POST', body: payload });

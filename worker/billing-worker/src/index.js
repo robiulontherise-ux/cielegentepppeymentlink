@@ -30,6 +30,7 @@ import {
   normalizePricing,
   normalizeTopupPackages,
   publicServiceList,
+  removeRevokedServicesFromKvs,
   roundMoney,
   signBillingLink,
   signPricing,
@@ -663,6 +664,7 @@ async function rememberInvoice(env, invoice) {
     services: serviceNames,
     created_at: invoice.created_at || '',
     paid_at: invoice.paid_at || '',
+    ...(invoice.revoked_at ? { revoked_at: String(invoice.revoked_at) } : {}),
   }), { expirationTtl: 90 * 24 * 60 * 60 }).catch(() => {});
 }
 
@@ -1198,6 +1200,109 @@ async function handleInternalServiceOverride(request, env) {
   if (!applied.ok) return jsonError(400, applied.error, 'Invalid service override.');
   const kvRes = await applyServiceStateToKvs(env, clientId, [applied.entry]);
   return jsonResponse({ ok: kvRes.ok === true, client_id: clientId, service_id: serviceId, action, entry: applied.entry, kv: kvRes.results || {} });
+}
+
+// HMAC-signed internal single-invoice revocation (SuperAdmin erroneous/test invoice reset).
+// Strictly scoped by exact `brand_code` + `invoice_id`; NEVER deletes brands, posts, courses, or domains.
+async function handleInternalRevokeInvoice(request, env) {
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const secret = String(env?.HMAC_SECRET || '');
+  if (!secret) return jsonError(503, 'hmac_secret_not_configured', 'HMAC_SECRET is not configured.');
+
+  const brandCode = String(body.value.brand_code || '').trim();
+  const invoiceId = String(body.value.invoice_id || '').trim();
+  const confirm = body.value.confirm === true;
+  const ts = String(body.value.ts || '');
+  const signature = String(body.value.signature || '');
+
+  if (!confirm) {
+    return jsonError(400, 'confirm_required', 'Explicit confirmation (confirm: true) is required.');
+  }
+  if (!/^[a-z0-9]+-[a-z0-9]+$/i.test(brandCode) || brandCode.length > 40) {
+    return jsonError(400, 'invalid_brand_code', 'Provide an exact brand_code (e.g. 2-000002).');
+  }
+  if (!/^[A-Za-z0-9_-]{3,128}$/.test(invoiceId)) {
+    return jsonError(400, 'invalid_invoice_id', 'Provide an exact invoice_id.');
+  }
+  if (!signature || !ts) {
+    return jsonError(400, 'missing_signature', 'ts and signature are required.');
+  }
+  const stampSec = Number(ts);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isInteger(stampSec) || Math.abs(nowSec - stampSec) > 300) {
+    return jsonError(401, 'expired_signature', 'The revocation request signature has expired.');
+  }
+  const expected = await hmacSha256Hex(secret, `invoice-revoke|${brandCode}|${invoiceId}|${ts}`);
+  if (!timingSafeEqualHex(expected, signature)) {
+    return jsonError(401, 'invalid_signature', 'The revocation signature is not valid.');
+  }
+
+  const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
+  if (!kv) return jsonError(503, 'kv_not_configured', 'Service KV is not configured.');
+
+  let index = null;
+  try {
+    const raw = await kv.get(invoiceIndexKey(invoiceId));
+    if (raw) index = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    index = null;
+  }
+  if (!index || !index.client_id) {
+    return jsonError(404, 'invoice_not_found', 'Invoice not found.');
+  }
+  const indexBrand = String(index.brand_unique_code || index.meta?.brand_unique_code || '').trim();
+  if (indexBrand && indexBrand.toLowerCase() !== brandCode.toLowerCase()) {
+    return jsonError(403, 'brand_mismatch', 'This invoice does not belong to the specified brand_code.');
+  }
+
+  const clientId = String(index.client_id).trim();
+  const stub = billingStub(env, clientId);
+  let revokedServices = [];
+  let already = false;
+  let kvResult = { ok: true, removed: [] };
+
+  if (stub && typeof stub.revokeInvoice === 'function') {
+    const res = await stub.revokeInvoice({ invoice_no: invoiceId, brand_code: brandCode });
+    if (!res?.ok) {
+      const code = res?.error === 'brand_mismatch' ? 403 : (res?.error === 'invoice_not_found' ? 404 : 400);
+      return jsonError(code, res?.error || 'revoke_failed', 'Could not revoke invoice.');
+    }
+    revokedServices = Array.isArray(res.revoked_services) ? res.revoked_services : [];
+    already = res.already === true;
+    kvResult = res.kv || kvResult;
+    if (res.invoice) {
+      await rememberInvoice(env, { ...res.invoice, status: 'revoked', paid_at: '' });
+    }
+  } else {
+    if (!indexBrand || indexBrand.toLowerCase() !== brandCode.toLowerCase()) {
+      return jsonError(403, 'brand_mismatch', 'This invoice does not match the specified brand_code.');
+    }
+    const serviceHints = Array.isArray(index.services)
+      ? index.services.map((s) => String(typeof s === 'string' ? s : (s?.service_id || s?.id || '')).trim().toLowerCase()).filter(Boolean)
+      : [];
+    kvResult = await removeRevokedServicesFromKvs(env, clientId, serviceHints, invoiceId);
+    revokedServices = kvResult.removed || [];
+    already = String(index.status || '').toLowerCase() === 'revoked';
+    const nowIso = new Date().toISOString();
+    await kv.put(invoiceIndexKey(invoiceId), JSON.stringify({
+      ...index,
+      status: 'revoked',
+      paid_at: '',
+      revoked_at: already && index.revoked_at ? index.revoked_at : nowIso,
+    }), { expirationTtl: 90 * 24 * 60 * 60 }).catch(() => {});
+  }
+
+  return jsonResponse({
+    ok: true,
+    already,
+    brand_code: brandCode,
+    invoice_id: invoiceId,
+    client_id: clientId,
+    status: 'revoked',
+    revoked_services: revokedServices,
+    kv: kvResult,
+  });
 }
 
 // ---------- direct payment sessions (Nagad QR / Rizon / RedotPay) ----------
@@ -1757,6 +1862,8 @@ export async function handleRequest(request, env = {}) {
     response = await handleInternalExpire(request, env);
   } else if (method === 'POST' && path === '/internal/services/override') {
     response = await handleInternalServiceOverride(request, env);
+  } else if (method === 'POST' && path === '/internal/services/revoke-invoice') {
+    response = await handleInternalRevokeInvoice(request, env);
   } else if (method === 'GET' && path === '/internal/payment-email-status') {
     response = await handlePaymentEmailSecurityStatus(request, env);
   } else {

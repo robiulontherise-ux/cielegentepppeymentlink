@@ -1790,6 +1790,116 @@ async function handleAdminServiceOverride(request, env) {
   return jsonResponse({ ok: true, client_id: clientId, service_id: serviceId, action, entry: { service_id: serviceId, ...nextEntry } });
 }
 
+// SuperAdmin-only single-invoice revocation for cleaning up erroneous/test service activations.
+// Requires exact `brand_code`, explicit `invoice_id`, and `confirm: true`.
+// Never deletes brand records, posts, pages, courses, logos, custom domains, or other invoices.
+async function handleAdminRevokeInvoice(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+
+  const brandCode = String(body.brand_code || '').trim();
+  const invoiceId = String(body.invoice_id || '').trim();
+  const confirm = body.confirm === true;
+
+  if (!confirm) {
+    return jsonError(400, 'confirm_required', 'Explicit confirmation is required before revoking an invoice.');
+  }
+  if (!/^[a-z0-9]+-[a-z0-9]+$/i.test(brandCode) || brandCode.length > 40) {
+    return jsonError(400, 'invalid_brand_code', 'Provide an exact brand code (for example, 2-000002).');
+  }
+  if (!/^[A-Za-z0-9_-]{3,128}$/.test(invoiceId)) {
+    return jsonError(400, 'invalid_invoice_id', 'Provide an exact invoice ID (for example, BIL-20270101-88A6705C).');
+  }
+
+  if (env?.BILLING_WORKER && typeof env.BILLING_WORKER.fetch === 'function' && env?.HMAC_SECRET) {
+    try {
+      const ts = currentTimestamp();
+      const signature = await hmacSha256Hex(env.HMAC_SECRET, `invoice-revoke|${brandCode}|${invoiceId}|${ts}`);
+      const res = await env.BILLING_WORKER.fetch(new Request('https://billingworker/internal/services/revoke-invoice', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ brand_code: brandCode, invoice_id: invoiceId, confirm: true, ts, signature }),
+      }));
+      const data = await res.json().catch(() => ({}));
+      return jsonResponse(data, res.status);
+    } catch {
+      // fall through to direct KV revocation only if internal service binding throws
+    }
+  }
+
+  const serviceKv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV || null;
+  if (!serviceKv) return jsonError(503, 'kv_not_configured', 'Service KV is not configured.');
+
+  const indexKey = `billing_invoice:${invoiceId}`;
+  const doc = await kvGetJson(serviceKv, indexKey);
+  if (!doc || typeof doc !== 'object' || !doc.client_id) {
+    return jsonError(404, 'invoice_not_found', 'Invoice not found.');
+  }
+  const invoiceBrand = String(doc.brand_unique_code || doc.meta?.brand_unique_code || '').trim();
+  if (!invoiceBrand || invoiceBrand.toLowerCase() !== brandCode.toLowerCase()) {
+    return jsonError(403, 'brand_mismatch', 'This invoice does not belong to the specified brand code.');
+  }
+
+  const clientId = String(doc.client_id).trim();
+  const nowIso = new Date().toISOString();
+  const already = String(doc.status || '').toLowerCase() === 'revoked';
+  const revokedServices = new Set();
+  const serviceKey = serviceStateKey(clientId);
+  const kvResults = {};
+
+  for (const [label, kv] of [
+    ['service', env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV],
+    ['brand', env?.BRAND_KV],
+  ]) {
+    if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') continue;
+    const stateDoc = await kvGetJson(kv, serviceKey);
+    if (!stateDoc || typeof stateDoc !== 'object' || !stateDoc.services || typeof stateDoc.services !== 'object') {
+      kvResults[label] = { ok: true, changed: false, removed: [] };
+      continue;
+    }
+    const nextServices = { ...stateDoc.services };
+    const localRemoved = [];
+    for (const [serviceId, entry] of Object.entries(nextServices)) {
+      if (String(entry?.invoice_no || '').trim() === invoiceId) {
+        delete nextServices[serviceId];
+        localRemoved.push(serviceId);
+        revokedServices.add(serviceId);
+      }
+    }
+    if (localRemoved.length > 0) {
+      const saved = await kvPutJson(kv, serviceKey, { client_id: clientId, services: nextServices, updated_at: nowIso });
+      kvResults[label] = { ok: saved, changed: true, removed: localRemoved };
+    } else {
+      kvResults[label] = { ok: true, changed: false, removed: [] };
+    }
+  }
+
+  try {
+    await serviceKv.put(indexKey, JSON.stringify({
+      ...doc,
+      status: 'revoked',
+      paid_at: '',
+      revoked_at: already && doc.revoked_at ? doc.revoked_at : nowIso,
+    }), { expirationTtl: 90 * 24 * 60 * 60 });
+  } catch {
+    return jsonError(503, 'kv_write_failed', 'Could not update invoice status.');
+  }
+
+  return jsonResponse({
+    ok: true,
+    already,
+    brand_code: brandCode,
+    invoice_id: invoiceId,
+    client_id: clientId,
+    status: 'revoked',
+    revoked_services: [...revokedServices],
+    kv: kvResults,
+  });
+}
+
 // ---------- payment methods (real QR upload + address config) ----------
 
 async function readKvJson(env, key) {
@@ -3393,6 +3503,8 @@ export async function handleRequest(request, env = {}) {
       response = await handleAdminSubscriptionsOverview(request, env, url);
     } else if (method === 'POST' && path === '/api/access/admin/services/override') {
       response = await handleAdminServiceOverride(request, env);
+    } else if (method === 'POST' && path === '/api/access/admin/services/revoke-invoice') {
+      response = await handleAdminRevokeInvoice(request, env);
     } else if (method === 'GET' && path === '/api/access/pay-methods') {
       response = await handlePayMethodsGet(request, env);
     } else if (method === 'GET' && path === '/api/access/sms-rules') {
