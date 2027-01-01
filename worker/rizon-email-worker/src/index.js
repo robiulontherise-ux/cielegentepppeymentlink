@@ -58,10 +58,10 @@ async function verifyPaymentEmail(message, env = {}) {
   // as checkoutworker / apiworker / billingworker).
   env = withSecretCompat(env);
   const from = normalizeEmail(message?.from || '');
-  if (!isAllowedSender(from)) {
+  if (!isAllowedSender(from, env)) {
     return { ok: false, dropped: true, reason: 'sender_domain_blocked', from };
   }
-  const method = methodForSender(from);
+  const method = methodForSender(from, env);
   if (!method) {
     return { ok: false, dropped: true, reason: 'unsupported_method', from };
   }
@@ -137,7 +137,7 @@ export async function handleEmail(message, env = {}) {
     received_at: receivedAt,
     sender_email: from,
     subject: String(subject || '').slice(0, 200),
-    method: result.method || methodForSender(from),
+    method: result.method || methodForSender(from, env),
     amount: Number(result.amount) || 0,
     status: mailLogStatus(result),
     reason: result.reason || result.result?.reason || result.error || '',

@@ -5,6 +5,8 @@
 // Only the OFFICIAL attempt of each student ever counts (see shared/exam.js buildRanking).
 // Writes are idempotent by `attempt_id`, so a queue retry never duplicates a row.
 
+import { normalizeExamType, safeStudentDisplayName } from './exam.js';
+
 const RESULTS_PREFIX = 'exam_results:';
 const MAX_RESULTS = 2000;
 
@@ -29,7 +31,7 @@ export async function readExamResults(env, { brand = '', courseId = '', examId =
   }
 }
 
-// Upserts one attempt row. Keeps only the fields ranking/analytics need.
+// Upserts one attempt row. Keeps only the fields ranking/analytics/results summary need.
 export async function upsertExamResult(env, {
   brand = '', courseId = '', examId = '', attempt = {},
 } = {}) {
@@ -39,17 +41,26 @@ export async function upsertExamResult(env, {
     return { ok: false, error: 'kv_not_configured' };
   }
   const attemptId = text(attempt.attempt_id, 160) || `${examId}|${attempt.student_id || ''}|${attempt.attempt || 1}`;
+  const rawName = text(attempt.student_name || attempt.student_email, 160);
   const row = {
     attempt_id: attemptId,
     student_id: text(attempt.student_id || attempt.student_email, 160),
-    student_name: text(attempt.student_name || attempt.student_email, 160),
+    student_name: rawName,
+    display_name: safeStudentDisplayName(rawName || attempt.student_id, 'Student'),
     exam_id: text(examId, 64),
+    exam_type: normalizeExamType(attempt.exam_type, attempt.mode),
     subject_id: text(attempt.subject_id, 64),
     attempt: Number(attempt.attempt) || 1,
     official: attempt.official === true,
     status: text(attempt.status, 24) || 'submitted',
     total_marks: Number(attempt.total_marks) || 0,
     max_marks: Number(attempt.max_marks) || 0,
+    correct_count: Number(attempt.correct_count ?? attempt.correct) || 0,
+    wrong_count: Number(attempt.wrong_count ?? attempt.wrong) || 0,
+    skipped_count: Number(attempt.skipped_count ?? attempt.unanswered) || 0,
+    negative_deducted: Math.abs(Number(attempt.negative_deducted) || 0),
+    negative_rule_label: text(attempt.negative_rule_label, 80),
+    pass_marks: Math.max(0, Number(attempt.pass_marks) || 0),
     submitted_at: text(attempt.submitted_at, 40) || new Date().toISOString(),
   };
   const list = await readExamResults(env, { brand, courseId, examId });

@@ -51,6 +51,7 @@ export class ExamSessionObject extends DurableObject {
       student_name: String(meta.student_name || ''),
       student_email: String(meta.student_email || ''),
       mode: String(meta.mode || 'mcq'),
+      exam_type: String(meta.exam_type || (meta.mode === 'offline' ? 'offline_cq' : 'online_mcq')),
       attempt: attemptNumber,
       official,
       official_submitted: Boolean(session?.official_submitted),
@@ -69,17 +70,36 @@ export class ExamSessionObject extends DurableObject {
   }
 
   // Instant server-side MCQ grading. Never runs AI.
-  async submitMcq({ answers = [], questions = [], negative_mark = 0 } = {}) {
+  async submitMcq({
+    answers = [],
+    questions = [],
+    negative_mark = 0,
+    negative_enabled,
+    negative_rule,
+    negative_wrong_count = 0,
+    negative_penalty_marks = 0,
+    pass_marks = 0,
+    exam_type = 'online_mcq',
+  } = {}) {
     const session = await this.ctx.storage.get(SESSION_KEY);
     if (!session) return { ok: false, error: 'session_not_started' };
     const state = sessionTimeState(session, Date.now());
     if (state.phase === 'expired') return { ok: false, error: 'session_expired' };
     if (session.submitted) return { ok: false, error: 'already_submitted', attempt: session.attempt };
-    const grade = gradeMcq(questions, answers, { negativeMark: negative_mark });
+    const grade = gradeMcq(questions, answers, {
+      negativeMark: negative_mark,
+      negativeEnabled: negative_enabled,
+      negativeRule: negative_rule,
+      negativeWrongCount: negative_wrong_count,
+      negativePenaltyMarks: negative_penalty_marks,
+      passMarks: pass_marks,
+      examType: exam_type,
+    });
     const attemptId = `${session.exam_id}|${session.student_id}|${session.attempt}`;
     const record = {
       attempt_id: attemptId,
       ...session,
+      exam_type: exam_type || session.exam_type || 'online_mcq',
       ...grade,
       status: 'submitted',
       submitted_at: new Date().toISOString(),
@@ -125,14 +145,39 @@ export class ExamSessionObject extends DurableObject {
   }
 
   // Queue consumer (or a teacher recheck) writes the evaluation back here.
-  async recordEvaluation({ attempt_id = '', total_marks = 0, max_marks = 0, per_question = [], explanation = '', source = 'vision_ai', status = 'evaluated', model = '' } = {}) {
+  async recordEvaluation({
+    attempt_id = '',
+    total_marks = 0,
+    raw_marks = null,
+    max_marks = 0,
+    correct_count = 0,
+    wrong_count = 0,
+    skipped_count = 0,
+    negative_deducted = 0,
+    negative_rule = 'none',
+    negative_rule_label = '',
+    exam_type = '',
+    per_question = [],
+    explanation = '',
+    source = 'vision_ai',
+    status = 'evaluated',
+    model = '',
+  } = {}) {
     const key = `${ATTEMPT_PREFIX}${attempt_id}`;
     const record = await this.ctx.storage.get(key);
     if (!record) return { ok: false, error: 'attempt_not_found' };
     const updated = {
       ...record,
+      exam_type: exam_type || record.exam_type || 'offline_cq',
       total_marks: Number(total_marks) || 0,
+      raw_marks: raw_marks !== null && raw_marks !== undefined ? (Number(raw_marks) || 0) : (Number(total_marks) || 0),
       max_marks: Number(max_marks) || Number(record.max_marks) || 0,
+      correct_count: Number(correct_count) || 0,
+      wrong_count: Number(wrong_count) || 0,
+      skipped_count: Number(skipped_count) || 0,
+      negative_deducted: Math.abs(Number(negative_deducted) || 0),
+      negative_rule: String(negative_rule || 'none'),
+      negative_rule_label: String(negative_rule_label || ''),
       per_question: Array.isArray(per_question) ? per_question : [],
       explanation: String(explanation || '').slice(0, 4000),
       evaluation: { source, model: String(model || ''), at: new Date().toISOString() },

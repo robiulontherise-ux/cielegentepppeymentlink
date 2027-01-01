@@ -493,16 +493,24 @@ export function upsertBillingInvoice(state, invoice, now = Date.now()) {
   };
 }
 
-// Paid -> every purchased service gets its own 30-day `expires_at`. Existing active
-// services are extended from their current expiry (never shortened).
+// Paid -> every purchased service gets its own 30-day `expires_at` (or admin coupon
+// duration / lifetime free grant). Existing active services are extended, never shortened.
 export function enablePurchasedServices(state, invoice, now = Date.now()) {
   const current = sanitizeBillingState(state);
   const services = { ...current.services };
   const enabled = [];
+  const isLifetimeGrant = invoice?.meta?.free_grant?.active === true
+    || invoice?.meta?.coupon?.duration_type === 'lifetime';
+  const couponMonths = invoice?.meta?.coupon?.duration_type === 'n_months'
+    ? Math.max(Math.trunc(Number(invoice.meta.coupon.duration_months)) || 1, 1)
+    : 0;
   for (const item of Array.isArray(invoice?.items) ? invoice.items : []) {
     const serviceId = text(item.service_id || item.id, 64).toLowerCase();
     if (!SERVICE_ID_RE.test(serviceId)) continue;
-    const days = Math.min(Math.max(Math.trunc(Number(item.days) || SERVICE_PERIOD_DAYS), 1), 365);
+    const baseDays = Math.min(Math.max(Math.trunc(Number(item.days) || SERVICE_PERIOD_DAYS), 1), 365);
+    const days = isLifetimeGrant
+      ? 36500
+      : (couponMonths > 0 ? Math.min(couponMonths * 30, 3650) : baseDays);
     const existingExpiry = Date.parse(services[serviceId]?.expires_at || '');
     const base = services[serviceId]?.status === 'on' && Number.isFinite(existingExpiry) && existingExpiry > now
       ? existingExpiry

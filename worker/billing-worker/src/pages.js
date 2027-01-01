@@ -59,7 +59,7 @@ const STYLES = `
   [hidden]{display:none!important}
 `;
 
-export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig = '', ts = '' }) {
+export function invoicePage({ invoice, payMethods = [], showCouponBox = false, applyCouponUrl = '', payUrl, cancelUrl, sig = '', ts = '' }) {
   const status = String(invoice.status || 'pending');
   const pending = status === 'pending';
   const items = Array.isArray(invoice.items) ? invoice.items : [];
@@ -92,11 +92,25 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
   const itemRows = items.length
     ? items.map((item) => `<div class="row"><span>${esc(item.name || item.service_id)}</span><strong>${money(invoice.currency, item.price)}</strong></div>`).join('')
     : `<div class="row"><span>${esc(invoice.meta?.package_name || 'Top-up package')}</span><strong>${money(invoice.currency, invoice.amount)}</strong></div>`;
+  const freeGrant = invoice?.meta?.free_grant?.active === true;
   const couponRow = coupon
     ? `<div class="row"><span>Coupon ${esc(coupon.code || '')} (${esc(coupon.discount_pct ?? 0)}% off)</span><strong>-${money(invoice.currency, couponDiscount)}</strong></div>`
     : '';
-  const rows = `${itemRows}${couponRow}`;
+  const freeGrantRow = freeGrant
+    ? `<div class="row"><span>Free Grant</span><strong>${esc(invoice.currency || 'BDT')} 0 / lifetime</strong></div>`
+    : '';
+  const rows = `${itemRows}${couponRow}${freeGrantRow}`;
   const isFree = !(Number(invoice.amount) > 0);
+  const couponBoxHtml = pending && showCouponBox && !freeGrant && applyCouponUrl
+    ? `<div class="paybox">
+         <h2>Have a coupon code?</h2>
+         <div class="field">
+           <input id="couponCode" placeholder="Enter text coupon code" autocomplete="off" />
+           <button id="couponApply" type="button">Apply</button>
+         </div>
+         <p id="couponMsg" class="hint" hidden></p>
+       </div>`
+    : '';
   const cancelHtml = pending
     ? `<div class="actions">
          <button id="pay" class="primary" type="button">${isFree ? 'Activate Free Service' : 'Pay now'}</button>
@@ -145,6 +159,7 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
       <h1>${esc(invoice.kind === 'edtech_topup' ? 'EdTech top-up invoice' : 'Service invoice')}</h1>
       <p>Invoice <strong>${esc(invoice.invoice_no)}</strong> <span class="pill ${esc(status)}">${esc(status)}</span></p>
       <div class="rows">${rows}<div class="row total"><span>Total</span><strong>${money(invoice.currency, invoice.amount)}</strong></div></div>
+      ${couponBoxHtml}
       ${directPayHtml}
       <button id="pdf" type="button">Download Invoice PDF</button>
       ${cancelHtml}
@@ -166,6 +181,29 @@ export function invoicePage({ invoice, payMethods = [], payUrl, cancelUrl, sig =
             });
         }
         document.getElementById('pdf').addEventListener('click', function () { window.saDownloadInvoicePdf(data); });
+        var couponApply = document.getElementById('couponApply');
+        if (couponApply) couponApply.addEventListener('click', function () {
+          var input = document.getElementById('couponCode');
+          var msg = document.getElementById('couponMsg');
+          var code = (input && input.value ? input.value : '').trim();
+          if (!code) { if (msg) { msg.textContent = 'Enter a coupon code.'; msg.hidden = false; } return; }
+          couponApply.disabled = true;
+          fetch(${JSON.stringify(applyCouponUrl)}, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ coupon_code: code })
+          }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (json) {
+              return { ok: res.ok, data: json || {} };
+            });
+          }).then(function (result) {
+            if (!result.ok || !result.data.invoice_url) throw new Error(result.data.message || result.data.error || 'Coupon could not be applied.');
+            window.location.href = result.data.invoice_url;
+          }).catch(function (err) {
+            couponApply.disabled = false;
+            if (msg) { msg.textContent = err && err.message ? err.message : 'Coupon failed.'; msg.hidden = false; }
+          });
+        });
         var pay = document.getElementById('pay');
         if (pay) pay.addEventListener('click', function () {
           pay.disabled = true;

@@ -132,6 +132,28 @@ export class ClientBillingObject extends DurableObject {
     return invoice ? { ok: true, invoice } : { ok: false, error: 'invoice_not_found', invoice: null };
   }
 
+  async updateInvoice({ invoice_no, patch = {} } = {}) {
+    const state = await this.loadState();
+    const key = String(invoice_no || '').trim();
+    const existing = state.invoices[key] || null;
+    if (!existing) return { ok: false, error: 'invoice_not_found', invoice: null };
+    if (existing.status !== 'pending') return { ok: false, error: 'invoice_closed', invoice: existing };
+    const mergedMeta = {
+      ...(existing.meta && typeof existing.meta === 'object' ? existing.meta : {}),
+      ...(patch?.meta && typeof patch.meta === 'object' ? patch.meta : {}),
+    };
+    const nextInvoice = {
+      ...existing,
+      ...(Object.prototype.hasOwnProperty.call(patch || {}, 'amount') ? { amount: Number(patch.amount) } : {}),
+      meta: mergedMeta,
+      status: 'pending',
+    };
+    const result = upsertBillingInvoice(state, nextInvoice);
+    if (!result.ok) return { ok: false, error: result.error, invoice: null };
+    await this.saveState(result.state);
+    return { ok: true, invoice: result.invoice };
+  }
+
   async getServices() {
     const state = await this.loadState();
     return { ok: true, client_id: this.clientId, services: state.services };

@@ -7,6 +7,7 @@ import {
   adjustAdminEdtechQuota,
   destroyBaileysShard,
   fetchAccessMe,
+  fetchAdminCoupons,
   fetchAdminDomainDiagnostic,
   fetchAdminEdtechQuota,
   fetchAdminEdtechQuotaBrands,
@@ -16,6 +17,7 @@ import {
   fetchEmailInboxFolders,
   fetchEmailInboxMessage,
   fetchEmailInboxMessages,
+  fetchFreeGrants,
   fetchInfluencers,
   fetchInfluencerPayoutThreads,
   fetchMfsProviders,
@@ -32,12 +34,15 @@ import {
   fetchTelegramWebhookInfo,
   registerAdminTelegramWebhook,
   answerSupportCall,
+  deleteAdminCoupon,
+  grantFreeAccess,
   markInfluencerPaymentDone,
   pauseBrandPayments,
   paymentReportProofUrl,
   reconcileBaileysShards,
   replyEmailInboxMessage,
   resolvePaymentReport,
+  revokeFreeAccess,
   sendInfluencerPayoutMessage,
   setEmailInboxRead,
   setSupportPresence,
@@ -53,6 +58,7 @@ import {
   updateServiceVisibility,
   updateSmsRules,
   uploadPayMethodQr,
+  upsertAdminCoupon,
   upsertInfluencer,
   upsertSubAdmin,
 } from './accessClient';
@@ -149,9 +155,31 @@ export default function SuperAdminPanel() {
   const [influencerForm, setInfluencerForm] = useState({ email: '', code: '', discount_pct: 10, commission_pct: 40, max_uses: '' });
   const [quota, setQuota] = useState({ code: '', max_uses: '' });
   const [subAdminForm, setSubAdminForm] = useState({ email: '', permissions: [], status: 'active' });
-  // Global coupon box ON/OFF (`platform:billing-settings`) + Adaptive Streaming flag (`feature:edtech_stream_enabled`).
-  const [billingSettings, setBillingSettings] = useState({ show_coupon_box: true, edtech_stream_enabled: false });
+  // Separate coupon toggles (`platform:billing-settings`) + Adaptive Streaming flag (`feature:edtech_stream_enabled`).
+  const [billingSettings, setBillingSettings] = useState({
+    show_coupon_box: true,
+    show_influencer_coupons: true,
+    show_admin_coupons: true,
+    edtech_stream_enabled: false,
+  });
   const [couponEdits, setCouponEdits] = useState({});
+  // Standalone Admin Custom Text Coupons (NO QR codes) + Free Grants (৳0 / lifetime).
+  const [adminCoupons, setAdminCoupons] = useState([]);
+  const [adminCouponForm, setAdminCouponForm] = useState({
+    code: '',
+    discount_pct: '50',
+    duration_type: 'n_months',
+    duration_months: '5',
+    max_uses: '',
+    expires_at: '',
+    note: '',
+  });
+  const [freeGrants, setFreeGrants] = useState([]);
+  const [freeGrantForm, setFreeGrantForm] = useState({
+    target_type: 'brand',
+    target_id: '',
+    note: '',
+  });
   // Editable Bangla QR guide (`platform:pay-methods` -> `bangla_qr_guide_text`).
   const [banglaGuide, setBanglaGuide] = useState('');
   // Payment reports (support-report-worker) + per-brand pause state.
@@ -273,7 +301,24 @@ export default function SuperAdminPanel() {
   const loadBillingSettings = useCallback(async () => {
     const result = await fetchBillingSettings();
     if (!result.ok) return;
-    setBillingSettings(result.data.billing_settings || { show_coupon_box: true, edtech_stream_enabled: false });
+    setBillingSettings(result.data.billing_settings || {
+      show_coupon_box: true,
+      show_influencer_coupons: true,
+      show_admin_coupons: true,
+      edtech_stream_enabled: false,
+    });
+  }, []);
+
+  const loadAdminCoupons = useCallback(async () => {
+    const result = await fetchAdminCoupons();
+    if (!result.ok) return;
+    setAdminCoupons(Array.isArray(result.data.coupons) ? result.data.coupons : []);
+  }, []);
+
+  const loadFreeGrants = useCallback(async () => {
+    const result = await fetchFreeGrants();
+    if (!result.ok) return;
+    setFreeGrants(Array.isArray(result.data.grants) ? result.data.grants : []);
   }, []);
 
   const loadSubAdmins = useCallback(async () => {
@@ -353,6 +398,10 @@ export default function SuperAdminPanel() {
     if (can('pricing.edit') || can('pricing.visibility')) void loadSmsRules();
     if (can('influencers.manage')) void loadInfluencers();
     if (can('influencers.manage') || can('pricing.edit')) void loadBillingSettings();
+    if (me?.role === 'super_admin') {
+      void loadAdminCoupons();
+      void loadFreeGrants();
+    }
     if (can('influencers.manage') || can('support_calls.manage')) void loadPayoutThreads();
     if (can('invoices.view') || can('invoices.audit') || can('support_calls.manage')) void loadReports();
     if (can('subadmins.manage')) void loadSubAdmins();
@@ -364,6 +413,8 @@ export default function SuperAdminPanel() {
     loadSmsRules,
     loadInfluencers,
     loadBillingSettings,
+    loadAdminCoupons,
+    loadFreeGrants,
     loadPayoutThreads,
     loadReports,
     loadSubAdmins,
@@ -571,17 +622,104 @@ export default function SuperAdminPanel() {
     showToast(`Coupon ${influencer.code} updated + mirrored to coupon:${influencer.code}.`, 'success');
   }
 
-  // Global coupon-box ON/OFF -> `platform:billing-settings` (OFF hides the Billing input).
-  async function toggleCouponBox(next) {
-    setBusy('coupon-box');
-    const result = await updateBillingSettings(next);
+  // Separate coupon toggles -> `platform:billing-settings`.
+  async function toggleCouponSetting(field, next) {
+    setBusy(`toggle-${field}`);
+    const result = await updateBillingSettings({ [field]: next });
     setBusy('');
     if (!result.ok) {
-      showToast(result.data.message || result.data.error || 'Could not update the coupon box.', 'error');
+      showToast(result.data.message || result.data.error || 'Could not update coupon setting.', 'error');
       return;
     }
-    setBillingSettings((current) => ({ ...current, ...(result.data.billing_settings || { show_coupon_box: next }) }));
-    showToast(next ? 'Coupon box ON — clients can enter coupons.' : 'Coupon box OFF — no coupon input anywhere.', 'success');
+    setBillingSettings((current) => ({ ...current, ...(result.data.billing_settings || { [field]: next }) }));
+    const label = field === 'show_influencer_coupons' ? 'Influencer coupons' : 'Admin coupons';
+    showToast(`${label} turned ${next ? 'ON' : 'OFF'}.`, 'success');
+  }
+
+  async function saveAdminCoupon() {
+    const code = String(adminCouponForm.code || '').trim().toUpperCase();
+    if (!code) {
+      showToast('Enter a text coupon code.', 'error');
+      return;
+    }
+    setBusy('admin-coupon-save');
+    const result = await upsertAdminCoupon({
+      code,
+      discount_pct: Number(adminCouponForm.discount_pct),
+      duration_type: adminCouponForm.duration_type,
+      duration_months: adminCouponForm.duration_type === 'n_months' ? Number(adminCouponForm.duration_months) : undefined,
+      max_uses: String(adminCouponForm.max_uses).trim() === '' ? null : Number(adminCouponForm.max_uses),
+      expires_at: String(adminCouponForm.expires_at || '').trim() || undefined,
+      note: String(adminCouponForm.note || '').trim() || undefined,
+      status: 'active',
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || result.data?.error || 'Could not save admin coupon.', 'error');
+      return;
+    }
+    setAdminCouponForm({ code: '', discount_pct: '50', duration_type: 'n_months', duration_months: '5', max_uses: '', expires_at: '', note: '' });
+    await loadAdminCoupons();
+    showToast(`Text coupon ${code} saved.`, 'success');
+  }
+
+  async function toggleAdminCouponStatus(coupon) {
+    setBusy(`admin-coupon-status-${coupon.code}`);
+    const nextStatus = coupon.status === 'active' ? 'paused' : 'active';
+    const result = await upsertAdminCoupon({ ...coupon, status: nextStatus });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not update coupon status.', 'error');
+      return;
+    }
+    await loadAdminCoupons();
+    showToast(`Coupon ${coupon.code} is now ${nextStatus}.`, 'success');
+  }
+
+  async function removeAdminCoupon(code) {
+    setBusy(`admin-coupon-del-${code}`);
+    const result = await deleteAdminCoupon(code);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not delete admin coupon.', 'error');
+      return;
+    }
+    await loadAdminCoupons();
+    showToast(`Coupon ${code} deleted.`, 'success');
+  }
+
+  async function saveFreeGrantItem() {
+    const targetId = String(freeGrantForm.target_id || '').trim();
+    if (!targetId) {
+      showToast('Enter a brand code or account email/ID.', 'error');
+      return;
+    }
+    setBusy('free-grant-save');
+    const result = await grantFreeAccess({
+      target_type: freeGrantForm.target_type,
+      target_id: targetId,
+      note: String(freeGrantForm.note || '').trim(),
+    });
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || result.data?.error || 'Could not grant free access.', 'error');
+      return;
+    }
+    setFreeGrantForm((current) => ({ ...current, target_id: '', note: '' }));
+    await loadFreeGrants();
+    showToast(`Free (৳0 / lifetime) granted to ${targetId}.`, 'success');
+  }
+
+  async function removeFreeGrantItem(grant) {
+    setBusy(`free-grant-del-${grant.target_type}-${grant.target_id}`);
+    const result = await revokeFreeAccess(grant.target_type, grant.target_id);
+    setBusy('');
+    if (!result.ok) {
+      showToast(result.data?.message || 'Could not revoke free grant.', 'error');
+      return;
+    }
+    await loadFreeGrants();
+    showToast(`Free grant revoked for ${grant.target_id}.`, 'success');
   }
   // Global Adaptive Streaming ON/OFF -> `feature:edtech_stream_enabled` (default OFF).
   async function toggleEdtechStream(next) {
@@ -1383,26 +1521,225 @@ export default function SuperAdminPanel() {
 
       {tab === 'influencers' && (
         <div className="mt-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-            <div>
-              <p className="text-sm font-bold text-emerald-100">Coupon Box (global ON/OFF)</p>
-              <p className="text-xs text-emerald-200/70">
-                Storage <span className="font-mono">platform:billing-settings</span> · OFF হলে Billing পেজে কোনো কুপন ইনপুট বক্স দেখাবে না এবং সার্ভারও কুপন রিজেক্ট করবে।
-              </p>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+              <div>
+                <p className="text-sm font-bold text-emerald-100">Influencer Coupons</p>
+                <p className="text-xs text-emerald-200/70">OFF হলে ইনফ্লুয়েন্সার কুপন কোড কাজ করবে না।</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleCouponSetting('show_influencer_coupons', !(billingSettings.show_influencer_coupons !== false))}
+                disabled={!can('pricing.edit') || busy === 'toggle-show_influencer_coupons'}
+                className={`rounded-lg px-4 py-2 text-sm font-bold disabled:opacity-40 ${
+                  billingSettings.show_influencer_coupons !== false
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-slate-600 text-slate-300'
+                }`}
+              >
+                {billingSettings.show_influencer_coupons !== false ? 'ON — turn OFF' : 'OFF — turn ON'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void toggleCouponBox(!(billingSettings.show_coupon_box !== false))}
-              disabled={!can('pricing.edit') || busy === 'coupon-box'}
-              className={`rounded-lg px-4 py-2 text-sm font-bold disabled:opacity-40 ${
-                billingSettings.show_coupon_box !== false
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-slate-600 text-slate-300'
-              }`}
-            >
-              {billingSettings.show_coupon_box !== false ? 'ON — hide box' : 'OFF — show box'}
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
+              <div>
+                <p className="text-sm font-bold text-cyan-100">Admin Custom Coupons</p>
+                <p className="text-xs text-cyan-200/70">OFF হলে অ্যাডমিন টেক্সট কুপন কোড কাজ করবে না।</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void toggleCouponSetting('show_admin_coupons', !(billingSettings.show_admin_coupons !== false))}
+                disabled={!can('pricing.edit') || busy === 'toggle-show_admin_coupons'}
+                className={`rounded-lg px-4 py-2 text-sm font-bold disabled:opacity-40 ${
+                  billingSettings.show_admin_coupons !== false
+                    ? 'bg-cyan-600 text-white'
+                    : 'border border-slate-600 text-slate-300'
+                }`}
+              >
+                {billingSettings.show_admin_coupons !== false ? 'ON — turn OFF' : 'OFF — turn ON'}
+              </button>
+            </div>
           </div>
+
+          {me?.role === 'super_admin' && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="space-y-3 rounded-xl border border-cyan-500/25 bg-slate-900/60 p-4">
+                <div>
+                  <p className="text-sm font-bold text-cyan-100">Admin Custom Text Coupons (1–100% off)</p>
+                  <p className="text-xs text-slate-400">শুধু টেক্সট কুপন কোড (কোনো QR কোড নেই)।</p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={adminCouponForm.code}
+                    onChange={(event) => setAdminCouponForm((current) => ({ ...current, code: event.target.value.toUpperCase() }))}
+                    placeholder="LAUNCH50"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    value={adminCouponForm.discount_pct}
+                    onChange={(event) => setAdminCouponForm((current) => ({ ...current, discount_pct: event.target.value }))}
+                    placeholder="Discount % (1-100)"
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  />
+                  <select
+                    value={adminCouponForm.duration_type}
+                    onChange={(event) => setAdminCouponForm((current) => ({ ...current, duration_type: event.target.value }))}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  >
+                    <option value="1_month">1 Month</option>
+                    <option value="n_months">N Months</option>
+                    <option value="lifetime">Lifetime</option>
+                  </select>
+                  {adminCouponForm.duration_type === 'n_months' ? (
+                    <input
+                      type="number"
+                      min="1"
+                      max="120"
+                      value={adminCouponForm.duration_months}
+                      onChange={(event) => setAdminCouponForm((current) => ({ ...current, duration_months: event.target.value }))}
+                      placeholder="Months (e.g. 5)"
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  ) : (
+                    <input
+                      type="number"
+                      min="0"
+                      value={adminCouponForm.max_uses}
+                      onChange={(event) => setAdminCouponForm((current) => ({ ...current, max_uses: event.target.value }))}
+                      placeholder="Max uses (empty = unlimited)"
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  )}
+                  {adminCouponForm.duration_type === 'n_months' && (
+                    <input
+                      type="number"
+                      min="0"
+                      value={adminCouponForm.max_uses}
+                      onChange={(event) => setAdminCouponForm((current) => ({ ...current, max_uses: event.target.value }))}
+                      placeholder="Max uses (empty = unlimited)"
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                    />
+                  )}
+                  <input
+                    type="date"
+                    value={adminCouponForm.expires_at}
+                    onChange={(event) => setAdminCouponForm((current) => ({ ...current, expires_at: event.target.value }))}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void saveAdminCoupon()}
+                  disabled={busy === 'admin-coupon-save'}
+                  className="w-full rounded-lg bg-cyan-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40"
+                >
+                  {busy === 'admin-coupon-save' ? 'Saving…' : 'Create / Update Text Coupon'}
+                </button>
+                <div className="space-y-2">
+                  {adminCoupons.map((coupon) => (
+                    <div key={coupon.code} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <div>
+                        <p className="font-mono text-sm font-bold text-white">
+                          {coupon.code} · {coupon.discount_pct}% off
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {coupon.duration_type === 'lifetime'
+                            ? 'Lifetime'
+                            : coupon.duration_type === 'n_months'
+                              ? `${coupon.duration_months} months`
+                              : '1 month'} · used {coupon.used_count}
+                          {coupon.max_uses === null ? ' / ∞' : ` / ${coupon.max_uses}`} · {coupon.status}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void toggleAdminCouponStatus(coupon)}
+                          disabled={busy === `admin-coupon-status-${coupon.code}`}
+                          className="rounded border border-slate-600 px-2 py-1 text-xs font-semibold text-slate-200"
+                        >
+                          {coupon.status === 'active' ? 'Pause' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void removeAdminCoupon(coupon.code)}
+                          disabled={busy === `admin-coupon-del-${coupon.code}`}
+                          className="rounded border border-rose-500/40 px-2 py-1 text-xs font-semibold text-rose-300"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {adminCoupons.length === 0 && (
+                    <p className="text-xs text-slate-500">No admin text coupons yet.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-xl border border-emerald-500/25 bg-slate-900/60 p-4">
+                <div>
+                  <p className="text-sm font-bold text-emerald-100">Grant Free (৳0 / lifetime)</p>
+                  <p className="text-xs text-slate-400">নির্দিষ্ট ব্র্যান্ড কোড বা একাউন্টের জন্য আজীবন ৳০ অ্যাক্সেস।</p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <select
+                    value={freeGrantForm.target_type}
+                    onChange={(event) => setFreeGrantForm((current) => ({ ...current, target_type: event.target.value }))}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                  >
+                    <option value="brand">Brand Code</option>
+                    <option value="account">Account (email / ID)</option>
+                  </select>
+                  <input
+                    value={freeGrantForm.target_id}
+                    onChange={(event) => setFreeGrantForm((current) => ({ ...current, target_id: event.target.value }))}
+                    placeholder={freeGrantForm.target_type === 'brand' ? '2-000002' : 'user@example.com'}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white sm:col-span-2"
+                  />
+                </div>
+                <input
+                  value={freeGrantForm.note}
+                  onChange={(event) => setFreeGrantForm((current) => ({ ...current, note: event.target.value }))}
+                  placeholder="Reason / note (optional)"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveFreeGrantItem()}
+                  disabled={busy === 'free-grant-save'}
+                  className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-40"
+                >
+                  {busy === 'free-grant-save' ? 'Granting…' : 'Grant Free (৳0 / lifetime)'}
+                </button>
+                <div className="space-y-2">
+                  {freeGrants.map((grant) => (
+                    <div key={`${grant.target_type}:${grant.target_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+                      <div>
+                        <p className="font-mono text-sm font-bold text-emerald-200">
+                          [{grant.target_type}] {grant.target_id}
+                        </p>
+                        <p className="text-xs text-slate-400">৳0 / lifetime{grant.note ? ` · ${grant.note}` : ''}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void removeFreeGrantItem(grant)}
+                        disabled={busy === `free-grant-del-${grant.target_type}-${grant.target_id}`}
+                        className="rounded border border-rose-500/40 px-2 py-1 text-xs font-semibold text-rose-300"
+                      >
+                        Revoke
+                      </button>
+                    </div>
+                  ))}
+                  {freeGrants.length === 0 && (
+                    <p className="text-xs text-slate-500">No active free grants.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-4 sm:grid-cols-2 lg:grid-cols-5">
             <input

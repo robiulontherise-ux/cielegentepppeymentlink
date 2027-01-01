@@ -36,6 +36,7 @@ import {
   ncDeleteExam,
   ncFetchCourseMediaUrl,
   ncGetEdtechQuota,
+  ncGetExamAnalytics,
   ncImportCourseContent,
   ncIsSiteConfigured,
   ncListCourses,
@@ -138,13 +139,17 @@ interface EdTechCourse {
   created_at?: string;
 }
 
+type ExamTypeKind = 'online_mcq' | 'offline_omr' | 'offline_cq';
+type NegativeRuleKind = 'none' | 'per_wrong' | 'per_n_wrong';
+type ReleasePolicyKind = 'immediate' | 'after_deadline' | 'manual';
+
 interface ExamQuestionItem {
   id: string;
   text: string;
   options: [string, string, string, string];
   correct_index: number;
   marks: number;
-  negative?: number;
+  negative?: number | null;
   explanation?: string;
 }
 
@@ -156,16 +161,59 @@ interface CourseExamGroup {
   chapter?: string;
   class_name?: string;
   mode: 'mcq' | 'offline';
+  exam_type?: ExamTypeKind;
+  exam_type_label?: string;
   duration_mins: number;
   grace_mins?: number;
   upload_grace_min?: number;
+  negative_enabled?: boolean;
+  negative_rule?: NegativeRuleKind;
   negative_mark?: number;
+  negative_wrong_count?: number;
+  negative_penalty_marks?: number;
+  negative_rule_label?: string;
   pass_marks?: number;
+  max_marks?: number;
+  release_answers?: ReleasePolicyKind;
+  release_scores?: ReleasePolicyKind;
   status?: 'draft' | 'published';
   questions: ExamQuestionItem[];
   pdf_key?: string;
   pdf_url?: string;
+  question_pdf_name?: string;
+  ideal_answer_key?: string;
+  ideal_answer_name?: string;
+  rubric?: string;
   updated_at?: string;
+}
+
+interface ExamAnalyticsData {
+  total_attempts: number;
+  participation: number;
+  avg_percent: number;
+  top_percent: number;
+  pass_rate: number;
+  negative_total: number;
+  exam_wise: Array<{
+    id: string;
+    title?: string;
+    exam_type?: string;
+    subject_name?: string;
+    attempts: number;
+    participation?: number;
+    avg_percent: number;
+    top_percent: number;
+    pass_rate?: number;
+  }>;
+  subject_wise: Array<{
+    id: string;
+    subject_name?: string;
+    attempts: number;
+    participation?: number;
+    avg_percent: number;
+    top_percent: number;
+    pass_rate?: number;
+  }>;
 }
 
 type CourseBuilderTab = 'videos' | 'live' | 'exams' | 'info';
@@ -384,6 +432,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   // Exams & Quizzes tab state
   const [exams, setExams] = useState<CourseExamGroup[]>([]);
   const [loadingExams, setLoadingExams] = useState(false);
+  const [examAnalytics, setExamAnalytics] = useState<ExamAnalyticsData | null>(null);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
   const [examsError, setExamsError] = useState<string | null>(null);
   const [examsSuccess, setExamsSuccess] = useState<string | null>(null);
   const [savingExam, setSavingExam] = useState(false);
@@ -392,17 +442,29 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const [examTitle, setExamTitle] = useState('');
   const [examSubject, setExamSubject] = useState('');
   const [examChapter, setExamChapter] = useState('');
-  const [examMode, setExamMode] = useState<'mcq' | 'offline'>('mcq');
+  const [examType, setExamType] = useState<ExamTypeKind>('online_mcq');
   const [examDurationMins, setExamDurationMins] = useState('30');
   const [examUploadGraceMin, setExamUploadGraceMin] = useState('10');
-  const [examNegativeMark, setExamNegativeMark] = useState('0');
+  const [examMaxMarks, setExamMaxMarks] = useState('');
+  const [examNegativeEnabled, setExamNegativeEnabled] = useState(false);
+  const [examNegativeRule, setExamNegativeRule] = useState<NegativeRuleKind>('per_wrong');
+  const [examNegativeMark, setExamNegativeMark] = useState('0.25');
+  const [examNegativeWrongCount, setExamNegativeWrongCount] = useState('4');
+  const [examNegativePenaltyMarks, setExamNegativePenaltyMarks] = useState('1');
   const [examPassMarks, setExamPassMarks] = useState('0');
+  const [examReleaseAnswers, setExamReleaseAnswers] = useState<ReleasePolicyKind>('immediate');
+  const [examReleaseScores, setExamReleaseScores] = useState<ReleasePolicyKind>('immediate');
   const [examStatus, setExamStatus] = useState<'published' | 'draft'>('published');
+  const [examRubric, setExamRubric] = useState('');
   const [examPdfKey, setExamPdfKey] = useState('');
   const [examPdfFilename, setExamPdfFilename] = useState('');
   const [examPdfUrl, setExamPdfUrl] = useState('');
   const [uploadingExamPdf, setUploadingExamPdf] = useState(false);
+  const [examIdealKey, setExamIdealKey] = useState('');
+  const [examIdealFilename, setExamIdealFilename] = useState('');
+  const [uploadingIdealPdf, setUploadingIdealPdf] = useState(false);
   const [examQuestions, setExamQuestions] = useState<ExamQuestionItem[]>([createEmptyQuestion(0)]);
+  const examMode: 'mcq' | 'offline' = examType === 'online_mcq' ? 'mcq' : 'offline';
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [thumbFile, setThumbFile] = useState<File | null>(null);
@@ -434,6 +496,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const thumbInputRef = useRef<HTMLInputElement>(null);
   const notesInputRef = useRef<HTMLInputElement>(null);
   const examPdfInputRef = useRef<HTMLInputElement>(null);
+  const examIdealInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!thumbFile) {
@@ -629,21 +692,41 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   const loadExams = useCallback(async (courseId: string) => {
     if (!siteConfigured || !courseId) {
       setExams([]);
+      setExamAnalytics(null);
       return;
     }
     setLoadingExams(true);
+    setLoadingAnalytics(true);
     setExamsError(null);
     try {
-      const res = await ncListExams(siteRef, courseId);
+      const [res, aRes] = await Promise.all([
+        ncListExams(siteRef, courseId),
+        ncGetExamAnalytics(siteRef, courseId).catch(() => null),
+      ]);
       if (!res.ok) {
         setExamsError(mapUploadError(res.status, res.data?.message));
         return;
       }
       setExams(Array.isArray(res.data?.groups) ? (res.data.groups as CourseExamGroup[]) : []);
+      if (aRes && aRes.ok && aRes.data) {
+        setExamAnalytics({
+          total_attempts: Number(aRes.data.total_attempts) || 0,
+          participation: Number(aRes.data.participation) || 0,
+          avg_percent: Number(aRes.data.avg_percent) || 0,
+          top_percent: Number(aRes.data.top_percent) || 0,
+          pass_rate: Number(aRes.data.pass_rate) || 0,
+          negative_total: Number(aRes.data.negative_total) || 0,
+          exam_wise: Array.isArray(aRes.data.exam_wise) ? aRes.data.exam_wise : [],
+          subject_wise: Array.isArray(aRes.data.subject_wise) ? aRes.data.subject_wise : [],
+        });
+      } else {
+        setExamAnalytics(null);
+      }
     } catch (err: any) {
       setExamsError(err?.message || 'Failed to load exams.');
     } finally {
       setLoadingExams(false);
+      setLoadingAnalytics(false);
     }
   }, [siteConfigured, siteRef]);
 
@@ -658,16 +741,27 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setExamTitle('');
     setExamSubject('');
     setExamChapter('');
-    setExamMode('mcq');
+    setExamType('online_mcq');
     setExamDurationMins('30');
     setExamUploadGraceMin('10');
-    setExamNegativeMark('0');
+    setExamMaxMarks('');
+    setExamNegativeEnabled(false);
+    setExamNegativeRule('per_wrong');
+    setExamNegativeMark('0.25');
+    setExamNegativeWrongCount('4');
+    setExamNegativePenaltyMarks('1');
     setExamPassMarks('0');
+    setExamReleaseAnswers('immediate');
+    setExamReleaseScores('immediate');
     setExamStatus('published');
+    setExamRubric('');
     setExamPdfKey('');
     setExamPdfFilename('');
     setExamPdfUrl('');
+    setExamIdealKey('');
+    setExamIdealFilename('');
     if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+    if (examIdealInputRef.current) examIdealInputRef.current.value = '';
     setExamQuestions([createEmptyQuestion(0)]);
     setExamsError(null);
     setExamsSuccess(null);
@@ -1698,20 +1792,40 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
   };
 
   const handleEditExam = (group: CourseExamGroup) => {
+    const inferredType: ExamTypeKind = group.exam_type === 'offline_omr' || group.exam_type === 'offline_cq' || group.exam_type === 'online_mcq'
+      ? group.exam_type
+      : (group.mode === 'offline' ? 'offline_cq' : 'online_mcq');
     setEditingExamId(group.id);
     setExamTitle(group.title || '');
     setExamSubject(group.subject_name || '');
     setExamChapter(group.chapter || '');
-    setExamMode(group.mode === 'offline' ? 'offline' : 'mcq');
+    setExamType(inferredType);
     setExamDurationMins(String(group.duration_mins || 30));
     setExamUploadGraceMin(String(group.upload_grace_min ?? group.grace_mins ?? 10));
-    setExamNegativeMark(String(group.negative_mark || 0));
+    setExamMaxMarks(Number(group.max_marks) > 0 ? String(group.max_marks) : '');
+    const isCq = inferredType === 'offline_cq';
+    const hasNeg = !isCq && (group.negative_enabled === true || (group.negative_enabled === undefined && (Number(group.negative_mark) > 0 || (Number(group.negative_wrong_count) > 0 && Number(group.negative_penalty_marks) > 0))));
+    setExamNegativeEnabled(hasNeg);
+    setExamNegativeRule(
+      !isCq && group.negative_rule === 'per_n_wrong'
+        ? 'per_n_wrong'
+        : 'per_wrong',
+    );
+    setExamNegativeMark(String(Number(group.negative_mark) > 0 ? group.negative_mark : 0.25));
+    setExamNegativeWrongCount(String(Number(group.negative_wrong_count) > 0 ? group.negative_wrong_count : 4));
+    setExamNegativePenaltyMarks(String(Number(group.negative_penalty_marks) > 0 ? group.negative_penalty_marks : 1));
     setExamPassMarks(String(group.pass_marks ?? 0));
+    setExamReleaseAnswers(group.release_answers || 'immediate');
+    setExamReleaseScores(group.release_scores || 'immediate');
     setExamStatus(group.status === 'draft' ? 'draft' : 'published');
+    setExamRubric(group.rubric || '');
     setExamPdfKey(group.pdf_key || '');
-    setExamPdfFilename(group.pdf_key ? (group.pdf_key.split('/').pop() || 'question-paper.pdf') : '');
+    setExamPdfFilename(group.question_pdf_name || (group.pdf_key ? (group.pdf_key.split('/').pop() || 'question-paper.pdf') : ''));
     setExamPdfUrl(group.pdf_url || '');
+    setExamIdealKey(group.ideal_answer_key || '');
+    setExamIdealFilename(group.ideal_answer_name || (group.ideal_answer_key ? (group.ideal_answer_key.split('/').pop() || 'ideal-answer-sheet.pdf') : ''));
     if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+    if (examIdealInputRef.current) examIdealInputRef.current.value = '';
     setExamQuestions(
       Array.isArray(group.questions) && group.questions.length > 0
         ? group.questions.map((q, i) => ({
@@ -1725,6 +1839,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             ],
             correct_index: Number.isFinite(Number(q.correct_index)) ? Number(q.correct_index) : 0,
             marks: Number(q.marks) || 1,
+            negative: q.negative === null || q.negative === undefined ? null : Number(q.negative),
+            explanation: q.explanation || '',
           }))
         : [createEmptyQuestion(0)],
     );
@@ -1732,42 +1848,54 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     setExamsSuccess(null);
   };
 
-  const handleUploadExamPdf = async (file: File | null) => {
+  const handleUploadExamPdf = async (file: File | null, docType: 'question' | 'ideal_answer' = 'question') => {
     if (!file || !selectedCourse) return;
     setExamsError(null);
     setExamsSuccess(null);
+    const inputRef = docType === 'ideal_answer' ? examIdealInputRef : examPdfInputRef;
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     if (!isPdf) {
       setExamsError('Please choose a valid PDF file (.pdf).');
-      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
     if (file.size > 25 * 1024 * 1024) {
-      setExamsError('Question PDF must be 25 MB or smaller.');
-      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+      setExamsError('PDF file must be 25 MB or smaller.');
+      if (inputRef.current) inputRef.current.value = '';
       return;
     }
     const targetExamId = editingExamId || slugifyId(examTitle.trim(), `exam-${Date.now().toString(36).slice(-5)}`);
-    setUploadingExamPdf(true);
+    if (docType === 'ideal_answer') setUploadingIdealPdf(true);
+    else setUploadingExamPdf(true);
     try {
       const res = await ncUploadExamPdf(siteRef, {
         course_id: selectedCourse.course_id,
         exam_id: targetExamId,
+        doc_type: docType,
+        exam_type: examType,
         file,
       });
-      if (!res.ok || !res.data?.pdf_key) {
-        setExamsError(mapUploadError(res.status, res.data?.message || 'Could not upload PDF privately to EXAM_FILES.', res.data?.code));
+      const returnedKey = docType === 'ideal_answer' ? res.data?.ideal_answer_key : res.data?.pdf_key;
+      if (!res.ok || !returnedKey) {
+        setExamsError(mapUploadError(res.status, res.data?.message || 'Could not upload PDF securely.', res.data?.code));
         return;
       }
-      setExamPdfKey(res.data.pdf_key);
-      setExamPdfFilename(res.data.filename || file.name);
-      setExamPdfUrl('');
-      setExamsSuccess(`Uploaded "${res.data.filename || file.name}" privately to EXAM_FILES. Click Save Exam to attach it.`);
+      if (docType === 'ideal_answer') {
+        setExamIdealKey(returnedKey);
+        setExamIdealFilename(res.data?.filename || file.name);
+        setExamsSuccess(`Uploaded ideal answer sheet "${res.data?.filename || file.name}". Click Save Exam to attach it.`);
+      } else {
+        setExamPdfKey(returnedKey);
+        setExamPdfFilename(res.data?.filename || file.name);
+        setExamPdfUrl('');
+        setExamsSuccess(`Uploaded question paper "${res.data?.filename || file.name}". Click Save Exam to attach it.`);
+      }
     } catch (err: any) {
-      setExamsError(err?.message || 'Failed to upload question PDF.');
+      setExamsError(err?.message || 'Failed to upload PDF file.');
     } finally {
-      setUploadingExamPdf(false);
-      if (examPdfInputRef.current) examPdfInputRef.current.value = '';
+      if (docType === 'ideal_answer') setUploadingIdealPdf(false);
+      else setUploadingExamPdf(false);
+      if (inputRef.current) inputRef.current.value = '';
     }
   };
 
@@ -1816,8 +1944,9 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     }
     const cleanPdfKey = examPdfKey.trim();
     const cleanPdf = examPdfUrl.trim();
+    const cleanIdealKey = examIdealKey.trim();
     if (examMode === 'offline' && !cleanPdfKey && !cleanPdf) {
-      setExamsError('Please upload a question paper PDF privately to EXAM_FILES before saving.');
+      setExamsError('Please upload a Question Paper PDF before saving this offline exam.');
       return;
     }
     if (examMode === 'offline' && !cleanPdfKey && cleanPdf && !safeHttpsUrl(cleanPdf)) {
@@ -1827,9 +1956,15 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
     const examId = editingExamId || slugifyId(title, `exam-${Date.now().toString(36).slice(-5)}`);
     const durationMinsVal = Math.min(Math.max(Math.floor(Number(examDurationMins) || 30), 1), 1440);
     const graceMinsVal = Math.min(Math.max(Math.floor(Number(examUploadGraceMin) || 0), 0), 180);
-    const negMarkVal = Math.max(0, Number(examNegativeMark) || 0);
+    const isCq = examType === 'offline_cq';
+    const negEnabled = !isCq && examNegativeEnabled;
+    const negRule: NegativeRuleKind = negEnabled ? examNegativeRule : 'none';
+    const negMarkVal = negEnabled && negRule === 'per_wrong' ? Math.max(0, Number(examNegativeMark) || 0) : 0;
+    const negWrongStep = negEnabled && negRule === 'per_n_wrong' ? Math.max(1, Math.floor(Number(examNegativeWrongCount) || 4)) : 0;
+    const negPenaltyVal = negEnabled && negRule === 'per_n_wrong' ? Math.max(0, Number(examNegativePenaltyMarks) || 1) : 0;
     const passMarksVal = Math.min(Math.max(0, Math.round((Number(examPassMarks) || 0) * 100) / 100), 10000);
-    const cleanQuestions = examMode === 'mcq'
+    const maxMarksVal = examMode === 'offline' && Number(examMaxMarks) > 0 ? Math.min(10000, Number(examMaxMarks)) : 0;
+    const cleanQuestions = examType === 'online_mcq'
       ? examQuestions
           .filter((q) => q.text.trim().length > 0)
           .map((q, idx) => ({
@@ -1838,11 +1973,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
             options: q.options.map((o) => o.trim()),
             correct_index: Math.min(Math.max(Number(q.correct_index) || 0, 0), 3),
             marks: Math.max(0.25, Number(q.marks) || 1),
-            negative: negMarkVal,
+            ...(q.negative !== null && q.negative !== undefined && Number.isFinite(Number(q.negative))
+              ? { negative: Math.max(0, Number(q.negative)) }
+              : {}),
+            explanation: (q.explanation || '').trim(),
           }))
       : [];
 
-    if (examMode === 'mcq' && cleanQuestions.length === 0) {
+    if (examType === 'online_mcq' && cleanQuestions.length === 0) {
       setExamsError('Add at least one MCQ question with text before saving.');
       return;
     }
@@ -1855,15 +1993,27 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
         subject_name: examSubject.trim(),
         chapter: examChapter.trim(),
         mode: examMode,
+        exam_type: examType,
         duration_mins: durationMinsVal,
         grace_mins: graceMinsVal,
         upload_grace_min: graceMinsVal,
+        max_marks: maxMarksVal,
+        negative_enabled: negEnabled,
+        negative_rule: negRule,
         negative_mark: negMarkVal,
+        negative_wrong_count: negWrongStep,
+        negative_penalty_marks: negPenaltyVal,
         pass_marks: passMarksVal,
+        release_answers: examReleaseAnswers,
+        release_scores: examReleaseScores,
         status: examStatus,
+        rubric: examRubric.trim(),
         questions: cleanQuestions,
         pdf_key: examMode === 'offline' ? cleanPdfKey : '',
+        question_pdf_name: examMode === 'offline' ? examPdfFilename.trim() : '',
         pdf_url: examMode === 'offline' && !cleanPdfKey && cleanPdf ? safeHttpsUrl(cleanPdf) : '',
+        ideal_answer_key: examMode === 'offline' ? cleanIdealKey : '',
+        ideal_answer_name: examMode === 'offline' ? examIdealFilename.trim() : '',
       });
       if (!res.ok) {
         setExamsError(mapUploadError(res.status, res.data?.message));
@@ -3321,6 +3471,69 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
               {/* EXAMS & QUIZZES TAB */}
               {courseTab === 'exams' && (
                 <div className="space-y-4">
+                  {/* Course Exam Analytics Summary */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-bold text-white">Exam Analytics</h4>
+                        <p className="text-[11px] text-slate-400">Official attempts across this course.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadExams(selectedCourse.course_id)}
+                        disabled={loadingAnalytics}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${loadingAnalytics ? 'animate-spin' : ''}`} />
+                        <span>Refresh</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Participation</div>
+                        <div className="text-xl font-bold text-white tabular-nums mt-0.5">{examAnalytics?.participation ?? 0}</div>
+                        <div className="text-[10px] text-slate-500">{examAnalytics?.total_attempts ?? 0} official attempts</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Average Score</div>
+                        <div className="text-xl font-bold text-violet-300 tabular-nums mt-0.5">{examAnalytics?.avg_percent ?? 0}%</div>
+                        <div className="text-[10px] text-slate-500">Top: {examAnalytics?.top_percent ?? 0}%</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Pass Rate</div>
+                        <div className="text-xl font-bold text-emerald-300 tabular-nums mt-0.5">{examAnalytics?.pass_rate ?? 0}%</div>
+                        <div className="text-[10px] text-slate-500">Across graded exams</div>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                        <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Negative Marks</div>
+                        <div className="text-xl font-bold text-rose-300 tabular-nums mt-0.5">-{examAnalytics?.negative_total ?? 0}</div>
+                        <div className="text-[10px] text-slate-500">Total deducted</div>
+                      </div>
+                    </div>
+                    {examAnalytics && examAnalytics.subject_wise.length > 0 && (
+                      <div className="pt-2 space-y-2">
+                        <div className="text-[11px] font-semibold text-slate-300">Subject-Wise Breakdown</div>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          {examAnalytics.subject_wise.map((row) => (
+                            <div key={row.id} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <span className="font-semibold text-white truncate">{row.subject_name || row.id}</span>
+                                <span className="text-violet-300 font-bold tabular-nums">{row.avg_percent}% avg</span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                                <div className="h-full bg-violet-500 rounded-full" style={{ width: `${Math.min(100, Math.max(0, row.avg_percent))}%` }} />
+                              </div>
+                              <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                                <span>{row.attempts} attempts</span>
+                                <span>Pass {row.pass_rate ?? 0}% · Top {row.top_percent}%</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <form onSubmit={handleSaveExam} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
@@ -3329,7 +3542,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           <span>{editingExamId ? `Edit Exam: ${editingExamId}` : 'Create Exam or Quiz'}</span>
                         </h4>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Supports auto-graded MCQ and private Offline PDF exams stored in EXAM_FILES R2. Written answer uploads enter the AI auto-evaluation queue (EXAM_EVAL_QUEUE) with server-timed auto-hide and grace upload windows.
+                          Choose Online MCQ, Offline OMR MCQ, or Offline CQ / Written with private question &amp; answer key PDFs, deterministic negative marking, and controlled result release.
                         </p>
                       </div>
                       {editingExamId && (
@@ -3379,19 +3592,27 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     </div>
 
                     <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Mode</label>
+                      <div className="sm:col-span-2 lg:col-span-2">
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Exam Type</label>
                         <select
-                          value={examMode}
-                          onChange={(e) => setExamMode(e.target.value === 'offline' ? 'offline' : 'mcq')}
+                          value={examType}
+                          onChange={(e) => {
+                            const next = e.target.value as ExamTypeKind;
+                            setExamType(next);
+                            if (next === 'offline_cq') {
+                              setExamNegativeEnabled(false);
+                              setExamNegativeRule('none');
+                            }
+                          }}
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
                         >
-                          <option value="mcq">Online MCQ (auto-graded)</option>
-                          <option value="offline">Offline PDF / Written</option>
+                          <option value="online_mcq">Online MCQ (Google Form-style)</option>
+                          <option value="offline_omr">Offline OMR MCQ Exam</option>
+                          <option value="offline_cq">Offline CQ / Written Exam</option>
                         </select>
                       </div>
                       <div>
-                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Exam Duration (min)</label>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Duration (min)</label>
                         <input
                           type="number"
                           min={1}
@@ -3401,31 +3622,6 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
                         />
                       </div>
-                      {examMode === 'offline' ? (
-                        <div>
-                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Extra Photo-Upload Grace Time (min)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={180}
-                            value={examUploadGraceMin}
-                            onChange={(e) => setExamUploadGraceMin(e.target.value)}
-                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
-                          />
-                        </div>
-                      ) : (
-                        <div>
-                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Negative Mark</label>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.25"
-                            value={examNegativeMark}
-                            onChange={(e) => setExamNegativeMark(e.target.value)}
-                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
-                          />
-                        </div>
-                      )}
                       <div>
                         <label className="block text-[11px] font-medium text-slate-300 mb-1">Pass Marks (0 = off)</label>
                         <input
@@ -3445,23 +3641,164 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                           onChange={(e) => setExamStatus(e.target.value === 'draft' ? 'draft' : 'published')}
                           className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
                         >
-                          <option value="published">Published (students see)</option>
-                          <option value="draft">Draft (hidden from students)</option>
+                          <option value="published">Published (visible)</option>
+                          <option value="draft">Draft (hidden)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {examMode === 'offline' && (
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Extra Upload Grace Time (min)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={180}
+                            value={examUploadGraceMin}
+                            onChange={(e) => setExamUploadGraceMin(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">Total / Max Marks</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10000}
+                            step="0.5"
+                            value={examMaxMarks}
+                            onChange={(e) => setExamMaxMarks(e.target.value)}
+                            placeholder="e.g. 50"
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Configurable Negative Marking Card */}
+                    <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-white">Negative Marking</div>
+                          <p className="text-[10px] text-slate-400">
+                            {examType === 'offline_cq'
+                              ? 'Disabled automatically for Offline CQ / Written exams (always 0 penalty).'
+                              : 'Applied deterministically in code from wrong answer count — skipped questions are never penalized.'}
+                          </p>
+                        </div>
+                        <label className={`inline-flex items-center gap-2 text-xs font-semibold ${examType === 'offline_cq' ? 'text-slate-500 cursor-not-allowed' : 'text-slate-200 cursor-pointer'}`}>
+                          <input
+                            type="checkbox"
+                            disabled={examType === 'offline_cq'}
+                            checked={examType !== 'offline_cq' && examNegativeEnabled}
+                            onChange={(e) => {
+                              const on = e.target.checked;
+                              setExamNegativeEnabled(on);
+                              if (on && examNegativeRule === 'none') setExamNegativeRule('per_wrong');
+                            }}
+                            className="accent-violet-500"
+                          />
+                          <span>{examType === 'offline_cq' ? 'Disabled (CQ)' : 'Enable Negative Marking'}</span>
+                        </label>
+                      </div>
+                      {examType !== 'offline_cq' && examNegativeEnabled && (
+                        <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-300 mb-1">Penalty Rule</label>
+                            <select
+                              value={examNegativeRule === 'per_n_wrong' ? 'per_n_wrong' : 'per_wrong'}
+                              onChange={(e) => setExamNegativeRule(e.target.value === 'per_n_wrong' ? 'per_n_wrong' : 'per_wrong')}
+                              className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                            >
+                              <option value="per_wrong">Deduct per wrong answer</option>
+                              <option value="per_n_wrong">Deduct every N wrong answers</option>
+                            </select>
+                          </div>
+                          {examNegativeRule === 'per_n_wrong' ? (
+                            <>
+                              <div>
+                                <label className="block text-[11px] font-medium text-slate-300 mb-1">Wrong Answers (N)</label>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  value={examNegativeWrongCount}
+                                  onChange={(e) => setExamNegativeWrongCount(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[11px] font-medium text-slate-300 mb-1">Penalty Marks (M)</label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.25"
+                                  value={examNegativePenaltyMarks}
+                                  onChange={(e) => setExamNegativePenaltyMarks(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                                />
+                              </div>
+                            </>
+                          ) : (
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-300 mb-1">Deduct Per Wrong Answer</label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="0.25"
+                                value={examNegativeMark}
+                                onChange={(e) => setExamNegativeMark(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Result & Answer Release Policy */}
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Release Scores</label>
+                        <select
+                          value={examReleaseScores}
+                          onChange={(e) => setExamReleaseScores(e.target.value as ReleasePolicyKind)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        >
+                          <option value="immediate">Immediately after submit</option>
+                          <option value="after_deadline">After exam deadline</option>
+                          <option value="manual">Manual release only</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-300 mb-1">Release Answer Sheet &amp; Keys</label>
+                        <select
+                          value={examReleaseAnswers}
+                          onChange={(e) => setExamReleaseAnswers(e.target.value as ReleasePolicyKind)}
+                          className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                        >
+                          <option value="immediate">Immediately after submit</option>
+                          <option value="after_deadline">After exam deadline</option>
+                          <option value="manual">Manual release only</option>
                         </select>
                       </div>
                     </div>
 
                     {examMode === 'offline' ? (
-                      <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                              <FileText className="w-3.5 h-3.5 text-violet-400" />
-                              <span>Question Paper PDF (Private EXAM_FILES R2)</span>
+                      <div className="grid md:grid-cols-2 gap-3">
+                        {/* Question Paper PDF */}
+                        <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 flex flex-col">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                                <FileText className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+                                <span>Question Paper PDF ({examType === 'offline_omr' ? 'OMR MCQ' : 'CQ / Written'})</span>
+                              </div>
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                Stored privately and shown only during the active exam timer.
+                              </p>
                             </div>
-                            <p className="text-[10px] text-slate-400 mt-0.5">
-                              Stored privately — served only to enrolled students while their server-side exam timer is running. Auto-hides at timeout.
-                            </p>
                           </div>
                           <input
                             ref={examPdfInputRef}
@@ -3470,43 +3807,110 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                             className="hidden"
                             onChange={(e) => {
                               const picked = e.target.files?.[0] || null;
-                              void handleUploadExamPdf(picked);
+                              void handleUploadExamPdf(picked, 'question');
                             }}
                           />
+                          {examPdfKey ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px]">
+                              <div className="flex items-center gap-2 min-w-0 text-emerald-200">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                                <span className="truncate font-semibold">{examPdfFilename || 'question-paper.pdf'}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { setExamPdfKey(''); setExamPdfFilename(''); }}
+                                className="text-slate-300 hover:text-red-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : examPdfUrl ? (
+                            <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                              Legacy PDF link attached. Upload a private PDF below to secure it.
+                            </div>
+                          ) : (
+                            <div className="px-3 py-2 rounded-lg border border-dashed border-slate-700 text-[11px] text-slate-400">
+                              No question paper PDF uploaded yet (max 25 MB, .pdf).
+                            </div>
+                          )}
                           <button
                             type="button"
                             disabled={uploadingExamPdf || savingExam}
                             onClick={() => examPdfInputRef.current?.click()}
-                            className="whitespace-nowrap px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="mt-auto self-start whitespace-nowrap px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             {uploadingExamPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-                            <span>{uploadingExamPdf ? 'Uploading PDF…' : (examPdfKey ? 'Replace Private PDF' : 'Upload Question PDF')}</span>
+                            <span>{uploadingExamPdf ? 'Uploading…' : (examPdfKey ? 'Replace Question PDF' : 'Upload Question PDF')}</span>
                           </button>
                         </div>
-                        {examPdfKey ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px]">
-                            <div className="flex items-center gap-2 min-w-0 text-emerald-200">
-                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                              <span className="truncate font-semibold">{examPdfFilename || 'question-paper.pdf'}</span>
-                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-[9px] font-bold uppercase text-emerald-300 shrink-0">Stored privately in EXAM_FILES</span>
+
+                        {/* Ideal Answer Sheet PDF */}
+                        <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-3 flex flex-col">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                                <ClipboardCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                <span>Ideal Answer Sheet PDF ({examType === 'offline_omr' ? 'OMR Key' : 'Model Solution'})</span>
+                              </div>
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                {examType === 'offline_omr'
+                                  ? 'Private answer key used during automated OMR evaluation.'
+                                  : 'Private model solution / rubric used during written answer evaluation.'}
+                              </p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => { setExamPdfKey(''); setExamPdfFilename(''); }}
-                              className="text-slate-300 hover:text-red-300 text-[10px] font-semibold cursor-pointer shrink-0"
-                            >
-                              Remove
-                            </button>
                           </div>
-                        ) : examPdfUrl ? (
-                          <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
-                            Legacy external PDF link is currently attached. Upload a private PDF above to store it inside EXAM_FILES R2.
-                          </div>
-                        ) : (
-                          <div className="px-3 py-2 rounded-lg border border-dashed border-slate-700 text-[11px] text-slate-400">
-                            No question PDF uploaded yet (max 25 MB, .pdf only).
-                          </div>
-                        )}
+                          <input
+                            ref={examIdealInputRef}
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            className="hidden"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0] || null;
+                              void handleUploadExamPdf(picked, 'ideal_answer');
+                            }}
+                          />
+                          {examIdealKey ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-[11px]">
+                              <div className="flex items-center gap-2 min-w-0 text-emerald-200">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                                <span className="truncate font-semibold">{examIdealFilename || 'ideal-answer-sheet.pdf'}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => { setExamIdealKey(''); setExamIdealFilename(''); }}
+                                className="text-slate-300 hover:text-red-300 text-[10px] font-semibold cursor-pointer shrink-0"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="px-3 py-2 rounded-lg border border-dashed border-slate-700 text-[11px] text-slate-400">
+                              No ideal answer sheet uploaded yet (optional, max 25 MB, .pdf).
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            disabled={uploadingIdealPdf || savingExam}
+                            onClick={() => examIdealInputRef.current?.click()}
+                            className="mt-auto self-start whitespace-nowrap px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {uploadingIdealPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                            <span>{uploadingIdealPdf ? 'Uploading…' : (examIdealKey ? 'Replace Ideal Answer PDF' : 'Upload Ideal Answer PDF')}</span>
+                          </button>
+                        </div>
+
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-300 mb-1">
+                            {examType === 'offline_omr' ? 'Answer Key Notes / Instructions (optional)' : 'Marking Rubric / Step Marks (optional)'}
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={examRubric}
+                            onChange={(e) => setExamRubric(e.target.value)}
+                            placeholder={examType === 'offline_omr' ? 'e.g. 1:B, 2:A, 3:D...' : 'e.g. Award 2 marks for formula, 3 marks for calculation.'}
+                            className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                          />
+                        </div>
                       </div>
                     ) : (
                       <div className="space-y-3">
@@ -3524,8 +3928,8 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                         <div className="space-y-3">
                           {examQuestions.map((q, qIdx) => (
                             <div key={q.id || qIdx} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
-                              <div className="flex items-start justify-between gap-2">
-                                <span className="text-[11px] font-mono text-violet-300 pt-1">Q{qIdx + 1}</span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-mono text-violet-300">Q{qIdx + 1}</span>
                                 <input
                                   type="text"
                                   value={q.text}
@@ -3534,7 +3938,7 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     setExamQuestions((prev) => prev.map((item, i) => (i === qIdx ? { ...item, text: val } : item)));
                                   }}
                                   placeholder="Enter question text..."
-                                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
+                                  className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs focus:outline-none focus:border-violet-500"
                                 />
                                 <input
                                   type="number"
@@ -3545,8 +3949,24 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                                     const val = Number(e.target.value) || 1;
                                     setExamQuestions((prev) => prev.map((item, i) => (i === qIdx ? { ...item, marks: val } : item)));
                                   }}
-                                  title="Marks"
-                                  className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs text-center"
+                                  title="Question Marks"
+                                  aria-label="Marks"
+                                  className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs text-center tabular-nums"
+                                />
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="0.25"
+                                  value={q.negative === null || q.negative === undefined ? '' : q.negative}
+                                  onChange={(e) => {
+                                    const raw = e.target.value.trim();
+                                    const val = raw === '' ? null : Math.max(0, Number(raw) || 0);
+                                    setExamQuestions((prev) => prev.map((item, i) => (i === qIdx ? { ...item, negative: val } : item)));
+                                  }}
+                                  placeholder="Neg"
+                                  title="Per-question negative override (blank = default, 0 = none)"
+                                  aria-label="Negative override"
+                                  className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs text-center tabular-nums"
                                 />
                                 {examQuestions.length > 1 && (
                                   <button
@@ -3656,60 +4076,70 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {exams.map((group) => (
-                          <div
-                            key={group.id}
-                            className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="text-xs font-bold text-white truncate flex items-center gap-2">
-                                <span>{group.title}</span>
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                                  group.status === 'draft'
-                                    ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300'
-                                    : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
-                                }`}>
-                                  {group.status === 'draft' ? 'Draft' : 'Published'}
-                                </span>
+                        {exams.map((group) => {
+                          const eType = group.exam_type || (group.mode === 'offline' ? 'offline_cq' : 'online_mcq');
+                          const typeBadge = eType === 'offline_omr' ? 'Offline OMR' : (eType === 'offline_cq' ? 'Offline CQ' : 'Online MCQ');
+                          return (
+                            <div
+                              key={group.id}
+                              className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="text-xs font-bold text-white truncate flex flex-wrap items-center gap-2">
+                                  <span>{group.title}</span>
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                    group.status === 'draft'
+                                      ? 'bg-amber-500/15 border border-amber-500/35 text-amber-300'
+                                      : 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-300'
+                                  }`}>
+                                    {group.status === 'draft' ? 'Draft' : 'Published'}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+                                  <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
+                                    {typeBadge}
+                                  </span>
+                                  <span className="tabular-nums">{group.duration_mins} mins</span>
+                                  {group.mode === 'offline' && (
+                                    <span>· +{group.upload_grace_min ?? group.grace_mins ?? 10}m upload grace</span>
+                                  )}
+                                  {group.mode === 'offline' && group.pdf_key && (
+                                    <span className="text-emerald-300">· Question PDF</span>
+                                  )}
+                                  {group.mode === 'offline' && group.ideal_answer_key && (
+                                    <span className="text-sky-300">· Ideal Answer PDF</span>
+                                  )}
+                                  {group.negative_rule_label && group.negative_rule_label !== 'None' && (
+                                    <span className="text-rose-300">· Neg: {group.negative_rule_label}</span>
+                                  )}
+                                  {Number(group.pass_marks) > 0 && <span>· Pass: {group.pass_marks}</span>}
+                                  {eType === 'online_mcq' && <span>· {group.questions?.length || 0} Q</span>}
+                                  {group.subject_name && <span>· {group.subject_name}</span>}
+                                  {group.chapter && <span>· {group.chapter}</span>}
+                                </div>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                                <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold uppercase">
-                                  {group.mode}
-                                </span>
-                                <span>{group.duration_mins} mins</span>
-                                {group.mode === 'offline' && (
-                                  <span>· +{group.upload_grace_min ?? group.grace_mins ?? 10}m upload grace</span>
-                                )}
-                                {group.mode === 'offline' && group.pdf_key && (
-                                  <span className="text-emerald-300">· Private R2 PDF</span>
-                                )}
-                                {Number(group.pass_marks) > 0 && <span>· Pass: {group.pass_marks}</span>}
-                                {group.mode === 'mcq' && <span>· {group.questions?.length || 0} questions</span>}
-                                {group.subject_name && <span>· {group.subject_name}</span>}
-                                {group.chapter && <span>· {group.chapter}</span>}
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditExam(group)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingExamId === group.id}
+                                  onClick={() => void handleDeleteExam(group)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingExamId === group.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                                  <span>Delete</span>
+                                </button>
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => handleEditExam(group)}
-                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                              >
-                                <Pencil className="w-3 h-3" />
-                                <span>Edit</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={deletingExamId === group.id}
-                                onClick={() => void handleDeleteExam(group)}
-                                className="px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/25 text-[11px] font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                              >
-                                {deletingExamId === group.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                                <span>Delete</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

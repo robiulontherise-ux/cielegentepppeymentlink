@@ -7,10 +7,24 @@
 //   * the forwarded webhook is HMAC signed with the same secret billingworker uses.
 
 export const ALLOWED_SENDER_DOMAINS = Object.freeze(['rizon.com', 'redotpay.com']);
+export const DEFAULT_ADMIN_PAYMENT_TEST_EMAIL = 'robiulhasan314169254@gmail.com';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function normalizeEmail(value) {
   return typeof value === 'string' ? value.trim().toLowerCase().slice(0, 200) : '';
+}
+
+export function resolveAdminPaymentTestEmail(env = {}) {
+  const hasOverride = env && typeof env === 'object' && Object.prototype.hasOwnProperty.call(env, 'ADMIN_PAYMENT_TEST_EMAIL');
+  const raw = hasOverride ? String(env.ADMIN_PAYMENT_TEST_EMAIL ?? '').trim().toLowerCase() : DEFAULT_ADMIN_PAYMENT_TEST_EMAIL;
+  if (!raw || raw === 'none' || raw === 'off') return '';
+  return EMAIL_RE.test(raw) ? raw : '';
+}
+
+export function isAdminPaymentTestSender(value, env = {}) {
+  const email = normalizeEmail(value);
+  const allowed = resolveAdminPaymentTestEmail(env);
+  return Boolean(email && allowed && email === allowed);
 }
 
 export function domainOf(value) {
@@ -19,13 +33,15 @@ export function domainOf(value) {
   return email.split('@').pop() || '';
 }
 
-export function isAllowedSender(value) {
+export function isAllowedSender(value, env = {}) {
+  if (isAdminPaymentTestSender(value, env)) return true;
   const domain = domainOf(value);
   if (!domain) return false;
   return ALLOWED_SENDER_DOMAINS.some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`));
 }
 
-export function methodForSender(value) {
+export function methodForSender(value, env = {}) {
+  if (isAdminPaymentTestSender(value, env)) return 'rizon';
   const domain = domainOf(value);
   if (!domain) return '';
   if (domain === 'redotpay.com' || domain.endsWith('.redotpay.com')) return 'redotpay';

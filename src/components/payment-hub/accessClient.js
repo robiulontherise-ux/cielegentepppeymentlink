@@ -93,12 +93,34 @@ export const updateInfluencerCouponTerms = (payload) => accessRequest('/influenc
   body: payload,
 });
 
-// Global coupon-box ON/OFF (`platform:billing-settings`).
+// Global coupon toggles (`platform:billing-settings`).
 export const fetchBillingSettings = () => accessRequest('/billing-settings');
-export const updateBillingSettings = (showCouponBox) => accessRequest('/billing-settings', {
+export const updateBillingSettings = (patchOrBool) => accessRequest('/billing-settings', {
   method: 'PUT',
-  body: { show_coupon_box: showCouponBox },
+  body: typeof patchOrBool === 'object' && patchOrBool !== null
+    ? patchOrBool
+    : { show_coupon_box: patchOrBool },
 });
+// Standalone Admin Custom Text Coupons (NO QR codes, up to 100% off).
+export const fetchAdminCoupons = () => accessRequest('/admin-coupons');
+export const upsertAdminCoupon = (payload) => accessRequest('/admin-coupons', {
+  method: 'POST',
+  body: payload,
+});
+export const deleteAdminCoupon = (code) => accessRequest(
+  `/admin-coupons?code=${encodeURIComponent(String(code || '').trim().toUpperCase())}`,
+  { method: 'DELETE' },
+);
+// Free Grant (৳0 / lifetime) by brand or account.
+export const fetchFreeGrants = () => accessRequest('/free-grants');
+export const grantFreeAccess = (payload) => accessRequest('/free-grants', {
+  method: 'POST',
+  body: payload,
+});
+export const revokeFreeAccess = (targetType, targetId) => accessRequest(
+  `/free-grants?target_type=${encodeURIComponent(String(targetType || '').trim())}&target_id=${encodeURIComponent(String(targetId || '').trim())}`,
+  { method: 'DELETE' },
+);
 // Global Adaptive Streaming ON/OFF (`feature:edtech_stream_enabled`, default false).
 export const updateEdtechStreamFlag = (enabled) => accessRequest('/billing-settings', {
   method: 'PUT',

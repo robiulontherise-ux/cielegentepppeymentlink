@@ -180,9 +180,9 @@ export async function matchSmsPayment(kv, { senderPhone, amount, now = Date.now(
 
 // Email webhook lookup: the unique amount lock points at the one live Rizon / RedotPay
 // session. The domain check is repeated here even though the Email Worker already did it.
-export async function matchEmailPayment(kv, { method, from, amount, now = Date.now() } = {}) {
+export async function matchEmailPayment(kv, { method, from, amount, now = Date.now(), env = {} } = {}) {
   const session = await findPaymentSessionByAmount(kv, method, amount);
   if (!session) return { matched: false, reason: 'no_active_session', session: null };
-  const result = matchEmailToSession(session, { from, amount, now });
+  const result = matchEmailToSession(session, { from, amount, now, env });
   return { ...result, session };
 }

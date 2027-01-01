@@ -66,7 +66,15 @@ import { withSecretCompat } from '../../shared/secretCompat.js';
 import { normalizeAlertEmail, resolveAlertTarget, sendTelegramAlert } from '../../shared/alertTarget.js';
 import { couponRedeemText, couponValidateText, signCouponRequest } from '../../shared/couponSignature.js';
 import { PAY_METHODS_KV_KEY, normalizePayMethods, publicPayMethods } from '../../shared/payMethods.js';
-import { readBillingSettings, readCouponMirror, validateMirrorCoupon } from '../../shared/influencerCoupons.js';
+import {
+  incrementAdminCouponUsage,
+  readAdminCoupon,
+  readBillingSettings,
+  readCouponMirror,
+  readFreeGrantFor,
+  validateAdminCoupon,
+  validateMirrorCoupon,
+} from '../../shared/influencerCoupons.js';
 import { signedAiHeaders } from '../../shared/aiSignature.js';
 // Platform billing activation receipt: ALWAYS ON, sent through `billing-notify-queue`
 // (DLQ `notify-dlq`) so a slow mail API can never block or undo a verified payment.
@@ -207,11 +215,44 @@ async function postAccessWorker(env, path, payload) {
 
 async function validateCoupon(env, { code, clientId, amount, currency }) {
   const normalized = String(code || '').trim().toUpperCase();
-  // Global ON/OFF (`platform:billing-settings`). OFF rejects every coupon, even one that
-  // is still active in Neon — the Billing page also hides the input box.
   const { settings } = await readBillingSettings(env);
-  if (!settings.show_coupon_box) {
-    return { ok: false, valid: false, error: 'coupon_box_disabled', source: 'settings', data: {} };
+
+  // 1. Standalone Admin Custom Text Coupons (NO QR codes, up to 100% off).
+  const adminCoupon = await readAdminCoupon(env, normalized);
+  if (adminCoupon) {
+    if (!settings.show_admin_coupons) {
+      return { ok: false, valid: false, error: 'admin_coupons_disabled', source: 'settings', data: {} };
+    }
+    const local = validateAdminCoupon(adminCoupon, { amount });
+    if (!local.valid) {
+      return { ok: false, valid: false, error: local.error, source: 'kv_admin', data: { coupon: local.coupon } };
+    }
+    return {
+      ok: true,
+      valid: true,
+      error: '',
+      source: 'kv_admin',
+      data: {
+        ok: true,
+        valid: true,
+        kind: 'admin',
+        code: local.coupon.code,
+        discount_pct: local.coupon.discount_pct,
+        commission_pct: 0,
+        discount_amount: local.discount_amount,
+        payable_amount: local.payable_amount,
+        duration_type: local.coupon.duration_type,
+        duration_months: local.coupon.duration_months,
+        max_uses: local.coupon.max_uses,
+        used_count: local.coupon.used_count,
+        remaining_uses: local.remaining_uses,
+      },
+    };
+  }
+
+  // 2. Influencer Coupons (gated by show_influencer_coupons).
+  if (!settings.show_influencer_coupons) {
+    return { ok: false, valid: false, error: 'influencer_coupons_disabled', source: 'settings', data: {} };
   }
   // Hot path: ONE KV read of the `coupon:{CODE}` mirror (< 5 ms), no Neon round-trip.
   const mirror = await readCouponMirror(env, normalized);
@@ -228,11 +269,14 @@ async function validateCoupon(env, { code, clientId, amount, currency }) {
       data: {
         ok: true,
         valid: true,
+        kind: 'influencer',
         code: local.coupon.code,
         discount_pct: local.coupon.discount_pct,
         commission_pct: local.coupon.commission_pct,
         discount_amount: local.discount_amount,
         payable_amount: local.payable_amount,
+        duration_type: '1_month',
+        duration_months: 1,
         max_uses: local.coupon.max_uses,
         used_count: local.coupon.used_count,
         remaining_uses: local.remaining_uses,
@@ -256,15 +300,17 @@ async function validateCoupon(env, { code, clientId, amount, currency }) {
     valid: result.ok && result.data?.valid === true,
     error: result.data?.error || result.error || 'coupon_invalid',
     source: 'fallback',
-    data: result.data || {},
+    data: { ...(result.data || {}), kind: 'influencer', duration_type: '1_month', duration_months: 1 },
   };
 }
 
-// Idempotent on the accessmaintainworker side (unique invoice_no): a retried
-// payment callback never double-counts the used quota or the commission.
+// Idempotent on both admin KV marker and accessmaintainworker (unique invoice_no).
 async function redeemCoupon(env, invoice, buyerEmail = '') {
   const coupon = invoice?.meta?.coupon;
   if (!coupon?.code) return null;
+  if (coupon.kind === 'admin') {
+    return incrementAdminCouponUsage(env, coupon.code, invoice.invoice_no || '');
+  }
   const secret = env?.HMAC_SECRET;
   if (!secret) return { ok: false, error: 'hmac_secret_not_configured' };
   const payload = {
@@ -326,8 +372,10 @@ async function handlePricing(request, env) {
     services: pricing.services.filter((service) => service.visible !== false),
     combos: Array.isArray(raw?.combos) ? raw.combos : [],
     topup,
-    // Global coupon-box ON/OFF (`platform:billing-settings`). OFF hides the coupon input.
-    show_coupon_box: billing.settings.show_coupon_box,
+    // Separate coupon toggles (`platform:billing-settings`), with legacy show_coupon_box fallback.
+    show_influencer_coupons: billing.settings.show_influencer_coupons,
+    show_admin_coupons: billing.settings.show_admin_coupons,
+    show_coupon_box: billing.settings.show_influencer_coupons || billing.settings.show_admin_coupons,
     // Global Adaptive Streaming ON/OFF (`feature:edtech_stream_enabled`, default false).
     edtech_stream_enabled: edtechStreamEnabled,
     pricing_signature: pricingSignature,
@@ -426,13 +474,21 @@ async function handleCreateInvoice(request, env) {
     );
   }
 
-  // Influencer coupon (10% default, admin-configured): validated server-side by
-  // accessmaintainworker through a service binding. The browser never supplies
-  // the discount or the total.
+  // Free Grant (৳0 / lifetime) check takes precedence before coupons.
+  const brandCode = String(body.value.brand_unique_code || body.value.brand || '').trim();
+  const freeGrant = await readFreeGrantFor(env, {
+    clientId: session.clientId,
+    brandCode,
+    email: session.payload?.sub || session.payload?.email || '',
+  });
   const couponCode = String(body.value.coupon_code || body.value.coupon || '').trim();
   let coupon = null;
   let amount = totals.total;
-  if (couponCode) {
+  const meta = brandCode ? { brand_unique_code: brandCode } : {};
+  if (freeGrant) {
+    amount = 0;
+    meta.free_grant = freeGrant;
+  } else if (couponCode) {
     const validation = await validateCoupon(env, {
       code: couponCode,
       clientId: session.clientId,
@@ -443,15 +499,19 @@ async function handleCreateInvoice(request, env) {
       return jsonError(400, validation.error || 'coupon_invalid', 'This coupon cannot be used for this invoice.');
     }
     coupon = {
+      kind: validation.data.kind || 'influencer',
       code: validation.data.code,
       discount_pct: validation.data.discount_pct,
-      commission_pct: validation.data.commission_pct,
+      commission_pct: validation.data.commission_pct || 0,
       discount_amount: roundMoney(validation.data.discount_amount),
       gross_amount: totals.total,
       net_paid_amount: roundMoney(validation.data.payable_amount),
+      duration_type: validation.data.duration_type || '1_month',
+      duration_months: validation.data.duration_months ?? 1,
       remaining_uses: validation.data.remaining_uses,
     };
     amount = roundMoney(validation.data.payable_amount);
+    meta.coupon = coupon;
   }
 
   const invoice = buildPendingInvoice({
@@ -460,7 +520,7 @@ async function handleCreateInvoice(request, env) {
     items: totals.items,
     amount,
     currency: totals.currency,
-    meta: coupon ? { coupon } : {},
+    meta,
   });
   const created = await stub.createInvoice(invoice);
   if (!created.ok) return jsonError(503, created.error, 'The invoice could not be stored.');
@@ -544,15 +604,96 @@ async function handleInvoicePage(request, env, invoiceNo) {
     return htmlResponse(errorPage('Invalid link', 'This invoice link signature is not valid.'), 403);
   }
   const { sig, ts } = signedQuery(request);
-  const payMethods = publicPayMethods(await readPayMethods(env)).filter((entry) => entry.enabled === true);
+  const [payMethodsRaw, billingSettings] = await Promise.all([
+    readPayMethods(env),
+    readBillingSettings(env),
+  ]);
+  const payMethods = publicPayMethods(payMethodsRaw).filter((entry) => entry.enabled === true);
+  const showCouponBox = Boolean(
+    billingSettings.settings.show_influencer_coupons || billingSettings.settings.show_admin_coupons,
+  );
   return htmlResponse(invoicePage({
     invoice: resolved.invoice,
     payMethods,
+    showCouponBox,
+    applyCouponUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/apply-coupon?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     payUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/pay?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     cancelUrl: `/api/invoices/${encodeURIComponent(invoiceNo)}/cancel?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
     sig,
     ts,
   }));
+}
+
+async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
+  const resolved = await resolveInvoice(env, invoiceNo);
+  if (resolved.error) return resolved.error;
+  const { invoice, clientId } = resolved;
+  const token = extractToken(request);
+  let authorised = false;
+  if (token) {
+    const payload = await verifyJwt(token, env?.JWT_Secret);
+    authorised = Boolean(payload) && clientIdFromPayload(payload) === clientId;
+  }
+  if (!authorised) authorised = await verifyInvoiceSignature(request, env, invoice);
+  if (!authorised) return jsonError(403, 'invalid_signature', 'This invoice link signature is not valid.');
+  if (invoice.status === 'paid') return jsonError(409, 'already_paid', 'A paid invoice cannot be changed.');
+  if (invoice.status !== 'pending') return jsonError(409, 'invoice_closed', 'This invoice is closed.');
+  const deadline = Date.parse(invoice.expires_at || '');
+  if (Number.isFinite(deadline) && deadline <= Date.now()) {
+    return jsonError(409, 'invoice_expired', 'This invoice has expired.');
+  }
+  const body = await readJsonBody(request);
+  if (!body.ok) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const code = String(body.value.coupon_code || body.value.coupon || '').trim();
+  if (!code) return jsonError(400, 'invalid_code', 'Enter a text coupon code.');
+
+  const grossAmount = roundMoney(invoice?.meta?.coupon?.gross_amount ?? invoice.amount);
+  const validation = await validateCoupon(env, {
+    code,
+    clientId,
+    amount: grossAmount,
+    currency: invoice.currency,
+  });
+  if (!validation.valid) {
+    return jsonError(400, validation.error || 'coupon_invalid', 'This coupon cannot be applied to this invoice.');
+  }
+  const coupon = {
+    kind: validation.data.kind || 'influencer',
+    code: validation.data.code,
+    discount_pct: validation.data.discount_pct,
+    commission_pct: validation.data.commission_pct || 0,
+    discount_amount: roundMoney(validation.data.discount_amount),
+    gross_amount: grossAmount,
+    net_paid_amount: roundMoney(validation.data.payable_amount),
+    duration_type: validation.data.duration_type || '1_month',
+    duration_months: validation.data.duration_months ?? 1,
+    remaining_uses: validation.data.remaining_uses,
+  };
+  const nextAmount = roundMoney(validation.data.payable_amount);
+  const stub = billingStub(env, clientId);
+  const updated = await stub.updateInvoice({
+    invoice_no: invoiceNo,
+    patch: { amount: nextAmount, meta: { coupon } },
+  });
+  if (!updated.ok) return jsonError(400, updated.error, 'Could not apply coupon to this invoice.');
+  await rememberInvoice(env, updated.invoice);
+  const ts = currentTimestamp();
+  const sig = await signBillingLink({
+    clientId,
+    invoiceNo,
+    amount: updated.invoice.amount,
+    ts,
+  }, env.HMAC_SECRET);
+  return jsonResponse({
+    ok: true,
+    invoice: updated.invoice,
+    coupon,
+    sig,
+    ts,
+    invoice_url: `/invoice/${encodeURIComponent(invoiceNo)}?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+    pay_url: `/api/invoices/${encodeURIComponent(invoiceNo)}/pay?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+    cancel_url: `/api/invoices/${encodeURIComponent(invoiceNo)}/cancel?sig=${encodeURIComponent(sig)}&ts=${encodeURIComponent(ts)}`,
+  });
 }
 
 // GET /api/pay-methods — public QR image + address configuration for the invoice page.
@@ -621,7 +762,13 @@ async function handlePayInvoice(request, env, invoiceNo) {
     );
   }
 
-  const paid = await stub.markPaid({ invoice_no: invoiceNo });
+  const freeGrant = !invoice?.meta?.free_grant?.active && Number(invoice.amount) > 0
+    ? await readFreeGrantFor(env, { clientId, brandCode: invoice?.meta?.brand_unique_code || '' })
+    : null;
+  const paidPatch = freeGrant
+    ? { amount: 0, meta: { ...(invoice.meta || {}), free_grant: freeGrant } }
+    : {};
+  const paid = await stub.markPaid({ invoice_no: invoiceNo, patch: paidPatch });
   if (!paid.ok) return jsonError(400, paid.error, 'The payment could not be confirmed.');
 
   // EdTech top-up invoices credit the quota wallet through the Middle Worker.
@@ -990,7 +1137,7 @@ async function handleEmailWebhook(request, env) {
   const ts = String(body.value.ts || '');
   const signature = String(body.value.signature || body.value.sig || '').trim().toLowerCase();
   if (!EMAIL_METHODS.includes(method)) return jsonError(400, 'invalid_method', 'Use rizon or redotpay.');
-  if (!isAllowedEmailSender(from)) {
+  if (!isAllowedEmailSender(from, env)) {
     return jsonError(403, 'sender_domain_blocked', 'Only rizon.com / *.rizon.com and redotpay.com / *.redotpay.com senders are accepted.');
   }
   if (!freshWebhookTimestamp(ts)) return jsonError(401, 'expired_signature', 'The email webhook signature has expired.');
@@ -1005,7 +1152,7 @@ async function handleEmailWebhook(request, env) {
     }
   }
 
-  const match = await matchEmailPayment(kv, { method, from, amount });
+  const match = await matchEmailPayment(kv, { method, from, amount, env });
   if (!match.matched) {
     return jsonResponse({ ok: true, matched: false, reason: match.reason, from });
   }
@@ -1234,12 +1381,16 @@ export async function handleRequest(request, env = {}) {
   } else if (method === 'POST' && path === '/internal/services/expire') {
     response = await handleInternalExpire(request, env);
   } else {
-    const invoiceMatch = path.match(/^\/api\/invoices\/([^/]+)\/(cancel|pay)$/);
+    const invoiceMatch = path.match(/^\/api\/invoices\/([^/]+)\/(cancel|pay|apply-coupon)$/);
     if (invoiceMatch && method === 'POST') {
       const invoiceNo = decodeURIComponent(invoiceMatch[1]);
-      response = invoiceMatch[2] === 'cancel'
-        ? await handleCancelInvoice(request, env, invoiceNo)
-        : await handlePayInvoice(request, env, invoiceNo);
+      if (invoiceMatch[2] === 'cancel') {
+        response = await handleCancelInvoice(request, env, invoiceNo);
+      } else if (invoiceMatch[2] === 'apply-coupon') {
+        response = await handleApplyInvoiceCoupon(request, env, invoiceNo);
+      } else {
+        response = await handlePayInvoice(request, env, invoiceNo);
+      }
     } else if (path.startsWith('/invoice/') && method === 'GET') {
       response = await handleInvoicePage(request, env, decodeURIComponent(path.slice('/invoice/'.length)));
     } else {

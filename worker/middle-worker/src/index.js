@@ -137,6 +137,8 @@ import { withSecretCompat } from '../../shared/secretCompat.js';
 import {
   applyExamReportReview,
   buildAnalytics,
+  buildAnswerSheetJson,
+  buildCourseLeaderboard,
   buildExamEvalJob,
   buildRanking,
   canAccessOfflineExamPdf,
@@ -144,12 +146,17 @@ import {
   examQueueFor,
   examReportIndexKey,
   examReportKey,
+  examTypeLabel,
   finalExamMark,
   findExamGroup,
   gradeMcq,
+  isExamFieldReleased,
   isMcqExam,
   normalizeCourseExams,
   normalizeExamReport,
+  normalizeExamType,
+  sanitizeLeaderboardForStudent,
+  sanitizeMcqGradeForRelease,
   teacherScopeLookupKeys,
 } from './exam.js';
 import { readExamResults, upsertExamResult } from './exam-results.js';
@@ -7237,26 +7244,31 @@ export async function handleAdminUploadExamPdf(request, env) {
   if (!courseId) {
     return json({ ok: false, message: 'A valid course_id is required.' }, 400, request, env);
   }
+  const rawDocType = String(form.get('doc_type') || 'question').trim().toLowerCase();
+  const docType = rawDocType === 'ideal_answer' || rawDocType === 'answer_sheet' ? 'ideal_answer' : 'question';
+  const examType = normalizeExamType(String(form.get('exam_type') || 'offline_cq'), 'offline');
   const file = form.get('file');
   if (!file || typeof file.arrayBuffer !== 'function') {
-    return json({ ok: false, message: 'Choose a question paper PDF file to upload.' }, 400, request, env);
+    return json({ ok: false, message: docType === 'ideal_answer' ? 'Choose an ideal answer sheet PDF file to upload.' : 'Choose a question paper PDF file to upload.' }, 400, request, env);
   }
-  const fileName = String(file.name || 'question-paper.pdf').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  const defaultName = docType === 'ideal_answer' ? 'ideal-answer-sheet.pdf' : 'question-paper.pdf';
+  const fileName = String(file.name || defaultName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
   const declaredType = String(file.type || '').toLowerCase();
   if (declaredType && declaredType !== 'application/pdf' && !fileName.toLowerCase().endsWith('.pdf')) {
-    return json({ ok: false, message: 'Only PDF files (.pdf) are allowed for question papers.' }, 415, request, env);
+    return json({ ok: false, message: 'Only PDF files (.pdf) are allowed.' }, 415, request, env);
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (!bytes.length) return json({ ok: false, message: 'Uploaded PDF file is empty.' }, 400, request, env);
   if (bytes.length > EXAM_PDF_MAX_BYTES) {
-    return json({ ok: false, message: 'Question PDF must be 25 MB or smaller.' }, 413, request, env);
+    return json({ ok: false, message: 'PDF file must be 25 MB or smaller.' }, 413, request, env);
   }
   // Check PDF magic header (%PDF-) to reject spoofed non-PDF files.
   const isPdfMagic = bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
   if (!isPdfMagic) {
     return json({ ok: false, message: 'The uploaded file is not a valid PDF document.' }, 415, request, env);
   }
-  const pdfKey = `${check.brandCode}/${courseId}/exams/${rawExamId}/question-${Date.now()}.pdf`;
+  const prefix = docType === 'ideal_answer' ? 'ideal-answer' : 'question';
+  const pdfKey = `${check.brandCode}/${courseId}/exams/${rawExamId}/${prefix}-${Date.now()}.pdf`;
   try {
     await env.EXAM_FILES.put(pdfKey, bytes, {
       httpMetadata: { contentType: 'application/pdf' },
@@ -7264,6 +7276,8 @@ export async function handleAdminUploadExamPdf(request, env) {
         brand_code: check.brandCode,
         course_id: courseId,
         exam_id: rawExamId,
+        doc_type: docType,
+        exam_type: examType,
         original_name: fileName,
         uploaded_by: String(check.auth?.email || ''),
         uploaded_at: new Date().toISOString(),
@@ -7274,7 +7288,10 @@ export async function handleAdminUploadExamPdf(request, env) {
   }
   return json({
     ok: true,
-    pdf_key: pdfKey,
+    doc_type: docType,
+    exam_type: examType,
+    pdf_key: docType === 'question' ? pdfKey : '',
+    ideal_answer_key: docType === 'ideal_answer' ? pdfKey : '',
     filename: fileName,
     size_bytes: bytes.length,
     storage: 'EXAM_FILES',
@@ -7437,6 +7454,7 @@ export async function handleExamStart(request, env) {
     student_name: String(access.auth.name || access.auth.email || ''),
     student_email: studentId,
     mode: exam.mode,
+    exam_type: exam.exam_type,
     duration_mins: exam.duration_mins,
     grace_mins: exam.grace_mins,
     upload_grace_min: exam.upload_grace_min,
@@ -7450,11 +7468,21 @@ export async function handleExamStart(request, env) {
       id: exam.id,
       title: exam.title,
       mode: exam.mode,
+      exam_type: exam.exam_type,
+      exam_type_label: exam.exam_type_label,
       duration_mins: exam.duration_mins,
       grace_mins: exam.grace_mins,
       upload_grace_min: exam.upload_grace_min,
+      negative_enabled: exam.negative_enabled,
+      negative_rule: exam.negative_rule,
+      negative_rule_label: exam.negative_rule_label,
+      negative_mark: exam.negative_mark,
+      negative_wrong_count: exam.negative_wrong_count,
+      negative_penalty_marks: exam.negative_penalty_marks,
+      pass_marks: exam.pass_marks,
+      max_marks: exam.max_marks,
       has_pdf: Boolean(exam.pdf_key || exam.pdf_url),
-      questions: isMcqExam(exam) ? exam.questions.map(({ correct_index, ...rest }) => rest) : [],
+      questions: isMcqExam(exam) ? exam.questions.map(({ correct_index, explanation, ...rest }) => rest) : [],
     },
     student_email: studentId,
     official: started.official,
@@ -7487,16 +7515,56 @@ export async function handleExamSubmit(request, env) {
       answers: Array.isArray(body.answers) ? body.answers : [],
       questions: exam.questions,
       negative_mark: exam.negative_mark,
+      negative_enabled: exam.negative_enabled,
+      negative_rule: exam.negative_rule,
+      negative_wrong_count: exam.negative_wrong_count,
+      negative_penalty_marks: exam.negative_penalty_marks,
+      pass_marks: exam.pass_marks,
+      exam_type: exam.exam_type,
     });
     if (!result.ok) return json({ message: result.error }, 400, request, env);
     await upsertExamResult(env, {
       brand: access.brandCode, courseId, examId,
-      attempt: { ...result.attempt, subject_id: exam.subject_id },
+      attempt: {
+        ...result.attempt,
+        subject_id: exam.subject_id,
+        exam_type: exam.exam_type,
+        pass_marks: exam.pass_marks,
+      },
     });
-    return json({ ok: true, mode: 'mcq', grade: result.grade, attempt: result.attempt }, 200, request, env);
+    const answersReleased = access.admin === true || isExamFieldReleased(exam.release_answers, {
+      liveWindowEnd: exam.live_window_end,
+      manualReleased: exam.answers_released_manual === true,
+    });
+    const scoresReleased = access.admin === true || isExamFieldReleased(exam.release_scores, {
+      liveWindowEnd: exam.live_window_end,
+      manualReleased: exam.scores_released_manual === true,
+    });
+    const courseDoc = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+    const view = sanitizeMcqGradeForRelease(result.grade, result.attempt, { answersReleased, scoresReleased });
+    const answerSheet = buildAnswerSheetJson({
+      exam,
+      courseTitle: courseDoc?.title || courseId,
+      subjectTitle: exam.subject_name || '',
+      attempt: view.attempt,
+      grade: view.grade,
+      studentName: String(access.auth.name || ''),
+      answersReleased,
+      scoresReleased,
+    });
+    return json({
+      ok: true,
+      mode: 'mcq',
+      exam_type: exam.exam_type,
+      grade: view.grade,
+      attempt: view.attempt,
+      answer_sheet: answerSheet,
+      answers_released: view.answers_released,
+      scores_released: view.scores_released,
+    }, 200, request, env);
   }
 
-  // Offline PDF + OMR / written: store the private images, then queue the Vision eval.
+  // Offline PDF + OMR / CQ written: store the private images, then queue the Vision eval.
   const images = Array.isArray(body.image_base64) ? body.image_base64 : [];
   const imageKeys = [];
   if (env?.EXAM_FILES && typeof env.EXAM_FILES.put === 'function') {
@@ -7507,8 +7575,13 @@ export async function handleExamSubmit(request, env) {
       try {
         await env.EXAM_FILES.put(key, parsed.bytes, { httpMetadata: { contentType: parsed.contentType } });
         imageKeys.push(key);
-      } catch {
-        // A failed upload is reported, never silently graded.
+      } catch (err) {
+        return json({
+          ok: false,
+          error: 'upload_failed',
+          failed_file: i + 1,
+          message: `Failed to store answer image file #${i + 1}. Please try submitting again.`,
+        }, 502, request, env);
       }
     }
   }
@@ -7518,14 +7591,23 @@ export async function handleExamSubmit(request, env) {
     brand: access.brandCode,
     courseId,
     examId,
+    subjectId: exam.subject_id,
+    examType: exam.exam_type,
+    official: Boolean(queued.attempt?.official),
     studentId,
     submissionId: queued.attempt_id,
     imageKeys,
-    maxMarks: Number(body.max_marks) || exam.questions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0) || 0,
+    idealAnswerKey: exam.ideal_answer_key || '',
+    maxMarks: Number(body.max_marks) || Number(exam.max_marks) || exam.questions.reduce((sum, q) => sum + (Number(q.marks) || 0), 0) || 0,
     rubric: exam.rubric,
     examTitle: exam.title,
     questionPdfUrl: exam.pdf_url,
     attempt: queued.attempt?.attempt || 1,
+    negativeEnabled: exam.negative_enabled,
+    negativeRule: exam.negative_rule,
+    negativeMark: exam.negative_mark,
+    negativeWrongCount: exam.negative_wrong_count,
+    negativePenaltyMarks: exam.negative_penalty_marks,
   });
   const examQueue = examQueueFor(env, job);
   const queuedForEval = Boolean(examQueue && typeof examQueue.send === 'function');
@@ -7534,11 +7616,17 @@ export async function handleExamSubmit(request, env) {
   }
   await upsertExamResult(env, {
     brand: access.brandCode, courseId, examId,
-    attempt: { ...queued.attempt, subject_id: exam.subject_id },
+    attempt: {
+      ...queued.attempt,
+      subject_id: exam.subject_id,
+      exam_type: exam.exam_type,
+      pass_marks: exam.pass_marks,
+    },
   });
   return json({
     ok: true,
     mode: 'offline',
+    exam_type: exam.exam_type,
     status: 'queued',
     ai_eval_queued: queuedForEval,
     attempt_id: queued.attempt_id,
@@ -7567,18 +7655,57 @@ export async function handleExamResult(request, env, url) {
   const reports = allReports
     .filter((entry) => entry.exam_id === examId && entry.student_id === studentId)
     .map((entry) => ({ ...entry, final_mark: finalExamMark(entry) }));
-  const resultStatus = evaluatePassStatus(current, exam);
+
+  const answersReleased = access.admin === true || !exam || isExamFieldReleased(exam.release_answers, {
+    liveWindowEnd: exam.live_window_end,
+    manualReleased: exam.answers_released_manual === true,
+  });
+  const scoresReleased = access.admin === true || !exam || isExamFieldReleased(exam.release_scores, {
+    liveWindowEnd: exam.live_window_end,
+    manualReleased: exam.scores_released_manual === true,
+  });
+  const courseDoc = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+  const sanitized = current
+    ? sanitizeMcqGradeForRelease(current, current, { answersReleased, scoresReleased }).attempt
+    : null;
+  const answerSheet = current && exam
+    ? buildAnswerSheetJson({
+      exam,
+      courseTitle: courseDoc?.title || courseId,
+      subjectTitle: exam.subject_name || '',
+      attempt: sanitized,
+      grade: sanitized,
+      studentName: String(access.auth.name || ''),
+      answersReleased,
+      scoresReleased,
+    })
+    : null;
+  const resultStatus = scoresReleased ? evaluatePassStatus(current, exam) : 'pending';
   return json({
     ok: true,
-    attempt: current,
+    attempt: sanitized,
+    answer_sheet: answerSheet,
+    answers_released: answersReleased,
+    scores_released: scoresReleased,
+    exam_type: exam?.exam_type || 'online_mcq',
+    exam_type_label: exam?.exam_type_label || examTypeLabel('online_mcq'),
+    negative_rule_label: exam?.negative_rule_label || 'None',
     pass_marks: Number(exam?.pass_marks) || 0,
     result_status: resultStatus,
-    attempts: attempts.map((row) => ({ attempt_id: row.attempt_id, attempt: row.attempt, official: row.official, status: row.status, total_marks: row.total_marks, max_marks: row.max_marks, submitted_at: row.submitted_at })),
+    attempts: attempts.map((row) => ({
+      attempt_id: row.attempt_id,
+      attempt: row.attempt,
+      official: row.official,
+      status: scoresReleased ? row.status : 'pending',
+      total_marks: scoresReleased ? row.total_marks : null,
+      max_marks: row.max_marks,
+      submitted_at: row.submitted_at,
+    })),
     reports,
   }, 200, request, env);
 }
 
-// GET /api/nc/v1/account/results -> signed-in student's score, pass_marks & status per exam.
+// GET /api/nc/v1/account/results -> signed-in student's score, pass_marks, negative deductions, & course/subject filter list.
 export async function handleAccountResults(request, env) {
   const auth = await authenticateUser(request, env);
   if (!auth) return json({ message: 'Authentication required.' }, 401, request, env);
@@ -7591,6 +7718,7 @@ export async function handleAccountResults(request, env) {
   const isOwner = ownerEmail !== '' && ownerEmail === studentId;
   const ids = await readBrandKv(env, courseKeys.index(brandCode), []);
   const results = [];
+  const courses = [];
   for (const rawId of (Array.isArray(ids) ? ids : []).slice(0, 100)) {
     const courseId = normalizeCourseId(rawId);
     if (!courseId) continue;
@@ -7603,28 +7731,66 @@ export async function handleAccountResults(request, env) {
       if (!kvGrant || kvGrant.status !== 'active') continue;
     }
     const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(brandCode, courseId), null));
+    const subjectMap = new Map();
+    for (const s of (Array.isArray(course.subjects) ? course.subjects : [])) {
+      if (s && s.id) subjectMap.set(String(s.id), String(s.name || s.id));
+    }
     for (const exam of doc.groups) {
       if (!isOwner && exam.status === 'draft') continue;
+      if (exam.subject_id && !subjectMap.has(exam.subject_id)) {
+        subjectMap.set(exam.subject_id, exam.subject_name || exam.subject_id);
+      }
       const storedRows = await readExamResults(env, { brand: brandCode, courseId, examId: exam.id }).catch(() => []);
       const mine = (Array.isArray(storedRows) ? storedRows : [])
         .filter((row) => String(row?.student_id || '').toLowerCase() === studentId)
         .sort((a, b) => String(b?.submitted_at || '').localeCompare(String(a?.submitted_at || '')));
       const latest = mine[0] || null;
+      const answersReleased = isOwner || isExamFieldReleased(exam.release_answers, {
+        liveWindowEnd: exam.live_window_end,
+        manualReleased: exam.answers_released_manual === true,
+      });
+      const scoresReleased = isOwner || isExamFieldReleased(exam.release_scores, {
+        liveWindowEnd: exam.live_window_end,
+        manualReleased: exam.scores_released_manual === true,
+      });
+      const rawScore = latest ? Number(latest.total_marks) || 0 : null;
+      const maxMarks = latest ? (Number(latest.max_marks) || Number(exam.max_marks) || 0) : (Number(exam.max_marks) || null);
+      const percentage = latest && scoresReleased && maxMarks > 0
+        ? Math.round((Math.max(rawScore, 0) / maxMarks) * 100)
+        : null;
       results.push({
         course_id: courseId,
         course_title: course.title || courseId,
+        subject_id: exam.subject_id || '',
+        subject_name: exam.subject_name || subjectMap.get(exam.subject_id) || '',
         exam_id: exam.id,
         exam_title: exam.title,
         mode: exam.mode,
+        exam_type: exam.exam_type,
+        exam_type_label: exam.exam_type_label,
         pass_marks: Number(exam.pass_marks) || 0,
-        score: latest ? Number(latest.total_marks) || 0 : null,
-        max_marks: latest ? Number(latest.max_marks) || 0 : null,
-        result_status: evaluatePassStatus(latest, exam),
+        score: latest && scoresReleased ? rawScore : null,
+        max_marks: maxMarks,
+        percentage,
+        correct_count: latest && scoresReleased ? (Number(latest.correct_count) || 0) : null,
+        wrong_count: latest && scoresReleased ? (Number(latest.wrong_count) || 0) : null,
+        skipped_count: latest ? (Number(latest.skipped_count) || 0) : null,
+        negative_deducted: latest && scoresReleased ? Math.abs(Number(latest.negative_deducted) || 0) : null,
+        negative_rule_label: exam.negative_rule_label || latest?.negative_rule_label || 'None',
+        result_status: latest ? (scoresReleased ? evaluatePassStatus(latest, exam) : 'pending') : 'not_attempted',
+        answers_released: answersReleased,
+        scores_released: scoresReleased,
+        has_answer_sheet: Boolean(latest),
         submitted_at: latest?.submitted_at || '',
       });
     }
+    courses.push({
+      course_id: courseId,
+      title: course.title || courseId,
+      subjects: [...subjectMap.entries()].map(([id, name]) => ({ id, name })),
+    });
   }
-  return json({ ok: true, results }, 200, request, env);
+  return json({ ok: true, results, courses }, 200, request, env);
 }
 
 // ---------- Student AI Exam "Report" (Prompt 6) ----------
@@ -7763,19 +7929,56 @@ export async function handleAdminExamReportReview(request, env) {
   return json({ ok: true, report: { ...next, final_mark: finalExamMark(next) } }, 200, request, env);
 }
 
-// GET /api/nc/v1/exams/leaderboard?course_id=&exam_id= -> Topper / Leaderboard (official only).
+// GET /api/nc/v1/exams/leaderboard?course_id=&mode=exam|course|subject&exam_id=&subject_id=
+// Returns privacy-safe ranked rows (NEVER leaks other students' emails, phones, or private IDs).
 export async function handleExamLeaderboard(request, env, url) {
   const courseId = normalizeCourseId(url.searchParams.get('course_id') || '');
   const examId = String(url.searchParams.get('exam_id') || '').trim();
-  if (!courseId || !examId) return json({ message: 'course_id and exam_id are required.' }, 400, request, env);
+  const subjectId = String(url.searchParams.get('subject_id') || '').trim();
+  const rawMode = String(url.searchParams.get('mode') || '').trim().toLowerCase();
+  const mode = rawMode === 'subject' || rawMode === 'course' || rawMode === 'exam'
+    ? rawMode
+    : (examId ? 'exam' : (subjectId ? 'subject' : 'course'));
+  if (!courseId) return json({ message: 'course_id is required.' }, 400, request, env);
+  if (mode === 'exam' && !examId) return json({ message: 'exam_id is required for exam leaderboard.' }, 400, request, env);
   const access = await requireCourseAccess(request, env, courseId);
   if (access.error) return access.error;
-  const rows = await readExamResults(env, { brand: access.brandCode, courseId, examId });
-  const ranking = buildRanking(rows, { limit: 200 });
-  return json({ ok: true, course_id: courseId, exam_id: examId, ...ranking }, 200, request, env);
+  const viewerId = String(access.auth?.email || '').trim().toLowerCase();
+
+  if (mode === 'exam') {
+    const rows = await readExamResults(env, { brand: access.brandCode, courseId, examId });
+    const rawRanking = buildRanking(rows, { limit: 200 });
+    const safeRanking = sanitizeLeaderboardForStudent(rawRanking, viewerId);
+    return json({ ok: true, mode: 'exam', course_id: courseId, exam_id: examId, ...safeRanking }, 200, request, env);
+  }
+
+  const doc = normalizeCourseExams(await readBrandKv(env, examKeys.doc(access.brandCode, courseId), null));
+  const allRows = [];
+  const subjectMap = new Map();
+  for (const group of doc.groups) {
+    if (!access.admin && group.status === 'draft') continue;
+    if (group.subject_id) subjectMap.set(group.subject_id, group.subject_name || group.subject_id);
+    const rows = await readExamResults(env, { brand: access.brandCode, courseId, examId: group.id });
+    for (const row of rows) {
+      allRows.push({ ...row, exam_id: row.exam_id || group.id, subject_id: row.subject_id || group.subject_id });
+    }
+  }
+  const safeRanking = buildCourseLeaderboard(allRows, {
+    subjectId: mode === 'subject' ? subjectId : '',
+    viewerId,
+    limit: 200,
+  });
+  return json({
+    ok: true,
+    mode,
+    course_id: courseId,
+    subject_id: mode === 'subject' ? subjectId : '',
+    subjects: [...subjectMap.entries()].map(([id, name]) => ({ id, name })),
+    ...safeRanking,
+  }, 200, request, env);
 }
 
-// GET /api/nc/v1/admin/exams/analytics?course_id= -> subject-wise + exam-wise analytics.
+// GET /api/nc/v1/admin/exams/analytics?course_id= -> participation, average %, pass rate, subject-wise + exam-wise analytics.
 export async function handleAdminExamAnalytics(request, env, url) {
   const check = await requireOwnedSite(request, env);
   if (check.error) return check.error;
@@ -7785,9 +7988,9 @@ export async function handleAdminExamAnalytics(request, env, url) {
   const allRows = [];
   for (const group of doc.groups) {
     const rows = await readExamResults(env, { brand: check.brandCode, courseId, examId: group.id });
-    for (const row of rows) allRows.push({ ...row, subject_id: row.subject_id || group.subject_id });
+    for (const row of rows) allRows.push({ ...row, exam_id: row.exam_id || group.id, subject_id: row.subject_id || group.subject_id });
   }
-  return json({ ok: true, course_id: courseId, ...buildAnalytics(allRows) }, 200, request, env);
+  return json({ ok: true, course_id: courseId, ...buildAnalytics(allRows, doc.groups) }, 200, request, env);
 }
 
 // ---------- Router ----------

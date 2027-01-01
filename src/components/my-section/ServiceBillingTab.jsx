@@ -307,7 +307,10 @@ export default function ServiceBillingTab({
       .then((result) => {
         if (!alive) return;
         const data = result?.data || {};
-        setShowCouponBox(data.show_coupon_box === true);
+        const anyCouponOn = data.show_influencer_coupons === true
+          || data.show_admin_coupons === true
+          || (data.show_influencer_coupons === undefined && data.show_admin_coupons === undefined && data.show_coupon_box === true);
+        setShowCouponBox(anyCouponOn);
         setEdtechStreamEnabled(data.edtech_stream_enabled === true);
         if (data.currency) setServerCurrency(String(data.currency).toUpperCase());
         if (data.source) setBillingSource(String(data.source));

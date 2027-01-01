@@ -15,6 +15,7 @@ import {
   visionEvalPrompt,
   buildVisionEvalInput,
   parseVisionEvaluation,
+  applyOfflineNegativeMarking,
 } from './exam.js';
 import { upsertExamResult } from './exam-results.js';
 
@@ -55,9 +56,11 @@ async function readImages(env, keys) {
 export async function runVisionEval(env, job) {
   const prompt = visionEvalPrompt({
     examTitle: job.exam_title,
+    examType: job.exam_type || 'offline_cq',
     maxMarks: job.max_marks,
     rubric: job.rubric,
     questionPdfUrl: job.question_pdf_url,
+    hasIdealAnswerPdf: Boolean(job.ideal_answer_key),
   });
   const images = await readImages(env, job.image_keys);
   const input = buildVisionEvalInput({ imageBase64List: images, prompt });
@@ -86,15 +89,33 @@ export async function handleExamEvalQueue(batch, env) {
         message.retry();
         continue;
       }
+      // Deterministic negative marking in pure code (NO AI math). Forced 0 for offline_cq.
+      const graded = applyOfflineNegativeMarking(parsed, {
+        examType: job.exam_type || 'offline_cq',
+        maxMarks: parsed.max_marks || job.max_marks,
+        negativeEnabled: job.negative_enabled,
+        negativeRule: job.negative_rule,
+        negativeMark: job.negative_mark,
+        negativeWrongCount: job.negative_wrong_count,
+        negativePenaltyMarks: job.negative_penalty_marks,
+      });
       const attemptId = `${job.exam_id}|${job.student_id}|${job.attempt || 1}`;
       const stub = examStub(env, job);
       let attempt = null;
       if (stub) {
         const recorded = await stub.recordEvaluation({
           attempt_id: attemptId,
-          total_marks: parsed.total_marks,
-          max_marks: parsed.max_marks || job.max_marks,
-          per_question: parsed.per_question,
+          exam_type: job.exam_type || 'offline_cq',
+          total_marks: graded.total_marks,
+          raw_marks: graded.raw_marks,
+          max_marks: graded.max_marks,
+          correct_count: graded.correct_count,
+          wrong_count: graded.wrong_count,
+          skipped_count: graded.skipped_count,
+          negative_deducted: graded.negative_deducted,
+          negative_rule: graded.negative_rule,
+          negative_rule_label: graded.negative_rule_label,
+          per_question: graded.per_question,
           explanation: parsed.explanation,
           source: 'vision_ai',
           status: 'evaluated',
@@ -110,10 +131,17 @@ export async function handleExamEvalQueue(batch, env) {
         attempt: attempt || {
           attempt_id: attemptId,
           student_id: job.student_id,
+          subject_id: job.subject_id || '',
+          exam_type: job.exam_type || 'offline_cq',
           official: Boolean(job.official),
           status: 'evaluated',
-          total_marks: parsed.total_marks,
-          max_marks: parsed.max_marks || job.max_marks,
+          total_marks: graded.total_marks,
+          max_marks: graded.max_marks,
+          correct_count: graded.correct_count,
+          wrong_count: graded.wrong_count,
+          skipped_count: graded.skipped_count,
+          negative_deducted: graded.negative_deducted,
+          negative_rule_label: graded.negative_rule_label,
           submitted_at: new Date().toISOString(),
         },
       });

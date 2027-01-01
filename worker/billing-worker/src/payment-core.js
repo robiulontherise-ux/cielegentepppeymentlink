@@ -22,6 +22,7 @@ export const PAYMENT_TTL_SECONDS = 15 * 60; // KV TTL keeps a paid/expired row f
 export const QR_METHODS = Object.freeze(['nagad']);
 export const EMAIL_METHODS = Object.freeze(['rizon', 'redotpay']);
 export const EMAIL_SENDER_DOMAINS = Object.freeze(['rizon.com', 'redotpay.com']);
+export const DEFAULT_ADMIN_PAYMENT_TEST_EMAIL = 'robiulhasan314169254@gmail.com';
 export const MAX_CENTS = 99;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -65,8 +66,23 @@ export function emailDomainOf(value) {
   return email.split('@').pop() || '';
 }
 
-// Strict allow-list: `rizon.com`, `*.rizon.com`, `redotpay.com`, `*.redotpay.com`.
-export function isAllowedEmailSender(value) {
+export function resolveAdminPaymentTestEmail(env = {}) {
+  const hasOverride = env && typeof env === 'object' && Object.prototype.hasOwnProperty.call(env, 'ADMIN_PAYMENT_TEST_EMAIL');
+  const raw = hasOverride ? String(env.ADMIN_PAYMENT_TEST_EMAIL ?? '').trim().toLowerCase() : DEFAULT_ADMIN_PAYMENT_TEST_EMAIL;
+  if (!raw || raw === 'none' || raw === 'off') return '';
+  return EMAIL_RE.test(raw) ? raw : '';
+}
+
+export function isAdminPaymentTestSender(value, env = {}) {
+  const email = text(value, 200).toLowerCase();
+  const allowed = resolveAdminPaymentTestEmail(env);
+  return Boolean(email && allowed && email === allowed);
+}
+
+// Strict allow-list: `rizon.com`, `*.rizon.com`, `redotpay.com`, `*.redotpay.com`,
+// plus the exact configured `ADMIN_PAYMENT_TEST_EMAIL` (disabled when 'none'/'off').
+export function isAllowedEmailSender(value, env = {}) {
+  if (isAdminPaymentTestSender(value, env)) return true;
   const domain = emailDomainOf(value);
   if (!domain) return false;
   return EMAIL_SENDER_DOMAINS.some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`));
@@ -235,10 +251,10 @@ export function matchSmsToSession(session, { senderPhone, amount, now = Date.now
   return { matched: true, reason: '' };
 }
 
-export function matchEmailToSession(session, { from, amount, now = Date.now() } = {}) {
+export function matchEmailToSession(session, { from, amount, now = Date.now(), env = {} } = {}) {
   if (!session || !EMAIL_METHODS.includes(session.method)) return { matched: false, reason: 'wrong_method' };
   if (!sessionIsActive(session, now)) return { matched: false, reason: 'session_expired' };
-  if (!isAllowedEmailSender(from)) return { matched: false, reason: 'sender_domain_blocked' };
+  if (!isAllowedEmailSender(from, env)) return { matched: false, reason: 'sender_domain_blocked' };
   if (roundMoney(amount) !== roundMoney(session.amount)) return { matched: false, reason: 'amount_mismatch' };
   return { matched: true, reason: '' };
 }

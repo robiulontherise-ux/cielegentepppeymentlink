@@ -62,15 +62,24 @@ import {
   roundMoney,
   validateCouponCode,
   validateCouponRecord,
+  normalizeAdminCouponInput,
 } from './coupons.js';
 import { readPricing, savePricing, setServicePrice, setServiceVisibility, signPricingCatalog } from './pricing.js';
 import {
+  ADMIN_COUPONS_INDEX_KEY,
   BILLING_SETTINGS_KV_KEY,
+  FREE_GRANTS_INDEX_KEY,
+  deleteAdminCoupon,
   incrementCouponMirrorUsage,
+  listAdminCoupons,
+  listFreeGrants,
   readBillingSettings,
   readCouponMirror,
+  revokeFreeGrant,
   saveBillingSettings,
+  saveFreeGrant,
   validateCouponTerms,
+  writeAdminCoupon,
   writeCouponMirror,
 } from '../../shared/influencerCoupons.js';
 import {
@@ -1938,13 +1947,19 @@ async function handleBillingSettingsUpdate(request, env) {
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
   const hasCoupon = Object.prototype.hasOwnProperty.call(body, 'show_coupon_box');
+  const hasInfluencer = Object.prototype.hasOwnProperty.call(body, 'show_influencer_coupons');
+  const hasAdmin = Object.prototype.hasOwnProperty.call(body, 'show_admin_coupons');
   const hasStream = Object.prototype.hasOwnProperty.call(body, 'edtech_stream_enabled');
-  if (!hasCoupon && !hasStream) {
-    return jsonError(400, 'missing_setting', 'Provide show_coupon_box or edtech_stream_enabled (true/false).');
+  if (!hasCoupon && !hasInfluencer && !hasAdmin && !hasStream) {
+    return jsonError(400, 'missing_setting', 'Provide show_influencer_coupons, show_admin_coupons, show_coupon_box, or edtech_stream_enabled (true/false).');
   }
   let billingSettings = (await readBillingSettings(env)).settings;
-  if (hasCoupon) {
-    const saved = await saveBillingSettings(env, { show_coupon_box: body.show_coupon_box });
+  if (hasCoupon || hasInfluencer || hasAdmin) {
+    const patch = {};
+    if (hasCoupon) patch.show_coupon_box = body.show_coupon_box;
+    if (hasInfluencer) patch.show_influencer_coupons = body.show_influencer_coupons;
+    if (hasAdmin) patch.show_admin_coupons = body.show_admin_coupons;
+    const saved = await saveBillingSettings(env, patch);
     if (!saved.ok) {
       return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The billing settings could not be saved.');
     }
@@ -1965,6 +1980,95 @@ async function handleBillingSettingsUpdate(request, env) {
     billing_settings: { ...billingSettings, edtech_stream_enabled: edtechStreamEnabled },
     edtech_stream_enabled: edtechStreamEnabled,
   });
+}
+
+// ---------- Super Admin: Standalone Custom Text Coupons (NO QR codes) ----------
+
+async function handleAdminCouponsGet(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const coupons = await listAdminCoupons(env);
+  return jsonResponse({ ok: true, index_key: ADMIN_COUPONS_INDEX_KEY, coupons });
+}
+
+async function handleAdminCouponUpsert(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const check = normalizeAdminCouponInput(body);
+  if (!check.ok) {
+    return jsonError(400, check.error, 'Check coupon code, discount (1-100%), duration, and optional quota/expiry.');
+  }
+  const saved = await writeAdminCoupon(env, {
+    ...check.coupon,
+    created_by: auth.email || auth.sub || '',
+  });
+  if (!saved.ok) {
+    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The admin coupon could not be saved.');
+  }
+  return jsonResponse({ ok: true, coupon: saved.coupon }, 201);
+}
+
+async function handleAdminCouponDelete(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  let code = String(url.searchParams.get('code') || '').trim();
+  if (!code) {
+    const body = await readJson(request);
+    code = String(body?.code || '').trim();
+  }
+  const check = validateCouponCode(code);
+  if (!check.ok) return jsonError(400, 'invalid_code', 'Provide a valid coupon code.');
+  const removed = await deleteAdminCoupon(env, check.code);
+  if (!removed.ok) return jsonError(503, removed.error || 'kv_delete_failed', 'The admin coupon could not be deleted.');
+  return jsonResponse({ ok: true, code: removed.code });
+}
+
+// ---------- Super Admin: Free Grant (৳0 / lifetime) by brand or account ----------
+
+async function handleFreeGrantsGet(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const grants = await listFreeGrants(env);
+  return jsonResponse({ ok: true, index_key: FREE_GRANTS_INDEX_KEY, grants });
+}
+
+async function handleFreeGrantSave(request, env) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  const body = await readJson(request);
+  if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
+  const targetType = String(body.target_type || '').trim().toLowerCase();
+  const targetId = String(body.target_id || '').trim();
+  if (!['brand', 'account'].includes(targetType) || !targetId) {
+    return jsonError(400, 'invalid_grant_target', 'Select brand or account and provide its identifier.');
+  }
+  const saved = await saveFreeGrant(env, {
+    target_type: targetType,
+    target_id: targetId,
+    note: body.note || '',
+    granted_by: auth.email || auth.sub || '',
+  });
+  if (!saved.ok) {
+    return jsonError(503, saved.error === 'kv_not_configured' ? 'kv_not_configured' : 'kv_write_failed', 'The free grant could not be saved.');
+  }
+  return jsonResponse({ ok: true, grant: saved.grant }, 201);
+}
+
+async function handleFreeGrantDelete(request, env, url) {
+  const auth = await requireSuperAdmin(request, env);
+  if (auth.error) return auth.error;
+  let targetType = String(url.searchParams.get('target_type') || '').trim().toLowerCase();
+  let targetId = String(url.searchParams.get('target_id') || '').trim();
+  if (!targetType || !targetId) {
+    const body = await readJson(request);
+    targetType = targetType || String(body?.target_type || '').trim().toLowerCase();
+    targetId = targetId || String(body?.target_id || '').trim();
+  }
+  const removed = await revokeFreeGrant(env, { target_type: targetType, target_id: targetId });
+  if (!removed.ok) return jsonError(400, removed.error || 'invalid_grant_target', 'Could not revoke this free grant.');
+  return jsonResponse({ ok: true, target_type: removed.target_type, target_id: removed.target_id });
 }
 
 // ---------- Super Admin: EdTech live/video quota inspection & adjustment ----------
@@ -3040,6 +3144,18 @@ export async function handleRequest(request, env = {}) {
       response = await handleBillingSettingsGet(request, env);
     } else if (method === 'PUT' && path === '/api/access/billing-settings') {
       response = await handleBillingSettingsUpdate(request, env);
+    } else if (method === 'GET' && path === '/api/access/admin-coupons') {
+      response = await handleAdminCouponsGet(request, env);
+    } else if ((method === 'POST' || method === 'PATCH' || method === 'PUT') && path === '/api/access/admin-coupons') {
+      response = await handleAdminCouponUpsert(request, env);
+    } else if (method === 'DELETE' && path === '/api/access/admin-coupons') {
+      response = await handleAdminCouponDelete(request, env, url);
+    } else if (method === 'GET' && path === '/api/access/free-grants') {
+      response = await handleFreeGrantsGet(request, env);
+    } else if (method === 'POST' && path === '/api/access/free-grants') {
+      response = await handleFreeGrantSave(request, env);
+    } else if (method === 'DELETE' && path === '/api/access/free-grants') {
+      response = await handleFreeGrantDelete(request, env, url);
     } else if (method === 'GET' && path === '/api/access/admin/domain-diagnostic') {
       response = await handleAdminDomainDiagnostic(request, env, url);
     } else if (method === 'GET' && path === '/api/access/admin/edtech/quota') {

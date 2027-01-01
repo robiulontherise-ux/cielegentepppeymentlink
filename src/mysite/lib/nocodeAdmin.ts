@@ -443,10 +443,68 @@ export function ncDeleteExam(site: NcSiteRef | null, courseId: string, examId: s
   );
 }
 
+export function ncGetExamAnalytics(site: NcSiteRef | null, courseId: string) {
+  return ncRequest<{
+    ok: boolean;
+    course_id?: string;
+    total_attempts?: number;
+    participation?: number;
+    avg_percent?: number;
+    top_percent?: number;
+    pass_rate?: number;
+    passed_count?: number;
+    negative_total?: number;
+    exam_wise?: Array<{
+      id: string;
+      title?: string;
+      exam_type?: string;
+      subject_id?: string;
+      subject_name?: string;
+      attempts: number;
+      participation?: number;
+      avg_percent: number;
+      top_percent: number;
+      pass_rate?: number;
+      negative_total?: number;
+    }>;
+    subject_wise?: Array<{
+      id: string;
+      subject_name?: string;
+      attempts: number;
+      participation?: number;
+      avg_percent: number;
+      top_percent: number;
+      pass_rate?: number;
+      negative_total?: number;
+    }>;
+    message?: string;
+  }>(
+    `/api/nc/v1/admin/exams/analytics?course_id=${encodeURIComponent(courseId)}`,
+    { method: 'GET', site },
+  );
+}
+
 export async function ncUploadExamPdf(
   site: NcSiteRef | null,
-  payload: { course_id: string; exam_id?: string; file: File },
-): Promise<NcResult<{ ok: boolean; pdf_key?: string; filename?: string; size_bytes?: number; storage?: string; message?: string; code?: string }>> {
+  payload: {
+    course_id: string;
+    exam_id?: string;
+    doc_type?: 'question' | 'ideal_answer';
+    exam_type?: 'online_mcq' | 'offline_omr' | 'offline_cq';
+    file: File;
+  },
+): Promise<NcResult<{
+  ok: boolean;
+  doc_type?: string;
+  exam_type?: string;
+  pdf_key?: string;
+  ideal_answer_key?: string;
+  filename?: string;
+  size_bytes?: number;
+  storage?: string;
+  message?: string;
+  code?: string;
+}>> {
   const token = getNcSessionToken();
   const siteHeaders = getNcSiteHeaders(site);
   if (!siteHeaders['x-brand-code'] && !siteHeaders['x-site-host']) {
@@ -455,6 +513,8 @@ export async function ncUploadExamPdf(
   const form = new FormData();
   form.append('course_id', payload.course_id);
   if (payload.exam_id) form.append('exam_id', payload.exam_id);
+  if (payload.doc_type) form.append('doc_type', payload.doc_type);
+  if (payload.exam_type) form.append('exam_type', payload.exam_type);
   form.append('file', payload.file);
   const headers: Record<string, string> = {
     accept: 'application/json',

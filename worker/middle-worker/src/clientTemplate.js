@@ -1854,8 +1854,57 @@ const RUNTIME_SOURCE_LAYOUT_B = String.raw`
     + '.lp-done{display:inline-flex;align-items:center;gap:3px;font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,.18);color:#6ee7b7;border:1px solid rgba(16,185,129,.35)}'
     + '.cur-item{border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:10px;margin-bottom:10px;background:rgba(255,255,255,.03)}'
     + '.cur-item[draggable="true"]{cursor:grab}'
-    + '.cur-lesson{border:1px dashed rgba(255,255,255,.18);border-radius:8px;padding:8px;margin-top:8px}'
+    + '.cur-lesson{border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:12px;margin-top:10px;background:rgba(255,255,255,.02)}'
     + '.cur-lesson input,.cur-item input{font-size:.82rem}'
+    + '.ed-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:14px;align-items:stretch}'
+    + '.ed-card{display:flex;flex-direction:column;gap:8px;background:var(--card);border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:16px;min-width:0;box-sizing:border-box}'
+    + '.ed-card h3{margin:0;font-size:1rem;line-height:1.35}'
+    + '.ed-card-foot{margin-top:auto;padding-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}'
+    + '.live-item{display:flex;flex-direction:column;gap:8px;border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:15px;background:rgba(255,255,255,.03);min-width:0;box-sizing:border-box}'
+    + '.live-item p{margin:0}'
+    + '.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:16px}'
+    + '.kpi-card{display:flex;flex-direction:column;gap:4px;background:var(--card);border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:14px 16px;min-width:0}'
+    + '.kpi-label{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;opacity:.7;font-weight:700}'
+    + '.kpi-val{font-size:1.45rem;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums}'
+    + '.kpi-sub{font-size:.74rem;opacity:.65}'
+    + '.num{font-variant-numeric:tabular-nums}'
+    + '.pill-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}'
+    + '.pill-ok{background:rgba(16,185,129,.16);color:#10b981;border:1px solid rgba(16,185,129,.35)}'
+    + '.pill-bad{background:rgba(244,63,94,.16);color:#f43f5e;border:1px solid rgba(244,63,94,.35)}'
+    + '.pill-warn{background:rgba(245,158,11,.16);color:#f59e0b;border:1px solid rgba(245,158,11,.35)}'
+    + '.pill-info{background:rgba(56,189,248,.16);color:#0ea5e9;border:1px solid rgba(56,189,248,.35)}'
+    + '.pill-muted{background:rgba(148,163,184,.14);opacity:.85;border:1px solid rgba(148,163,184,.28)}'
+    + '.filter-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px;align-items:end}'
+    + '.filter-bar label{display:block;font-size:.74rem;font-weight:600;opacity:.75;margin-bottom:4px}'
+    + '.filter-bar select{width:100%;box-sizing:border-box;background:var(--card);color:var(--text);border:1px solid rgba(255,255,255,.18);border-radius:calc(var(--radius-btn) / 1.3);padding:8px 10px;font:inherit;font-size:.86rem}'
+    + '.pg-bar{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:12px}'
+    + '.pg-btn{padding:6px 12px;border-radius:8px;border:1px solid rgba(255,255,255,.18);background:transparent;color:var(--text);cursor:pointer;font-size:.82rem}'
+    + '.pg-btn:disabled{opacity:.4;cursor:not-allowed}'
+    + '.pg-btn.active{background:var(--primary);color:var(--btn-text);border-color:transparent;font-weight:700}'
+    + '.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin-bottom:16px}'
+    + '.chart-card{background:var(--card);border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card);padding:16px;display:flex;flex-direction:column;gap:10px;min-width:0}'
+    + '.chart-card h3{margin:0;font-size:.94rem}'
+    + '.legend-row{display:flex;flex-wrap:wrap;gap:10px;font-size:.78rem}'
+    + '.legend-dot{display:inline-block;width:9px;height:9px;border-radius:999px;margin-right:5px;vertical-align:middle}'
+    + '.lb-table-wrap{overflow-x:auto;border:1px solid rgba(255,255,255,.12);border-radius:var(--radius-card)}'
+    + '.lb-table{width:100%;border-collapse:collapse;font-size:.86rem;min-width:440px}'
+    + '.lb-table th,.lb-table td{padding:10px 12px;text-align:left;border-bottom:1px solid rgba(255,255,255,.08)}'
+    + '.lb-table th{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;opacity:.7;font-weight:700}'
+    + '.lb-table tr:last-child td{border-bottom:0}'
+    + '.lb-table tr.is-me{background:rgba(56,189,248,.12);font-weight:700}'
+    + '.as-panel{margin-top:16px;border:1px solid rgba(255,255,255,.18);border-radius:var(--radius-card);background:var(--card);padding:18px}'
+    + '.as-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid rgba(255,255,255,.12);padding-bottom:12px;margin-bottom:14px}'
+    + '.as-head h3{margin:0;font-size:1.1rem}'
+    + '.as-items{display:flex;flex-direction:column;gap:10px}'
+    + '.as-item{border:1px solid rgba(255,255,255,.12);border-left-width:4px;border-radius:10px;padding:12px 14px;background:rgba(255,255,255,.02)}'
+    + '.as-item.st-correct{border-left-color:#10b981;background:rgba(16,185,129,.06)}'
+    + '.as-item.st-wrong{border-left-color:#f43f5e;background:rgba(244,63,94,.07)}'
+    + '.as-item.st-skipped{border-left-color:#f59e0b;background:rgba(245,158,11,.06)}'
+    + '.as-item.st-partial{border-left-color:#0ea5e9;background:rgba(56,189,248,.06)}'
+    + '.as-ans-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:8px;font-size:.84rem}'
+    + '.as-note{margin-top:8px;font-size:.82rem;opacity:.85;padding-top:6px;border-top:1px dashed rgba(255,255,255,.14)}'
+    + '@media (max-width:420px){.panel,.ed-card,.kpi-card,.chart-card,.as-panel{padding:12px}.kpi-val{font-size:1.25rem}}'
+    + '@media print{body.printing-sheet *{visibility:hidden!important}body.printing-sheet #answerSheetPrintArea,body.printing-sheet #answerSheetPrintArea *{visibility:visible!important}body.printing-sheet #answerSheetPrintArea{position:absolute;left:0;top:0;width:100%;background:#fff!important;color:#111!important;border:0!important;box-shadow:none!important;padding:16px!important}body.printing-sheet .no-print{display:none!important}body.printing-sheet .as-item{break-inside:avoid;border-color:#cbd5e1!important;background:#fff!important;color:#111!important}body.printing-sheet .as-item.st-correct{border-left-color:#059669!important;background:#ecfdf5!important}body.printing-sheet .as-item.st-wrong{border-left-color:#e11d48!important;background:#fff1f2!important}body.printing-sheet .as-item.st-skipped{border-left-color:#d97706!important;background:#fffbeb!important}body.printing-sheet .pill{border:1px solid #94a3b8!important;color:#111!important;background:#f8fafc!important}}'
     + '.notice-bar{width:100%;overflow:hidden;white-space:nowrap;border-bottom:1px solid rgba(255,255,255,.08);padding:7px 0;position:relative}'
     + '.notice-track{display:inline-flex;align-items:center;min-width:100%;will-change:transform}'
     + '.notice-track.dir-left{animation:nc-marquee-left var(--notice-dur,18s) linear infinite}'
@@ -2918,13 +2967,13 @@ function renderMyCoursesPage(options) {
   const body = '<section class="hero"><h1>' + escHtml(pageTitle) + '</h1>'
     + '<p>Recorded classes, live classes, exams and your archive — all in one place.</p></section>'
     + renderAccountNav(options.siteType, activePath)
-    + '<div class="panel"><div class="row" role="tablist" aria-label="My Courses tabs">'
+    + '<div class="panel"><div class="row" role="tablist" aria-label="My Courses tabs" style="margin-bottom:10px">'
     + '<button type="button" class="' + btnCls('recorded') + '" data-courses-tab="recorded">Recorded Classes</button>'
     + '<button type="button" class="' + btnCls('live') + '" data-courses-tab="live">Live Classes</button>'
     + '<button type="button" class="' + btnCls('exams') + '" data-courses-tab="exams">Exams</button>'
     + '<button type="button" class="' + btnCls('archive') + '" data-courses-tab="archive">Archive</button>'
-    + '</div><div id="coursesMsg" class="hint">Loading...</div>'
-    + '<div id="coursesList"></div></div>'
+    + '</div><div id="coursesMsg" class="hint" style="margin-bottom:12px">Loading...</div>'
+    + '<div id="coursesList" class="ed-grid"></div></div>'
     + buildMyCoursesScript(initialTab);
   return renderLayout({
     title: withSiteTitle(pageTitle, design, options.hostname || ''),
@@ -2950,15 +2999,16 @@ function buildMyCoursesScript(initialTab) {
     + 'function card(c){'
     + 'var href="/account/course/"+encodeURIComponent(c.course_id);'
     + 'var live=c.live||{};var exams=Array.isArray(c.exams)?c.exams:[];'
-    + 'var examHtml=exams.length?exams.map(function(e){return "<span class=pill>"+esc(e.title)+" ("+Number(e.duration_mins||0)+"m)</span>";}).join(" "):"<span class=pill>No exam published yet</span>";'
-    + 'return "<div class=panel><h3>"+esc(c.title||c.course_id)+"</h3>"'
-    + '+"<p class=row><span class=pill>Recorded: "+Number(c.lessons_count||0)+" lessons</span>"'
-    + '+"<span class=pill>"+(c.archived?"Archived":(c.state||"active"))+"</span></p>"'
-    + '+"<p class=hint>Live: "+(live.scheduled?esc(live.schedule_at||"Scheduled"):"Not scheduled")+"</p>"'
-    + '+"<p class=row>"+examHtml+"</p>"'
-    + '+"<p class=row><a class=btn-primary href="+href+">Open Course</a>"'
-    + '+(c.can_join_live&&live.scheduled?"<button type=button class=btn-ghost data-join-live data-course="+encodeURIComponent(c.course_id)+">Join Live Class</button>":"")'
-    + '+"</p></div>";}'
+    + 'var stateCls=c.archived?"pill-muted":"pill-ok";'
+    + 'var examHtml=exams.length?exams.slice(0,4).map(function(e){return "<span class=\\"pill num\\">"+esc(e.title)+" ("+Number(e.duration_mins||0)+"m)</span>";}).join("")+(exams.length>4?"<span class=\\"pill pill-muted\\">+"+(exams.length-4)+" more</span>":""):"<span class=\\"pill pill-muted\\">No exam published yet</span>";'
+    + 'return "<article class=\\"ed-card\\"><h3>"+esc(c.title||c.course_id)+"</h3>"'
+    + '+"<div class=\\"pill-row\\"><span class=\\"pill pill-info num\\">Recorded: "+Number(c.lessons_count||0)+"</span>"'
+    + '+"<span class=\\"pill "+stateCls+"\\">"+(c.archived?"Archived":esc(c.state||"Active"))+"</span></div>"'
+    + '+"<p class=\\"hint\\">Live: "+(live.scheduled?esc(live.schedule_at||"Scheduled"):"Not scheduled")+"</p>"'
+    + '+"<div class=\\"pill-row\\">"+examHtml+"</div>"'
+    + '+"<div class=\\"ed-card-foot\\"><a class=\\"btn-primary\\" href=\\""+href+"\\">Open Course</a>"'
+    + '+(c.can_join_live&&live.scheduled?"<button type=\\"button\\" class=\\"btn-ghost\\" data-join-live data-course=\\""+encodeURIComponent(c.course_id)+"\\">Join Live</button>":"")'
+    + '+"</div></article>";}'
     + 'function render(){'
     + 'var rows=courses.filter(function(c){'
     + 'if(activeTab==="archive")return c.archived===true||c.state==="archived";'
@@ -2966,7 +3016,8 @@ function buildMyCoursesScript(initialTab) {
     + 'if(activeTab==="live")return !!(c.live&&c.live.scheduled);'
     + 'if(activeTab==="exams")return Array.isArray(c.exams)&&c.exams.length>0;'
     + 'return true;});'
-    + 'if(!rows.length){listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";return;}'
+    + 'if(!rows.length){listEl.className="";listEl.innerHTML="<div class=\\"empty\\">"+emptyMsg()+"</div>";return;}'
+    + 'listEl.className="ed-grid";'
     + 'listEl.innerHTML=rows.map(card).join("");'
     + 'listEl.querySelectorAll("[data-join-live]").forEach(function(btn){btn.addEventListener("click",function(){'
     + 'window.location.href="/account/course/"+btn.getAttribute("data-course");});});}'
@@ -2975,10 +3026,17 @@ function buildMyCoursesScript(initialTab) {
     + 'document.querySelectorAll("[data-courses-tab]").forEach(function(b){b.className=b===btn?"btn-primary":"btn-ghost";});render();});});'
     + 'fetch("/account/api/courses",{credentials:"same-origin",headers:{"x-requested-with":"nc-courses"}})'
     + '.then(function(r){return r.json().catch(function(){return {};}).then(function(d){return {ok:r.ok,status:r.status,data:d||{}};});})'
-    + '.then(function(r){if(!r.ok||!r.data||r.data.ok!==true){courses=[];msgEl.textContent="";listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";return;}'
+    + '.then(function(r){if(!r.ok||!r.data||r.data.ok!==true){courses=[];msgEl.textContent="";listEl.className="";listEl.innerHTML="<div class=\\"empty\\">"+emptyMsg()+"</div>";return;}'
     + 'courses=Array.isArray(r.data.courses)?r.data.courses:[];msgEl.textContent=courses.length?courses.length+" course(s)":"";render();})'
-    + '.catch(function(){courses=[];msgEl.textContent="";listEl.innerHTML="<div class=empty>"+emptyMsg()+"</div>";});'
+    + '.catch(function(){courses=[];msgEl.textContent="";listEl.className="";listEl.innerHTML="<div class=\\"empty\\">"+emptyMsg()+"</div>";});'
     + '})();</script>';
+}
+
+function examTypeBadgeText(exam) {
+  var t = String((exam && exam.exam_type) || ((exam && exam.mode === 'offline') ? 'offline_cq' : 'online_mcq')).toLowerCase();
+  if (t === 'offline_omr') return 'Offline OMR MCQ';
+  if (t === 'offline_cq') return 'Offline CQ / Written';
+  return 'Online MCQ';
 }
 
 function renderExamPanel(course, stateView) {
@@ -2988,35 +3046,39 @@ function renderExamPanel(course, stateView) {
   var hasLegacyPdf = Boolean(legacy.pdf_url);
   var canStart = stateView.can_start_exam && !stateView.archived;
   var rows = exams.map(function (exam) {
-    return '<div class="panel"><h3>' + escHtml(exam.title || exam.id) + '</h3>'
-      + '<p class="row"><span class="pill">Mode: ' + escHtml(exam.mode || 'mcq') + '</span>'
-      + '<span class="pill">Duration: ' + Number(exam.duration_mins || 0) + 'm</span>'
-      + (exam.mode === 'offline' && Number(exam.upload_grace_min || 0) > 0 ? '<span class="pill">Extra upload: ' + Number(exam.upload_grace_min) + 'm</span>' : '')
-      + (exam.has_pdf ? '<span class="pill">Private PDF paper</span>' : '')
-      + '</p>'
-      + '<p class="row">'
-      + (canStart ? '<button type="button" class="btn-primary" data-exam-start data-exam-id="' + escHtml(exam.id) + '">Start Exam</button>' : '<button type="button" class="btn-ghost" disabled>' + (stateView.archived ? 'Exams closed (archived)' : 'Exam not available') + '</button>')
-      + (exam.has_pdf ? '<button type="button" class="btn-ghost" id="examPdfBtn-' + escHtml(exam.id) + '" data-exam-pdf data-exam-id="' + escHtml(exam.id) + '">View Exam PDF</button>' : '')
+    var typeLabel = examTypeBadgeText(exam);
+    var negLabel = exam.negative_rule_label && exam.negative_rule_label !== 'None' ? exam.negative_rule_label : '';
+    return '<article class="ed-card"><h3>' + escHtml(exam.title || exam.id) + '</h3>'
+      + '<div class="pill-row"><span class="pill pill-info">' + escHtml(typeLabel) + '</span>'
+      + '<span class="pill num">' + Number(exam.duration_mins || 0) + 'm</span>'
+      + (exam.mode === 'offline' && Number(exam.upload_grace_min || 0) > 0 ? '<span class="pill num">+' + Number(exam.upload_grace_min) + 'm upload</span>' : '')
+      + (negLabel ? '<span class="pill pill-bad">' + escHtml(negLabel) + '</span>' : '')
+      + (exam.has_pdf ? '<span class="pill pill-ok">Question PDF</span>' : '')
+      + '</div>'
+      + '<div class="ed-card-foot">'
+      + (canStart ? '<button type="button" class="btn-primary" data-exam-start data-exam-id="' + escHtml(exam.id) + '">Start Exam</button>' : '<button type="button" class="btn-ghost" disabled>' + (stateView.archived ? 'Exams closed' : 'Not available') + '</button>')
+      + (exam.has_pdf ? '<button type="button" class="btn-ghost" id="examPdfBtn-' + escHtml(exam.id) + '" data-exam-pdf data-exam-id="' + escHtml(exam.id) + '">View PDF</button>' : '')
       + '<button type="button" class="btn-ghost" data-exam-result data-exam-id="' + escHtml(exam.id) + '">My Result</button>'
-      + '<button type="button" class="btn-ghost" data-exam-report-toggle data-exam-id="' + escHtml(exam.id) + '">Report AI Mark</button>'
-      + '</p><div class="hint" id="examMsg-' + escHtml(exam.id) + '"></div>'
-      + '<div id="examReportBox-' + escHtml(exam.id) + '" hidden><label>Why should this AI mark be rechecked?<textarea id="examReportReason-' + escHtml(exam.id) + '" rows="3" style="width:100%"></textarea></label><p class="row"><button type="button" class="btn-primary" data-exam-report-submit data-exam-id="' + escHtml(exam.id) + '">Submit Report</button></p></div>'
+      + '<button type="button" class="btn-ghost" data-exam-report-toggle data-exam-id="' + escHtml(exam.id) + '">Request Recheck</button>'
+      + '</div><div class="hint" id="examMsg-' + escHtml(exam.id) + '"></div>'
+      + '<div id="examReportBox-' + escHtml(exam.id) + '" hidden><label>Why should this mark be rechecked?<textarea id="examReportReason-' + escHtml(exam.id) + '" rows="3" style="width:100%"></textarea></label><p class="row"><button type="button" class="btn-primary" data-exam-report-submit data-exam-id="' + escHtml(exam.id) + '">Submit Request</button></p></div>'
       + '<div class="hint" id="examReportMsg-' + escHtml(exam.id) + '"></div>'
-      + '<div id="examRunner-' + escHtml(exam.id) + '"></div></div>';
+      + '<div id="examRunner-' + escHtml(exam.id) + '"></div></article>';
   }).join('');
   if (!rows && hasLegacyPdf) {
-    rows = '<div class="panel"><p class="row"><button type="button" class="btn-ghost" data-legacy-pdf>View Exam PDF</button></p></div>';
+    rows = '<article class="ed-card"><div class="ed-card-foot"><button type="button" class="btn-ghost" data-legacy-pdf>View Exam PDF</button></div></article>';
   }
   if (!rows) rows = '<div class="empty">Exam paper will be published by the teacher.</div>';
   return '<div class="panel"><h2>Exams</h2>'
     + (stateView.archived ? '<p class="hint">This course is archived. Recordings and old results stay readable; new exams are closed.</p>' : '')
-    + rows
-    + '<div id="examPdfModal" hidden>'
+    + '<div class="ed-grid">' + rows + '</div>'
+    + '<div id="examPdfModal" hidden style="margin-top:14px">'
     + '<div class="hint" id="examPdfWatermark"></div>'
-    + '<iframe id="examPdfFrame" title="Exam PDF" style="width:100%;height:70vh;border:1px solid #333"></iframe>'
-    + '<p class="row"><button type="button" class="btn-ghost" id="examPdfClose">Close PDF</button></p></div>'
+    + '<iframe id="examPdfFrame" title="Exam PDF" style="width:100%;height:70vh;border:1px solid rgba(255,255,255,.18);border-radius:10px"></iframe>'
+    + '<p class="row" style="margin-top:8px"><button type="button" class="btn-ghost" id="examPdfClose">Close PDF</button></p></div>'
     + '<div id="examWarnModal" hidden role="alertdialog" aria-label="Exam time warning">'
     + '<p id="examWarnText"></p><p class="row"><button type="button" class="btn-primary" id="examWarnOk">I understand</button></p></div>'
+    + '</div>'
     + buildExamScript(course.course_id || cid);
 }
 
@@ -3035,7 +3097,7 @@ function buildExamScript(courseId) {
     + 'var warnOk=document.getElementById("examWarnOk");if(warnOk)warnOk.addEventListener("click",function(){var m=document.getElementById("examWarnModal");if(m)m.hidden=true;});'
     + 'function tick(runnerId){var el=document.getElementById(runnerId+"-timer");if(!el)return;var now=Date.now();var mainLeft=Math.floor((deadlineAt-now)/1000);'
     + 'if(mainLeft>0){el.textContent="Exam time left: "+fmt(mainLeft);[30,15,1].forEach(function(mins){if(mainLeft<=mins*60&&mainLeft>(mins-1)*60&&!warned[mins]){warned[mins]=true;showWarn(mins);}});return;}'
-    + 'if(activeMode==="offline"){hidePdf(activeExamId,"Exam time is over. Question PDF is now hidden — upload your answer sheet before Extra Upload Time ends.");'
+    + 'if(activeMode==="offline"){hidePdf(activeExamId,"Exam time is over. Question PDF is now hidden — upload your answer sheet before extra upload time ends.");'
     + 'var upWrap=document.getElementById(runnerId+"-upload-wrap");if(upWrap)upWrap.hidden=false;'
     + 'var graceLeft=Math.floor((graceDeadlineAt-now)/1000);'
     + 'if(graceLeft>0){el.textContent="Extra Upload Time left: "+fmt(graceLeft);return;}'
@@ -3053,15 +3115,18 @@ function buildExamScript(courseId) {
     + 'document.querySelectorAll("[data-legacy-pdf]").forEach(function(btn){btn.addEventListener("click",function(){openPdf("");});});'
     + 'document.querySelectorAll("[data-exam-result]").forEach(function(btn){btn.addEventListener("click",function(){var examId=btn.getAttribute("data-exam-id");'
     + 'getJson("/account/api/exams/result?course_id="+encodeURIComponent(COURSE_ID)+"&exam_id="+encodeURIComponent(examId)).then(function(r){'
-    + 'var a=r.data&&r.data.attempt;say("examMsg-"+examId,a?("Latest attempt: "+(a.status||"")+" — "+(a.total_marks!==undefined?a.total_marks:"")+" / "+(a.max_marks||"")):(r.data&&r.data.message)||"No result yet.");'
-    + 'var reps=(r.data&&Array.isArray(r.data.reports))?r.data.reports:[];if(reps.length){say("examReportMsg-"+examId,reps.map(function(rep){return "Mark report: "+(rep.status||"pending")+" — final mark: "+(rep.final_mark!==undefined&&rep.final_mark!==null?rep.final_mark:(rep.ai_mark!==undefined?rep.ai_mark:"-"))+(rep.teacher_feedback?(" | Teacher: "+rep.teacher_feedback):"");}).join(" · "));}'
+    + 'var a=r.data&&r.data.attempt;var scoresOk=r.data&&r.data.scores_released!==false;'
+    + 'if(!a){say("examMsg-"+examId,(r.data&&r.data.message)||"No result yet.");return;}'
+    + 'if(!scoresOk){say("examMsg-"+examId,"Submitted! Scores will be released once published by your teacher.");return;}'
+    + 'say("examMsg-"+examId,"Latest: "+(a.status||"")+" — "+(a.total_marks!==undefined&&a.total_marks!==null?a.total_marks:"—")+" / "+(a.max_marks||"—")+" · Open Results tab for full Answer Sheet.");'
+    + 'var reps=(r.data&&Array.isArray(r.data.reports))?r.data.reports:[];if(reps.length){say("examReportMsg-"+examId,reps.map(function(rep){return "Recheck: "+(rep.status||"pending")+" — final mark: "+(rep.final_mark!==undefined&&rep.final_mark!==null?rep.final_mark:(rep.ai_mark!==undefined?rep.ai_mark:"-"))+(rep.teacher_feedback?(" | Teacher: "+rep.teacher_feedback):"");}).join(" · "));}'
     + '});});});'
     + 'document.querySelectorAll("[data-exam-report-toggle]").forEach(function(btn){btn.addEventListener("click",function(){var box=document.getElementById("examReportBox-"+btn.getAttribute("data-exam-id"));if(box)box.hidden=!box.hidden;});});'
     + 'document.querySelectorAll("[data-exam-report-submit]").forEach(function(btn){btn.addEventListener("click",function(){var examId=btn.getAttribute("data-exam-id");var ta=document.getElementById("examReportReason-"+examId);var reason=ta?String(ta.value||"").trim():"";'
-    + 'if(!reason){say("examReportMsg-"+examId,"Please write why this AI mark should be rechecked.");return;}'
-    + 'say("examReportMsg-"+examId,"Sending report...");'
+    + 'if(!reason){say("examReportMsg-"+examId,"Please write why this mark should be rechecked.");return;}'
+    + 'say("examReportMsg-"+examId,"Sending request...");'
     + 'postJson("/account/api/exams/report",{course_id:COURSE_ID,exam_id:examId,reason:reason}).then(function(r){'
-    + 'say("examReportMsg-"+examId,r.ok?"Report sent to your teacher. Status: pending.":((r.data&&r.data.message)||"Could not send the report."));'
+    + 'say("examReportMsg-"+examId,r.ok?"Request sent to your teacher. Status: pending.":((r.data&&r.data.message)||"Could not send the request."));'
     + 'if(r.ok&&ta)ta.value="";});});});'
     + 'document.querySelectorAll("[data-exam-start]").forEach(function(btn){btn.addEventListener("click",function(){'
     + 'var examId=btn.getAttribute("data-exam-id");var runnerId="examRunner-"+examId;var box=document.getElementById(runnerId);if(!box)return;'
@@ -3072,12 +3137,12 @@ function buildExamScript(courseId) {
     + 'deadlineAt=Number(ts.deadline_at)||0;graceDeadlineAt=Number(ts.grace_deadline_at)||deadlineAt;warned={};'
     + 'if(!deadlineAt&&Number(ts.seconds_left)>0){deadlineAt=Date.now()+Number(ts.seconds_left)*1000;if(!graceDeadlineAt)graceDeadlineAt=deadlineAt;}'
     + 'var wm=document.getElementById("examPdfWatermark");if(wm&&r.data.student_email)wm.textContent="Student: "+r.data.student_email;'
-    + 'var html="<div class=panel><p class=row><span class=pill id="+runnerId+"-timer>Time left: --</span></p>";'
-    + 'if(exam.mode==="offline"){var isLive=ts.phase==="live";'
-    + 'html+="<div id="+runnerId+"-upload-wrap"+(isLive?"":"")+"><p class=hint>Upload clear photos or PDF of your written answer sheet (up to 10 files). When exam duration ends, the question PDF auto-hides and Extra Upload Time begins.</p><input type=file id="+runnerId+"-files accept=image/*,application/pdf multiple></div>";'
-    + 'if(isLive&&r.data.pdf_available){openPdf(examId);}else if(!isLive){hidePdf(examId,"Exam time is over. Upload your answer sheet before Extra Upload Time ends.");}}'
-    + 'else{var qs=Array.isArray(exam.questions)?exam.questions:[];qs.forEach(function(q,qi){html+="<div><p><strong>Q"+(qi+1)+". "+esc(q.text)+"</strong></p>";(q.options||[]).forEach(function(opt,oi){html+="<label><input type=radio name=q-"+qi+" value="+oi+"> "+esc(opt)+"</label><br>";});html+="</div>";});}'
-    + 'html+="<p class=row><button type=button class=btn-primary id="+runnerId+"-submit>Submit Exam</button></p><div class=hint id="+runnerId+"-msg></div></div>";'
+    + 'var html="<div class=\\"panel\\" style=\\"margin-top:10px\\"><p class=\\"pill-row\\"><span class=\\"pill pill-warn num\\" id=\\""+runnerId+"-timer\\">Time left: --</span>"+(exam.negative_rule_label&&exam.negative_rule_label!=="None"?"<span class=\\"pill pill-bad\\">Negative: "+esc(exam.negative_rule_label)+"</span>":"")+"</p>";'
+    + 'if(exam.mode==="offline"){var isLive=ts.phase==="live";var label=exam.exam_type==="offline_omr"?"OMR MCQ answer sheet":"written answer sheet";'
+    + 'html+="<div id=\\""+runnerId+"-upload-wrap\\"><p class=\\"hint\\">Upload clear photos or PDF of your "+label+" (up to 10 files). When exam duration ends, the question PDF auto-hides and extra upload time begins.</p><input type=file id=\\""+runnerId+"-files\\" accept=\\"image/*,application/pdf\\" multiple></div>";'
+    + 'if(isLive&&r.data.pdf_available){openPdf(examId);}else if(!isLive){hidePdf(examId,"Exam time is over. Upload your answer sheet before extra upload time ends.");}}'
+    + 'else{var qs=Array.isArray(exam.questions)?exam.questions:[];qs.forEach(function(q,qi){html+="<div style=\\"margin:12px 0\\"><p style=\\"margin:0 0 6px\\"><strong>Q"+(qi+1)+". "+esc(q.text)+"</strong></p>";(q.options||[]).forEach(function(opt,oi){html+="<label style=\\"display:flex;gap:8px;align-items:center;margin:4px 0\\"><input type=\\"radio\\" name=\\"q-"+qi+"\\" value=\\""+oi+"\\"> "+esc(opt)+"</label>";});html+="</div>";});}'
+    + 'html+="<p class=\\"row\\"><button type=\\"button\\" class=\\"btn-primary\\" id=\\""+runnerId+"-submit\\">Submit Exam</button></p><div class=\\"hint\\" id=\\""+runnerId+"-msg\\"></div></div>";'
     + 'box.innerHTML=html;if(deadlineAt||graceDeadlineAt){tick(runnerId);if(timer)clearInterval(timer);timer=setInterval(function(){tick(runnerId);},1000);}'
     + 'var submit=document.getElementById(runnerId+"-submit");submit.addEventListener("click",function(){'
     + 'if(timer){clearInterval(timer);timer=null;}say(runnerId+"-msg","Submitting...");'
@@ -3085,11 +3150,14 @@ function buildExamScript(courseId) {
     + 'if(!files.length){say(runnerId+"-msg","Please choose at least one photo or PDF of your answer sheet.");if(deadlineAt||graceDeadlineAt){timer=setInterval(function(){tick(runnerId);},1000);}return;}'
     + 'Promise.all(files.slice(0,10).map(function(f){return new Promise(function(res,rej){var rd=new FileReader();rd.onloadend=function(){res(String(rd.result||""));};rd.onerror=rej;rd.readAsDataURL(f);});}))'
     + '.then(function(images){return postJson("/account/api/exams/submit",{course_id:COURSE_ID,exam_id:examId,image_base64:images});})'
-    + '.then(function(sr){if(sr.ok){hidePdf(examId,"Submitted! Answer sheet saved privately.");say(runnerId+"-msg",sr.data&&sr.data.ai_eval_queued?"Submitted! Uploaded to EXAM_FILES and queued for AI checking.":"Submitted! Answer sheet saved privately for teacher review.");}else{say(runnerId+"-msg","Submit failed: "+((sr.data&&sr.data.message)||"HTTP "+sr.status));}});}'
+    + '.then(function(sr){if(sr.ok){hidePdf(examId,"Submitted! Answer sheet saved securely.");say(runnerId+"-msg",sr.data&&sr.data.ai_eval_queued?"Submitted! Your answer sheet was uploaded securely and queued for evaluation.":"Submitted! Answer sheet saved securely for teacher review.");}else{say(runnerId+"-msg","Submit failed: "+((sr.data&&sr.data.message)||"HTTP "+sr.status));}});}'
     + 'else{var answers=[];(exam.questions||[]).forEach(function(q,qi){var picked=document.querySelector("input[name=q-"+qi+"]:checked");answers.push(picked?Number(picked.value):null);});'
     + 'postJson("/account/api/exams/submit",{course_id:COURSE_ID,exam_id:examId,answers:answers}).then(function(sr){'
+    + 'if(!sr.ok){say(runnerId+"-msg","Submit failed: "+((sr.data&&sr.data.message)||"HTTP "+sr.status));return;}'
+    + 'if(sr.data&&sr.data.scores_released===false){say(runnerId+"-msg","Submitted! Your score and answer sheet will appear in Results once released by your teacher.");return;}'
     + 'var g=sr.data&&sr.data.grade;var a=sr.data&&sr.data.attempt;'
-    + 'say(runnerId+"-msg",sr.ok?("Submitted! Score: "+(g?g.total_marks+" / "+g.max_marks+" ("+g.correct+" correct)":"")+" "+(a?"Attempt #"+a.attempt:"")):"Submit failed: "+((sr.data&&sr.data.message)||"HTTP "+sr.status));});}'
+    + 'var negTxt=(g&&Number(g.negative_deducted)>0)?(" · Neg: -"+g.negative_deducted):"";'
+    + 'say(runnerId+"-msg","Submitted! Score: "+(g?g.total_marks+" / "+g.max_marks+" ("+g.correct+" correct"+negTxt+")":"")+" "+(a&&a.attempt?"Attempt #"+a.attempt:"")+" — View detailed Answer Sheet in My Results.");});}'
     + '});});});});'
     + '})();</script>';
 }
@@ -3260,8 +3328,7 @@ function renderCurriculumEditor(course) {
   const lessonsPerPage = Number(display.lessons_per_page) > 0 ? Number(display.lessons_per_page) : 10;
   const subjectsPerPage = Number(display.subjects_per_page) > 0 ? Number(display.subjects_per_page) : 10;
   return '<div class="panel" id="curriculumPanel"><h2>Curriculum — Class → Subject → Serial Lessons</h2>'
-    + '<p class="hint">Drag a subject or a lesson to reorder it. “Items per page/section” is saved with the course. '
-    + 'Thumbnails go to R2 <code>{brand}/{course_id}/thumbnails/...</code> and notes to <code>{brand}/{course_id}/notes/...</code>.</p>'
+    + '<p class="hint">Drag a subject or a lesson to reorder it. Items per page is saved with the course.</p>'
     + '<div class="grid2">'
     + '<div><label>Class</label><input id="curClass" value="' + escHtml(course.class_name || '') + '" placeholder="Class 9" /></div>'
     + '<div><label>Subject (main)</label><input id="curSubject" value="' + escHtml(course.subject || '') + '" placeholder="Mathematics" /></div>'
@@ -3271,19 +3338,17 @@ function renderCurriculumEditor(course) {
     + '<div id="curriculumList" style="margin-top:12px"></div>'
     + '<div class="row" style="margin-top:10px"><button class="btn-ghost" type="button" id="addSubject">Add Subject</button>'
     + '<button class="btn-primary" type="button" id="saveCurriculum">Save curriculum</button>'
-    + '<span class="hint" id="curriculumMsg"></span></div>'
-    + '<p class="hint">Video uploads use Cloudflare Stream (direct creator upload, auto HLS). Live classes use RealtimeKit SFU rooms. '
-    + 'When those env vars are missing the page shows a clean setup state instead of failing.</p></div>';
+    + '<span class="hint" id="curriculumMsg"></span></div></div>';
 }
 
 function renderQuotaCard() {
   return '<div class="panel" id="quotaPanel"><h2>Video &amp; Live Class Top-Up</h2>'
-    + '<p class="hint">This wallet is separate from Billing &amp; Services. Prices are loaded from the server (KV), never from this page.</p>'
+    + '<p class="hint">This wallet is separate from Billing &amp; Services. Prices are loaded from the server.</p>'
     + '<div class="grid2">'
     + '<div><strong>Video storage / delivery</strong><div class="quota-bar"><span id="videoBar"></span></div><p class="hint" id="videoText">Loading…</p></div>'
     + '<div><strong>Live class minutes</strong><div class="quota-bar"><span id="liveBar"></span></div><p class="hint" id="liveText">Loading…</p></div>'
     + '</div>'
-    + '<div style="margin-top:10px"><strong>Private R2 storage</strong><div class="quota-bar"><span id="r2Bar"></span></div><p class="hint" id="r2Text">Loading…</p></div>'
+    + '<div style="margin-top:10px"><strong>Private file storage</strong><div class="quota-bar"><span id="r2Bar"></span></div><p class="hint" id="r2Text">Loading…</p></div>'
     + '<div class="row" id="topupButtons" style="margin-top:12px"></div>'
     + '<p class="hint" id="quotaMsg"></p></div>';
 }
@@ -3294,10 +3359,10 @@ function renderCourseAdminPanel(course) {
   const telegram = course.telegram || {};
   const id = escHtml(course.course_id);
   return '<div class="panel"><h2>Admin — Course connect</h2>'
-    + '<p class="hint">Video (Stream video_uid / R2), live class, exam PDF metadata and the 1-time Telegram invite are stored in KV. MCQ + AI checking is planned only (see worker/docs/EDTECH_EXAM_PLAN.md).</p>'
+    + '<p class="hint">Configure video, live class schedule, exam timing, and 1-time community invite link.</p>'
     + '<form data-course-form="1" data-course-id="' + id + '"><div class="grid2">'
-    + '<div><label>Video UID (Cloudflare Stream)</label><input name="video_uid" value="' + escHtml(course.video_uid || '') + '" placeholder="stream-video-uid" /></div>'
-    + '<div><label>Video URL (R2 / fallback)</label><input name="video_url" value="' + escHtml(course.video_url || '') + '" placeholder="https://..." /></div>'
+    + '<div><label>Video ID</label><input name="video_uid" value="' + escHtml(course.video_uid || '') + '" placeholder="video-id" /></div>'
+    + '<div><label>Video URL (fallback)</label><input name="video_url" value="' + escHtml(course.video_url || '') + '" placeholder="https://..." /></div>'
     + '<div><label>Thumbnail URL</label><input name="thumb_url" value="' + escHtml(course.thumb_url || '') + '" placeholder="https://..." /></div>'
     + '<div><label>Video serial</label><input name="video_serial" type="number" min="1" value="' + Number(course.video_serial || 1) + '" /></div>'
     + '<div><label>Live class title</label><input name="live_title" value="' + escHtml(live.title || '') + '" /></div>'
@@ -3310,7 +3375,7 @@ function renderCourseAdminPanel(course) {
     + '</div><div class="row" style="margin-top:12px"><button class="btn-primary" type="submit">Save course</button>'
     + '<span class="hint" id="courseMsg"></span></div></form>'
     + '<form data-exam-upload="1" data-course-id="' + id + '" style="margin-top:14px">'
-    + '<label>Exam PDF upload (R2, max 10 MB)</label>'
+    + '<label>Exam PDF upload (max 10 MB)</label>'
     + '<div class="row"><input type="file" name="file" accept="application/pdf" />'
     + '<button class="btn-ghost" type="submit">Upload exam PDF</button></div>'
     + '<span class="hint" id="examMsg">' + (exam.pdf_url ? 'Current: ' + escHtml(exam.pdf_url) : 'No exam PDF yet.') + '</span>'
@@ -3351,7 +3416,7 @@ function lessonVideoHtml(lesson, courseId, streamEnabled) {
   return '';
 }
 
-// Class -> Subject -> Serial Lessons (student view, items-per-page from the course).
+// Class -> Subject -> Serial Lessons (student view, paginated cleanly by lessons_per_page).
 function renderCurriculum(course, progressMap) {
   const subjects = Array.isArray(course.subjects) ? course.subjects : [];
   if (!subjects.length) return '';
@@ -3360,44 +3425,64 @@ function renderCurriculum(course, progressMap) {
   const perPage = Math.max(Number(display.lessons_per_page) || 10, 1);
   const courseIdEnc = encodeURIComponent(course.course_id || '');
   return '<div class="panel"><h2>' + escHtml(course.class_name || 'Course curriculum') + '</h2>'
-    + subjects.map((subject) => '<div class="cur-item"><h3>#' + Number(subject.serial || 0) + ' · ' + escHtml(subject.name) + '</h3>'
-      + (Array.isArray(subject.lessons) ? subject.lessons : []).slice(0, perPage).map((lesson) => {
-        const lidKey = String((lesson && lesson.id) || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-        const pRow = lidKey && pm[lidKey] ? pm[lidKey] : null;
-        const pct = pRow ? Math.min(100, Math.max(0, Number(pRow.percent) || 0)) : 0;
-        const done = Boolean(pRow && pRow.completed === true);
-        const hasVideo = Boolean(lesson.video_playback_token || lesson.video_uid || lesson.video_r2_key || lesson.video_url);
-        const privateNotesHref = lesson.notes_key
-          ? '/account/api/course/' + courseIdEnc + '/media?key=' + encodeURIComponent(lesson.notes_key)
-          : '';
-        const notesHtml = privateNotesHref
-          ? '<p class="row"><a class="btn-ghost" href="' + escHtml(privateNotesHref) + '" target="_blank" rel="noopener noreferrer">View Notes / PDF'
-            + (lesson.notes_name ? ' (' + escHtml(lesson.notes_name) + ')' : '') + '</a>'
-            + '<a class="btn-ghost" href="' + escHtml(privateNotesHref + '&download=1') + '">Download PDF</a></p>'
-          : (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '');
-        const progressHtml = hasVideo && lidKey
-          ? '<div class="lp-wrap" data-progress-for="' + escHtml(lidKey) + '">'
-            + '<div class="lp-bar"><span style="width:' + pct + '%" data-progress-fill></span></div>'
-            + '<span class="lp-meta" data-progress-text>' + pct + '% watched</span>'
-            + '<span class="lp-done" data-progress-done' + (done ? '' : ' hidden') + '>Completed &#10003;</span>'
-            + '</div>'
-          : '';
-        return '<div class="cur-lesson"><p class="row"><span class="pill">#' + Number(lesson.serial || 0) + '</span>'
-          + '<strong>' + escHtml(lesson.title) + '</strong>'
-          + (lesson.type === 'live' ? '<span class="pill">Live</span>' : '<span class="pill">Video</span>')
-          + (done ? '<span class="lp-done" data-title-done="' + escHtml(lidKey) + '">Completed &#10003;</span>' : '') + '</p>'
-          + progressHtml
-          + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
-          + lessonVideoHtml(lesson, course.course_id || '', course.edtech_stream_enabled)
-          + notesHtml
-          + (lesson.type === 'live' && lesson.live && lesson.live.join_url
-            ? '<p class="row"><a class="btn-primary" href="' + escHtml(safeUrl(lesson.live.join_url)) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
-              + '<span class="pill">' + escHtml(lesson.live.schedule_at || '') + '</span></p>'
-            : '')
-          + '</div>';
-      }).join('')
-      + '</div>').join('')
-    + '</div>';
+    + subjects.map((subject, sIdx) => {
+      const lessons = Array.isArray(subject.lessons) ? subject.lessons : [];
+      const totalPages = Math.max(1, Math.ceil(lessons.length / perPage));
+      return '<div class="cur-item" data-cur-subject="' + sIdx + '" data-per-page="' + perPage + '"><h3>#' + Number(subject.serial || 0) + ' · ' + escHtml(subject.name) + '</h3>'
+        + lessons.map((lesson, lIdx) => {
+          const lidKey = String((lesson && lesson.id) || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+          const pRow = lidKey && pm[lidKey] ? pm[lidKey] : null;
+          const pct = pRow ? Math.min(100, Math.max(0, Number(pRow.percent) || 0)) : 0;
+          const done = Boolean(pRow && pRow.completed === true);
+          const hasVideo = Boolean(lesson.video_playback_token || lesson.video_uid || lesson.video_r2_key || lesson.video_url);
+          const privateNotesHref = lesson.notes_key
+            ? '/account/api/course/' + courseIdEnc + '/media?key=' + encodeURIComponent(lesson.notes_key)
+            : '';
+          const notesHtml = privateNotesHref
+            ? '<p class="row"><a class="btn-ghost" href="' + escHtml(privateNotesHref) + '" target="_blank" rel="noopener noreferrer">View Notes / PDF'
+              + (lesson.notes_name ? ' (' + escHtml(lesson.notes_name) + ')' : '') + '</a>'
+              + '<a class="btn-ghost" href="' + escHtml(privateNotesHref + '&download=1') + '">Download PDF</a></p>'
+            : (lesson.notes_url ? '<p><a class="btn-ghost" href="' + escHtml(safeUrl(lesson.notes_url)) + '" target="_blank" rel="noopener noreferrer">Notes / PDF</a></p>' : '');
+          const progressHtml = hasVideo && lidKey
+            ? '<div class="lp-wrap" data-progress-for="' + escHtml(lidKey) + '">'
+              + '<div class="lp-bar"><span style="width:' + pct + '%" data-progress-fill></span></div>'
+              + '<span class="lp-meta num" data-progress-text>' + pct + '% watched</span>'
+              + '<span class="lp-done" data-progress-done' + (done ? '' : ' hidden') + '>Completed &#10003;</span>'
+              + '</div>'
+            : '';
+          const pageNo = Math.floor(lIdx / perPage) + 1;
+          return '<div class="cur-lesson" data-cur-page="' + pageNo + '"' + (pageNo > 1 ? ' hidden' : '') + '><p class="pill-row"><span class="pill num">#' + Number(lesson.serial || 0) + '</span>'
+            + '<strong>' + escHtml(lesson.title) + '</strong>'
+            + (lesson.type === 'live' ? '<span class="pill pill-info">Live</span>' : '<span class="pill">Video</span>')
+            + (done ? '<span class="lp-done" data-title-done="' + escHtml(lidKey) + '">Completed &#10003;</span>' : '') + '</p>'
+            + progressHtml
+            + (lesson.thumb_url ? '<img class="post-cover" style="max-height:150px" src="' + escHtml(safeUrl(lesson.thumb_url)) + '" alt="" />' : '')
+            + lessonVideoHtml(lesson, course.course_id || '', course.edtech_stream_enabled)
+            + notesHtml
+            + (lesson.type === 'live' && lesson.live && (lesson.live.join_url || lesson.live.live_id || lesson.id)
+              ? '<p class="row"><a class="btn-primary" href="' + escHtml('/account/api/course/' + courseIdEnc + '/live-join?live_id=' + encodeURIComponent(lesson.live.live_id || lesson.id || '')) + '" target="_blank" rel="noopener noreferrer">Join live</a>'
+                + '<span class="pill">' + escHtml(lesson.live.schedule_at || '') + '</span></p>'
+              : '')
+            + '</div>';
+        }).join('')
+        + (totalPages > 1
+          ? '<div class="pg-bar" data-cur-pager="' + sIdx + '" data-total-pages="' + totalPages + '">'
+            + '<button type="button" class="pg-btn" data-cur-prev="' + sIdx + '" disabled>Prev</button>'
+            + '<span class="hint num" data-cur-info="' + sIdx + '">Page 1 / ' + totalPages + '</span>'
+            + '<button type="button" class="pg-btn" data-cur-next="' + sIdx + '">Next</button></div>'
+          : '')
+        + '</div>';
+    }).join('')
+    + '</div>'
+    + '<script>(function(){document.querySelectorAll("[data-cur-pager]").forEach(function(bar){'
+    + 'var sIdx=bar.getAttribute("data-cur-pager"),total=Number(bar.getAttribute("data-total-pages"))||1,page=1;'
+    + 'var box=document.querySelector("[data-cur-subject=\\""+sIdx+"\\"]");if(!box)return;'
+    + 'var prev=bar.querySelector("[data-cur-prev]"),next=bar.querySelector("[data-cur-next]"),info=bar.querySelector("[data-cur-info]");'
+    + 'function paint(){box.querySelectorAll("[data-cur-page]").forEach(function(el){el.hidden=Number(el.getAttribute("data-cur-page"))!==page;});'
+    + 'if(info)info.textContent="Page "+page+" / "+total;if(prev)prev.disabled=page<=1;if(next)next.disabled=page>=total;}'
+    + 'if(prev)prev.addEventListener("click",function(){if(page>1){page--;paint();}});'
+    + 'if(next)next.addEventListener("click",function(){if(page<total){page++;paint();}});'
+    + '});})();</script>';
 }
 
 function renderCoursePage(options) {
@@ -3429,30 +3514,31 @@ function renderCoursePage(options) {
     if (subj && subj.id) subjectNameById[String(subj.id)] = String(subj.name || subj.id);
   });
   const liveItemsHtml = liveList.length
-    ? liveList.map((entry, idx) => {
+    ? '<div class="ed-grid">' + liveList.map((entry, idx) => {
         const lid = String(entry.id || ('live-' + (idx + 1)));
         const subjLabel = entry.subject_id && subjectNameById[entry.subject_id] ? subjectNameById[entry.subject_id] : '';
         const hasJoin = Boolean(entry.join_url || entry.has_join);
         const safeReplay = entry.replay_url ? safeUrl(entry.replay_url) : '';
         const joinControl = admin && entry.join_url
-          ? '<a class="btn-primary" href="' + escHtml(safeUrl(entry.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live Class (admin)</a>'
+          ? '<a class="btn-primary" href="' + escHtml(safeUrl(entry.join_url)) + '" target="_blank" rel="noopener noreferrer">Join Live (admin)</a>'
           : (stateView.can_join_live && hasJoin
             ? '<button class="btn-primary" type="button" data-join-live-btn data-live-id="' + escHtml(lid) + '">Join Live Class</button>'
             : '<button class="btn-ghost" type="button" disabled>' + (stateView.archived ? 'Live classes closed (archived)' : 'Join Live Class (not available yet)') + '</button>');
         const replayControl = safeReplay
           ? '<a class="btn-ghost" href="' + escHtml(safeReplay) + '" target="_blank" rel="noopener noreferrer">Watch Replay</a>'
           : '';
-        return '<div class="live-item" data-live-card data-schedule="' + escHtml(entry.schedule_at || '') + '">'
-          + '<p class="row"><strong>' + escHtml(entry.title || ('Live Session #' + (idx + 1))) + '</strong>'
-          + (subjLabel ? '<span class="pill">' + escHtml(subjLabel) + '</span>' : '')
-          + (entry.schedule_at ? '<span class="pill" data-live-local-time="' + escHtml(entry.schedule_at) + '">' + escHtml(entry.schedule_at) + '</span>' : '<span class="pill">Not scheduled</span>')
-          + '<span class="live-countdown" data-live-countdown hidden></span>'
-          + '</p>'
-          + '<p class="live-wait-note" data-live-wait hidden>Live class has not started yet — please wait here.</p>'
-          + '<p class="row" style="margin-top:8px" data-live-actions>' + joinControl + replayControl + '</p>'
+        return '<article class="live-item" data-live-card data-schedule="' + escHtml(entry.schedule_at || '') + '">'
+          + '<h3 style="margin:0;font-size:1rem">' + escHtml(entry.title || ('Live Session #' + (idx + 1))) + '</h3>'
+          + '<div class="pill-row">'
+          + (subjLabel ? '<span class="pill pill-info">' + escHtml(subjLabel) + '</span>' : '')
+          + (entry.schedule_at ? '<span class="pill num" data-live-local-time="' + escHtml(entry.schedule_at) + '">' + escHtml(entry.schedule_at) + '</span>' : '<span class="pill pill-muted">Not scheduled</span>')
+          + '<span class="pill pill-warn num" data-live-countdown hidden></span>'
+          + '</div>'
+          + '<p class="hint" data-live-wait hidden>Live class has not started yet — please wait here.</p>'
           + (entry.placeholder ? '<p class="hint">' + escHtml(entry.placeholder) + '</p>' : '')
-          + '</div>';
-      }).join('')
+          + '<div class="ed-card-foot" data-live-actions>' + joinControl + replayControl + '</div>'
+          + '</article>';
+      }).join('') + '</div>'
     : '<p class="row">' + schedule + joinHtml + '</p><p class="hint">' + escHtml(live.placeholder || 'Live class link and schedule are set by the teacher.') + '</p>';
   const telegramHtml = admin
     ? '<span class="pill">member_limit: ' + Number(telegram.member_limit || 1) + ' · tg_used: ' + (telegram.tg_used === true ? 'true' : 'false') + '</span>'
@@ -4037,15 +4123,16 @@ async function handleSiteRequest(request, env, ctx) {
             headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
           });
         }
-        if (upstream.status === 404 || !upstream.ok) return jsonResponse({ ok: true, results: [] }, 200);
+        if (upstream.status === 404 || !upstream.ok) return jsonResponse({ ok: true, results: [], courses: [] }, 200);
         const data = await upstream.json().catch(() => null);
-        if (!data || typeof data !== 'object') return jsonResponse({ ok: true, results: [] }, 200);
+        if (!data || typeof data !== 'object') return jsonResponse({ ok: true, results: [], courses: [] }, 200);
         return jsonResponse({
           ok: true,
           results: Array.isArray(data.results) ? data.results : [],
+          courses: Array.isArray(data.courses) ? data.courses : [],
         }, 200);
       } catch (e) {
-        return jsonResponse({ ok: true, results: [] }, 200);
+        return jsonResponse({ ok: true, results: [], courses: [] }, 200);
       }
     }
 
@@ -4282,30 +4369,219 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
       }), 200, { 'cache-control': 'no-store' });
     }
 
-    // ---- Student Results page (/account/results) ----
+    // ---- Student Results Hub (/account/results): 2 sections (My Results + Leaderboard & Analytics) ----
     if (url.pathname === '/account/results') {
       if (!sessionToken) return Response.redirect(loginHref, 302);
-      const body = '<section class="hero"><h1>My Results</h1><p>Scores, pass marks, and status across your enrolled courses.</p></section>'
+      const body = '<section class="hero"><h1>Results &amp; Analytics</h1><p>Track exam marks, negative deductions, detailed answer sheets, and course rankings.</p></section>'
         + renderAccountNav(siteType, '/account/results')
-        + '<div class="panel"><div id="resultsMsg" class="hint">Loading results...</div><div id="resultsList"></div></div>'
+        + '<div class="panel no-print">'
+        + '<div class="row" role="tablist" aria-label="Results sections">'
+        + '<button type="button" class="btn-primary" id="tabMyResults">My Results</button>'
+        + '<button type="button" class="btn-ghost" id="tabLeaderboard">Leaderboard &amp; Analytics</button>'
+        + '</div></div>'
+        // Section 1: My Results
+        + '<section id="secMyResults" class="no-print">'
+        + '<div class="panel">'
+        + '<div class="filter-bar">'
+        + '<div><label for="resCourseFilter">Course</label><select id="resCourseFilter"><option value="">All Courses</option></select></div>'
+        + '<div><label for="resSubjectFilter">Subject</label><select id="resSubjectFilter"><option value="">All Subjects</option></select></div>'
+        + '</div>'
+        + '<div class="kpi-grid" id="resSummary">'
+        + '<div class="kpi-card"><span class="kpi-label">Exams Taken</span><span class="kpi-val" id="kpiTaken">0</span><span class="kpi-sub" id="kpiTakenSub">Across courses</span></div>'
+        + '<div class="kpi-card"><span class="kpi-label">Average Score</span><span class="kpi-val" id="kpiAvg">0%</span><span class="kpi-sub">Released results</span></div>'
+        + '<div class="kpi-card"><span class="kpi-label">Best Score</span><span class="kpi-val" id="kpiBest">0%</span><span class="kpi-sub">Personal high</span></div>'
+        + '<div class="kpi-card"><span class="kpi-label">Negative Marks</span><span class="kpi-val" id="kpiNeg">0</span><span class="kpi-sub">Total deducted</span></div>'
+        + '</div>'
+        + '<div id="resultsMsg" class="hint" style="margin-bottom:10px">Loading results...</div>'
+        + '<div id="resultsList" class="ed-grid"></div>'
+        + '</div></section>'
+        // Printable Answer Sheet Container (visible during print)
+        + '<div id="answerSheetPrintArea" hidden></div>'
+        // Section 2: Leaderboard & Analytics
+        + '<section id="secLeaderboard" hidden class="no-print">'
+        + '<div class="panel">'
+        + '<div class="filter-bar">'
+        + '<div><label for="lbCourseSelect">Course</label><select id="lbCourseSelect"><option value="">Select Course</option></select></div>'
+        + '<div><label for="lbModeSelect">Ranking View</label><select id="lbModeSelect"><option value="course">Full Course Leaderboard</option><option value="subject">Subject-Wise Leaderboard</option></select></div>'
+        + '<div id="lbSubjectWrap" hidden><label for="lbSubjectSelect">Subject</label><select id="lbSubjectSelect"><option value="">All Subjects</option></select></div>'
+        + '</div>'
+        + '<div class="chart-grid">'
+        + '<div class="chart-card"><h3>Accuracy Breakdown</h3><div id="chartPie"></div></div>'
+        + '<div class="chart-card"><h3>Score Trend (%)</h3><div id="chartTrend"></div></div>'
+        + '<div class="chart-card"><h3>You vs Class Average vs Top</h3><div id="chartRank"></div></div>'
+        + '</div>'
+        + '<div id="lbMsg" class="hint" style="margin-bottom:8px">Select a course to view rankings.</div>'
+        + '<div id="lbContainer"></div>'
+        + '</div></section>'
         + '<script>(function(){'
+        + 'var allRows=[],allCourses=[],lbData=null;'
+        + 'var tabMine=document.getElementById("tabMyResults"),tabLb=document.getElementById("tabLeaderboard");'
+        + 'var secMine=document.getElementById("secMyResults"),secLb=document.getElementById("secLeaderboard");'
+        + 'var cf=document.getElementById("resCourseFilter"),sf=document.getElementById("resSubjectFilter");'
         + 'var list=document.getElementById("resultsList"),msg=document.getElementById("resultsMsg");'
-        + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}'
-        + 'var emptyHtml="<div class=empty>No exam results yet. Completed exams will appear here.</div>";'
+        + 'var sheetArea=document.getElementById("answerSheetPrintArea");'
+        + 'var lbCourse=document.getElementById("lbCourseSelect"),lbMode=document.getElementById("lbModeSelect"),lbSubjWrap=document.getElementById("lbSubjectWrap"),lbSubj=document.getElementById("lbSubjectSelect");'
+        + 'var lbMsg=document.getElementById("lbMsg"),lbBox=document.getElementById("lbContainer");'
+        + 'function esc(v){return String(v===null||v===undefined?"":v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\x27/g,"&#39;");}'
+        + 'function examBadge(r){var t=String(r.exam_type||"").toLowerCase();if(t==="offline_omr")return "Offline OMR";if(t==="offline_cq")return "Offline CQ";return "Online MCQ";}'
+        + 'function statusBadge(st){if(st==="pass")return {t:"Pass",c:"pill-ok"};if(st==="fail")return {t:"Fail",c:"pill-bad"};if(st==="completed")return {t:"Completed",c:"pill-info"};if(st==="not_attempted")return {t:"Not Attempted",c:"pill-muted"};return {t:"Pending",c:"pill-warn"};}'
+        + 'function setTab(which){var isMine=which==="mine";secMine.hidden=!isMine;secLb.hidden=isMine;tabMine.className=isMine?"btn-primary":"btn-ghost";tabLb.className=isMine?"btn-ghost":"btn-primary";if(!isMine)loadLeaderboard();}'
+        + 'tabMine.addEventListener("click",function(){setTab("mine");});'
+        + 'tabLb.addEventListener("click",function(){setTab("lb");});'
+        + 'function populateSubjects(selectEl,courseId,keepEmptyLabel){var prev=selectEl.value;var map={};'
+        + 'allCourses.forEach(function(c){if(courseId&&c.course_id!==courseId)return;(c.subjects||[]).forEach(function(s){if(s&&s.id)map[s.id]=s.name||s.id;});});'
+        + 'allRows.forEach(function(r){if(courseId&&r.course_id!==courseId)return;if(r.subject_id)map[r.subject_id]=r.subject_name||r.subject_id;});'
+        + 'var opts="<option value=\\"\\">"+esc(keepEmptyLabel||"All Subjects")+"</option>";'
+        + 'Object.keys(map).forEach(function(k){opts+="<option value=\\""+esc(k)+"\\">"+esc(map[k])+"</option>";});'
+        + 'selectEl.innerHTML=opts;if(prev&&map[prev])selectEl.value=prev;}'
+        + 'function filteredRows(){var cid=cf.value,sid=sf.value;return allRows.filter(function(r){if(cid&&r.course_id!==cid)return false;if(sid&&r.subject_id!==sid)return false;return true;});}'
+        + 'function renderResults(){var rows=filteredRows();'
+        + 'var taken=rows.filter(function(r){return r.result_status!=="not_attempted";});'
+        + 'var scored=taken.filter(function(r){return r.scores_released!==false&&r.percentage!==null&&r.percentage!==undefined;});'
+        + 'var avg=scored.length?Math.round(scored.reduce(function(s,r){return s+(Number(r.percentage)||0);},0)/scored.length):0;'
+        + 'var best=scored.length?Math.max.apply(null,scored.map(function(r){return Number(r.percentage)||0;})):0;'
+        + 'var neg=scored.reduce(function(s,r){return s+Math.abs(Number(r.negative_deducted)||0);},0);'
+        + 'neg=Math.round(neg*100)/100;'
+        + 'document.getElementById("kpiTaken").textContent=String(taken.length);'
+        + 'document.getElementById("kpiTakenSub").textContent=rows.length+" total exam(s)";'
+        + 'document.getElementById("kpiAvg").textContent=avg+"%";'
+        + 'document.getElementById("kpiBest").textContent=best+"%";'
+        + 'document.getElementById("kpiNeg").textContent=neg>0?("-"+neg):"0";'
+        + 'msg.textContent=rows.length?rows.length+" exam(s)":"";'
+        + 'if(!rows.length){list.className="";list.innerHTML="<div class=\\"empty\\">No exam results match this filter yet.</div>";return;}'
+        + 'list.className="ed-grid";'
+        + 'list.innerHTML=rows.map(function(r,idx){var sb=statusBadge(String(r.result_status||"pending").toLowerCase());'
+        + 'var scoreTxt=(r.scores_released===false)?"Hidden until released":(r.score===null||r.score===undefined?"—":(r.score+" / "+(r.max_marks||0)));'
+        + 'var accTxt=(r.scores_released!==false&&r.percentage!==null&&r.percentage!==undefined)?(r.percentage+"%"):"";'
+        + 'var negVal=Math.abs(Number(r.negative_deducted)||0);'
+        + 'var meta=[r.course_title||r.course_id];if(r.subject_name)meta.push(r.subject_name);if(Number(r.pass_marks)>0)meta.push("Pass: "+r.pass_marks);'
+        + 'var btns="";if(r.has_answer_sheet){btns+="<button type=\\"button\\" class=\\"btn-primary\\" data-view-sheet=\\""+idx+"\\">View Answer Sheet</button>";'
+        + 'if(r.answers_released!==false&&r.scores_released!==false)btns+="<button type=\\"button\\" class=\\"btn-ghost\\" data-print-sheet=\\""+idx+"\\">Download PDF</button>";}'
+        + 'else{btns+="<a class=\\"btn-ghost\\" href=\\"/account/course/"+encodeURIComponent(r.course_id)+"\\">Open Course</a>";}'
+        + 'return "<article class=\\"ed-card\\"><h3>"+esc(r.exam_title)+"</h3>"'
+        + '+"<p class=\\"hint\\" style=\\"margin:0\\">"+esc(meta.join(" · "))+"</p>"'
+        + '+"<div class=\\"pill-row\\"><span class=\\"pill pill-info\\">"+esc(examBadge(r))+"</span>"'
+        + '+"<span class=\\"pill "+sb.c+"\\">"+esc(sb.t)+"</span>"'
+        + '+(r.negative_rule_label&&r.negative_rule_label!=="None"?"<span class=\\"pill pill-muted\\">"+esc(r.negative_rule_label)+"</span>":"")'
+        + '+"</div>"'
+        + '+"<div class=\\"pill-row\\"><span class=\\"pill num\\">Score: "+esc(scoreTxt)+"</span>"'
+        + '+(accTxt?"<span class=\\"pill pill-ok num\\">Accuracy: "+esc(accTxt)+"</span>":"")'
+        + '+(r.scores_released!==false&&negVal>0?"<span class=\\"pill pill-bad num\\">Neg: -"+esc(negVal)+"</span>":"")'
+        + '+"</div>"'
+        + '+"<div class=\\"ed-card-foot\\">"+btns+"</div></article>";}).join("");'
+        + 'list.querySelectorAll("[data-view-sheet]").forEach(function(b){b.addEventListener("click",function(){openSheet(rows[Number(b.getAttribute("data-view-sheet"))],false);});});'
+        + 'list.querySelectorAll("[data-print-sheet]").forEach(function(b){b.addEventListener("click",function(){openSheet(rows[Number(b.getAttribute("data-print-sheet"))],true);});});'
+        + 'renderCharts(scored);}'
+        + 'function openSheet(row,autoPrint){if(!row)return;sheetArea.hidden=false;sheetArea.innerHTML="<div class=\\"as-panel\\"><p class=\\"hint\\">Loading answer sheet...</p></div>";'
+        + 'sheetArea.scrollIntoView({behavior:"smooth",block:"start"});'
+        + 'fetch("/account/api/exams/result?course_id="+encodeURIComponent(row.course_id)+"&exam_id="+encodeURIComponent(row.exam_id),{credentials:"same-origin",headers:{"x-requested-with":"nc-results"}})'
+        + '.then(function(r){return r.json().catch(function(){return {};});})'
+        + '.then(function(d){var sh=d&&d.answer_sheet;if(!sh||!sh.summary){sheetArea.innerHTML="<div class=\\"as-panel\\"><p class=\\"hint\\">Answer sheet is not available yet.</p><button type=\\"button\\" class=\\"btn-ghost\\" id=\\"asCloseBtn\\">Close</button></div>";var c0=document.getElementById("asCloseBtn");if(c0)c0.addEventListener("click",function(){sheetArea.hidden=true;});return;}'
+        + 'var s=sh.summary;var items=Array.isArray(sh.items)?sh.items:[];'
+        + 'var holdMsg="";if(!s.scores_released)holdMsg="Scores are not released yet. Please check back later.";else if(!s.answers_released)holdMsg="Detailed answer keys are not released yet.";'
+        + 'var itemsHtml=s.answers_released?(items.length?items.map(function(it){var st=String(it.status||"skipped").toLowerCase();'
+        + 'var stLabel=st==="correct"?"Correct":(st==="wrong"?"Wrong":(st==="partial"?"Partial":"Skipped"));'
+        + 'var stCls=st==="correct"?"pill-ok":(st==="wrong"?"pill-bad":(st==="partial"?"pill-info":"pill-warn"));'
+        + 'var neg=Number(it.negative_applied)||0;'
+        + 'return "<div class=\\"as-item st-"+esc(st)+"\\">"'
+        + '+"<div class=\\"row\\" style=\\"justify-content:space-between\\"><strong>Q"+esc(it.number)+". "+esc(it.question_text)+"</strong>"'
+        + '+"<div class=\\"pill-row\\"><span class=\\"pill "+stCls+"\\">"+esc(stLabel)+"</span>"'
+        + '+"<span class=\\"pill num\\">"+(it.marks_awarded!==null&&it.marks_awarded!==undefined?esc(it.marks_awarded):"0")+(Number(it.max_marks)>0?" / "+esc(it.max_marks):"")+"</span>"'
+        + '+(neg>0?"<span class=\\"pill pill-bad num\\">-"+esc(neg)+"</span>":"")'
+        + '+"</div></div>"'
+        + '+"<div class=\\"as-ans-grid\\"><div><span class=\\"hint\\">Your Answer</span><div><strong>"+esc(it.student_answer||"—")+"</strong></div></div>"'
+        + '+(it.ideal_answer?"<div><span class=\\"hint\\">Ideal Answer</span><div><strong>"+esc(it.ideal_answer)+"</strong></div></div>":"")'
+        + '+"</div>"'
+        + '+(it.mistake_note?"<div class=\\"as-note\\">"+esc(it.mistake_note)+"</div>":"")'
+        + '+"</div>";}).join(""):"<div class=\\"empty\\">No per-question breakdown available for this attempt.</div>"):"";'
+        + 'var scoreHead=s.scores_released?(esc(s.total_marks)+" / "+esc(s.max_marks)+" ("+esc(s.percentage||0)+"%)"):"Pending release";'
+        + 'sheetArea.innerHTML="<div class=\\"as-panel\\">"'
+        + '+"<div class=\\"as-head\\"><div><h3>"+esc(s.exam_title)+" — Answer Sheet</h3>"'
+        + '+"<p class=\\"hint\\" style=\\"margin:4px 0 0\\">"+esc(s.course_title)+(s.subject_title?" · "+esc(s.subject_title):"")+" · "+esc(s.exam_type_label||"")+" · Student: "+esc(s.student_name||"Student")+"</p></div>"'
+        + '+"<div class=\\"row no-print\\"><button type=\\"button\\" class=\\"btn-primary\\" id=\\"asPrintBtn\\">Download PDF / Print Answer Sheet</button>"'
+        + '+"<button type=\\"button\\" class=\\"btn-ghost\\" id=\\"asCloseBtn\\">Close</button></div></div>"'
+        + '+"<div class=\\"kpi-grid\\">"'
+        + '+"<div class=\\"kpi-card\\"><span class=\\"kpi-label\\">Total Score</span><span class=\\"kpi-val\\" style=\\"font-size:1.15rem\\">"+scoreHead+"</span></div>"'
+        + '+"<div class=\\"kpi-card\\"><span class=\\"kpi-label\\">Correct / Wrong / Skipped</span><span class=\\"kpi-val\\" style=\\"font-size:1.15rem\\">"+(s.scores_released?(esc(s.correct_count||0)+" / "+esc(s.wrong_count||0)+" / "+esc(s.skipped_count||0)):"—")+"</span></div>"'
+        + '+"<div class=\\"kpi-card\\"><span class=\\"kpi-label\\">Negative Deducted</span><span class=\\"kpi-val\\" style=\\"font-size:1.15rem\\">"+(s.scores_released?(Number(s.negative_deducted)>0?("-"+esc(s.negative_deducted)):"0"):"—")+"</span><span class=\\"kpi-sub\\">"+esc(s.negative_rule_label||"None")+"</span></div>"'
+        + '+"</div>"'
+        + '+(holdMsg?"<div class=\\"empty\\" style=\\"margin-bottom:12px\\">"+esc(holdMsg)+"</div>":"")'
+        + '+(s.explanation&&s.answers_released?"<p class=\\"hint\\" style=\\"margin:0 0 12px\\"><strong>Summary:</strong> "+esc(s.explanation)+"</p>":"")'
+        + '+"<div class=\\"as-items\\">"+itemsHtml+"</div></div>";'
+        + 'var pr=document.getElementById("asPrintBtn");if(pr)pr.addEventListener("click",printSheet);'
+        + 'var cl=document.getElementById("asCloseBtn");if(cl)cl.addEventListener("click",function(){sheetArea.hidden=true;});'
+        + 'if(autoPrint)setTimeout(printSheet,180);})'
+        + '.catch(function(){sheetArea.innerHTML="<div class=\\"as-panel\\"><p class=\\"hint\\">Could not load answer sheet right now.</p></div>";});}'
+        + 'function printSheet(){document.body.classList.add("printing-sheet");setTimeout(function(){window.print();setTimeout(function(){document.body.classList.remove("printing-sheet");},400);},60);}'
+        + 'function renderCharts(scoredRows){'
+        + 'var c=0,w=0,sk=0;scoredRows.forEach(function(r){c+=Number(r.correct_count)||0;w+=Number(r.wrong_count)||0;sk+=Number(r.skipped_count)||0;});'
+        + 'var tot=c+w+sk;var pieEl=document.getElementById("chartPie");'
+        + 'if(tot<=0){pieEl.innerHTML="<div class=\\"hint\\">Complete an exam to see accuracy distribution.</div>";}else{'
+        + 'var R=44,CX=60,CY=60,CIR=2*Math.PI*R;'
+        + 'var pC=c/tot*CIR,pW=w/tot*CIR,pS=sk/tot*CIR;'
+        + 'pieEl.innerHTML="<svg viewBox=\\"0 0 120 120\\" style=\\"width:132px;height:132px;margin:0 auto;display:block\\" role=\\"img\\" aria-label=\\"Correct, wrong and skipped chart\\">"'
+        + '+"<circle cx=\\""+CX+"\\" cy=\\""+CY+"\\" r=\\""+R+"\\" fill=\\"none\\" stroke=\\"rgba(148,163,184,.2)\\" stroke-width=\\"16\\"/>"'
+        + '+"<circle cx=\\""+CX+"\\" cy=\\""+CY+"\\" r=\\""+R+"\\" fill=\\"none\\" stroke=\\"#10b981\\" stroke-width=\\"16\\" stroke-dasharray=\\""+pC+" "+CIR+"\\" transform=\\"rotate(-90 "+CX+" "+CY+")\\"/>"'
+        + '+"<circle cx=\\""+CX+"\\" cy=\\""+CY+"\\" r=\\""+R+"\\" fill=\\"none\\" stroke=\\"#f43f5e\\" stroke-width=\\"16\\" stroke-dasharray=\\""+pW+" "+CIR+"\\" stroke-dashoffset=\\""+(-pC)+"\\" transform=\\"rotate(-90 "+CX+" "+CY+")\\"/>"'
+        + '+"<circle cx=\\""+CX+"\\" cy=\\""+CY+"\\" r=\\""+R+"\\" fill=\\"none\\" stroke=\\"#f59e0b\\" stroke-width=\\"16\\" stroke-dasharray=\\""+pS+" "+CIR+"\\" stroke-dashoffset=\\""+(-(pC+pW))+"\\" transform=\\"rotate(-90 "+CX+" "+CY+")\\"/>"'
+        + '+"<text x=\\""+CX+"\\" y=\\""+(CY+5)+"\\" text-anchor=\\"middle\\" fill=\\"currentColor\\" font-size=\\"16\\" font-weight=\\"700\\">"+Math.round(c/tot*100)+"%</text></svg>"'
+        + '+"<div class=\\"legend-row\\" style=\\"justify-content:center\\">"'
+        + '+"<span><i class=\\"legend-dot\\" style=\\"background:#10b981\\"></i>Correct ("+c+")</span>"'
+        + '+"<span><i class=\\"legend-dot\\" style=\\"background:#f43f5e\\"></i>Wrong ("+w+")</span>"'
+        + '+"<span><i class=\\"legend-dot\\" style=\\"background:#f59e0b\\"></i>Skipped ("+sk+")</span></div>";}'
+        + 'var trEl=document.getElementById("chartTrend");var trend=scoredRows.slice(-8);'
+        + 'if(!trend.length){trEl.innerHTML="<div class=\\"hint\\">No released scores yet.</div>";}else{'
+        + 'var W=260,H=120,bw=Math.max(14,Math.floor((W-20)/trend.length)-8);'
+        + 'var bars=trend.map(function(r,i){var p=Math.min(100,Math.max(0,Number(r.percentage)||0));var bh=Math.max(4,Math.round(p/100*78));var x=12+i*(bw+8);var y=92-bh;'
+        + 'return "<rect x=\\""+x+"\\" y=\\""+y+"\\" width=\\""+bw+"\\" height=\\""+bh+"\\" rx=\\"4\\" fill=\\"var(--primary)\\"/>"'
+        + '+"<text x=\\""+(x+bw/2)+"\\" y=\\""+(y-4)+"\\" text-anchor=\\"middle\\" fill=\\"currentColor\\" font-size=\\"9\\">"+p+"%</text>"'
+        + '+"<text x=\\""+(x+bw/2)+"\\" y=\\"110\\" text-anchor=\\"middle\\" fill=\\"currentColor\\" opacity=\\".7\\" font-size=\\"9\\">E"+(i+1)+"</text>";}).join("");'
+        + 'trEl.innerHTML="<svg viewBox=\\"0 0 "+W+" "+H+"\\" style=\\"width:100%;height:132px;display:block\\" role=\\"img\\" aria-label=\\"Score trend chart\\">"+bars+"</svg>";}'
+        + 'renderRankChart();}'
+        + 'function renderRankChart(){var el=document.getElementById("chartRank");if(!lbData){el.innerHTML="<div class=\\"hint\\">Load a leaderboard to compare scores.</div>";return;}'
+        + 'var me=lbData.my_percent!==null&&lbData.my_percent!==undefined?Number(lbData.my_percent):0;'
+        + 'var avg=Number(lbData.avg_percent)||0;var top=Number(lbData.top_percent)||0;'
+        + 'function rowSvg(lbl,val,col,y){var w=Math.max(2,Math.round(Math.min(100,Math.max(0,val))/100*160));'
+        + 'return "<text x=\\"0\\" y=\\""+(y+12)+"\\" fill=\\"currentColor\\" font-size=\\"11\\">"+lbl+"</text>"'
+        + '+"<rect x=\\"70\\" y=\\""+y+"\\" width=\\"160\\" height=\\"14\\" rx=\\"7\\" fill=\\"rgba(148,163,184,.2)\\"/>"'
+        + '+"<rect x=\\"70\\" y=\\""+y+"\\" width=\\""+w+"\\" height=\\"14\\" rx=\\"7\\" fill=\\""+col+"\\"/>"'
+        + '+"<text x=\\"238\\" y=\\""+(y+12)+"\\" fill=\\"currentColor\\" font-size=\\"11\\" font-weight=\\"700\\">"+val+"%</text>";}'
+        + 'el.innerHTML="<svg viewBox=\\"0 0 272 100\\" style=\\"width:100%;height:110px;display:block\\" role=\\"img\\" aria-label=\\"Comparison chart\\">"'
+        + '+rowSvg("You",me,"#0ea5e9",10)+rowSvg("Class Avg",avg,"#f59e0b",42)+rowSvg("Top Score",top,"#10b981",74)+"</svg>";}'
+        + 'function loadLeaderboard(){var cid=lbCourse.value;if(!cid){lbMsg.textContent="Select a course to view rankings.";lbBox.innerHTML="";return;}'
+        + 'var mode=lbMode.value;lbSubjWrap.hidden=mode!=="subject";'
+        + 'var sid=mode==="subject"?lbSubj.value:"";'
+        + 'lbMsg.textContent="Loading leaderboard...";'
+        + 'fetch("/account/api/exams/leaderboard?course_id="+encodeURIComponent(cid)+"&mode="+encodeURIComponent(mode)+(sid?"&subject_id="+encodeURIComponent(sid):""),{credentials:"same-origin",headers:{"x-requested-with":"nc-results"}})'
+        + '.then(function(r){return r.json().catch(function(){return {};});})'
+        + '.then(function(d){if(!d||!d.ok){lbData=null;lbMsg.textContent=(d&&d.message)||"Leaderboard unavailable.";lbBox.innerHTML="";renderRankChart();return;}'
+        + 'lbData=d;var rows=Array.isArray(d.leaderboard)?d.leaderboard:[];'
+        + 'lbMsg.textContent=rows.length?(rows.length+" ranked student(s)"+(d.my_rank?" · Your Rank: #"+d.my_rank:"")):"No official attempts ranked yet.";'
+        + 'renderRankChart();'
+        + 'if(!rows.length){lbBox.innerHTML="<div class=\\"empty\\">No ranked attempts yet.</div>";return;}'
+        + 'lbBox.innerHTML="<div class=\\"lb-table-wrap\\"><table class=\\"lb-table\\"><thead><tr><th>Rank</th><th>Student</th><th>Exams</th><th>Score</th><th>%</th></tr></thead><tbody>"'
+        + '+rows.map(function(row){return "<tr class=\\""+(row.is_me?"is-me":"")+"\\"><td class=\\"num\\">#"+esc(row.rank)+"</td><td>"+esc(row.display_name||"Student")+(row.is_me?" <span class=\\"pill pill-info\\">You</span>":"")+"</td><td class=\\"num\\">"+esc(row.exams_count||1)+"</td><td class=\\"num\\">"+esc(row.total_marks)+" / "+esc(row.max_marks)+"</td><td class=\\"num\\"><strong>"+esc(row.percent)+"%</strong></td></tr>";}).join("")'
+        + '+"</tbody></table></div>";})'
+        + '.catch(function(){lbData=null;lbMsg.textContent="Could not load leaderboard.";lbBox.innerHTML="";renderRankChart();});}'
+        + 'cf.addEventListener("change",function(){populateSubjects(sf,cf.value,"All Subjects");renderResults();});'
+        + 'sf.addEventListener("change",renderResults);'
+        + 'lbCourse.addEventListener("change",function(){populateSubjects(lbSubj,lbCourse.value,"All Subjects");loadLeaderboard();});'
+        + 'lbMode.addEventListener("change",loadLeaderboard);'
+        + 'lbSubj.addEventListener("change",loadLeaderboard);'
         + 'fetch("/account/api/results",{credentials:"same-origin",headers:{"x-requested-with":"nc-results"}})'
         + '.then(function(r){return r.json().catch(function(){return {};});})'
-        + '.then(function(d){if(!d||!d.ok){msg.textContent="";list.innerHTML=emptyHtml;return;}'
-        + 'var rows=Array.isArray(d.results)?d.results:[];msg.textContent=rows.length?rows.length+" exam(s)":"";'
-        + 'if(!rows.length){list.innerHTML=emptyHtml;return;}'
-        + 'list.innerHTML=rows.map(function(r){var st=String(r.result_status||"pending").toLowerCase();'
-        + 'var badge=st==="pass"?"Pass":(st==="fail"?"Fail":(st==="completed"?"Completed":(st==="not_attempted"?"Not Attempted":"Pending")));'
-        + 'var score=r.score===null||r.score===undefined?"—":(r.score+" / "+(r.max_marks||0));'
-        + 'var pm=Number(r.pass_marks)>0?(" · Pass mark: "+r.pass_marks):"";'
-        + 'return "<div class=panel><h3>"+esc(r.exam_title)+"</h3><p class=hint>"+esc(r.course_title)+" · "+esc(String(r.mode||"mcq").toUpperCase())+pm+"</p><p class=row><span class=pill>Score: "+esc(score)+"</span><span class=pill>"+badge+"</span></p></div>";}).join("");})'
-        + '.catch(function(){msg.textContent="";list.innerHTML=emptyHtml;});'
+        + '.then(function(d){if(!d||!d.ok){msg.textContent="";list.className="";list.innerHTML="<div class=\\"empty\\">No exam results yet. Completed exams will appear here.</div>";return;}'
+        + 'allRows=Array.isArray(d.results)?d.results:[];allCourses=Array.isArray(d.courses)?d.courses:[];'
+        + 'var cOpts="<option value=\\"\\">All Courses</option>";var lbOpts="<option value=\\"\\">Select Course</option>";'
+        + 'var seen={};allCourses.forEach(function(c){if(seen[c.course_id])return;seen[c.course_id]=1;var o="<option value=\\""+esc(c.course_id)+"\\">"+esc(c.title||c.course_id)+"</option>";cOpts+=o;lbOpts+=o;});'
+        + 'allRows.forEach(function(r){if(seen[r.course_id])return;seen[r.course_id]=1;var o="<option value=\\""+esc(r.course_id)+"\\">"+esc(r.course_title||r.course_id)+"</option>";cOpts+=o;lbOpts+=o;});'
+        + 'cf.innerHTML=cOpts;lbCourse.innerHTML=lbOpts;'
+        + 'var firstCid=Object.keys(seen)[0]||"";if(firstCid){lbCourse.value=firstCid;populateSubjects(lbSubj,firstCid,"All Subjects");}'
+        + 'populateSubjects(sf,"","All Subjects");renderResults();})'
+        + '.catch(function(){msg.textContent="";list.className="";list.innerHTML="<div class=\\"empty\\">No exam results yet. Completed exams will appear here.</div>";});'
         + '})();</script>';
       return htmlResponse(renderLayout({
-        title: withSiteTitle('My Results', design, publicHost),
+        title: withSiteTitle('Results & Analytics', design, publicHost),
         hostname: publicHost,
         origin: publicOrigin,
         design: design,
