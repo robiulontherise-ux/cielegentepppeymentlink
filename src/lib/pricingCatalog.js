@@ -358,6 +358,7 @@ export const PLATFORM_SERVICES = [
   { id: 'edtech_r2_storage_10gb', name: 'Recorded Video Upload Storage (10 GB)', price: 2000, priceUsd: 16.0, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'edtech_r2_storage_50gb', name: 'Recorded Video Upload Storage (50 GB)', price: 10000, priceUsd: 80.0, currency: 'BDT', category: 'edtech', visible: true },
   { id: 'edtech_r2_storage_100gb', name: 'Recorded Video Upload Storage (100 GB)', price: 20000, priceUsd: 160.0, currency: 'BDT', category: 'edtech', visible: true },
+  { id: 'course_chat', name: 'Course Group Chat (per course)', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'edtech', billingUnit: 'monthly', days: 30, visible: true },
   { id: 'courier', name: 'Courier Automation', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
   { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, priceUsd: 2.0, currency: 'BDT', category: 'ecommerce', billingUnit: 'monthly', visible: true },
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, priceUsd: 1.0, currency: 'BDT', category: 'edtech', billingUnit: 'per_extra_exam', freeQuota: 10, visible: true },

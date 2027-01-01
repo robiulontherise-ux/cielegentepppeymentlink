@@ -39,6 +39,11 @@ import {
   isStrictHttpsUrl,
 } from '../../shared/edtechBilling.js';
 import {
+  COURSE_CHAT_DISABLED_MESSAGE,
+  courseChatDoName,
+  hashCourseChatUserKey,
+} from './courseChat.js';
+import {
   addQuotaUsage,
   addR2Bytes,
   applyLessonProgressUpdate,
@@ -6598,13 +6603,35 @@ export async function handleAccountCourse(request, env, courseIdParam) {
     };
   };
 
+  const loadCourseChatSummary = async () => {
+    const stub = getCourseChatStub(env, brandCode, courseId);
+    if (!stub) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+    try {
+      const res = await stub.fetch(new Request('https://course-chat.internal/state', {
+        method: 'GET',
+        headers: buildChatDoHeaders({ role: 'student', userKey: '', courseId, courseTitle: course?.title || '' }),
+      }));
+      if (!res.ok) return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+      const data = await res.json().catch(() => null);
+      const s = data?.settings || {};
+      return {
+        enabled: s.enabled === true,
+        students_can_chat: s.students_can_chat !== false,
+        group_name: String(s.group_name || course?.title || 'Course Group Chat'),
+      };
+    } catch {
+      return { enabled: false, students_can_chat: true, group_name: String(course?.title || 'Course Group Chat') };
+    }
+  };
+
   // Site owner = admin view: always allowed, never needs an access_list row.
   if (site.owner_email === auth.email) {
-    const [hydrated, progressView] = await Promise.all([
+    const [hydrated, progressView, courseChat] = await Promise.all([
       attachStreamPlaybackTokens(buildCoursePayload(true)),
       loadStudentProgressView(),
+      loadCourseChatSummary(),
     ]);
-    return json({ ok: true, admin: true, course: hydrated, access: { course_id: courseId, status: 'owner' }, ...stateView, ...progressView }, 200, request, env);
+    return json({ ok: true, admin: true, course: hydrated, access: { course_id: courseId, status: 'owner' }, course_chat: courseChat, ...stateView, ...progressView }, 200, request, env);
   }
 
   // Per-student revoke (hidden course) — the row stays, only this student is blocked.
@@ -6619,11 +6646,12 @@ export async function handleAccountCourse(request, env, courseIdParam) {
   const kvGrant = await readBrandKv(env, accessKeys.grant(brandCode, auth.email, courseId), null);
   if (kvGrant && kvGrant.status === 'active') {
     await recordCourseEnrollment(env, brandCode, courseId, studentId);
-    const [hydrated, progressView] = await Promise.all([
+    const [hydrated, progressView, courseChat] = await Promise.all([
       attachStreamPlaybackTokens(buildCoursePayload(false)),
       loadStudentProgressView(),
+      loadCourseChatSummary(),
     ]);
-    return json({ ok: true, admin: false, course: hydrated, access: kvGrant, source: 'kv_grant', ...stateView, ...progressView }, 200, request, env);
+    return json({ ok: true, admin: false, course: hydrated, access: kvGrant, source: 'kv_grant', course_chat: courseChat, ...stateView, ...progressView }, 200, request, env);
   }
 
   const access = await callAuthworkerAccess(request, env, brandCode, courseId, 'status');
@@ -6643,11 +6671,12 @@ export async function handleAccountCourse(request, env, courseIdParam) {
     return json({ message: 'Locked — this course is not active for your account.', code: 'LOCKED' }, 403, request, env);
   }
   await recordCourseEnrollment(env, brandCode, courseId, studentId);
-  const [hydrated, progressView] = await Promise.all([
+  const [hydrated, progressView, courseChat] = await Promise.all([
     attachStreamPlaybackTokens(buildCoursePayload(false)),
     loadStudentProgressView(),
+    loadCourseChatSummary(),
   ]);
-  return json({ ok: true, admin: false, course: hydrated, access: entry, ...stateView, ...progressView }, 200, request, env);
+  return json({ ok: true, admin: false, course: hydrated, access: entry, course_chat: courseChat, ...stateView, ...progressView }, 200, request, env);
 }
 
 // POST /api/nc/v1/account/course/:course_id/telegram -> one-time invite (member_limit: 1).
@@ -6726,6 +6755,203 @@ export async function handleAccountCourseDeliverableFile(request, env, courseIdP
   headers.set('cache-control', 'private, no-store');
   headers.set('x-content-type-options', 'nosniff');
   return new Response(obj.body, { status: 200, headers });
+}
+
+// ---------- H2. Per-course Group Chat (1 SQLite DO per brand_code + course_id) ----------
+
+function getCourseChatStub(env, brandCode, courseId) {
+  if (!env?.COURSE_CHAT || typeof env.COURSE_CHAT.idFromName !== 'function' || typeof env.COURSE_CHAT.get !== 'function') {
+    return null;
+  }
+  const doName = courseChatDoName(brandCode, courseId);
+  if (!doName) return null;
+  return env.COURSE_CHAT.get(env.COURSE_CHAT.idFromName(doName));
+}
+
+function withWsQueryAuth(request, url) {
+  const token = String(url?.searchParams?.get('token') || '').trim();
+  const brand = String(url?.searchParams?.get('brand') || '').trim();
+  if (!token && !brand) return request;
+  const headers = new Headers(request.headers);
+  if (token && !headers.get('authorization')) {
+    headers.set('authorization', `Bearer ${token}`);
+  }
+  if (brand && !headers.get('x-brand-code') && BRAND_CODE_RE.test(brand)) {
+    headers.set('x-brand-code', brand);
+  }
+  return new Request(request.url, { method: request.method, headers });
+}
+
+async function copyChatCorsResponse(upstream, request, env) {
+  if (upstream.status === 101 && upstream.webSocket) {
+    return upstream;
+  }
+  const text = await upstream.text();
+  const headers = new Headers(request && env ? getCorsHeaders(request, env) : {});
+  headers.set('content-type', upstream.headers.get('content-type') || 'application/json; charset=utf-8');
+  headers.set('cache-control', 'no-store');
+  headers.set('x-content-type-options', 'nosniff');
+  return new Response(text, { status: upstream.status, headers });
+}
+
+function buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, upgrade }) {
+  const headers = new Headers();
+  headers.set('content-type', 'application/json');
+  headers.set('x-chat-role', role === 'teacher' ? 'teacher' : 'student');
+  if (userKey) headers.set('x-chat-user-key', userKey);
+  if (courseId) headers.set('x-chat-course-id', courseId);
+  if (courseTitle) headers.set('x-chat-course-title', String(courseTitle).slice(0, 80));
+  if (displayName) headers.set('x-chat-display-name', String(displayName).slice(0, 80));
+  if (upgrade) headers.set('upgrade', 'websocket');
+  return headers;
+}
+
+// GET / POST / WS  /api/nc/v1/account/course/:course_id/chat[/ws]
+export async function handleAccountCourseChat(request, env, courseIdParam, url, { forceWs = false } = {}) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const wantsWs = forceWs || (request.headers.get('upgrade') || '').toLowerCase() === 'websocket';
+  const authReq = wantsWs ? withWsQueryAuth(request, url) : request;
+  const access = await requireCourseAccess(authReq, env, courseId);
+  if (access.error) return access.error;
+
+  const stub = getCourseChatStub(env, access.brandCode, courseId);
+  if (!stub) return json({ message: 'Group chat service is temporarily unavailable.' }, 503, request, env);
+
+  const course = await readBrandKv(env, courseKeys.course(access.brandCode, courseId), null);
+  const courseTitle = String(course?.title || `Course ${courseId}`).trim();
+  const role = access.admin ? 'teacher' : 'student';
+  const userKey = await hashCourseChatUserKey(access.auth.email || access.auth.telegramChatId || '');
+
+  if (wantsWs) {
+    const displayName = String(url?.searchParams?.get('display_name') || '').trim();
+    const doReq = new Request('https://course-chat.internal/ws', {
+      method: 'GET',
+      headers: buildChatDoHeaders({ role, userKey, courseId, courseTitle, displayName, upgrade: true }),
+    });
+    const upstream = await stub.fetch(doReq);
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  if (request.method === 'GET') {
+    const doReq = new Request('https://course-chat.internal/state', {
+      method: 'GET',
+      headers: buildChatDoHeaders({ role, userKey, courseId, courseTitle }),
+    });
+    const upstream = await stub.fetch(doReq);
+    if (role !== 'teacher' && upstream.ok) {
+      const data = await upstream.json().catch(() => null);
+      if (!data?.settings?.enabled) {
+        return json({
+          ok: false,
+          code: 'chat_disabled',
+          message: COURSE_CHAT_DISABLED_MESSAGE,
+        }, 403, request, env);
+      }
+      return json(data, 200, request, env);
+    }
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  if (request.method === 'POST') {
+    const body = await readJson(request);
+    const doReq = new Request('https://course-chat.internal/message', {
+      method: 'POST',
+      headers: buildChatDoHeaders({
+        role,
+        userKey,
+        courseId,
+        courseTitle,
+        displayName: body.display_name || '',
+      }),
+      body: JSON.stringify({
+        text: body.text,
+        display_name: body.display_name || '',
+        is_notice: role === 'teacher' && body.is_notice === true,
+      }),
+    });
+    const upstream = await stub.fetch(doReq);
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  return json({ message: 'Method not allowed.' }, 405, request, env);
+}
+
+// GET / POST / WS  /api/nc/v1/admin/courses/:course_id/chat[/ws]
+export async function handleAdminCourseChat(request, env, courseIdParam, url, { forceWs = false } = {}) {
+  const courseId = normalizeCourseId(courseIdParam);
+  if (!courseId) return json({ message: 'Invalid course_id.' }, 400, request, env);
+  const wantsWs = forceWs || (request.headers.get('upgrade') || '').toLowerCase() === 'websocket';
+  const authReq = wantsWs ? withWsQueryAuth(request, url) : request;
+  const check = await requireOwnedSite(authReq, env);
+  if (check.error) return check.error;
+
+  const stub = getCourseChatStub(env, check.brandCode, courseId);
+  if (!stub) return json({ message: 'Group chat service is temporarily unavailable.' }, 503, request, env);
+
+  const course = await readBrandKv(env, courseKeys.course(check.brandCode, courseId), null);
+  const courseTitle = String(course?.title || `Course ${courseId}`).trim();
+  const userKey = await hashCourseChatUserKey(check.auth.email || 'teacher');
+
+  if (wantsWs) {
+    const displayName = String(url?.searchParams?.get('display_name') || '').trim();
+    const doReq = new Request('https://course-chat.internal/ws', {
+      method: 'GET',
+      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle, displayName, upgrade: true }),
+    });
+    const upstream = await stub.fetch(doReq);
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  if (request.method === 'GET') {
+    const doReq = new Request('https://course-chat.internal/state', {
+      method: 'GET',
+      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle }),
+    });
+    const upstream = await stub.fetch(doReq);
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  if (request.method === 'POST') {
+    const body = await readJson(request);
+    const action = String(body.action || 'settings').trim().toLowerCase();
+    let endpoint = '/settings';
+    let payload = body;
+    if (action === 'send_message' || action === 'message') {
+      endpoint = '/message';
+      payload = {
+        text: body.text,
+        display_name: body.display_name || 'Instructor',
+        is_notice: body.is_notice === true,
+      };
+    } else if (action === 'delete_message' || action === 'delete') {
+      endpoint = '/delete';
+      payload = { message_id: body.message_id };
+    } else if (action === 'mute_user' || action === 'mute') {
+      endpoint = '/mute';
+      payload = { user_key: body.user_key, display_name: body.display_name || 'Student' };
+    } else if (action === 'unmute_user' || action === 'unmute') {
+      endpoint = '/unmute';
+      payload = { user_key: body.user_key };
+    } else {
+      endpoint = '/settings';
+      payload = {
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(typeof body.students_can_chat === 'boolean' ? { students_can_chat: body.students_can_chat } : {}),
+        ...(body.pinned_notice !== undefined ? { pinned_notice: body.pinned_notice } : {}),
+        ...(body.group_name !== undefined ? { group_name: body.group_name } : {}),
+      };
+    }
+    const doReq = new Request(`https://course-chat.internal${endpoint}`, {
+      method: 'POST',
+      headers: buildChatDoHeaders({ role: 'teacher', userKey, courseId, courseTitle }),
+      body: JSON.stringify(payload),
+    });
+    const upstream = await stub.fetch(doReq);
+    return copyChatCorsResponse(upstream, request, env);
+  }
+
+  return json({ message: 'Method not allowed.' }, 405, request, env);
 }
 
 // ---------- I. EdTech media: signed Teacher Join Link, 30s room ping, Auto-Record ----------
@@ -9019,6 +9245,14 @@ export default {
       if (accountCourseMediaMatch && (method === 'GET' || method === 'HEAD')) {
         return await handleAccountCourseMedia(request, env, decodeURIComponent(accountCourseMediaMatch[1]), url);
       }
+      const accountCourseChatWsMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/chat\/ws$/);
+      if (accountCourseChatWsMatch && method === 'GET') {
+        return await handleAccountCourseChat(request, env, decodeURIComponent(accountCourseChatWsMatch[1]), url, { forceWs: true });
+      }
+      const accountCourseChatMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)\/chat$/);
+      if (accountCourseChatMatch && (method === 'GET' || method === 'POST')) {
+        return await handleAccountCourseChat(request, env, decodeURIComponent(accountCourseChatMatch[1]), url);
+      }
       const accountCourseMatch = pathname.match(/^\/api\/nc\/v1\/account\/course\/([^/]+)$/);
       if (accountCourseMatch && method === 'GET') {
         return await handleAccountCourse(request, env, decodeURIComponent(accountCourseMatch[1]));
@@ -9080,6 +9314,14 @@ export default {
       const courseImportMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/import$/);
       if (courseImportMatch && method === 'POST') {
         return await handleAdminImportCourseContent(request, env, decodeURIComponent(courseImportMatch[1]));
+      }
+      const adminCourseChatWsMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/chat\/ws$/);
+      if (adminCourseChatWsMatch && method === 'GET') {
+        return await handleAdminCourseChat(request, env, decodeURIComponent(adminCourseChatWsMatch[1]), url, { forceWs: true });
+      }
+      const adminCourseChatMatch = pathname.match(/^\/api\/nc\/v1\/admin\/courses\/([^/]+)\/chat$/);
+      if (adminCourseChatMatch && (method === 'GET' || method === 'POST')) {
+        return await handleAdminCourseChat(request, env, decodeURIComponent(adminCourseChatMatch[1]), url);
       }
       if (method === 'POST' && pathname === '/api/nc/v1/internal/edtech/topup/credit') {
         return await handleInternalEdtechTopupCredit(request, env);

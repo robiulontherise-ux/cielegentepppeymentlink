@@ -1310,6 +1310,15 @@ export const SITE_BUILDER_READ_ROUTES = [
   },
   {
     method: 'GET',
+    path: '/nc-admin/courses/:courseId/chat',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)\/chat$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}/chat`,
+    ),
+  },
+  {
+    method: 'GET',
     path: '/nc-admin/posts',
     handler: (ctx) => proxyNcAdminToMiddleWorker(ctx, '/api/nc/v1/admin/posts'),
   },
@@ -2199,6 +2208,15 @@ export const SITE_BUILDER_WRITE_ROUTES = [
     handler: (ctx) => proxyNcAdminToMiddleWorker(
       ctx,
       `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}/reorder`,
+    ),
+  },
+  {
+    method: 'POST',
+    path: '/nc-admin/courses/:courseId/chat',
+    match: ncAdminMatch(/^\/nc-admin\/courses\/([^/]+)\/chat$/, ['courseId']),
+    handler: (ctx) => proxyNcAdminToMiddleWorker(
+      ctx,
+      `/api/nc/v1/admin/courses/${encodeURIComponent(ctx.params.courseId)}/chat`,
     ),
   },
   {

@@ -108,6 +108,16 @@ class_name = "ExamSessionObject"
 tag = "v2"
 new_sqlite_classes = ["ExamSessionObject"]
 
+# CourseChatObject — one SQLite-backed DO per (brand_code, course_id) using WebSocket
+# Hibernation API for private per-course group chat.
+[[durable_objects.bindings]]
+name = "COURSE_CHAT"
+class_name = "CourseChatObject"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["CourseChatObject"]
+
 # Prompt 5: fixed 8-way Vision evaluation sharding, one concurrent AI call per shard.
 [[queues.producers]]
 binding = "EXAM_EVAL_QUEUE"

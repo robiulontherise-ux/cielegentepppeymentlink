@@ -17,6 +17,7 @@ import {
   Info,
   Link2,
   Loader2,
+  MessageSquare,
   Pencil,
   Plus,
   Radio,
@@ -57,6 +58,7 @@ import {
 import { resolveSiteKind, safeHttpsUrl } from '../lib/mediaUtils';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import { billingUrl, createExamWalletTopupInvoice } from '../../components/my-section/billingClient';
+import CourseGroupChatPanel from './CourseGroupChatPanel';
 
 const VIDEO_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
 const THUMB_MAX_BYTES = 3 * 1024 * 1024; // 3 MB
@@ -229,7 +231,7 @@ interface ExamAnalyticsData {
   }>;
 }
 
-type CourseBuilderTab = 'videos' | 'live' | 'exams' | 'info';
+type CourseBuilderTab = 'videos' | 'live' | 'exams' | 'chat' | 'info';
 
 function createEmptyQuestion(index: number): ExamQuestionItem {
   return {
@@ -2539,19 +2541,28 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                       <span>Open</span>
                     </a>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setCourseTab('chat')}
+                    className="px-2.5 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Group Chat</span>
+                  </button>
                 </div>
               </div>
 
-              {/* 4 Unmistakable Course Builder Tabs */}
+              {/* 5 Unmistakable Course Builder Tabs */}
               <div
                 role="tablist"
                 aria-label="Course Sections"
-                className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2"
+                className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-slate-900 border border-slate-800 rounded-2xl p-2"
               >
                 {[
                   { id: 'videos' as CourseBuilderTab, label: 'Videos & Lessons', count: totalLessonsCount, icon: Film, activeCls: 'bg-emerald-600 text-white border-emerald-500' },
                   { id: 'live' as CourseBuilderTab, label: 'Live Classes', count: Array.isArray(selectedCourse.live_classes) && selectedCourse.live_classes.length > 0 ? selectedCourse.live_classes.length : (selectedCourse.live_class?.join_url || selectedCourse.live_class?.title ? 1 : 0), icon: CalendarClock, activeCls: 'bg-sky-600 text-white border-sky-500' },
                   { id: 'exams' as CourseBuilderTab, label: 'Exams & Quizzes', count: exams.length, icon: ClipboardCheck, activeCls: 'bg-violet-600 text-white border-violet-500' },
+                  { id: 'chat' as CourseBuilderTab, label: 'Group Chat', count: null, icon: MessageSquare, activeCls: 'bg-teal-600 text-white border-teal-500' },
                   { id: 'info' as CourseBuilderTab, label: 'Course Info', count: null, icon: Info, activeCls: 'bg-indigo-600 text-white border-indigo-500' },
                 ].map((tab) => {
                   const Icon = tab.icon;
@@ -4703,6 +4714,14 @@ export const EdTechCoursesPanel: React.FC<EdTechCoursesPanelProps> = ({
                     </button>
                   </div>
                 </form>
+              )}
+
+              {courseTab === 'chat' && (
+                <CourseGroupChatPanel
+                  siteRef={siteRef}
+                  courseId={selectedCourse.course_id}
+                  courseTitle={selectedCourse.title || selectedCourse.course_id}
+                />
               )}
             </>
           )}

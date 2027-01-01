@@ -3086,6 +3086,23 @@ function renderCoursePage(options) {
 
   const progressMap = options.progress && typeof options.progress === 'object' ? options.progress : {};
   const progressSummary = options.progressSummary && typeof options.progressSummary === 'object' ? options.progressSummary : {};
+  const courseChat = options.courseChat && typeof options.courseChat === 'object' ? options.courseChat : {};
+  const chatEnabled = courseChat.enabled === true;
+  const chatStudentsCanChat = courseChat.students_can_chat !== false;
+  const chatGroupName = String(courseChat.group_name || course.title || 'Course Group Chat').trim();
+  const chatCardHtml = (chatEnabled || admin)
+    ? '<div class="panel" id="cgChatCard">'
+      + '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">'
+      + '<div><h2 style="margin:0 0 4px">Group Chat</h2>'
+      + '<p class="hint" style="margin:0">'
+      + (chatEnabled
+        ? (chatStudentsCanChat ? 'Private course discussion — display names only.' : 'Notice-only mode — read announcements from your instructor.')
+        : 'Currently turned off for students (instructor preview).')
+      + '</p></div>'
+      + '<button class="btn-primary" type="button" id="cgOpenBtn">Group Chat</button>'
+      + '</div></div>'
+      + renderCourseGroupChatModal(course.course_id, chatGroupName, admin)
+    : '<div class="panel"><h2>Group Chat</h2><p class="hint" style="margin:0">Course group chat is currently turned off by the instructor.</p></div>';
   const doneCount = Number(progressSummary.completed_count || 0);
   const body = '<section class="hero"><h1>' + escHtml(course.title || ('Course ' + (course.course_id || ''))) + '</h1>'
     + '<p>' + (admin ? 'Admin preview — students only see this after an active access entry.' : 'Your course access is active.')
@@ -3094,6 +3111,7 @@ function renderCoursePage(options) {
     + renderCurriculum(course, progressMap)
     + '<div class="panel"><h2>Class video</h2>' + renderCourseVideo(course, progressMap) + '</div>'
     + '<div class="panel"><h2>Live Classes (' + liveList.length + ')</h2>' + liveItemsHtml + '</div>'
+    + chatCardHtml
     + renderExamPanel(course, stateView)
     + '<div class="panel"><h2>Course Access Deliverables</h2>' + deliverablesHtml + '</div>'
     + (course.reviews_enabled !== false
@@ -3123,6 +3141,64 @@ function renderCoursePage(options) {
     noindex: true,
     body: '<p style="margin:0 0 12px"><a class="acct-btn acct-home" href="/">Back to Home</a></p>' + body,
   });
+}
+// Self-contained white-labeled Course Group Chat modal with privacy-safe Display Name gate.
+// Never prefills email or numeric Telegram ID; renders all user content strictly via textContent.
+function renderCourseGroupChatModal(courseId, groupName, isAdmin) {
+  const safeCourseId = String(courseId || '').replace(/[^a-z0-9_-]/gi, '');
+  const safeTitle = escHtml(groupName || 'Course Group Chat');
+  return '<div id="cgModal" hidden style="position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,.82);display:none;align-items:center;justify-content:center;padding:12px">'
+    + '<div style="width:100%;max-width:640px;height:84vh;max-height:700px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 48px rgba(0,0,0,.45)">'
+    + '<div style="padding:12px 16px;border-bottom:1px solid #1e293b;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#020617">'
+    + '<div style="min-width:0"><div id="cgTitle" style="font-weight:700;font-size:.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + safeTitle + '</div>'
+    + '<div id="cgSub" style="font-size:.72rem;color:#94a3b8">' + (isAdmin ? 'Instructor view' : 'Display name only · Private course group') + '</div></div>'
+    + '<button id="cgCloseBtn" type="button" aria-label="Close group chat" style="border:1px solid #334155;background:#1e293b;color:#e2e8f0;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:.82rem">Close</button>'
+    + '</div>'
+    + '<div id="cgNameGate" style="padding:20px;display:flex;flex-direction:column;gap:10px;flex:1;justify-content:center;max-width:420px;width:100%;margin:0 auto">'
+    + '<h3 style="margin:0;font-size:1rem">Enter your Display Name</h3>'
+    + '<p style="margin:0;font-size:.8rem;color:#94a3b8">Choose a public nickname for this course chat. Do not enter your email address or phone/ID number.</p>'
+    + '<input id="cgNameInput" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Ayesha R." style="padding:10px 12px;border-radius:10px;border:1px solid #334155;background:#020617;color:#fff;font-size:.9rem" />'
+    + '<div id="cgNameErr" style="font-size:.78rem;color:#fda4af;min-height:1em"></div>'
+    + '<button id="cgJoinBtn" type="button" class="btn-primary" style="width:100%">Join Group Chat</button>'
+    + '</div>'
+    + '<div id="cgRoom" hidden style="display:none;flex-direction:column;flex:1;min-height:0">'
+    + '<div id="cgPinned" hidden style="padding:10px 14px;background:rgba(245,158,11,.14);border-bottom:1px solid rgba(245,158,11,.35);font-size:.8rem;color:#fef3c7;white-space:pre-wrap;word-break:break-word"></div>'
+    + '<div id="cgNoticeBanner" hidden style="padding:8px 14px;background:rgba(56,189,248,.12);border-bottom:1px solid rgba(56,189,248,.28);font-size:.78rem;color:#bae6fd">Notice-only mode: only the instructor can send messages right now.</div>'
+    + '<div id="cgErr" hidden style="padding:8px 14px;background:rgba(244,63,94,.14);border-bottom:1px solid rgba(244,63,94,.3);font-size:.78rem;color:#fecdd3"></div>'
+    + '<div id="cgList" style="flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px;background:#0b1220"></div>'
+    + '<form id="cgForm" style="padding:10px 12px;border-top:1px solid #1e293b;background:#020617;display:flex;gap:8px;align-items:flex-end">'
+    + '<textarea id="cgMsgInput" rows="2" maxlength="1000" placeholder="Write a message..." style="flex:1;padding:8px 10px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:.86rem;resize:none"></textarea>'
+    + '<button id="cgSendBtn" type="submit" class="btn-primary">Send</button>'
+    + '</form></div></div></div>'
+    + '<script>(function(){'
+    + 'var CID=' + JSON.stringify(safeCourseId) + ';var IS_ADMIN=' + (isAdmin ? 'true' : 'false') + ';'
+    + 'var openBtn=document.getElementById("cgOpenBtn");var modal=document.getElementById("cgModal");var closeBtn=document.getElementById("cgCloseBtn");'
+    + 'if(!openBtn||!modal)return;'
+    + 'var gate=document.getElementById("cgNameGate");var nameInput=document.getElementById("cgNameInput");var nameErr=document.getElementById("cgNameErr");var joinBtn=document.getElementById("cgJoinBtn");'
+    + 'var room=document.getElementById("cgRoom");var titleEl=document.getElementById("cgTitle");var pinnedEl=document.getElementById("cgPinned");var noticeEl=document.getElementById("cgNoticeBanner");'
+    + 'var errEl=document.getElementById("cgErr");var listEl=document.getElementById("cgList");var form=document.getElementById("cgForm");var msgInput=document.getElementById("cgMsgInput");var sendBtn=document.getElementById("cgSendBtn");'
+    + 'var displayName="";var ws=null;var pollTimer=null;var retryTimer=null;var isOpen=false;var seen={};var studentsCanChat=true;var isMuted=false;'
+    + 'function dec(v){return String(v||"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,"\\"").replace(/&#39;/g,"\'").replace(/&amp;/g,"&");}'
+    + 'function showErr(t){if(!errEl)return;if(t){errEl.textContent=t;errEl.hidden=false;}else{errEl.textContent="";errEl.hidden=true;}}'
+    + 'function validName(v){var s=String(v||"").trim();if(!s)return"Please enter a display name.";if(s.length>40)return"Display name must be 40 characters or fewer.";if(s.indexOf("@")>=0)return"Do not use an email address as your display name.";if(/^\\+?\\d{6,}$/.test(s.replace(/[\\s-]/g,"")))return"Do not use a phone number or ID as your display name.";if(/[\\u0000-\\u001F\\u007F]/.test(s))return"Unsupported characters in display name.";return"";}'
+    + 'function updateComposer(){var locked=!IS_ADMIN&&(!studentsCanChat||isMuted);if(noticeEl)noticeEl.hidden=studentsCanChat||IS_ADMIN;if(msgInput){msgInput.disabled=locked;msgInput.placeholder=isMuted?"You have been muted by the instructor.":(locked?"Notice-only mode":"Write a message...");}if(sendBtn)sendBtn.disabled=locked;}'
+    + 'function applySettings(s){if(!s)return;if(s.group_name&&titleEl)titleEl.textContent=dec(s.group_name);studentsCanChat=s.students_can_chat!==false;var p=dec(s.pinned_notice||"").trim();if(pinnedEl){if(p){pinnedEl.textContent="Pinned Notice: "+p;pinnedEl.hidden=false;}else{pinnedEl.textContent="";pinnedEl.hidden=true;}}updateComposer();}'
+    + 'function fmtTime(iso){try{var d=new Date(iso);if(!isFinite(d.getTime()))return"";return d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});}catch(e){return"";}}'
+    + 'function addMsg(m){if(!m||!m.id||seen[m.id]||!listEl)return;seen[m.id]=true;var card=document.createElement("div");var isT=m.sender_role==="teacher";card.setAttribute("data-cg-msg",m.id);card.style.cssText="padding:10px 12px;border-radius:12px;border:1px solid "+(m.is_notice?"rgba(245,158,11,.45)":(isT?"rgba(20,184,166,.45)":"#1e293b"))+";background:"+(m.is_notice?"rgba(245,158,11,.12)":(isT?"rgba(20,184,166,.12)":"#111827"));var head=document.createElement("div");head.style.cssText="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;font-size:.76rem";var nm=document.createElement("strong");nm.style.color="#f8fafc";nm.textContent=dec(m.display_name||"Student");head.appendChild(nm);if(isT){var b=document.createElement("span");b.textContent="Instructor";b.style.cssText="padding:1px 6px;border-radius:6px;background:rgba(20,184,166,.22);color:#5eead4;font-size:.66rem;font-weight:700";head.appendChild(b);}if(m.is_notice){var nb=document.createElement("span");nb.textContent="Notice";nb.style.cssText="padding:1px 6px;border-radius:6px;background:rgba(245,158,11,.22);color:#fcd34d;font-size:.66rem;font-weight:700";head.appendChild(nb);}var tm=document.createElement("span");tm.textContent=fmtTime(m.created_at);tm.style.cssText="color:#64748b;font-size:.68rem";head.appendChild(tm);var body=document.createElement("div");body.style.cssText="font-size:.85rem;color:#e2e8f0;white-space:pre-wrap;word-break:break-word;line-height:1.45";body.textContent=dec(m.text||"");card.appendChild(head);card.appendChild(body);listEl.appendChild(card);listEl.scrollTop=listEl.scrollHeight;}'
+    + 'function removeMsg(id){if(!id)return;delete seen[id];var el=listEl&&listEl.querySelector("[data-cg-msg=\\""+id+"\\"]");if(el&&el.parentNode)el.parentNode.removeChild(el);}'
+    + 'function setMessages(arr){if(!listEl)return;listEl.innerHTML="";seen={};if(!Array.isArray(arr)||!arr.length){var emp=document.createElement("div");emp.textContent="No messages yet.";emp.style.cssText="text-align:center;color:#94a3b8;font-size:.82rem;margin:auto";listEl.appendChild(emp);return;}arr.forEach(addMsg);}'
+    + 'function apiBase(){return"/account/api/course/"+encodeURIComponent(CID)+"/chat";}'
+    + 'function loadHttp(){return fetch(apiBase(),{method:"GET",credentials:"same-origin",headers:{"accept":"application/json"}}).then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{ok:r.ok,status:r.status,data:d||{}};});}).then(function(res){if(!res.ok){showErr(res.data.message||"Group chat is currently unavailable.");return false;}showErr("");if(typeof res.data.is_muted==="boolean")isMuted=res.data.is_muted;applySettings(res.data.settings);if(Array.isArray(res.data.messages)){var empty=!listEl||listEl.querySelectorAll("[data-cg-msg]").length===0;if(empty)setMessages(res.data.messages);else res.data.messages.forEach(addMsg);}return true;}).catch(function(){showErr("Could not reach the group chat service.");return false;});}'
+    + 'function startPoll(){if(pollTimer)return;pollTimer=setInterval(function(){if(isOpen&&!document.hidden)loadHttp();},6000);}'
+    + 'function stopLive(){if(pollTimer){clearInterval(pollTimer);pollTimer=null;}if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}if(ws){try{ws.close();}catch(e){}ws=null;}}'
+    + 'function connectWs(){if(!isOpen)return;try{var proto=location.protocol==="https:"?"wss://":"ws://";var url=proto+location.host+apiBase()+"/ws?display_name="+encodeURIComponent(displayName);ws=new WebSocket(url);ws.onmessage=function(ev){try{var d=JSON.parse(String(ev.data||"{}"));if(d.type==="chat:init"){showErr("");if(typeof d.is_muted==="boolean")isMuted=d.is_muted;applySettings(d.settings);setMessages(d.messages||[]);}else if(d.type==="chat:message"){if(listEl&&listEl.querySelectorAll("[data-cg-msg]").length===0)listEl.innerHTML="";addMsg(d.message);}else if(d.type==="chat:deleted"){removeMsg(d.message_id);}else if(d.type==="chat:settings"){applySettings(d.settings);}else if(d.type==="chat:muted"){isMuted=d.is_muted===true;updateComposer();}else if(d.type==="chat:disabled"){showErr(d.message||"Course group chat is currently turned off by the instructor.");}else if(d.type==="chat:error"&&d.message){showErr(d.message);}}catch(e){}};ws.onerror=function(){startPoll();};ws.onclose=function(){if(!isOpen)return;startPoll();retryTimer=setTimeout(connectWs,4000);};}catch(e){startPoll();}}'
+    + 'function enterRoom(){gate.hidden=true;gate.style.display="none";room.hidden=false;room.style.display="flex";loadHttp();connectWs();}'
+    + 'openBtn.addEventListener("click",function(){isOpen=true;modal.hidden=false;modal.style.display="flex";if(IS_ADMIN&&!displayName)displayName="Instructor";if(displayName)enterRoom();else{gate.hidden=false;gate.style.display="flex";room.hidden=true;room.style.display="none";nameErr.textContent="";if(nameInput)nameInput.focus();}});'
+    + 'closeBtn.addEventListener("click",function(){isOpen=false;stopLive();modal.hidden=true;modal.style.display="none";});'
+    + 'joinBtn.addEventListener("click",function(){var err=validName(nameInput.value);if(err){nameErr.textContent=err;return;}nameErr.textContent="";displayName=String(nameInput.value).trim();enterRoom();});'
+    + 'nameInput.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();joinBtn.click();}});'
+    + 'form.addEventListener("submit",function(e){e.preventDefault();var txt=String(msgInput.value||"").trim();if(!txt)return;sendBtn.disabled=true;showErr("");fetch(apiBase(),{method:"POST",credentials:"same-origin",headers:{"content-type":"application/json","x-requested-with":"nc-course"},body:JSON.stringify({text:txt,display_name:displayName})}).then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{ok:r.ok,data:d||{}};});}).then(function(res){sendBtn.disabled=false;if(!res.ok){showErr(res.data.message||"Could not send message.");return;}msgInput.value="";if(res.data.message){if(listEl&&listEl.querySelectorAll("[data-cg-msg]").length===0)listEl.innerHTML="";addMsg(res.data.message);}}).catch(function(){sendBtn.disabled=false;showErr("Network error while sending message.");});});'
+    + '})();</script>';
 }
 // Inline browser JS for the course page: 1-time Telegram claim + admin connect forms.
 // Every call goes through this Worker's /admin/api/* or /account/api/* proxy, so the
@@ -3783,6 +3859,26 @@ async function handleSiteRequest(request, env, ctx) {
       });
     }
 
+    // Per-course Group Chat WebSocket upgrade + HTTP GET fallback (same-origin cookie -> Bearer JWT).
+    if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/chat/ws') || (url.pathname.endsWith('/chat') && request.method === 'GET'))) {
+      if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
+      const subPath = url.pathname.replace('/account/api/course/', '/api/nc/v1/account/course/') + url.search;
+      const upstreamHeaders = new Headers();
+      upstreamHeaders.set('authorization', 'Bearer ' + decodeURIComponent(sessionToken));
+      upstreamHeaders.set('x-brand-code', env.BRAND_UNIQUE_CODE || '');
+      upstreamHeaders.set('accept', 'application/json');
+      if (url.pathname.endsWith('/chat/ws') || (request.headers.get('upgrade') || '').toLowerCase() === 'websocket') {
+        upstreamHeaders.set('upgrade', 'websocket');
+        const wsResp = await fetch(getMiddleBase(env) + subPath, { method: 'GET', headers: upstreamHeaders });
+        return wsResp;
+      }
+      const chatRes = await fetch(getMiddleBase(env) + subPath, { method: 'GET', headers: upstreamHeaders });
+      return new Response(await chatRes.text(), {
+        status: chatRes.status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      });
+    }
+
     // Protected exam PDF (in-page viewer), private lesson media/PDF/notes, deliverable study files, + gated live-join redirect.
     if (url.pathname.startsWith('/account/api/course/') && (url.pathname.endsWith('/exam-pdf') || url.pathname.endsWith('/live-join') || url.pathname.endsWith('/media') || url.pathname.endsWith('/deliverable-file'))) {
       if (!sessionToken) return jsonResponse({ message: 'Please sign in first.' }, 401);
@@ -4255,6 +4351,7 @@ async function handleSiteRequest(request, env, ctx) {
         admin: accessData.admin === true,
         progress: accessData.progress || {},
         progressSummary: accessData.progress_summary || {},
+        courseChat: accessData.course_chat || {},
         stateView: {
           state: accessData.state || 'active',
           archived: accessData.archived === true,

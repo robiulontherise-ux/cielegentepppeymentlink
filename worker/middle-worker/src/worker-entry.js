@@ -4,5 +4,6 @@
 import worker from './index.js';
 
 export { ExamSessionObject } from './exam-session-object.js';
+export { CourseChatObject } from './course-chat-object.js';
 
 export default worker;

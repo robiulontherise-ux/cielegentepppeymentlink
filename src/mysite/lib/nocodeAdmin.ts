@@ -1073,6 +1073,95 @@ export function ncDeleteReview(site: NcSiteRef | null, reviewId: string) {
   );
 }
 
+// ---------- Per-course Group Chat (teacher controls + live room) ----------
+
+export interface NcCourseChatSettings {
+  enabled: boolean;
+  students_can_chat: boolean;
+  pinned_notice: string;
+  group_name: string;
+  updated_at?: string;
+}
+
+export interface NcCourseChatMessage {
+  id: string;
+  sender_role: 'teacher' | 'student';
+  user_key?: string;
+  display_name: string;
+  text: string;
+  is_notice?: boolean;
+  created_at: string;
+}
+
+export interface NcCourseChatMutedUser {
+  user_key: string;
+  display_name: string;
+  muted_at?: string;
+}
+
+export interface NcCourseChatState {
+  ok: boolean;
+  course_id?: string;
+  role?: 'teacher' | 'student';
+  settings?: NcCourseChatSettings;
+  is_muted?: boolean;
+  messages?: NcCourseChatMessage[];
+  muted_users?: NcCourseChatMutedUser[];
+  code?: string;
+  message?: string;
+}
+
+export function ncGetCourseChat(site: NcSiteRef | null, courseId: string) {
+  return ncRequest<NcCourseChatState>(
+    `/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}/chat`,
+    { method: 'GET', site },
+  );
+}
+
+export function ncSaveCourseChatSettings(
+  site: NcSiteRef | null,
+  courseId: string,
+  settings: Partial<Pick<NcCourseChatSettings, 'enabled' | 'students_can_chat' | 'pinned_notice' | 'group_name'>>,
+) {
+  return ncRequest<{ ok: boolean; settings?: NcCourseChatSettings; code?: string; message?: string }>(
+    `/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}/chat`,
+    { method: 'POST', site, body: { action: 'settings', ...settings } },
+  );
+}
+
+export function ncCourseChatAction(
+  site: NcSiteRef | null,
+  courseId: string,
+  payload:
+    | { action: 'send_message'; text: string; display_name?: string; is_notice?: boolean }
+    | { action: 'delete_message'; message_id: string }
+    | { action: 'mute_user'; user_key: string; display_name?: string }
+    | { action: 'unmute_user'; user_key: string },
+) {
+  return ncRequest<{
+    ok: boolean;
+    message?: NcCourseChatMessage | string;
+    deleted_id?: string;
+    muted_users?: NcCourseChatMutedUser[];
+    code?: string;
+  }>(
+    `/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}/chat`,
+    { method: 'POST', site, body: payload },
+  );
+}
+
+export function ncBuildCourseChatWsUrl(site: NcSiteRef | null, courseId: string, displayName = ''): string {
+  if (!MIDDLE_WORKER_URL || !courseId) return '';
+  const wsBase = MIDDLE_WORKER_URL.replace(/^http/i, 'ws');
+  const qs = new URLSearchParams();
+  const brandCode = String(site?.brand_unique_code || '').trim();
+  if (BRAND_CODE_RE.test(brandCode)) qs.set('brand', brandCode);
+  const token = getNcSessionToken();
+  if (token) qs.set('token', token);
+  if (displayName.trim()) qs.set('display_name', displayName.trim().slice(0, 40));
+  return `${wsBase}/api/nc/v1/admin/courses/${encodeURIComponent(courseId)}/chat/ws?${qs.toString()}`;
+}
+
 export default {
   getNcSessionToken,
   getNcSiteHeaders,
@@ -1092,6 +1181,10 @@ export default {
   ncSaveCourse,
   ncDeleteCourse,
   ncImportCourseContent,
+  ncGetCourseChat,
+  ncSaveCourseChatSettings,
+  ncCourseChatAction,
+  ncBuildCourseChatWsUrl,
   ncListExams,
   ncSaveExam,
   ncDeleteExam,
