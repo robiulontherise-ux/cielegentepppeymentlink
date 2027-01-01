@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  LANGUAGE_OPTIONS,
   createTGuide,
+  createTranslator,
+  getLanguageDir,
+  getLanguageOption,
+  isRtlLanguage,
   normalizeCountryCode,
   normalizeLanguagePreference,
   readStoredLanguagePreference,
@@ -56,21 +61,42 @@ export function LanguageProvider({ children, initialCountry = '' }) {
   );
 
   const tGuide = useMemo(() => createTGuide(resolvedLanguage), [resolvedLanguage]);
+  const t = useMemo(() => createTranslator(resolvedLanguage), [resolvedLanguage]);
+  const guideDir = useMemo(() => getLanguageDir(resolvedLanguage), [resolvedLanguage]);
+  const isRtl = useMemo(() => isRtlLanguage(resolvedLanguage), [resolvedLanguage]);
+  const languageOption = useMemo(() => getLanguageOption(resolvedLanguage), [resolvedLanguage]);
 
   const value = useMemo(
     () => ({
       preference,
       language: resolvedLanguage,
       resolvedLanguage,
+      languageOption,
+      languageOptions: LANGUAGE_OPTIONS,
+      guideDir,
+      isRtl,
       country,
       browserLanguage,
       setPreference,
       setLanguage: setPreference,
       setCountry,
+      t,
       tGuide,
       isBangla: resolvedLanguage === 'bn',
     }),
-    [preference, resolvedLanguage, country, browserLanguage, setPreference, setCountry, tGuide],
+    [
+      preference,
+      resolvedLanguage,
+      languageOption,
+      guideDir,
+      isRtl,
+      country,
+      browserLanguage,
+      setPreference,
+      setCountry,
+      t,
+      tGuide,
+    ],
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
@@ -88,11 +114,16 @@ export function useLanguage() {
     preference: 'auto',
     language: fallbackLang,
     resolvedLanguage: fallbackLang,
+    languageOption: getLanguageOption(fallbackLang),
+    languageOptions: LANGUAGE_OPTIONS,
+    guideDir: getLanguageDir(fallbackLang),
+    isRtl: isRtlLanguage(fallbackLang),
     country: '',
     browserLanguage: detectBrowserLanguage(),
     setPreference: (next) => { writeStoredLanguagePreference(normalizeLanguagePreference(next)); },
     setLanguage: (next) => { writeStoredLanguagePreference(normalizeLanguagePreference(next)); },
     setCountry: () => {},
+    t: createTranslator(fallbackLang),
     tGuide: createTGuide(fallbackLang),
     isBangla: fallbackLang === 'bn',
   };

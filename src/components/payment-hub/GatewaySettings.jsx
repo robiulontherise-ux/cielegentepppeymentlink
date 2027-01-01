@@ -49,7 +49,7 @@ export default function GatewaySettings({
   selectedBrandId: sharedBrandId = "",
   setSelectedBrandId: setSharedBrandId,
 }) {
-  const { tGuide } = useLanguage();
+  const { t, tGuide, guideDir } = useLanguage();
   const [gateways, setGateways] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -263,10 +263,10 @@ export default function GatewaySettings({
               onChange={(event) => void saveBanglaQr(qrType, { disclaimer_accepted: event.target.checked })}
               className="mt-0.5 accent-amber-500"
             />
-            <span>
+            <span dir={guideDir}>
               {tGuide(
                 'বাধ্যতামূলক সতর্কবার্তা: এখানে কোনো Personal Bangla QR আপলোড করবেন না। এই সেকশনটি শুধুমাত্র Trade License-এর মাধ্যমে ব্যাংক বা MFS প্ল্যাটফর্ম থেকে ভেরিফায়েড Business Bangla QR-এর জন্য (আমাদের এখানে Trade License আপলোড করার প্রয়োজন নেই)। আমাদের প্ল্যাটফর্ম থেকে এখানে কোনো লিমিট রাখা হয়নি। তবুও যদি আপনি এখানে Personal Bangla QR ব্যবহার করে আনলিমিটেড ট্রানজেকশন নেন এবং এর ফলে MFS লিমিট অতিক্রম, আপনার নাম্বার ব্লক বা টাকা আটকে যাওয়ার মতো কোনো সমস্যা হয় — তার জন্য Social Agent কোনোভাবেই দায়ী থাকবে না।',
-                'Mandatory warning: Do not upload any Personal Bangla QR here. This section is strictly for Trade License verified Business Bangla QR issued by a bank or MFS platform (you do not need to upload the Trade License here). Our platform enforces no limit here; if you use a Personal Bangla QR and hit MFS limits, number blocks, or held funds, Social Agent is not liable.',
+                'Mandatory warning: Do not upload a Personal Bangla QR here. This section is strictly for verified Business Bangla QR codes issued via a trade license.',
               )}
             </span>
           </label>
@@ -1331,8 +1331,8 @@ export default function GatewaySettings({
                             {disabled ? 'PERMANENTLY DISABLED' : (warning ? 'WARNING' : 'ACTIVE')}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs text-slate-300">
-                          ৳{total.toLocaleString('en-US')} / ৳{limit.toLocaleString('en-US')} · Business Bangla QR ও লোকাল গেটওয়ে এতে গুনবে না
+                        <p dir={guideDir} className="mt-1 text-xs text-slate-300">
+                          ৳{total.toLocaleString('en-US')} / ৳{limit.toLocaleString('en-US')} · {tGuide('Business Bangla QR ও লোকাল গেটওয়ে এতে গুনবে না', 'Business Bangla QR and local gateways are excluded')}
                         </p>
                         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
                           <div className={`h-full ${disabled ? 'bg-rose-500' : (warning ? 'bg-amber-400' : 'bg-emerald-500')}`} style={{ width: `${percent}%` }} />
@@ -1548,15 +1548,10 @@ export default function GatewaySettings({
                         <div className="text-sm font-bold text-cyan-200 mb-1">
                           {tGuide('Webhook URL — আপনার provider dashboard-এ বসান', 'Webhook URL — paste in your provider dashboard')}
                         </div>
-                        <div className="text-xs text-cyan-100/80 mb-3">
-                          {tGuide(
-                            selectedInternationalProvider === 'stripe'
-                              ? 'Stripe Dashboard → Developers → Webhooks-এ এই URL যোগ করুন এবং checkout.session.completed event চালু করুন।'
-                              : 'PayPal Developer → Webhooks-এ এই URL যোগ করুন এবং PAYMENT.CAPTURE.COMPLETED event চালু করুন।',
-                            selectedInternationalProvider === 'stripe'
-                              ? 'Add this URL under Stripe Dashboard → Developers → Webhooks and enable checkout.session.completed.'
-                              : 'Add this URL under PayPal Developer → Webhooks and enable PAYMENT.CAPTURE.COMPLETED.',
-                          )}
+                        <div dir={guideDir} className="text-xs text-cyan-100/80 mb-3">
+                          {selectedInternationalProvider === 'stripe'
+                            ? t('gateway.webhookHintStripe', 'Add this URL in Stripe Dashboard → Developers → Webhooks and enable the checkout.session.completed event.')
+                            : t('gateway.webhookHintPayPal', 'Add this URL in PayPal Developer → Webhooks and enable the PAYMENT.CAPTURE.COMPLETED event.')}
                         </div>
                         <code className="block rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-emerald-300 break-all">{webhookEndpoint}</code>
                       </div>

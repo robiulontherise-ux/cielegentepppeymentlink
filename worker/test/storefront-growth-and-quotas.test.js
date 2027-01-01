@@ -264,10 +264,11 @@ test('social agent blocks 2nd channel without active extra_channel entitlement i
 });
 
 // (f) Clean Profile Service Location and Social Channel copy
-test('profile location says Worldwide (Global Edge) and social copy removes confusing free/ban-risk text', () => {
+test('profile location says Worldwide (Global Edge Network) and social copy removes confusing free/ban-risk text', () => {
   const dashboard = fs.readFileSync(new URL('../../src/pages/Dashboard.jsx', import.meta.url), 'utf8');
-  assert.match(dashboard, /Worldwide \(Global Edge\)/);
-  assert.match(dashboard, /Global edge caching delivers millisecond response times worldwide\./);
+  assert.match(dashboard, /Worldwide \(Global Edge Network\)/);
+  assert.match(dashboard, /10–50 ms/);
+  assert.match(dashboard, /under 200 ms/);
   assert.doesNotMatch(dashboard, /This platform is only for Bangladeshi entrepreneurs/);
 
   const pricing = fs.readFileSync(new URL('../../src/lib/pricingCatalog.js', import.meta.url), 'utf8');

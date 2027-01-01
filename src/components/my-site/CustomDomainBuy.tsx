@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShoppingCart, Search, CheckCircle2, ShieldCheck, Zap, Globe, Sparkles, ExternalLink, ArrowRight, AlertCircle, X, Mail } from 'lucide-react';
 import { showToast } from "./siteBridge";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 
 interface CustomDomainBuyProps {
   user: any;
@@ -8,6 +9,7 @@ interface CustomDomainBuyProps {
 }
 
 export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyProps) {
+  const { tGuide, guideDir } = useLanguage();
   const [searchTerm, setSearchTerm] = useState('');
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -61,15 +63,25 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
         <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
           <AlertCircle className="w-5 h-5" />
         </div>
-        <div className="text-xs leading-relaxed space-y-1">
+        <div dir={guideDir} className="text-xs leading-relaxed space-y-1">
           <p className="font-bold text-amber-200 text-sm">
-            প্রিয় মার্চেন্ট, দ্রুতই আমাদের ইন-হাউস অটোমেটেড ডোমেইন রেজিস্ট্রেশন সার্ভিস যুক্ত হতে যাচ্ছে!
+            {tGuide(
+              'প্রিয় মার্চেন্ট, দ্রুতই আমাদের ইন-হাউস অটোমেটেড ডোমেইন রেজিস্ট্রেশন সার্ভিস যুক্ত হতে যাচ্ছে!',
+              'In-house automated domain registration is launching soon!',
+            )}
           </p>
           <p className="text-slate-300">
-            আপাতত আপনি যেকোনো ডোমেইন প্রোভাইডার (যেমন: Namecheap, GoDaddy, Porkbun) থেকে ডোমেইন কিনে সহজে CNAME দিয়ে কানেক্ট করতে পারেন।
+            {tGuide(
+              'আপাতত আপনি যেকোনো ডোমেইন প্রোভাইডার (যেমন: Namecheap, GoDaddy, Porkbun) থেকে ডোমেইন কিনে সহজে CNAME দিয়ে কানেক্ট করতে পারেন।',
+              'For now, purchase a domain from any registrar (such as Namecheap, GoDaddy, or Porkbun) and connect it easily via CNAME.',
+            )}
           </p>
           <p className="text-slate-300">
-            আপনার যদি ডুয়াল কারেন্সি কার্ড না থাকে বা ডোমেইন কিনতে সমস্যা হয়, তবে সরাসরি আমাদের সাথে যোগাযোগ করুন: <a href="mailto:support@socialagent.site" className="text-amber-300 underline font-semibold">support@socialagent.site</a> — আমাদের টিম আপনার নামে ডোমেইন কিনে সেটআপ করে দেবে।
+            {tGuide(
+              'ডোমেইন কিনতে বা সেটআপ করতে সাহায্য লাগলে সরাসরি আমাদের সাথে যোগাযোগ করুন:',
+              'If you need help purchasing or setting up a domain, contact our team directly:',
+            )}{' '}
+            <a href="mailto:support@socialagent.site" className="text-amber-300 underline font-semibold">support@socialagent.site</a>
           </p>
         </div>
       </div>
@@ -221,25 +233,34 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
 
             <div>
               <h3 className="text-lg font-bold text-white">
-                ডোমেইন রেজিস্ট্রেশন নোটিশ {targetDomain ? `(${targetDomain})` : ''}
+                Domain Registration Notice {targetDomain ? `(${targetDomain})` : ''}
               </h3>
               <p className="text-xs text-amber-400 font-medium mt-0.5">
                 Social Agent Automated Domain Service
               </p>
             </div>
 
-            <div className="p-4 bg-slate-950 border border-amber-500/30 rounded-xl text-slate-200 text-sm leading-relaxed space-y-2">
+            <div dir={guideDir} className="p-4 bg-slate-950 border border-amber-500/30 rounded-xl text-slate-200 text-sm leading-relaxed space-y-2">
               <p className="font-semibold text-amber-300">
-                প্রিয় মার্চেন্ট,
+                {tGuide('প্রিয় মার্চেন্ট,', 'Dear merchant,')}
               </p>
               <p>
-                দ্রুতই আমাদের ইন-হাউস অটোমেটেড ডোমেইন রেজিস্ট্রেশন সার্ভিস যুক্ত হতে যাচ্ছে।
+                {tGuide(
+                  'দ্রুতই আমাদের ইন-হাউস অটোমেটেড ডোমেইন রেজিস্ট্রেশন সার্ভিস যুক্ত হতে যাচ্ছে।',
+                  'Our in-house automated domain registration service is launching soon.',
+                )}
               </p>
               <p className="text-xs text-slate-300">
-                আপাতত আপনি যেকোনো ডোমেইন প্রোভাইডার (যেমন: Namecheap, GoDaddy, Porkbun) থেকে ডোমেইন কিনে সহজে CNAME দিয়ে কানেক্ট করতে পারেন।
+                {tGuide(
+                  'আপাতত আপনি যেকোনো ডোমেইন প্রোভাইডার (যেমন: Namecheap, GoDaddy, Porkbun) থেকে ডোমেইন কিনে সহজে CNAME দিয়ে কানেক্ট করতে পারেন।',
+                  'For now, purchase a domain from any registrar (such as Namecheap, GoDaddy, or Porkbun) and connect it easily via CNAME.',
+                )}
               </p>
               <p className="text-xs text-slate-300">
-                আপনার যদি ডুয়াল কারেন্সি কার্ড না থাকে বা ডোমেইন কিনতে সমস্যা হয়, তবে সরাসরি আমাদের সাথে যোগাযোগ করুন:
+                {tGuide(
+                  'ডোমেইন কিনতে বা সেটআপ করতে সাহায্য লাগলে সরাসরি আমাদের সাথে যোগাযোগ করুন:',
+                  'If you need help purchasing or setting up a domain, contact our team directly:',
+                )}
               </p>
               <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
                 <span className="font-mono text-xs text-emerald-400 font-semibold flex items-center gap-1.5">
@@ -250,11 +271,14 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
                   href="mailto:support@socialagent.site?subject=Need help purchasing custom domain"
                   className="px-3 py-1 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold rounded text-xs transition-all"
                 >
-                  ইমেইল করুন
+                  Email Us
                 </a>
               </div>
               <p className="text-[11px] text-slate-400 italic">
-                * আমাদের টিম আপনার নামে যেকোনো ডোমেইন কিনে সম্পূর্ণ সেটআপ করে দেবে।
+                * {tGuide(
+                  'আমাদের টিম আপনার নামে যেকোনো ডোমেইন কিনে সম্পূর্ণ সেটআপ করে দেবে।',
+                  'Our team can purchase and configure any domain on your behalf.',
+                )}
               </p>
             </div>
 
@@ -263,7 +287,7 @@ export default function CustomDomainBuy({ user, brands = [] }: CustomDomainBuyPr
                 onClick={() => setShowBuyNotice(false)}
                 className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-xl text-sm transition-all"
               >
-                বন্ধ করুন
+                Close
               </button>
             </div>
           </div>

@@ -108,9 +108,7 @@ const MY_SITE_SECTION_TABS = new Set([
 const LOGO_SRC = '/assets/aistudio/image-Photoroom__67__e509f24d.png';
 const BRAND_POLL_INTERVAL_MS = 2500;
 
-const BANGLADESH_COUNTRY = { iso: 'BD', flag: '🇧🇩', name: 'Bangladesh', dialCode: '+880' };
-
-const EMPTY_PROFILE = { name: '', telegramCountryIso: 'BD', telegramDialCode: '+880', telegramNumber: '', avatarUrl: '' };
+const EMPTY_PROFILE = { name: '', telegramCountryIso: '', telegramDialCode: '', telegramNumber: '', avatarUrl: '' };
 
 // Deep link support: `/dashboard?section=payment&sub=Service%20%26%20Billing` opens
 // that tab right away. A logged-out visitor who picks a plan on /login is sent here
@@ -184,7 +182,11 @@ export default function Dashboard() {
     preference: languagePreference,
     setPreference: setLanguagePreference,
     resolvedLanguage,
+    languageOption,
+    languageOptions,
+    guideDir,
     setCountry: setLanguageCountry,
+    t,
     tGuide,
   } = useLanguage();
   const userEmail = user?.email || '';
@@ -256,8 +258,6 @@ export default function Dashboard() {
         setProfile({
           ...EMPTY_PROFILE,
           ...savedProfile,
-          telegramCountryIso: BANGLADESH_COUNTRY.iso,
-          telegramDialCode: BANGLADESH_COUNTRY.dialCode,
         });
       } catch (requestError) {
         if (requestError.status === 401) {
@@ -444,39 +444,33 @@ export default function Dashboard() {
     }
   }, [activeSection, pollingActive, readyBrandIdsKey, roleAccess, userEmail]);
 
-  const selectedCountry = BANGLADESH_COUNTRY;
-  const detectedCountryName = (() => {
-    if (!ipCountryIso) return '';
-    try { return new Intl.DisplayNames([resolvedLanguage === 'bn' ? 'bn' : 'en'], { type: 'region' }).of(ipCountryIso) || ipCountryIso; }
-    catch { return ipCountryIso; }
-  })();
-
   async function saveProfile(event) {
     event.preventDefault();
     setMessage('');
     setError('');
     const name = profile.name.trim();
-    const number = profile.telegramNumber.replace(/\D/g, '');
-    if (!name) return setError(tGuide('আপনার নাম লিখুন।', 'Enter your name.'));
-    if (number.length < 4) return setError(tGuide('সঠিক Bangladesh Mobile নম্বর লিখুন।', 'Enter a valid Bangladesh mobile number.'));
-    const fullDigits = `${selectedCountry.dialCode.replace(/\D/g, '')}${number}`;
-    if (fullDigits.length > 15) return setError(tGuide('নম্বরটি ১৫ ডিজিটের মধ্যে রাখুন।', 'Keep the full number within 15 digits.'));
+    if (!name) return setError(t('profile.nameRequired', 'Enter your name.'));
+
+    const payload = { name };
+    const storedNumber = String(profile.telegramNumber || '').replace(/\D/g, '');
+    if (storedNumber.length >= 4 && profile.telegramCountryIso) {
+      payload.telegramCountryIso = profile.telegramCountryIso;
+      payload.telegramNumber = storedNumber;
+    }
 
     setSaving(true);
     try {
       const result = await requestJson('/api/auth/profile', {
         method: 'PUT',
         headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
-        body: JSON.stringify({ name, telegramCountryIso: BANGLADESH_COUNTRY.iso, telegramNumber: number }),
+        body: JSON.stringify(payload),
       });
       setProfile((current) => ({
         ...current,
         ...(result.profile || {}),
         name,
-        telegramCountryIso: BANGLADESH_COUNTRY.iso,
-        telegramDialCode: BANGLADESH_COUNTRY.dialCode,
       }));
-      setMessage(tGuide('প্রোফাইল সফলভাবে সংরক্ষণ হয়েছে।', 'Profile saved successfully.'));
+      setMessage(t('profile.saved', 'Profile saved successfully.'));
     } catch (requestError) {
       if (requestError.status === 401) navigate('/login', { replace: true });
       else setError(requestError.message);
@@ -490,11 +484,11 @@ export default function Dashboard() {
     setMessage('');
     setError('');
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('JPG, PNG অথবা WebP ছবি নির্বাচন করুন।');
+      setError(t('profile.photoTypeError', 'Choose a JPG, PNG, or WebP image.'));
       return;
     }
     if (file.size > 3 * 1024 * 1024) {
-      setError('ছবির আকার ৩ MB-এর মধ্যে রাখুন।');
+      setError(t('profile.photoSizeError', 'Keep image size within 3 MB.'));
       return;
     }
     if (photoPreview) URL.revokeObjectURL(photoPreview);
@@ -510,7 +504,7 @@ export default function Dashboard() {
       });
       setProfile((current) => ({ ...current, avatarUrl: result.avatarUrl || '/api/auth/profile/avatar' }));
       setPhotoPreview('');
-      setMessage('প্রোফাইল ছবি সংরক্ষণ হয়েছে।');
+      setMessage(t('profile.photoSaved', 'Profile photo saved.'));
     } catch (requestError) {
       if (requestError.status === 401) navigate('/login', { replace: true });
       else setError(requestError.message);
@@ -625,12 +619,12 @@ export default function Dashboard() {
           <div className="profile-page-heading">
             <div>
               <h1 id="profile-page-title">Account information</h1>
-              <p>{tGuide('আপনার নাম, Mobile নম্বর ও ছবি এখানে সংরক্ষণ করুন।', 'Save your name, mobile number, and profile photo here.')}</p>
+              <p dir={guideDir}>{tGuide('আপনার নাম, ভাষা ও ছবি এখানে সংরক্ষণ করুন।', 'Save your name, language preference, and profile photo here.')}</p>
             </div>
           </div>
 
           {loading ? (
-            <div className="profile-card profile-loading" role="status">{tGuide('প্রোফাইল লোড হচ্ছে…', 'Loading profile…')}</div>
+            <div className="profile-card profile-loading" role="status" dir={guideDir}>{t('profile.loading', 'Loading profile…')}</div>
           ) : (
             <div className="profile-card">
               <div className="profile-avatar-area">
@@ -639,7 +633,7 @@ export default function Dashboard() {
                 </div>
                 <div className="profile-avatar-copy">
                   <strong>Photo</strong>
-                  <span>JPG, PNG অথবা WebP · সর্বোচ্চ ৩ MB</span>
+                  <span dir={guideDir}>{t('profile.photoHint', 'JPG, PNG, or WebP · Max 3 MB')}</span>
                   <input
                     ref={photoInput}
                     className="profile-file-input"
@@ -653,8 +647,8 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              {error && <p className="profile-feedback error" role="alert">{error}</p>}
-              {message && <p className="profile-feedback success" role="status">{message}</p>}
+              {error && <p className="profile-feedback error" role="alert" dir={guideDir}>{error}</p>}
+              {message && <p className="profile-feedback success" role="status" dir={guideDir}>{message}</p>}
 
               <form className="profile-form" onSubmit={saveProfile}>
                 <label className="profile-field">
@@ -673,7 +667,7 @@ export default function Dashboard() {
                     type="text"
                     autoComplete="name"
                     maxLength={80}
-                    placeholder="আপনার নাম"
+                    placeholder={t('profile.namePlaceholder', 'Your full name')}
                     value={profile.name || ''}
                     onChange={(event) => setProfile((current) => ({ ...current, name: event.target.value }))}
                     disabled={loading}
@@ -681,95 +675,65 @@ export default function Dashboard() {
                   />
                 </label>
 
-                <label className="profile-field">
-                  <span>Mobile number</span>
-                  <div className="telegram-number-control telegram-number-control-bd">
-                    <div
-                      className="telegram-country-locked"
-                      aria-label="Bangladesh country code (+880)"
-                    >
-                      <span aria-hidden="true">{BANGLADESH_COUNTRY.flag}</span>
-                      <strong>{BANGLADESH_COUNTRY.dialCode}</strong>
-                    </div>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      autoComplete="tel-national"
-                      maxLength={11}
-                      placeholder={tGuide('1XXXXXXXXX (BD নম্বর)', '1XXXXXXXXX (BD number)')}
-                      value={profile.telegramNumber || ''}
-                      onChange={(event) => setProfile((current) => ({ ...current, telegramNumber: event.target.value.replace(/\D/g, '').slice(0, 11) }))}
-                      disabled={loading}
-                      required
-                    />
-                  </div>
-                  <div className="profile-ip-note" role="status">
-                    {detectedCountryName
-                      ? tGuide(
-                        `আমরা আপনার IP address detect করেছি যে এটি ${detectedCountryName}। শুধু বাংলাদেশি মোবাইল নম্বর (+880) সাপোর্টেড।`,
-                        `Detected region from your IP: ${detectedCountryName}. Only Bangladesh mobile numbers (+880) are supported.`,
-                      )
-                      : tGuide(
-                        'শুধু বাংলাদেশি মোবাইল নম্বর (+880) সাপোর্টেড। আপনার লোকাল BD নম্বর লিখুন।',
-                        'Only Bangladesh mobile numbers (+880) are supported. Enter your local BD number.',
-                      )}
-                  </div>
-                </label>
-
                 <div className="profile-field">
-                  <span>Language</span>
-                  <div className="profile-language-control" role="radiogroup" aria-label="Guide language">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={languagePreference === 'auto'}
-                      className={`profile-language-option ${languagePreference === 'auto' ? 'active' : ''}`}
-                      onClick={() => setLanguagePreference('auto')}
-                    >
-                      Auto (Country/IP) — {resolvedLanguage === 'bn' ? 'বাংলা' : 'English'}
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={languagePreference === 'bn'}
-                      className={`profile-language-option ${languagePreference === 'bn' ? 'active' : ''}`}
-                      onClick={() => setLanguagePreference('bn')}
-                    >
-                      বাংলা
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={languagePreference === 'en'}
-                      className={`profile-language-option ${languagePreference === 'en' ? 'active' : ''}`}
-                      onClick={() => setLanguagePreference('en')}
-                    >
-                      English
-                    </button>
-                  </div>
-                  <p className="profile-language-hint">
-                    {tGuide(
-                      'শুধু গাইড, ব্যাখ্যা ও সহায়তা নোটগুলো সাথে সাথে বাংলা বা ইংরেজিতে বদলাবে। মূল মেনু ও বাটনের নাম ইংরেজিতেই থাকবে।',
-                      'Only guides, explanations, and helper notes switch live between Bangla and English. Core menus and button labels stay in English.',
+                  <label htmlFor="profile-language-select">Language</label>
+                  <select
+                    id="profile-language-select"
+                    className="profile-language-select"
+                    aria-label="Guide language"
+                    value={languagePreference}
+                    onChange={(event) => setLanguagePreference(event.target.value)}
+                  >
+                    <option value="auto">
+                      Auto (Country/IP{ipCountryIso ? ` · ${ipCountryIso}` : ''}) — {languageOption.nativeName} ({languageOption.label})
+                    </option>
+                    {languageOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.nativeName} ({opt.label})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="profile-language-hint" dir={guideDir}>
+                    {t(
+                      'profile.languageHint',
+                      'Guides, explanations, and helper notes switch live across major world languages. Core menus and button labels remain in English.',
                     )}
                   </p>
                 </div>
 
-                <div className="profile-bd-only-notice" role="note">
-                  <strong>{tGuide('বাংলাদেশি উদ্যোক্তা এবং বাংলাদেশি ফ্রিল্যান্সারদের জন্য তৈরি।', 'Built for Bangladeshi entrepreneurs and Bangladeshi freelancers.')}</strong>
+                <div className="profile-global-notice" role="note" dir={guideDir}>
+                  <strong>
+                    {t('profile.globalTagline', 'Built for entrepreneurs, businesses, and freelancers worldwide.')}
+                  </strong>
                 </div>
 
                 <div className="profile-region-grid">
                   <div className="profile-server-note">
                     <strong>Service location</strong>
-                    <span>Worldwide (Global Edge)</span>
-                    <span>{tGuide('গ্লোবাল এজ ক্যাশিং বিশ্বজুড়ে মিলিসেকেন্ডে রেসপন্স দেয়।', 'Global edge caching delivers millisecond response times worldwide.')}</span>
+                    <span className="profile-server-headline">Worldwide (Global Edge Network)</span>
+                    <span dir={guideDir}>
+                      {t(
+                        'profile.serviceLocationDesc',
+                        'Our interconnected global edge network delivers millisecond response times worldwide (typically 10–50 ms from nearby regions and generally under 200 ms globally) with smooth, low-latency reliability for real-time chat, live voice/video classes, and instant updates everywhere.',
+                      )}
+                    </span>
                   </div>
                   <div className="profile-server-note">
                     <strong>Server locations</strong>
-                    <span>South Asia: Bangladesh, India</span>
-                    <span>Southeast Asia: Singapore, Malaysia</span>
-                    <span>Global: Interconnected global cloud server centers</span>
+                    <ul className="profile-server-list">
+                      <li><span>South Asia:</span> Dhaka (Bangladesh), Mumbai &amp; New Delhi (India)</li>
+                      <li><span>Southeast Asia:</span> Singapore, Kuala Lumpur (Malaysia)</li>
+                      <li><span>Europe:</span> Frankfurt (Germany), London (United Kingdom), Amsterdam, Paris</li>
+                      <li><span>North America:</span> Ashburn, Dallas &amp; San Jose (United States), Toronto (Canada)</li>
+                      <li><span>South America:</span> São Paulo (Brazil)</li>
+                      <li><span>Middle East &amp; East Asia:</span> Dubai (UAE), Tokyo (Japan), Hong Kong</li>
+                    </ul>
+                    <span className="profile-server-footer" dir={guideDir}>
+                      {t(
+                        'profile.serverLocationsFooter',
+                        'All server locations are interconnected on one unified global edge network and work together seamlessly.',
+                      )}
+                    </span>
                   </div>
                 </div>
 

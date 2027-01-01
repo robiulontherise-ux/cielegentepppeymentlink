@@ -33,7 +33,7 @@ export default function WebsiteBuilderHub({
   setSelectedBrandId: setSharedBrandId,
   sharedContext,
 }: WebsiteBuilderHubProps) {
-  const { tGuide } = useLanguage();
+  const { t, tGuide, guideDir } = useLanguage();
   const isSharedMode = Boolean(sharedContext);
   const [activeView, setActiveView] = useState('hub'); // 'hub', 'brand_selection', 'no_code', 'upload'
   const [brands, setBrands] = useState<any[]>(isSharedMode ? [sharedContext!.brand] : suppliedBrands);
@@ -862,11 +862,8 @@ const { row } = await res.json()`}
       {toastEl}
       <div className="mb-10">
         <h1 className="text-3xl font-bold text-white mb-3">Website Builder Hub</h1>
-        <p className="text-slate-400 max-w-2xl text-lg">
-          {tGuide(
-            'Social Agent Cloud-এর দ্রুত No-Code builder দিয়ে আপনার ব্র্যান্ডের storefront তৈরি ও পরিচালনা করুন।',
-            "Build and manage your brand's storefront with our lightning-fast No-Code builder powered by Social Agent Cloud.",
-          )}
+        <p dir={guideDir} className="text-slate-400 max-w-2xl text-lg">
+          {t('websiteBuilder.cloudSubtitle', 'Build and manage your brand storefront with our fast No-Code builder on the global edge network.')}
         </p>
       </div>
       <div className="grid grid-cols-1 gap-6">
@@ -881,11 +878,8 @@ const { row } = await res.json()`}
           <h2 className="text-2xl font-bold text-white mb-3">
             Build No-Code Website
           </h2>
-          <p className="text-slate-400 mb-6 max-w-2xl">
-            {tGuide(
-              'কোনো কোডিং ছাড়াই কয়েক মিনিটে প্রফেশনাল storefront তৈরি করুন। দ্রুত লোডিংয়ের জন্য এটি সরাসরি আমাদের Social Agent Edge Network-এ হোস্ট হয়।',
-              'Create a professional storefront in minutes. Zero coding required. Hosted instantly on our global Social Agent Edge Network for infinite scalability.',
-            )}
+          <p dir={guideDir} className="text-slate-400 mb-6 max-w-2xl">
+            {t('websiteBuilder.noCodeHint', 'Launch a professional storefront in minutes with zero coding. Hosted directly on our global edge network for fast page loads.')}
           </p>
           <div className="flex items-center text-cyan-400 font-medium group-hover:gap-2 transition-all">
             Start Building <ArrowRight className="w-4 h-4 ml-1" />

@@ -1084,23 +1084,29 @@ async function saveProfile(request, env) {
   if (!auth) return json({ message: 'Not authenticated.' }, 401);
   const body = await readJson(request);
   const name = typeof body.name === 'string' ? body.name.trim() : '';
-  const countryIso = typeof body.telegramCountryIso === 'string' ? body.telegramCountryIso.toUpperCase() : '';
-  const country = TELEGRAM_COUNTRIES[countryIso];
-  const telegramNumber = typeof body.telegramNumber === 'string' ? body.telegramNumber.replace(/\D/g, '') : '';
-  const fullNumber = `${country?.dialCode.replace(/\D/g, '') || ''}${telegramNumber}`;
   if (!name || name.length > 80) return json({ message: 'Enter a name up to 80 characters.' }, 400);
-  if (!country || telegramNumber.length < 4 || fullNumber.length > 15) {
-    return json({ message: 'Choose a listed country and enter a valid Telegram number.' }, 400);
-  }
   const profile = await auth.record.getProfile();
-  const nextProfile = {
+  const hasPhoneInput = body.telegramNumber !== undefined || body.telegramCountryIso !== undefined;
+  let nextProfile = {
     ...profile,
     name,
-    telegramCountryIso: countryIso,
-    telegramDialCode: country.dialCode,
-    telegramNumber,
     updatedAt: Date.now(),
   };
+  if (hasPhoneInput) {
+    const countryIso = typeof body.telegramCountryIso === 'string' ? body.telegramCountryIso.toUpperCase() : '';
+    const country = TELEGRAM_COUNTRIES[countryIso];
+    const telegramNumber = typeof body.telegramNumber === 'string' ? body.telegramNumber.replace(/\D/g, '') : '';
+    const fullNumber = `${country?.dialCode.replace(/\D/g, '') || ''}${telegramNumber}`;
+    if (!country || telegramNumber.length < 4 || fullNumber.length > 15) {
+      return json({ message: 'Choose a listed country and enter a valid Telegram number.' }, 400);
+    }
+    nextProfile = {
+      ...nextProfile,
+      telegramCountryIso: countryIso,
+      telegramDialCode: country.dialCode,
+      telegramNumber,
+    };
+  }
   await auth.record.saveProfile(nextProfile);
   return json({ ok: true, profile: profileResponse(nextProfile) });
 }

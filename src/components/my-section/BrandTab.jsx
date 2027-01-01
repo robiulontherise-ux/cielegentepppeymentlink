@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { copyToClipboard, EMPTY_BRAND_FORM } from './shared';
 import { getSiteSettings } from '../../lib/siteStore';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 function normalizeBrandUrl(value) {
   return String(value || '')
@@ -46,6 +47,7 @@ export default function BrandTab({
   onDeleteBrandCleanup,
   showToast,
 }) {
+  const { t, tGuide, guideDir } = useLanguage();
   const logoInputRef = useRef(null);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -415,17 +417,22 @@ export default function BrandTab({
         </button>
       </div>
 
-      <div className="ms-note-amber" role="note">
+      <div className="ms-note-amber" role="note" dir={guideDir}>
         <h3>
-          {brands.length === 0 ? 'সার্ভিস ব্যবহার শুরুর আগে একটি Brand তৈরি করুন' : 'Brand ও সার্ভিসের নিয়ম'}
+          {brands.length === 0
+            ? t('brand.createFirstTitle', 'Create a Brand before starting services')
+            : t('brand.rulesTitle', 'Brand & service rules')}
         </h3>
         <p>
           {brands.length === 0
-            ? 'প্রথমে একটি Brand তৈরি করুন। আপনার কেনা সার্ভিস, ডিভাইস ও সেটিংস এই Brand-এর অধীনে পরিচালিত হবে।'
-            : 'প্রতিটি Brand আলাদাভাবে পরিচালিত হবে। সেই Brand-এর জন্য Service & Billing থেকে পছন্দের সার্ভিস কিনুন।'}
+            ? t('brand.createFirstDesc', 'Create a Brand first. Your purchased services, devices, and settings are managed under that Brand.')
+            : t('brand.multiRulesDesc', 'Each Brand operates independently. Purchase services from Service & Billing for the Brand you want to activate.')}
         </p>
         <p>
-          Brand তৈরি করার পর Service &amp; Billing থেকে সার্ভিস কিনুন; কেনা সার্ভিসটি এই Brand-এর জন্য চালু হবে। চাইলে একাধিক Brand তৈরি করতে পারবেন।
+          {tGuide(
+            'Brand তৈরি করার পর Service & Billing থেকে সার্ভিস কিনুন; কেনা সার্ভিসটি এই Brand-এর জন্য চালু হবে। চাইলে একাধিক Brand তৈরি করতে পারবেন।',
+            'After creating a Brand, purchase services from Service & Billing to activate them for that Brand. You can create multiple Brands.',
+          )}
         </p>
       </div>
 
@@ -441,7 +448,7 @@ export default function BrandTab({
               : (alertLoading ? 'Checking…' : 'Not connected')}
           </strong>
         </p>
-        <p>{ALERT_NOTE}</p>
+        <p dir={guideDir}>{t('brand.alertNote', ALERT_NOTE)}</p>
         <p>
           Service expiry (7 / 3 / 1 day), low-stock and order alerts are delivered in this order:
           this connected Telegram account, then your Telegram login account, then your email address.
@@ -832,8 +839,11 @@ export default function BrandTab({
                       />
                     </label>
                   </div>
-                  <small className="ms-hint-text">
-                    WhatsApp/Telegram-এর ক্ষেত্রে number, username—যেকোনো একটি বা দুটোই দিতে পারবেন।
+                  <small dir={guideDir} className="ms-hint-text">
+                    {tGuide(
+                      'WhatsApp/Telegram-এর ক্ষেত্রে number, username—যেকোনো একটি বা দুটোই দিতে পারবেন।',
+                      'For WhatsApp/Telegram, provide a phone number, a username, or both.',
+                    )}
                   </small>
                 </div>
               </div>
@@ -848,8 +858,11 @@ export default function BrandTab({
                   <h4>API Gateway Selection</h4>
                   <span>Optional (Select as needed)</span>
                 </div>
-                <p className="ms-hint-text ms-mb-sm">
-                  Brand তৈরি করতে Gateway নির্বাচন বাধ্যতামূলক নয়। তবে Payment Gateway ব্যবহার করতে চাইলে যে Gateway ব্যবহার করবেন, সেটি এখান থেকে select করে প্রয়োজনীয় configuration সম্পন্ন করতে হবে।
+                <p dir={guideDir} className="ms-hint-text ms-mb-sm">
+                  {tGuide(
+                    'Brand তৈরি করতে Gateway নির্বাচন বাধ্যতামূলক নয়। তবে Payment Gateway ব্যবহার করতে চাইলে যে Gateway ব্যবহার করবেন, সেটি এখান থেকে select করে প্রয়োজনীয় configuration সম্পন্ন করতে হবে।',
+                    'Selecting a gateway is optional when creating a Brand. To accept payments, select and configure the gateway you want to use.',
+                  )}
                 </p>
 
                 <div className="ms-three-col-grid">
@@ -912,8 +925,11 @@ export default function BrandTab({
                     <div className="ms-subhead-meta">
                       <div>
                         <h4>Verification Methods</h4>
-                        <small className="ms-hint-text">
-                          যেকোনো একটি বা দুটোই নির্বাচন করতে পারবেন; তবে Personal MFS চালু থাকলে অন্তত একটি verification method tick থাকতে হবে।
+                        <small dir={guideDir} className="ms-hint-text">
+                          {tGuide(
+                            'যেকোনো একটি বা দুটোই নির্বাচন করতে পারবেন; তবে Personal MFS চালু থাকলে অন্তত একটি verification method tick থাকতে হবে।',
+                            'Choose one or both options; when Personal MFS is enabled, at least one verification method must remain checked.',
+                          )}
                         </small>
                       </div>
                       <span className="ms-info-chip">

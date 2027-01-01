@@ -22,8 +22,10 @@ import {
   formatUsd,
   usdToBdt,
 } from '../lib/pricingCatalog.js';
+import { useLanguage } from '../context/LanguageContext.jsx';
 
 export default function EdTechMediaPricing({ variant = 'landing', streamEnabled = false, onSelectEstimate }) {
+  const { t, tGuide, guideDir } = useLanguage();
   const [storageMins, setStorageMins] = useState(1000);
   const [students, setStudents] = useState(50);
   const [watchMinsPerStudent, setWatchMinsPerStudent] = useState(120);
@@ -62,11 +64,14 @@ export default function EdTechMediaPricing({ variant = 'landing', streamEnabled 
           <p className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
             EdTech Hosting &amp; Live Class Pricing
           </p>
-          <h3 id="edtech-media-heading" className="mt-1 text-lg font-bold text-white sm:text-xl">
-            Recorded Class (ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক) ও Live Class (Live Video SFU) ক্যালকুলেটর
+          <h3 id="edtech-media-heading" dir={guideDir} className="mt-1 text-lg font-bold text-white sm:text-xl">
+            {t('edtech.mediaSubtitle', 'Recorded Class (global edge media storage) & Live Class (real-time voice/video) calculator.')}
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            ১ ডলার = ৳{USD_TO_BDT_RATE} (পরবর্তী ৫-এর গুণিতকে রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক নিজেই YouTube-এর মতো Auto Quality বানায়।
+          <p dir={guideDir} className="mt-1 text-xs leading-relaxed text-slate-400">
+            {tGuide(
+              `১ ডলার = ৳${USD_TO_BDT_RATE} (পরবর্তী ৫-এর গুণিতকে রাউন্ড আপ)। ভিডিও আমাদের সার্ভারে কাটা হয় না—ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্ক নিজেই Auto Quality বানায়।`,
+              `1 USD = ৳${USD_TO_BDT_RATE} (rounded up to the nearest 5). Videos are encoded automatically on the global edge network with adaptive quality.`,
+            )}
           </p>
         </div>
         <div className="shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">
@@ -187,8 +192,8 @@ export default function EdTechMediaPricing({ variant = 'landing', streamEnabled 
                   onChange={(e) => setStudents(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-1.5 font-mono text-sm text-white outline-none focus:border-indigo-400"
                 />
-                <p className="mt-1 text-[10px] leading-snug text-emerald-300/90">
-                  স্টুডেন্ট সংখ্যায় কোনো লিমিট নেই — বিল হবে শুধু মোট ওয়াচ মিনিট অনুযায়ী।
+                <p dir={guideDir} className="mt-1 text-[10px] leading-snug text-emerald-300/90">
+                  {t('edtech.unlimitedStudentsNote', 'No student seat limit — billing is based purely on total watch minutes.')}
                 </p>
               </label>
               <label className="block">
@@ -290,8 +295,8 @@ export default function EdTechMediaPricing({ variant = 'landing', streamEnabled 
                       onChange={(e) => setLiveParticipants(Math.max(0, Number(e.target.value) || 0))}
                       className="w-full rounded-lg border border-slate-700 bg-slate-950/80 px-3 py-1.5 font-mono text-sm text-white outline-none focus:border-emerald-400"
                     />
-                    <p className="mt-1 text-[10px] leading-snug text-emerald-300/90">
-                      স্টুডেন্ট সংখ্যায় কোনো লিমিট নেই — বিল হবে শুধু মোট ওয়াচ মিনিট অনুযায়ী।
+                    <p dir={guideDir} className="mt-1 text-[10px] leading-snug text-emerald-300/90">
+                      {t('edtech.unlimitedStudentsNote', 'No student seat limit — billing is based purely on total watch minutes.')}
                     </p>
                   </>
                 ) : (
@@ -452,30 +457,39 @@ export default function EdTechMediaPricing({ variant = 'landing', streamEnabled 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
             <Tv size={15} />
-            <span>YouTube-এর মতো Auto Quality</span>
+            <span>Auto Adaptive Quality</span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            ভিডিও একবার ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। আমাদের প্ল্যাটফর্মেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।
+          <p dir={guideDir} className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+            {tGuide(
+              'ভিডিও একবার ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে আপলোড করলে আমাদের সার্ভারে কোনো ভিডিও কাটা বা কনভার্ট হয় না। আমাদের প্ল্যাটফর্মেই অটো HLS/DASH (360p/480p/720p/1080p) বানায়—স্টুডেন্টের নেটওয়ার্ক অনুযায়ী কোয়ালিটি নিজেই অ্যাডজাস্ট হয়।',
+              'Once uploaded to the global edge media network, adaptive HLS/DASH (360p/480p/720p/1080p) streams are generated automatically and adjust to each student’s connection.',
+            )}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
             <Gauge size={15} />
-            <span>ল্যাগ হবে কি না?</span>
+            <span>Low-Latency Playback</span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            আমাদের ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <strong>&lt;50ms</strong>। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।
+          <p dir={guideDir} className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+            {tGuide(
+              'আমাদের ইন্টারকানেক্টেড গ্লোবাল ও লোকাল ক্লাউড সার্ভার নেটওয়ার্কে ৯৫% ইউজারের জন্য টার্গেট ল্যাটেন্সি <50ms। Simulcast ও Adaptive Bitrate থাকায় দুর্বল ৩জি/৪জি মোবাইলেও ভিডিও বাফার না হয়ে মসৃণভাবে চলে।',
+              'Our interconnected global edge network targets <50ms latency for nearby users. Simulcast and adaptive bitrate keep playback smooth even on slower mobile networks.',
+            )}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5">
           <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
             <ShieldCheck size={15} />
-            <span>Live Video SFU ও নিরাপত্তা</span>
+            <span>Live Video &amp; Security</span>
           </div>
-          <p className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-            একসাথে ২০+ জন লাইভ ভিডিও কলে কথা বলা, স্ক্রিন শেয়ার, পোল, চ্যাট ও স্টেজ রিকোয়েস্ট সাপোর্ট করে। Signed Token ছাড়া কোনো স্টুডেন্ট ভিডিও দেখতে বা লাইভে জয়েন করতে পারবে না।
+          <p dir={guideDir} className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+            {tGuide(
+              'একসাথে ২০+ জন লাইভ ভিডিও কলে কথা বলা, স্ক্রিন শেয়ার, পোল, চ্যাট ও স্টেজ রিকোয়েস্ট সাপোর্ট করে। Signed Token ছাড়া কোনো স্টুডেন্ট ভিডিও দেখতে বা লাইভে জয়েন করতে পারবে না।',
+              'Supports interactive group video calls, screen share, polls, chat, and stage requests. Signed tokens prevent unauthorized playback or live-session access.',
+            )}
           </p>
         </div>
       </div>

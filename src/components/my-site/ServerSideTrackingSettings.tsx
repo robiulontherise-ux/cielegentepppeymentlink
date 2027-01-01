@@ -12,6 +12,7 @@ import {
   pickReadyBrandId,
 } from "../../lib/brandSelection";
 import type { SharedDashboardPageContext } from "./types";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 
 interface CapiQuotaStatus {
   used: number;
@@ -59,6 +60,7 @@ export default function ServerSideTrackingSettings({
   onOpenSocialCapiBilling,
   mode = 'site',
 }: ServerSideTrackingSettingsProps) {
+  const { t, guideDir } = useLanguage();
   const isSocialMode = mode === 'social';
   const [brandList, setBrandList] = useState<any[]>(brands);
   const [localBrandId, setLocalBrandId] = useState<string>('');
@@ -570,10 +572,10 @@ export default function ServerSideTrackingSettings({
                 Isolated Per Brand
               </span>
             </div>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p dir={guideDir} className="text-xs text-slate-400 mt-0.5">
               {isSocialMode
-                ? 'কাস্টম ডোমেইন ছাড়াই সিলেক্ট করা ব্র্যান্ডের পেমেন্ট লিংক ও অর্ডার থেকে সরাসরি CAPI ইভেন্ট ফায়ার হবে'
-                : 'সিলেক্ট করা ব্র্যান্ডের সাথে তার কাস্টম ডোমেইন মিলিয়ে CAPI ফায়ার হবে'}
+                ? t('capi.directHint', 'CAPI events fire directly from payment links and orders for the selected brand without needing a custom domain.')
+                : t('capi.domainHint', 'CAPI events fire matched with the selected brand’s connected custom domain.')}
             </p>
           </div>
         </div>

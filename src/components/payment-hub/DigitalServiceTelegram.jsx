@@ -10,6 +10,7 @@ import {
   isBrandProcessing,
   pickReadyBrandId,
 } from '../../lib/brandSelection';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 // Digital Service (Payment Hub) now exposes ONLY Telegram:
 //   - one-time joining ON/OFF
@@ -25,6 +26,7 @@ export default function DigitalServiceTelegram({
   selectedBrandId: sharedBrandId = '',
   setSelectedBrandId: setSharedBrandId,
 }) {
+  const { t, tGuide, guideDir } = useLanguage();
   const [localBrandId, setLocalBrandId] = useState('');
   const isSharedLocked = Boolean(sharedContext?.brandId);
   const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
@@ -141,9 +143,8 @@ export default function DigitalServiceTelegram({
               <span>Digital Product Delivery Automation</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">Digital Service · Telegram</h1>
-            <p className="text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
-              Payment success-এর পর একবার ব্যবহারযোগ্য Telegram group invite (Member Limit = 1) পাঠান।
-              Group ID সেভ করুন; bot-কে group admin + “Invite Users via Link” permission দিন।
+            <p dir={guideDir} className="text-xs sm:text-sm text-slate-400 max-w-2xl leading-relaxed">
+              {t('telegram.inviteDesc', 'Send a single-use Telegram group invite link (Member Limit = 1) after payment succeeds. Save your Group ID and grant the bot admin + "Invite Users via Link" permission.')}
             </p>
           </div>
           <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-3 sm:p-4 min-w-[260px] space-y-2">
@@ -192,8 +193,8 @@ export default function DigitalServiceTelegram({
                   </span>
                 )}
               </div>
-              <p className="text-xs text-slate-400 mt-1">
-                একবার ব্যবহারযোগ্য invite link (member limit = 1) payment success-এ তৈরি হবে।
+              <p dir={guideDir} className="text-xs text-slate-400 mt-1">
+                {t('telegram.oneTimeNote', 'A single-use invite link (member limit = 1) is generated automatically on payment success.')}
               </p>
             </div>
           </div>
@@ -223,8 +224,9 @@ export default function DigitalServiceTelegram({
             placeholder="-1001234567890"
             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm font-mono focus:outline-none focus:border-blue-500"
           />
-          <p className="text-[11px] text-slate-500">
-            Group ID সেভ করতে “Save” চাপুন। Bot username: <span className="text-blue-300 font-mono">@SocialAgentBot</span>
+          <p dir={guideDir} className="text-[11px] text-slate-500">
+            {tGuide('Group ID সেভ করতে “Save” চাপুন। Bot username:', 'Click "Save" to store your Group ID. Bot username:')}{' '}
+            <span className="text-blue-300 font-mono">@SocialAgentBot</span>
           </p>
         </div>
 

@@ -12,6 +12,7 @@ import {
   pickReadyBrandId,
 } from '../../lib/brandSelection';
 import ServiceSubscriptionStrip from './ServiceSubscriptionStrip';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 // Notifications has THREE channels: WhatsApp (shared brand Baileys session), Email, and Telegram.
 // Legacy WhatsApp Cloud API / Domestic SMS / Global SMS remain permanently OFF.
@@ -52,6 +53,7 @@ export default function NotificationsSettings({
   selectedBrandId: sharedBrandId = '',
   setSelectedBrandId: setSharedBrandId,
 }) {
+  const { t, guideDir } = useLanguage();
   const [localBrandId, setLocalBrandId] = useState('');
   const hasSharedBrandSetter = typeof setSharedBrandId === 'function';
   const selectedBrandId = hasSharedBrandSetter ? String(sharedBrandId || '') : localBrandId;
@@ -424,7 +426,7 @@ export default function NotificationsSettings({
                   alt="WhatsApp pairing QR"
                   className="w-44 h-44 bg-white p-2 rounded-lg"
                 />
-                <span className="text-[11px] text-amber-200">WhatsApp → Linked devices → Link a device দিয়ে স্ক্যান করুন।</span>
+                <span dir={guideDir} className="text-[11px] text-amber-200">{t('notifications.whatsappScan', 'Scan using WhatsApp → Linked devices → Link a device.')}</span>
               </div>
             )}
             <div className="flex flex-wrap gap-2">
@@ -454,8 +456,8 @@ export default function NotificationsSettings({
           <Mail className="w-5 h-5 text-emerald-400" />
           Customer order notification
         </h3>
-        <p className="text-xs text-slate-400">
-          চালু করলে প্রতিটি নতুন অর্ডারে কাস্টমারকে ব্র্যান্ডের নাম + hostname দিয়ে নির্বাচিত প্রায়োরিটি অনুযায়ী WhatsApp / HTML ইমেইল / Telegram যাবে — Invoice ID, অর্ডার সারাংশ, কুরিয়ার নাম + Tracking/Consignment ID (ফিজিক্যাল) বা ডিজিটাল অ্যাক্সেস লিংক, সাথে <strong className="text-white">Report an Issue</strong> ও <strong className="text-white">Live Audio Call</strong> বাটন।
+        <p dir={guideDir} className="text-xs text-slate-400">
+          {t('notifications.toggleDesc', 'When enabled, each new order sends customer alerts using your brand name and hostname in the selected priority order (WhatsApp, HTML Email, or Telegram) — invoices and access links stay verified and clickable.')}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${whatsappNotifyEnabled ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>

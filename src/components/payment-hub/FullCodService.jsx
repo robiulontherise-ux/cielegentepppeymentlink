@@ -21,6 +21,7 @@ import { localDataClient as supabase } from "./uiBridge";
 import { showToast } from "./uiBridge";
 import { brandCodeOf, invokeCustomHostname } from "../../lib/customHostname";
 import { payApi } from "../../lib/sectionApi";
+import { useLanguage } from "../../context/LanguageContext.jsx";
 export default function FullCodService({
   brands = [],
   user,
@@ -28,6 +29,7 @@ export default function FullCodService({
   selectedBrandId: sharedBrandId = "",
   setSelectedBrandId: setSharedBrandId,
 }) {
+  const { t, tGuide, guideDir } = useLanguage();
   const [localBrandId, setLocalBrandId] = useState("");
   const isSharedLocked = Boolean(sharedContext?.brandId);
   const hasSharedBrandSetter = typeof setSharedBrandId === "function";
@@ -156,8 +158,8 @@ export default function FullCodService({
             <FileText className="w-6 h-6 text-indigo-400" />
             Full COD Service (Cash on Delivery)
           </h2>
-          <p className="text-slate-400 text-sm mt-1">
-            ওয়েবসাইট ফর্ম বা API দিয়ে ১০০% ক্যাশ অন ডেলিভারি (COD) অর্ডার গ্রহণ ও ডাটাবেস ইনভয়েস ম্যানেজমেন্ট সার্ভিস।
+          <p dir={guideDir} className="text-slate-400 text-sm mt-1">
+            {t("fullCod.subtitle", "Accept 100% Cash on Delivery (COD) orders via website form or API with built-in invoice management.")}
           </p>
         </div>
 
@@ -204,15 +206,15 @@ export default function FullCodService({
                   {fullCodActive ? "ACTIVE (ON)" : "INACTIVE (OFF)"}
                 </span>}
             </div>
-            <p className="text-xs text-slate-400 leading-relaxed max-w-2xl">
-              যেসব মার্চেন্ট কোনো পেমেন্ট গেটওয়ে বা অটো কুরিয়ার ব্যবহার না করে শুধুমাত্র ওয়েবসাইট/ল্যান্ডিং পেজের ফর্ম দিয়ে ১০০% Cash on Delivery (COD) অর্ডার ইনভয়েসে নিতে চান (যেমন: এশিয়া বা আফ্রিকার ফর্ম-অনলি মার্কেট), তাদের জন্য এই সার্ভিস।
+            <p dir={guideDir} className="text-xs text-slate-400 leading-relaxed max-w-2xl">
+              {t("fullCod.freeDesc", "For merchants who take 100% Cash on Delivery (COD) orders through a website or landing-page form without using an advance payment gateway or auto-courier.")}
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 shrink-0">
             {isFullCodFree && <div className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold flex items-center gap-1.5">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>ফ্রি সুবিধা সংযুক্ত</span>
+                <span dir={guideDir}>{t("fullCod.freeBadge", "Included free")}</span>
               </div>}
 
             <button
@@ -233,11 +235,13 @@ export default function FullCodService({
         <div className={`p-4 rounded-xl border text-xs leading-relaxed flex items-start gap-3.5 ${isFullCodFree ? "bg-emerald-500/5 border-emerald-500/20 text-emerald-300" : "bg-slate-950/60 border-slate-800/80 text-slate-300"}`}>
           <ShieldCheck className={`w-5 h-5 shrink-0 mt-0.5 ${isFullCodFree ? "text-emerald-400" : "text-indigo-400"}`} />
           <div className="space-y-1">
-            <strong className={`text-sm block ${isFullCodFree ? "text-emerald-200" : "text-white"}`}>
-              {isFullCodFree ? "\u0986\u09AA\u09A8\u09BE\u09B0 \u099C\u09A8\u09CD\u09AF \u098F\u0987 \u09B8\u09BE\u09B0\u09CD\u09AD\u09BF\u09B8\u099F\u09BF \u0995\u09C7\u09A8 \u09B8\u09AE\u09CD\u09AA\u09C2\u09B0\u09CD\u09A3 \u09AB\u09CD\u09B0\u09BF?" : "\u09B8\u09BE\u09B0\u09CD\u09AD\u09BF\u09B8\u09C7\u09B0 \u09A8\u09BF\u09DF\u09AE \u0993 \u09B6\u09B0\u09CD\u09A4\u09BE\u09AC\u09B2\u09C0:"}
+            <strong dir={guideDir} className={`text-sm block ${isFullCodFree ? "text-emerald-200" : "text-white"}`}>
+              {isFullCodFree
+                ? tGuide("আপনার জন্য এই সার্ভিসটি কেন সম্পূর্ণ ফ্রি?", "Why is this service included free for you?")
+                : tGuide("সার্ভিসের নিয়ম ও শর্তাবলী:", "Service rules and terms:")}
             </strong>
-            <p className="leading-relaxed text-slate-300">
-              যেকোনো ১টি পেমেন্ট গেটওয়ে (Personal MFS, Merchant Gateway, International Gateway) অথবা কুরিয়ার সার্ভিস (Advance Pay বা Full COD Auto Courier) চালু থাকলে এই সার্ভিসটি আপনার জন্য সম্পূর্ণ ফ্রি! আপনার ক্ষেত্রে আলাদা সাবস্ক্রিপশন কেনার প্রয়োজন নেই। আর যাদের কোনো গেটওয়ে বা কুরিয়ার সার্ভিস নেই, তাদের কেবল ওয়েবসাইট ফর্মের মাধ্যমে ফুল সিওডি অর্ডার ইনভয়েসে নিতে এই সার্ভিসটি চালু রাখতে হবে।
+            <p dir={guideDir} className="leading-relaxed text-slate-300">
+              {t("fullCod.unlockHint", "Unlocked automatically while at least one payment gateway or courier automation service is active for this brand.")}
             </p>
           </div>
         </div>

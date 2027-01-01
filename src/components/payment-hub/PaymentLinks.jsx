@@ -41,7 +41,7 @@ const SUCCESS_ANIMATION_OPTIONS = [
   { value: "celebrate", label: "Celebrate" },
 ];
 export default function PaymentLinks({ brands, sharedContext }) {
-  const { tGuide } = useLanguage();
+  const { t, tGuide, guideDir } = useLanguage();
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
@@ -345,7 +345,7 @@ export default function PaymentLinks({ brands, sharedContext }) {
             + Create Link
           </button>}
       </div>
-      <div className="mb-5 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 text-xs leading-relaxed text-slate-200">
+      <div dir={guideDir} className="mb-5 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-4 text-xs leading-relaxed text-slate-200">
         <div className="font-bold text-cyan-200 mb-2">
           {tGuide('কোন অপশনটি ব্যবহার করবেন?', 'Which option should you use?')}
         </div>
@@ -353,28 +353,19 @@ export default function PaymentLinks({ brands, sharedContext }) {
           <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
             <div className="font-semibold text-white mb-1">Social Media Only (no website)</div>
             <p className="text-slate-400">
-              {tGuide(
-                'এখান থেকে Payment Link তৈরি করুন এবং "Sync to Social Agent" চালু রাখুন।',
-                'Create Payment Links here and keep "Sync to Social Agent" enabled.',
-              )}
+              {t('paymentLinks.createHint', 'Create Payment Links here and keep "Sync to Social Agent" enabled.')}
             </p>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
             <div className="font-semibold text-white mb-1">No-Code Website</div>
             <p className="text-slate-400">
-              {tGuide(
-                'এখানে ডুপ্লিকেট লিংক তৈরি করবেন না — Website Builder → Posts & Pages থেকে প্রোডাক্ট/কোর্স তৈরি করুন (এটি অটোমেটিক Payment Links ও Social Agent-এ সিঙ্ক হবে)।',
-                'Do not duplicate links here — create your product/course inside Website Builder → Posts & Pages (it syncs automatically to Payment Links & Social Agent).',
-              )}
+              {t('paymentLinks.noDuplicateHint', 'Do not create duplicate links here — create products or courses in Website Builder → Posts & Pages (they sync automatically to Payment Links and Social Agent).')}
             </p>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
             <div className="font-semibold text-white mb-1">Custom Website</div>
             <p className="text-slate-400">
-              {tGuide(
-                'অর্ডার ডেটা পাঠিয়ে pre-filled Checkout URL পেতে API / Webhook integration ব্যবহার করুন।',
-                'Use the API / Webhook integration to send order data and receive a pre-filled Checkout URL.',
-              )}
+              {t('paymentLinks.apiHint', 'Use the API / Webhook integration to send order data and receive a pre-filled Checkout URL.')}
             </p>
           </div>
         </div>

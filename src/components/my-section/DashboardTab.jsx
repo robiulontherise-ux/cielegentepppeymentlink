@@ -7,6 +7,7 @@ import {
   isBrandFailed,
   isBrandProcessing,
 } from '../../lib/brandSelection';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 // Bangladesh MFS limits. These are the PLATFORM DEFAULTS (`platform:mfs-providers`,
 // first phase = 7 wallets ON). The live values always come from the Durable Object
@@ -126,6 +127,7 @@ export default function DashboardTab({
   setSelectedBrandId,
   providerLimitsConfig = null,
 }) {
+  const { t, tGuide, guideDir } = useLanguage();
   const [platform, setPlatform] = useState(null);
   const [liveDevices, setLiveDevices] = useState([]);
   // Per-brand KV + DO service state: yearly Personal MFS total + permanent lock.
@@ -334,11 +336,8 @@ export default function DashboardTab({
       {visibleBrandServices.length > 0 && (
         <div className="ms-block">
           <h2 className="ms-heading-lg">Yearly Personal MFS (৳4,00,000 Auto-Lock)</h2>
-          <p className="ms-muted-xs">
-            Personal MFS + Personal Bangla QR মিলিয়ে এই বছরের মোট (Business Bangla QR ও লোকাল
-            গেটওয়ে এতে গুনবে না)। ৳3,00,000 হলে হলুদ ওয়ার্নিং + Telegram/Email alert;
-            ৳4,00,000 হলে শুধু Personal MFS স্থায়ীভাবে বন্ধ হবে — Business Bangla QR চালু থাকবে।
-            হিসাব সম্পূর্ণ আমাদের সুরক্ষিত স্টোরেজে থাকে।
+          <p dir={guideDir} className="ms-muted-xs">
+            {t('mfsCap.desc', 'Combined yearly total of Personal MFS and Personal QR (Business QR and local merchant gateways are excluded). At ৳3,00,000 a warning alert is sent; at ৳4,00,000 Personal MFS is disabled permanently while Business QR remains active.')}
           </p>
           <div className="ms-stack-sm">
             {visibleBrandServices.map((entry) => {
@@ -359,8 +358,8 @@ export default function DashboardTab({
                       <p className="ms-muted-xs">
                         ৳{formatMoney(total)} / ৳{formatMoney(limit)}
                         {disabled
-                          ? ' · Personal MFS বন্ধ (স্থায়ী)'
-                          : (warning ? ' · ⚠️ লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন' : '')}
+                          ? tGuide(' · Personal MFS বন্ধ (স্থায়ী)', ' · Personal MFS permanently disabled')
+                          : (warning ? tGuide(' · ⚠️ লোকাল মার্চেন্ট গেটওয়ে কানেক্ট করুন', ' · ⚠️ Connect a local merchant gateway') : '')}
                       </p>
                       {service.effective_expires_at ? (
                         <p className="ms-muted-xs">

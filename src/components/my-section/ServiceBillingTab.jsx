@@ -250,7 +250,7 @@ export default function ServiceBillingTab({
   setSelectedBrandId,
   showToast,
 }) {
-  const { tGuide } = useLanguage();
+  const { t, tGuide, guideDir } = useLanguage();
   const [category, setCategory] = useState('ecommerce');
   const [orderModeId, setOrderModeId] = useState('order_mode_full_cod');
   const [selectedAddonIds, setSelectedAddonIds] = useState(() => {
@@ -602,11 +602,8 @@ export default function ServiceBillingTab({
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            {tGuide(
-              `একীভূত ৩০-দিনের pricing catalog · 1 USD = ৳${USD_TO_BDT} · BDT ও USD-এ সরল হিসাব`,
-              `Unified 30-day pricing catalog · 1 USD = ৳${USD_TO_BDT} · Dual BDT / USD plain rounding`,
-            )}
+          <p dir={guideDir} className="mt-1 text-xs text-slate-400 sm:text-sm">
+            {t('billing.catalogSummary', 'Unified 30-day pricing catalog · transparent BDT & USD billing.')} · 1 USD = ৳{USD_TO_BDT}
           </p>
         </div>
 
