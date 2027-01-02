@@ -183,6 +183,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   const catShowNamesMobile = siteSettings?.category_show_names_mobile !== false;
   const catTextColor = /^#[0-9a-fA-F]{3,8}$/.test(siteSettings?.category_text_color || '') ? siteSettings!.category_text_color! : '';
   const catFontSizePx = Math.max(12, Math.min(20, Math.trunc(Number(siteSettings?.category_font_size) || 14)));
+  const catIconPos: 'top' | 'bottom' | 'left' | 'right' = (
+    siteSettings?.category_icon_position === 'top'
+    || siteSettings?.category_icon_position === 'bottom'
+    || siteSettings?.category_icon_position === 'right'
+  ) ? siteSettings.category_icon_position : 'left';
+  const catIconSizePx = Math.max(12, Math.min(48, Math.round(Number(siteSettings?.category_icon_size) || 18)));
+  const catDirCls = catIconPos === 'top'
+    ? 'flex-col'
+    : catIconPos === 'bottom'
+      ? 'flex-col-reverse'
+      : catIconPos === 'right'
+        ? 'flex-row-reverse'
+        : 'flex-row';
 
   const renderCategoryContent = (cat: Category, compact = false) => {
     const mode = cat.display_mode || catGlobalMode || 'text';
@@ -194,20 +207,28 @@ export const Navbar: React.FC<NavbarProps> = ({
     const labelVisibilityCls = compact
       ? ''
       : `${catShowNamesDesktop ? 'sm:inline' : 'sm:hidden'} ${catShowNamesMobile ? 'inline' : 'hidden'}`;
+    const mediaPx = compact ? Math.max(12, Math.min(24, catIconSizePx)) : catIconSizePx;
     return (
       <span
-        className="flex items-center gap-1.5"
+        className={`flex items-center justify-center gap-1.5 ${compact ? 'flex-row' : catDirCls}`}
         style={{ fontSize: `${catFontSizePx}px`, ...(catTextColor ? { color: catTextColor } : {}) }}
       >
         {showMediaImg && (
           <img
             src={cat.icon_image}
             alt={wantsText ? '' : cat.name}
-            className={`${compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} rounded object-cover shrink-0`}
+            style={{ width: `${mediaPx}px`, height: `${mediaPx}px` }}
+            className="rounded object-cover shrink-0"
           />
         )}
         {showMediaIcon && (
-          <span className="text-sm leading-none shrink-0" aria-hidden="true">{cat.icon_name}</span>
+          <span
+            className="leading-none shrink-0 inline-flex items-center justify-center"
+            style={{ fontSize: `${mediaPx}px`, lineHeight: 1 }}
+            aria-hidden="true"
+          >
+            {cat.icon_name}
+          </span>
         )}
         {wantsText && (
           <span className={labelVisibilityCls}>{cat.name}</span>

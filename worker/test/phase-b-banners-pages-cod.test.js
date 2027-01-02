@@ -374,3 +374,139 @@ test('E-commerce 3 payment modes (full_payment, advance_cod, full_cod), fixed/% 
   assert.match(step1Html, /name="payment_mode" value="advance_cod"/);
   assert.match(step1Html, /name="payment_mode" value="full_cod"/);
 });
+
+test('Settings cleanup, custom homepage_rows (grid/slider/category/fallback), decoupled Make Featured modal fields, and icon position/size', async () => {
+  const adminSrc = await readFile(new URL('../../src/mysite/components/AdminPanel.tsx', import.meta.url), 'utf8');
+  const navbarSrc = await readFile(new URL('../../src/mysite/components/Navbar.tsx', import.meta.url), 'utf8');
+  const homeSrc = await readFile(new URL('../../src/mysite/components/Home.tsx', import.meta.url), 'utf8');
+
+  // 1) Settings tab has NO duplicate 16:9 Ad Banner editor and NO global Slide Row checkbox
+  assert.doesNotMatch(adminSrc, /4b\. 16:9 Ad Banner Slider/);
+  assert.doesNotMatch(adminSrc, /Row Slide \/ Carousel \(Course Cards\)/);
+
+  // 2) Categories tab separates Add New Category from Make Featured modal & exposes icon position/size
+  assert.match(adminSrc, /Add New Category/);
+  assert.match(adminSrc, /Make Featured/);
+  assert.match(adminSrc, /Edit Featured/);
+  assert.match(adminSrc, /Remove from Featured/);
+  assert.match(adminSrc, /Featured Label \/ Name/);
+  assert.match(adminSrc, /Icon \/ Image Position/);
+  assert.match(adminSrc, /Icon \/ Image Size/);
+
+  // 3) React storefront honors category_icon_position/size, featured_label/position/size, and homepage_rows
+  assert.match(navbarSrc, /category_icon_position/);
+  assert.match(navbarSrc, /category_icon_size/);
+  assert.match(homeSrc, /featured_label/);
+  assert.match(homeSrc, /featured_icon_position/);
+  assert.match(homeSrc, /featured_icon_size/);
+  assert.match(homeSrc, /HomepageRowSection/);
+  assert.match(homeSrc, /homepage_rows/);
+
+  // 4) sectionStore -> buildMiddleDesignPayload -> sanitizeDesign round-trip
+  const settings = normalizeSiteSettings({
+    brand_unique_code: BRAND,
+    category_icon_position: 'top',
+    category_icon_size: 28,
+    desktop_cols: 4,
+    mobile_cols: 2,
+    homepage_rows: [
+      { id: 'r_grid', title: 'Trending Picks', post_ids: ['p2', 'p1'], mode: 'grid', auto_slide: false, interval_sec: 5, enabled: true },
+      { id: 'r_slide', title: 'Hot Slider', post_ids: ['p1', 'p2'], mode: 'slider', auto_slide: true, interval_sec: 3, enabled: true },
+      { id: 'r_off', title: 'Hidden Row', post_ids: ['p1'], mode: 'grid', auto_slide: false, interval_sec: 7, enabled: false },
+    ],
+  });
+  const pub = publicSiteSettings(settings);
+  assert.equal(pub.category_icon_position, 'top');
+  assert.equal(pub.category_icon_size, 28);
+  assert.equal(pub.homepage_rows.length, 3);
+  assert.equal(pub.homepage_rows[1].mode, 'slider');
+  assert.equal(pub.homepage_rows[1].auto_slide, true);
+  assert.equal(pub.homepage_rows[1].interval_sec, 3);
+
+  const cat = normalizeCategory({
+    id: 'cat-art',
+    name: 'Digital Art',
+    slug: 'digital-art',
+    order_index: 1,
+    featured: true,
+    featured_order: 2,
+    featured_label: 'Art Deals',
+    featured_display_mode: 'icon_text',
+    featured_text_color: '#22c55e',
+    featured_text_size: 'large',
+    featured_text_bold: true,
+    featured_icon_position: 'left',
+    featured_icon_size: 72,
+    icon_name: '🎨',
+  });
+  assert.equal(cat.featured_label, 'Art Deals');
+  assert.equal(cat.featured_icon_position, 'left');
+  assert.equal(cat.featured_icon_size, 72);
+
+  const payload = buildMiddleDesignPayload(settings, { categories: [cat] });
+  assert.equal(payload.categoryIconPosition, 'top');
+  assert.equal(payload.categoryIconSize, 28);
+  assert.equal(payload.homepageRows.length, 3);
+
+  const baked = sanitizeDesign(payload, DEFAULT_DESIGN);
+  const samplePosts = [
+    { id: 'p1', slug: 'item-one', title: 'Item One', category: 'cat-art', price: 100, status: 'published', show_on_home: true },
+    { id: 'p2', slug: 'item-two', title: 'Item Two', category: 'cat-other', price: 200, status: 'published', show_on_home: true },
+  ];
+
+  // Homepage renders custom rows + icon position/size + featured custom label/position/size
+  const homeHtml = await fetchHomeHtml(baked, samplePosts);
+  assert.match(homeHtml, /cat-pos-top/);
+  assert.match(homeHtml, /--cat-icon-size:28px/);
+  assert.match(homeHtml, /data-icon-pos="left"/);
+  assert.match(homeHtml, /--feat-icon-size:72px/);
+  assert.match(homeHtml, /Art Deals/);
+  assert.match(homeHtml, /Trending Picks/);
+  assert.match(homeHtml, /Hot Slider/);
+  assert.doesNotMatch(homeHtml, /Hidden Row/);
+  assert.match(homeHtml, /data-hrow-slider="1" data-auto="1" data-interval="3000"/);
+  const trendingSlice = homeHtml.slice(homeHtml.indexOf('Trending Picks'), homeHtml.indexOf('Hot Slider'));
+  assert.ok(trendingSlice.indexOf('Item Two') < trendingSlice.indexOf('Item One'), 'row post order must be preserved');
+
+  // Empty / unmatched homepage_rows falls back cleanly to standard grid
+  const fallbackHtml = await fetchHomeHtml(
+    sanitizeDesign({ ...payload, homepageRows: [{ id: 'empty', title: 'No Matches', post_ids: ['missing-id'], mode: 'grid', enabled: true }] }, DEFAULT_DESIGN),
+    samplePosts,
+  );
+  assert.doesNotMatch(fallbackHtml, /No Matches/);
+  assert.match(fallbackHtml, /Item One/);
+  assert.match(fallbackHtml, /Item Two/);
+
+  // Category page ignores custom homepage_rows and renders its own posts normally
+  const originalFetch = globalThis.fetch;
+  const originalCaches = globalThis.caches;
+  globalThis.caches = { default: { match: async () => null, put: async () => {}, delete: async () => {} } };
+  globalThis.fetch = async (input) => {
+    const href = String(input);
+    if (href.includes('/api/nc/v1/posts')) return jsonResponse({ ok: true, posts: [samplePosts[0]] });
+    if (href.includes('/api/nc/v1/brand')) return jsonResponse({ ok: true, brand: { brand_unique_code: BRAND } });
+    return jsonResponse({ ok: true });
+  };
+  try {
+    const source = buildClientWorkerSource({ design: baked });
+    const mod = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+    const catRes = await mod.default.fetch(
+      new Request('https://shop.example/category/cat-art'),
+      {
+        BRAND_UNIQUE_CODE: BRAND,
+        MIDDLE_WORKER_URL: 'https://nc-middle.socialagent.site',
+        AUTH_LOGIN_URL: 'https://socialagent.site/api/auth/nc/login',
+        WORKER_API_KEY: 'worker-api-key-with-enough-length',
+      },
+      { waitUntil() {} },
+    );
+    const catHtml = await catRes.text();
+    assert.doesNotMatch(catHtml, /Trending Picks/);
+    assert.doesNotMatch(catHtml, /Hot Slider/);
+    assert.match(catHtml, /Item One/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.caches = originalCaches;
+  }
+});
+

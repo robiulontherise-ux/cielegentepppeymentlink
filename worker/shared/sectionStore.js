@@ -180,6 +180,54 @@ function safeCategoryFontSize(value, fallback = 14) {
   return Math.min(20, n);
 }
 
+function safeIconPosition(value, fallback = 'left') {
+  const raw = lower(value, 16);
+  if (raw === 'top' || raw === 'bottom' || raw === 'left' || raw === 'right') return raw;
+  return fallback;
+}
+
+function safeIconSize(value, minVal, maxVal, fallback) {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(minVal, Math.min(maxVal, n));
+}
+
+function safeHomepageRowsList(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || `row_${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `row_${i + 1}`;
+    const title = text(item.title, 100);
+    const rawIds = Array.isArray(item.post_ids ?? item.postIds) ? (item.post_ids ?? item.postIds) : [];
+    const seen = new Set();
+    const postIds = [];
+    for (const pid of rawIds) {
+      const cleanPid = String(pid || '').trim().slice(0, 128);
+      if (!cleanPid || seen.has(cleanPid)) continue;
+      seen.add(cleanPid);
+      postIds.push(cleanPid);
+      if (postIds.length >= 60) break;
+    }
+    const mode = lower(item.mode, 16) === 'slider' ? 'slider' : 'grid';
+    const rawInterval = Math.trunc(Number(item.interval_sec ?? item.intervalSec));
+    const intervalSec = [3, 5, 7].includes(rawInterval) ? rawInterval : 5;
+    out.push({
+      id,
+      title,
+      post_ids: postIds,
+      mode,
+      auto_slide: flag(item.auto_slide ?? item.autoSlide, false),
+      interval_sec: intervalSec,
+      enabled: flag(item.enabled, true),
+    });
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 function safeEnum(value, allowed, fallback) {
   const raw = lower(value, 24);
   return allowed.includes(raw) ? raw : fallback;
@@ -799,6 +847,9 @@ export function normalizeCategory(row = {}) {
     featured_text_color: optionalHexColor(row.featured_text_color, '') || undefined,
     featured_text_size: ['small', 'normal', 'large'].includes(lower(row.featured_text_size, 16)) ? lower(row.featured_text_size, 16) : 'normal',
     featured_text_bold: flag(row.featured_text_bold, false),
+    featured_label: text(row.featured_label ?? row.featuredLabel, 80) || undefined,
+    featured_icon_position: safeIconPosition(row.featured_icon_position ?? row.featuredIconPosition, 'top'),
+    featured_icon_size: safeIconSize(row.featured_icon_size ?? row.featuredIconSize, 24, 120, 64),
     active: flag(row.active, true),
     created_at: text(row.created_at, 40),
     updated_at: text(row.updated_at, 40),
@@ -1313,6 +1364,8 @@ export function normalizeSiteSettings(row = {}) {
     category_show_names_mobile: flag(source.category_show_names_mobile ?? source.categoryShowNamesMobile, true),
     category_text_color: optionalHexColor(source.category_text_color ?? source.categoryTextColor, ''),
     category_font_size: safeCategoryFontSize(source.category_font_size ?? source.categoryFontSize, 14),
+    category_icon_position: safeIconPosition(source.category_icon_position ?? source.categoryIconPosition, 'left'),
+    category_icon_size: safeIconSize(source.category_icon_size ?? source.categoryIconSize, 12, 48, 18),
     ad_banners_enabled: flag(source.ad_banners_enabled ?? source.adBannersEnabled, false),
     ad_banners: safeAdBannersList(source.ad_banners ?? source.adBanners),
     ad_banners_direction: safeAdBannerDirection(source.ad_banners_direction ?? source.adBannersDirection, 'ltr'),
@@ -1321,6 +1374,7 @@ export function normalizeSiteSettings(row = {}) {
     featured_categories_enabled: flag(source.featured_categories_enabled ?? source.featuredCategoriesEnabled, true),
     featured_categories_title: text(source.featured_categories_title ?? source.featuredCategoriesTitle, 80) || 'Featured Categories',
     featured_categories_auto_slide: flag(source.featured_categories_auto_slide ?? source.featuredCategoriesAutoSlide, false),
+    homepage_rows: safeHomepageRowsList(source.homepage_rows ?? source.homepageRows),
     post_style: postStyleValue(source.post_style ?? source.postStyle, 'seamless'),
     edtech_carousel: flag(source.edtech_carousel ?? source.edtechCarousel, false),
     primary_color: hexColor(source.primary_color ?? source.primaryColor, '#10b981'),
@@ -1416,6 +1470,8 @@ export function publicSiteSettings(row = {}) {
     category_show_names_mobile: settings.category_show_names_mobile,
     category_text_color: settings.category_text_color,
     category_font_size: settings.category_font_size,
+    category_icon_position: settings.category_icon_position,
+    category_icon_size: settings.category_icon_size,
     ad_banners_enabled: settings.ad_banners_enabled,
     ad_banners: settings.ad_banners,
     ad_banners_direction: settings.ad_banners_direction,
@@ -1424,6 +1480,7 @@ export function publicSiteSettings(row = {}) {
     featured_categories_enabled: settings.featured_categories_enabled,
     featured_categories_title: settings.featured_categories_title,
     featured_categories_auto_slide: settings.featured_categories_auto_slide,
+    homepage_rows: settings.homepage_rows,
     post_style: settings.post_style,
     edtech_carousel: settings.edtech_carousel === true,
     primary_color: settings.primary_color,

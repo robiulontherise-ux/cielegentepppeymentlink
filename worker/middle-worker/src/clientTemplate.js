@@ -58,6 +58,8 @@ export const DEFAULT_DESIGN = Object.freeze({
   categoryShowNamesMobile: true,
   categoryTextColor: '',
   categoryFontSize: 14,
+  categoryIconPosition: 'left',
+  categoryIconSize: 18,
   adBannersEnabled: false,
   adBanners: [],
   adBannersDirection: 'ltr',
@@ -66,6 +68,7 @@ export const DEFAULT_DESIGN = Object.freeze({
   featuredCategoriesEnabled: true,
   featuredCategoriesTitle: 'Featured Categories',
   featuredCategoriesAutoSlide: false,
+  homepageRows: [],
   postStyle: 'seamless',
   edtechCarousel: false,
   footerNote: '',
@@ -124,6 +127,8 @@ const NOTICE_WEIGHT_VALUES = new Set([400, 500, 600, 700, 800]);
 const CATEGORY_DISPLAY_MODES = new Set(['text', 'icon', 'image', 'icon_text', 'image_text']);
 const FEATURED_DISPLAY_MODES = new Set(['icon', 'icon_text', 'image', 'image_text']);
 const FEATURED_TEXT_SIZES = new Set(['small', 'normal', 'large']);
+const ICON_POSITIONS = new Set(['top', 'bottom', 'left', 'right']);
+const HOMEPAGE_ROW_INTERVALS = [3, 5, 7];
 const AD_BANNER_INTERVALS = [2, 3, 5, 7, 10];
 const UNSAFE_CSS_RE = /(@import\b|@charset\b|@namespace\b|@document\b|javascript\s*:|vbscript\s*:|expression\s*\(|-moz-binding\s*:|behavior\s*:|progid\s*:|data\s*:\s*(?:text\/html|application\/))/i;
 
@@ -165,6 +170,53 @@ function safeCategoryDisplayModeValue(val, fb = 'text') {
 function safeFeaturedTextSizeValue(val, fb = 'normal') {
   const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
   return FEATURED_TEXT_SIZES.has(norm) ? norm : fb;
+}
+
+function safeIconPosValue(val, fb = 'left') {
+  const norm = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  return ICON_POSITIONS.has(norm) ? norm : fb;
+}
+
+export function sanitizeHomepageRows(input = []) {
+  const list = Array.isArray(input) ? input : [];
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < Math.min(list.length, 30); i += 1) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object') continue;
+    const rawId = String(raw.id || `row_${i + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    const id = rawId && !seen.has(rawId) ? rawId : `row_${i + 1}_${out.length + 1}`;
+    seen.add(id);
+    const title = String(raw.title || '').trim().slice(0, 100);
+    const postIds = [];
+    const seenPosts = new Set();
+    if (Array.isArray(raw.post_ids ?? raw.postIds)) {
+      const src = raw.post_ids ?? raw.postIds;
+      for (let j = 0; j < src.length && postIds.length < 60; j += 1) {
+        const pid = String(src[j] || '').trim().slice(0, 120);
+        if (!pid || seenPosts.has(pid)) continue;
+        seenPosts.add(pid);
+        postIds.push(pid);
+      }
+    }
+    const mode = String(raw.mode || 'grid').trim().toLowerCase() === 'slider' ? 'slider' : 'grid';
+    const rawAuto = raw.auto_slide ?? raw.autoSlide;
+    const autoSlide = rawAuto === true || rawAuto === 'true' || rawAuto === 1 || rawAuto === '1';
+    const rawIv = Math.trunc(Number(raw.interval_sec ?? raw.intervalSec));
+    const intervalSec = HOMEPAGE_ROW_INTERVALS.includes(rawIv) ? rawIv : 5;
+    const rawEnabled = raw.enabled;
+    const enabled = !(rawEnabled === false || rawEnabled === 'false' || rawEnabled === 0 || rawEnabled === '0');
+    out.push({
+      id,
+      title,
+      post_ids: postIds,
+      mode,
+      auto_slide: autoSlide,
+      interval_sec: intervalSec,
+      enabled,
+    });
+  }
+  return out;
 }
 
 function safeHref(val) {
@@ -393,6 +445,9 @@ export function sanitizeCategories(input = []) {
     const featuredTextColor = rawFeatColor && HEX_COLOR_RE.test(rawFeatColor) ? rawFeatColor.toLowerCase() : '';
     const featuredTextSize = safeFeaturedTextSizeValue(raw?.featured_text_size, 'normal');
     const featuredTextBold = parseCatBool(raw?.featured_text_bold, false);
+    const featuredLabel = String(raw?.featured_label ?? raw?.featuredLabel ?? '').trim().slice(0, 80);
+    const featuredIconPosition = safeIconPosValue(raw?.featured_icon_position ?? raw?.featuredIconPosition, 'top');
+    const featuredIconSize = clampInt(raw?.featured_icon_size ?? raw?.featuredIconSize, 24, 120, 64);
     const item = {
       id,
       name,
@@ -412,6 +467,9 @@ export function sanitizeCategories(input = []) {
       ...(featuredTextColor ? { featured_text_color: featuredTextColor } : {}),
       featured_text_size: featuredTextSize,
       featured_text_bold: featuredTextBold,
+      ...(featuredLabel ? { featured_label: featuredLabel } : {}),
+      featured_icon_position: featuredIconPosition,
+      featured_icon_size: featuredIconSize,
     };
     rawClean.push(item);
   }
@@ -640,6 +698,16 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
       20,
       fallback.categoryFontSize ?? 14,
     ),
+    categoryIconPosition: safeIconPosValue(
+      pickBranding('category_icon_position', 'categoryIconPosition'),
+      fallback.categoryIconPosition || 'left',
+    ),
+    categoryIconSize: clampInt(
+      pickBranding('category_icon_size', 'categoryIconSize'),
+      12,
+      48,
+      fallback.categoryIconSize ?? 18,
+    ),
     adBannersEnabled: parseBool(
       pickBranding('ad_banners_enabled', 'adBannersEnabled'),
       fallback.adBannersEnabled === true,
@@ -673,6 +741,11 @@ export function sanitizeDesign(input = {}, fallback = DEFAULT_DESIGN) {
     featuredCategoriesAutoSlide: parseBool(
       pickBranding('featured_categories_auto_slide', 'featuredCategoriesAutoSlide'),
       fallback.featuredCategoriesAutoSlide === true,
+    ),
+    homepageRows: sanitizeHomepageRows(
+      pickBranding('homepage_rows', 'homepageRows') !== undefined
+        ? pickBranding('homepage_rows', 'homepageRows')
+        : (fallback.homepageRows || []),
     ),
     postStyle: safePostStyle(pickBranding('post_style', 'postStyle'), fallback.postStyle || 'seamless'),
     edtechCarousel: parseBool(pickBranding('edtech_carousel', 'edtechCarousel'), fallback.edtechCarousel === true),
@@ -1201,6 +1274,8 @@ function getThemeDesign(env) {
     categoryShowNamesMobile: parseBool(d.categoryShowNamesMobile ?? d.category_show_names_mobile, true),
     categoryTextColor: safeOptColor(d.categoryTextColor ?? d.category_text_color),
     categoryFontSize: Math.max(12, Math.min(20, Math.trunc(Number(d.categoryFontSize ?? d.category_font_size) || 14))),
+    categoryIconPosition: (function(v){ var s = String(v || 'left').trim().toLowerCase(); return ['top', 'bottom', 'left', 'right'].includes(s) ? s : 'left'; })(d.categoryIconPosition ?? d.category_icon_position),
+    categoryIconSize: Math.max(12, Math.min(48, Math.trunc(Number(d.categoryIconSize ?? d.category_icon_size) || 18))),
     adBannersEnabled: parseBool(d.adBannersEnabled ?? d.ad_banners_enabled, false),
     adBanners: (function(arr){
       if (!Array.isArray(arr)) return [];
@@ -1229,6 +1304,35 @@ function getThemeDesign(env) {
     featuredCategoriesEnabled: parseBool(d.featuredCategoriesEnabled ?? d.featured_categories_enabled, true),
     featuredCategoriesTitle: String(d.featuredCategoriesTitle ?? d.featured_categories_title ?? 'Featured Categories').trim().slice(0, 80) || 'Featured Categories',
     featuredCategoriesAutoSlide: parseBool(d.featuredCategoriesAutoSlide ?? d.featured_categories_auto_slide, false),
+    homepageRows: (function(arr){
+      if (!Array.isArray(arr)) return [];
+      var out = [];
+      var seen = {};
+      for (var i = 0; i < Math.min(arr.length, 30); i++) {
+        var r = arr[i];
+        if (!r || typeof r !== 'object') continue;
+        var rid = String(r.id || ('row_' + (i + 1))).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || ('row_' + (i + 1));
+        if (seen[rid]) rid = rid + '_' + (i + 1);
+        seen[rid] = true;
+        var pids = [];
+        var srcIds = Array.isArray(r.post_ids) ? r.post_ids : (Array.isArray(r.postIds) ? r.postIds : []);
+        for (var j = 0; j < srcIds.length && pids.length < 60; j++) {
+          var pid = String(srcIds[j] || '').trim().slice(0, 120);
+          if (pid && pids.indexOf(pid) === -1) pids.push(pid);
+        }
+        var iv = Math.trunc(Number(r.interval_sec ?? r.intervalSec));
+        out.push({
+          id: rid,
+          title: String(r.title || '').trim().slice(0, 100),
+          post_ids: pids,
+          mode: String(r.mode || 'grid').trim().toLowerCase() === 'slider' ? 'slider' : 'grid',
+          auto_slide: parseBool(r.auto_slide ?? r.autoSlide, false),
+          interval_sec: [3, 5, 7].includes(iv) ? iv : 5,
+          enabled: parseBool(r.enabled, true),
+        });
+      }
+      return out;
+    })(d.homepageRows ?? d.homepage_rows),
     postStyle: safePostStyleLocal(d.postStyle ?? d.post_style),
     edtechCarousel: parseBool(d.edtechCarousel ?? d.edtech_carousel, false),
     footerNote: d.footerNote || '',
@@ -1647,55 +1751,57 @@ function postHref(post) {
     + '/' + encodeURIComponent((post && post.slug) || '');
 }
 
+function renderCardHtml(post, index) {
+  // Card cover strictly uses the Thumbnail slot only (never falls back to OG/inside images).
+  const cardThumb = (post && (post.thumb_url || post.thumb)) || '';
+  const aspect = ['1:1', '4:3', '4:5', 'auto'].includes(String(post.card_aspect || '')) ? String(post.card_aspect) : '4:3';
+  const aspectCls = ' thumb-aspect-' + aspect.replace(':', '-');
+  const isContain = aspect === 'auto' || String(post.card_fit || '').toLowerCase() === 'contain';
+  const fitCls = isContain ? ' thumb-fit-contain' : '';
+  const showCardTitle = post.show_card_title !== false && Boolean(post.title);
+  const actionMode = ['buy_now', 'enroll_now', 'custom'].includes(String(post.card_action_mode || '').toLowerCase())
+    ? String(post.card_action_mode).toLowerCase()
+    : 'none';
+  const actionLabel = actionMode === 'buy_now'
+    ? 'Buy Now'
+    : actionMode === 'enroll_now'
+      ? 'Enroll Now'
+      : actionMode === 'custom'
+        ? (String(post.card_action_label || '').trim().slice(0, 40) || 'Open')
+        : '';
+  const cardAnimMap = {
+    'fade-up': ' sa-card-fade-up',
+    'slide-left': ' sa-card-slide-left',
+    'slide-right': ' sa-card-slide-right',
+    'hover-lift': ' sa-card-hover-lift',
+    'zoom-soft': ' sa-card-zoom-soft',
+    'glow-border': ' sa-card-glow-border',
+  };
+  const cardAnimCls = cardAnimMap[String(post.card_animation || '').toLowerCase()] || '';
+  const badgesHtml = authenticityBadge(post) + stockBadge(post) + ratingBadge(post) + viewsBadge(post, false);
+  const priceHtml = Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '';
+  const hasBody = showCardTitle || badgesHtml || priceHtml || actionLabel;
+  return '<a class="card' + cardAnimCls + '" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
+    + '<div class="thumb' + aspectCls + fitCls + '">' + (cardThumb
+      ? '<img src="' + escHtml(safeUrl(cardThumb)) + '" alt="' + escHtml(post.title || '') + '" loading="lazy" />'
+      : '<span class="thumb-fallback" style="font-size:.82rem">No cover</span>') + '</div>'
+    + (hasBody
+      ? '<div class="card-body">'
+        + (showCardTitle ? '<h3>' + escHtml(post.title) + '</h3>' : '')
+        + badgesHtml
+        + priceHtml
+        + (actionLabel ? '<span class="btn-primary" style="margin-top:auto">' + escHtml(actionLabel) + '</span>' : '')
+        + '</div>'
+      : '')
+    + '</a>';
+}
+
 function renderCards(posts, emptyMessage, design) {
   const list = publicPosts(posts);
   if (!list.length) return emptyMessage ? '<div class="empty">' + escHtml(emptyMessage) + '</div>' : '';
   const styleClass = (design && design.postStyle === 'boxed') ? 'grid-boxed' : 'grid-seamless';
   const carouselClass = (design && design.edtechCarousel === true) ? ' grid-carousel' : '';
-  return '<div class="grid ' + styleClass + carouselClass + '">' + list.map((post, index) => {
-    // Card cover strictly uses the Thumbnail slot only (never falls back to OG/inside images).
-    const cardThumb = (post && (post.thumb_url || post.thumb)) || '';
-    const aspect = ['1:1', '4:3', '4:5', 'auto'].includes(String(post.card_aspect || '')) ? String(post.card_aspect) : '4:3';
-    const aspectCls = ' thumb-aspect-' + aspect.replace(':', '-');
-    const isContain = aspect === 'auto' || String(post.card_fit || '').toLowerCase() === 'contain';
-    const fitCls = isContain ? ' thumb-fit-contain' : '';
-    const showCardTitle = post.show_card_title !== false && Boolean(post.title);
-    const actionMode = ['buy_now', 'enroll_now', 'custom'].includes(String(post.card_action_mode || '').toLowerCase())
-      ? String(post.card_action_mode).toLowerCase()
-      : 'none';
-    const actionLabel = actionMode === 'buy_now'
-      ? 'Buy Now'
-      : actionMode === 'enroll_now'
-        ? 'Enroll Now'
-        : actionMode === 'custom'
-          ? (String(post.card_action_label || '').trim().slice(0, 40) || 'Open')
-          : '';
-    const cardAnimMap = {
-      'fade-up': ' sa-card-fade-up',
-      'slide-left': ' sa-card-slide-left',
-      'slide-right': ' sa-card-slide-right',
-      'hover-lift': ' sa-card-hover-lift',
-      'zoom-soft': ' sa-card-zoom-soft',
-      'glow-border': ' sa-card-glow-border',
-    };
-    const cardAnimCls = cardAnimMap[String(post.card_animation || '').toLowerCase()] || '';
-    const badgesHtml = authenticityBadge(post) + stockBadge(post) + ratingBadge(post) + viewsBadge(post, false);
-    const priceHtml = Number(post.price) > 0 ? '<div class="price">' + escHtml(post.price) + '</div>' : '';
-    const hasBody = showCardTitle || badgesHtml || priceHtml || actionLabel;
-    return '<a class="card' + cardAnimCls + '" style="--i:' + index + '" href="' + escHtml(postHref(post)) + '">'
-      + '<div class="thumb' + aspectCls + fitCls + '">' + (cardThumb
-        ? '<img src="' + escHtml(safeUrl(cardThumb)) + '" alt="' + escHtml(post.title || '') + '" loading="lazy" />'
-        : '<span class="thumb-fallback" style="font-size:.82rem">No cover</span>') + '</div>'
-      + (hasBody
-        ? '<div class="card-body">'
-          + (showCardTitle ? '<h3>' + escHtml(post.title) + '</h3>' : '')
-          + badgesHtml
-          + priceHtml
-          + (actionLabel ? '<span class="btn-primary" style="margin-top:auto">' + escHtml(actionLabel) + '</span>' : '')
-          + '</div>'
-        : '')
-      + '</a>';
-  }).join('') + '</div>';
+  return '<div class="grid ' + styleClass + carouselClass + '">' + list.map((post, index) => renderCardHtml(post, index)).join('') + '</div>';
 }
 
 function resolveSiteTitleLocal(design, hostname) {
@@ -2021,7 +2127,11 @@ function renderLayout(options) {
   const catShowMobile = design.categoryShowNamesMobile !== false;
   const catTextColor = /^#[0-9a-fA-F]{3,8}$/.test(String(design.categoryTextColor || '')) ? String(design.categoryTextColor) : '';
   const catFontSize = Math.max(12, Math.min(20, Math.trunc(Number(design.categoryFontSize) || 14)));
-  const catVarStyle = '--cat-font-size:' + catFontSize + 'px' + (catTextColor ? ';--cat-color:' + catTextColor : '');
+  const catIconPos = ['top', 'bottom', 'left', 'right'].includes(String(design.categoryIconPosition || 'left').toLowerCase())
+    ? String(design.categoryIconPosition).toLowerCase()
+    : 'left';
+  const catIconSize = Math.max(12, Math.min(48, Math.trunc(Number(design.categoryIconSize) || 18)));
+  const catVarStyle = '--cat-font-size:' + catFontSize + 'px' + (catTextColor ? ';--cat-color:' + catTextColor : '') + ';--cat-icon-size:' + catIconSize + 'px';
   const renderCatInner = (cat) => {
     const mode = ['text', 'icon', 'image', 'icon_text', 'image_text'].includes(String(cat.display_mode || '').toLowerCase())
       ? String(cat.display_mode).toLowerCase()
@@ -2054,7 +2164,7 @@ function renderLayout(options) {
     return media + labelHtml + badgeHtml;
   };
   const catsHtml = rootCats.length
-    ? '<div class="cat-bar-shell' + (catMobileMax === 0 ? ' mob-zero' : '') + '" data-dt-max="' + catDesktopMax + '" data-mb-max="' + catMobileMax + '" style="' + catVarStyle + '">'
+    ? '<div class="cat-bar-shell' + (catMobileMax === 0 ? ' mob-zero' : '') + (catIconPos !== 'left' ? ' cat-pos-' + catIconPos : '') + '" data-dt-max="' + catDesktopMax + '" data-mb-max="' + catMobileMax + '" data-icon-pos="' + catIconPos + '" style="' + catVarStyle + '">'
       + '<button type="button" class="cat-drawer-btn" id="ncCatDrawerBtn" aria-label="Open categories menu" aria-expanded="false" aria-controls="ncCatDrawer">&#9776;</button>'
       + '<div class="cat-scroll-wrap">'
       + (rootCats.length > catDesktopMax ? '<button type="button" class="cat-arrow cat-prev" id="ncCatPrev" aria-label="Scroll categories left">&#8249;</button>' : '')
@@ -2171,11 +2281,14 @@ function renderLayout(options) {
     + '.cats{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex:1;min-width:0;padding:4px 0}'
     + '.cats::-webkit-scrollbar{display:none}'
     + '.cat-item{position:relative;flex:0 0 auto;scroll-snap-align:start}'
-    + '.cat{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:var(--cat-font-size,.9rem);color:var(--cat-color,inherit);opacity:.88;white-space:nowrap;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
+    + '.cat{display:inline-flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;padding:7px 14px;border-radius:var(--radius-btn);border:1px solid rgba(255,255,255,.12);font-size:var(--cat-font-size,.9rem);color:var(--cat-color,inherit);opacity:.88;white-space:nowrap;transition:color .2s ease,border-color .2s ease,transform .2s ease,opacity .2s ease}'
+    + '.cat-pos-top .cat{flex-direction:column;gap:4px;padding:8px 12px}'
+    + '.cat-pos-bottom .cat{flex-direction:column-reverse;gap:4px;padding:8px 12px}'
+    + '.cat-pos-right .cat{flex-direction:row-reverse}'
     + '.cat:hover,.cat-item:hover>.cat{transform:translateY(-1px);border-color:var(--primary);color:var(--primary);opacity:1}'
     + '.cat.active{border-color:var(--primary);color:var(--primary);opacity:1}'
-    + '.cat-img{width:18px;height:18px;border-radius:4px;object-fit:cover;flex-shrink:0}'
-    + '.cat-ico{font-size:1rem;line-height:1;flex-shrink:0}'
+    + '.cat-img{width:var(--cat-icon-size,18px);height:var(--cat-icon-size,18px);border-radius:4px;object-fit:cover;flex-shrink:0}'
+    + '.cat-ico{font-size:var(--cat-icon-size,18px);line-height:1;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center}'
     + '.cat-badge{font-size:.62rem;font-weight:700;padding:1px 5px;border-radius:4px;background:rgba(245,158,11,.2);color:#fcd34d;border:1px solid rgba(245,158,11,.35)}'
     + '.cat-caret{font-size:.7rem;opacity:.65;margin-left:2px}'
     + '.cat-drop{display:none;position:fixed;left:0;top:0;min-width:190px;padding:6px;border-radius:10px;background:var(--card);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 32px rgba(0,0,0,.4);z-index:80;flex-direction:column;gap:2px}'
@@ -2218,12 +2331,23 @@ function renderLayout(options) {
     + '.feat-cats-arrows{display:flex;gap:6px}'
     + '.feat-cats-track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0}'
     + '.feat-cats-track::-webkit-scrollbar{display:none}'
-    + '.feat-cat-card{flex:0 0 auto;width:clamp(88px,22vw,122px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px 8px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
+    + '.feat-cat-card{flex:0 0 auto;min-width:clamp(88px,22vw,122px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px 10px;border-radius:12px;background:var(--card);border:1px solid rgba(255,255,255,.08);text-align:center;scroll-snap-align:start;transition:border-color .2s ease,transform .2s ease}'
+    + '.feat-cat-card[data-icon-pos="bottom"]{flex-direction:column-reverse}'
+    + '.feat-cat-card[data-icon-pos="left"]{flex-direction:row;min-width:140px;padding:10px 14px}'
+    + '.feat-cat-card[data-icon-pos="right"]{flex-direction:row-reverse;min-width:140px;padding:10px 14px}'
     + '.feat-cat-card:hover{border-color:var(--primary);transform:translateY(-2px)}'
-    + '.feat-cat-media{width:clamp(48px,12vw,68px);height:clamp(48px,12vw,68px);border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:clamp(1.35rem,3vw,1.8rem);line-height:1;flex-shrink:0}'
+    + '.feat-cat-media{width:var(--feat-icon-size,64px);height:var(--feat-icon-size,64px);border-radius:14px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);font-size:calc(var(--feat-icon-size,64px) * 0.45);line-height:1;flex-shrink:0}'
     + '.feat-cat-media.is-icon{border-radius:999px}'
     + '.feat-cat-media img{width:100%;height:100%;object-fit:cover;display:block}'
-    + '.feat-cat-name{line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--cat-font-size,.88rem);color:var(--cat-color,inherit)}'
+    + '.feat-cat-name{line-height:1.25;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--cat-font-size,.88rem);color:var(--cat-color,inherit)}'
+    + '.hrow-section{margin-bottom:30px}'
+    + '.hrow-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}'
+    + '.hrow-head h2{margin:0;font-size:1.18rem;font-weight:700}'
+    + '.hrow-arrows{display:flex;gap:6px;flex-shrink:0}'
+    + '.hrow-track{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0 6px}'
+    + '.hrow-track::-webkit-scrollbar{display:none}'
+    + '.hrow-track .card{flex:0 0 calc((100% - (var(--cols-desktop,3) - 1) * 18px) / var(--cols-desktop,3));scroll-snap-align:start;min-width:0}'
+    + '@media (max-width:640px){.hrow-track{gap:14px}.hrow-track .card{flex:0 0 calc((100% - (var(--cols-mobile,2) - 1) * 14px) / var(--cols-mobile,2))}}'
     + '.home-page-slot{display:grid;gap:16px;margin:20px 0}'
     + '.home-page-card{display:block;padding:16px 18px;border-radius:var(--radius-card);background:var(--card);border:1px solid rgba(255,255,255,.1);transition:border-color .2s ease}'
     + '.home-page-card:hover{border-color:var(--primary)}'
@@ -5801,16 +5925,21 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
               : (img ? (cat.featured_show_name !== false ? 'image_text' : 'image') : (cat.featured_show_name !== false ? 'icon_text' : 'icon'));
             const wantsImg = (fMode === 'image' || fMode === 'image_text') && Boolean(img);
             const wantsName = fMode === 'icon_text' || fMode === 'image_text';
+            const fLabel = String(cat.featured_label || cat.name || '').trim() || cat.name;
+            const fPos = ['top', 'bottom', 'left', 'right'].includes(String(cat.featured_icon_position || '').toLowerCase())
+              ? String(cat.featured_icon_position).toLowerCase()
+              : 'top';
+            const fIconPx = Math.max(24, Math.min(120, Math.trunc(Number(cat.featured_icon_size) || 64)));
             const fSize = cat.featured_text_size === 'small' ? '0.78rem' : (cat.featured_text_size === 'large' ? '1.05rem' : (featCatFontPx + 'px'));
             const fColor = /^#[0-9a-fA-F]{3,8}$/.test(String(cat.featured_text_color || '')) ? cat.featured_text_color : featCatColor;
             const fWeight = cat.featured_text_bold === true ? '700' : '500';
             const media = wantsImg
-              ? '<img src="' + escHtml(img) + '" alt="' + escHtml(cat.name) + '" loading="lazy" />'
-              : escHtml(ico || cat.name.charAt(0).toUpperCase());
-            return '<a class="feat-cat-card" data-feat-mode="' + fMode + '" href="/category/' + encodeURIComponent(cat.id) + '">'
+              ? '<img src="' + escHtml(img) + '" alt="' + escHtml(fLabel) + '" loading="lazy" />'
+              : escHtml(ico || fLabel.charAt(0).toUpperCase());
+            return '<a class="feat-cat-card" data-feat-mode="' + fMode + '" data-icon-pos="' + fPos + '" style="--feat-icon-size:' + fIconPx + 'px" href="/category/' + encodeURIComponent(cat.id) + '">'
               + '<div class="feat-cat-media' + (wantsImg ? '' : ' is-icon') + '">' + media + '</div>'
               + (wantsName
-                ? '<span class="feat-cat-name" style="font-size:' + fSize + ';font-weight:' + fWeight + (fColor ? ';color:' + fColor : '') + '">' + escHtml(cat.name) + '</span>'
+                ? '<span class="feat-cat-name" style="font-size:' + fSize + ';font-weight:' + fWeight + (fColor ? ';color:' + fColor : '') + '">' + escHtml(fLabel) + '</span>'
                 : '')
               + '</a>';
           }).join('')
@@ -5826,6 +5955,65 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
           + '</a>'
         )).join('') + '</section>'
         : '');
+
+      // Custom Homepage Rows (Homepage only; falls back cleanly to standard grid if none active/matching)
+      let feedHtml = '';
+      if (isHomeRoot && Array.isArray(design.homepageRows) && design.homepageRows.length > 0) {
+        const postLookup = new Map();
+        for (let i = 0; i < posts.length; i += 1) {
+          const p = posts[i];
+          if (p.id) postLookup.set(String(p.id), p);
+          if (p.slug) postLookup.set(String(p.slug), p);
+        }
+        const styleClass = design.postStyle === 'boxed' ? 'grid-boxed' : 'grid-seamless';
+        const rowHtmlParts = [];
+        for (let rIdx = 0; rIdx < design.homepageRows.length; rIdx += 1) {
+          const row = design.homepageRows[rIdx];
+          if (!row || row.enabled === false) continue;
+          const rowPosts = [];
+          const seenInRow = new Set();
+          const pids = Array.isArray(row.post_ids) ? row.post_ids : [];
+          for (let j = 0; j < pids.length; j += 1) {
+            const found = postLookup.get(String(pids[j]));
+            if (!found) continue;
+            const key = String(found.id || found.slug || '');
+            if (!key || seenInRow.has(key)) continue;
+            seenInRow.add(key);
+            rowPosts.push(found);
+          }
+          if (rowPosts.length === 0) continue;
+          const rTitle = String(row.title || '').trim();
+          const isSlider = row.mode === 'slider';
+          const ivMs = ([3, 5, 7].includes(Number(row.interval_sec)) ? Number(row.interval_sec) : 5) * 1000;
+          const safeRowId = 'ncHRow_' + String(row.id || rIdx).replace(/[^a-zA-Z0-9_-]/g, '');
+          const headHtml = (rTitle || (isSlider && rowPosts.length > 1))
+            ? '<div class="hrow-head">'
+              + (rTitle ? '<h2>' + escHtml(rTitle) + '</h2>' : '<span></span>')
+              + (isSlider && rowPosts.length > 1
+                ? '<div class="hrow-arrows">'
+                  + '<button type="button" class="cat-arrow hrow-prev" aria-label="Scroll row left">&#8249;</button>'
+                  + '<button type="button" class="cat-arrow hrow-next" aria-label="Scroll row right">&#8250;</button>'
+                  + '</div>'
+                : '')
+              + '</div>'
+            : '';
+          const bodyRowHtml = isSlider
+            ? '<div class="hrow-track ' + styleClass + '">' + rowPosts.map((p, idx) => renderCardHtml(p, idx)).join('') + '</div>'
+            : '<div class="grid ' + styleClass + '">' + rowPosts.map((p, idx) => renderCardHtml(p, idx)).join('') + '</div>';
+          rowHtmlParts.push(
+            '<section class="hrow-section" id="' + safeRowId + '"'
+            + (isSlider ? ' data-hrow-slider="1" data-auto="' + (row.auto_slide === true ? '1' : '0') + '" data-interval="' + ivMs + '"' : '')
+            + '>' + headHtml + bodyRowHtml + '</section>'
+          );
+        }
+        if (rowHtmlParts.length > 0) {
+          feedHtml = rowHtmlParts.join('')
+            + '<script>(function(){var secs=document.querySelectorAll("section[data-hrow-slider=\\"1\\"]");secs.forEach(function(sec){var tr=sec.querySelector(".hrow-track"),pr=sec.querySelector(".hrow-prev"),nx=sec.querySelector(".hrow-next");if(!tr)return;var step=function(){return Math.max(200,tr.clientWidth);};if(pr)pr.addEventListener("click",function(){tr.scrollBy({left:-step(),behavior:"smooth"});});if(nx)nx.addEventListener("click",function(){tr.scrollBy({left:step(),behavior:"smooth"});});if(sec.getAttribute("data-auto")==="1"){var iv=parseInt(sec.getAttribute("data-interval"),10)||5000,tm=null;var start=function(){stop();tm=setInterval(function(){if(tr.scrollLeft+tr.clientWidth>=tr.scrollWidth-4){tr.scrollTo({left:0,behavior:"smooth"});}else{tr.scrollBy({left:step(),behavior:"smooth"});}},iv);};var stop=function(){if(tm){clearInterval(tm);tm=null;}};sec.addEventListener("mouseenter",stop);sec.addEventListener("mouseleave",start);start();}});})();</script>';
+        }
+      }
+      if (!feedHtml) {
+        feedHtml = renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design);
+      }
 
       const matched = design.categories.filter((cat) => cat.id === selectedCat)[0];
       const trimmedSite = String(design.siteName || '').trim();
@@ -5869,7 +6057,7 @@ const RUNTIME_SOURCE_MAIN_B = String.raw`
         ogType: 'website',
         canonical: publicOrigin + url.pathname,
         jsonLd: categoryJsonLd,
-        body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + renderCards(posts, (isShop || selectedCat) ? 'No posts published yet.' : '', design) + renderHomePageSlot(pagesBelowGrid),
+        body: adBannerHtml + featHtml + renderHomePageSlot(pagesBelowBanner) + hero + feedHtml + renderHomePageSlot(pagesBelowGrid),
       }));
     }
 

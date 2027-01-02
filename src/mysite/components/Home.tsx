@@ -1,5 +1,5 @@
 import React, { useMemo, useEffect, useRef, useState } from 'react';
-import { Category, Post, SiteSettings } from '../types';
+import { Category, HomepageRow, Post, SiteSettings } from '../types';
 import { 
   BookOpen, ArrowRight, Filter, ChevronLeft, ChevronRight
 } from 'lucide-react';
@@ -16,6 +16,120 @@ interface HomeProps {
   onSelectPost: (post: Post) => void;
   onOpenAuthModal: (context?: string) => void;
 }
+
+const HomepageRowSection: React.FC<{
+  row: HomepageRow;
+  rowPosts: Post[];
+  mobileCols: number;
+  desktopCols: number;
+  isBoxed: boolean;
+  renderPostCard: (post: Post, extraClass?: string, style?: React.CSSProperties) => React.ReactNode;
+}> = ({ row, rowPosts, mobileCols, desktopCols, renderPostCard }) => {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [paused, setPaused] = useState(false);
+
+  const MOBILE_GRID: Record<number, string> = {
+    1: 'grid-cols-1',
+    2: 'grid-cols-2',
+    3: 'grid-cols-3',
+  };
+  const DESKTOP_GRID: Record<number, string> = {
+    2: 'lg:grid-cols-2',
+    3: 'lg:grid-cols-3',
+    4: 'lg:grid-cols-4',
+    5: 'lg:grid-cols-5',
+    6: 'lg:grid-cols-6',
+  };
+
+  const isSlider = row.mode === 'slider';
+  const intervalMs = ([3, 5, 7].includes(Number(row.interval_sec)) ? Number(row.interval_sec) : 5) * 1000;
+
+  useEffect(() => {
+    if (!isSlider || row.auto_slide !== true || paused || rowPosts.length <= 1) return;
+    const timer = window.setInterval(() => {
+      const el = trackRef.current;
+      if (!el) return;
+      const step = Math.max(200, el.clientWidth);
+      if (el.scrollLeft + el.clientWidth >= el.scrollWidth - 4) {
+        el.scrollTo({ left: 0, behavior: 'smooth' });
+      } else {
+        el.scrollBy({ left: step, behavior: 'smooth' });
+      }
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isSlider, row.auto_slide, paused, intervalMs, rowPosts.length]);
+
+  const slideBy = (dir: -1 | 1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(200, el.clientWidth), behavior: 'smooth' });
+  };
+
+  const hasTitle = Boolean(row.title && row.title.trim());
+
+  return (
+    <section
+      aria-label={hasTitle ? row.title.trim() : 'Featured Row'}
+      className="space-y-4"
+      onMouseEnter={() => { if (isSlider) setPaused(true); }}
+      onMouseLeave={() => { if (isSlider) setPaused(false); }}
+    >
+      {(hasTitle || (isSlider && rowPosts.length > desktopCols)) && (
+        <div className="flex items-center justify-between gap-3">
+          {hasTitle ? (
+            <h2 className="text-lg sm:text-xl font-bold text-white">{row.title.trim()}</h2>
+          ) : (
+            <span />
+          )}
+          {isSlider && rowPosts.length > 1 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={`Scroll ${row.title || 'row'} left`}
+                onClick={() => slideBy(-1)}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 flex items-center justify-center transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label={`Scroll ${row.title || 'row'} right`}
+                onClick={() => slideBy(1)}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-slate-700 hover:border-indigo-500 text-slate-200 flex items-center justify-center transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isSlider ? (
+        <div
+          ref={trackRef}
+          className="hrow-slider-track flex gap-[18px] overflow-x-auto no-scrollbar snap-x snap-mandatory pb-1"
+          style={
+            {
+              ['--hrow-cols-desktop' as string]: desktopCols,
+              ['--hrow-cols-mobile' as string]: mobileCols,
+            } as React.CSSProperties
+          }
+        >
+          {rowPosts.map((post) =>
+            renderPostCard(
+              post,
+              'shrink-0 snap-start w-[calc((100%-((var(--hrow-cols-mobile,2)-1)*18px))/var(--hrow-cols-mobile,2))] lg:w-[calc((100%-((var(--hrow-cols-desktop,3)-1)*18px))/var(--hrow-cols-desktop,3))]',
+            ),
+          )}
+        </div>
+      ) : (
+        <div className={`grid ${MOBILE_GRID[mobileCols]} md:grid-cols-2 ${DESKTOP_GRID[desktopCols]} gap-6`}>
+          {rowPosts.map((post) => renderPostCard(post))}
+        </div>
+      )}
+    </section>
+  );
+};
 
 const Home: React.FC<HomeProps> = ({
   categories,
@@ -286,6 +400,24 @@ const Home: React.FC<HomeProps> = ({
             >
               {featuredCategories.map((cat) => {
                 const img = cat.featured_image || cat.icon_image || '';
+                const fMode = cat.featured_display_mode || (img ? (cat.featured_show_name !== false ? 'image_text' : 'image') : (cat.featured_show_name !== false ? 'icon_text' : 'icon'));
+                const wantsImg = (fMode === 'image' || fMode === 'image_text') && Boolean(img);
+                const wantsName = fMode === 'icon_text' || fMode === 'image_text';
+                const displayLabel = (cat.featured_label || cat.name || '').trim() || cat.name;
+                const iconPos = (
+                  cat.featured_icon_position === 'bottom'
+                  || cat.featured_icon_position === 'left'
+                  || cat.featured_icon_position === 'right'
+                ) ? cat.featured_icon_position : 'top';
+                const isHorizontal = iconPos === 'left' || iconPos === 'right';
+                const dirCls = iconPos === 'bottom'
+                  ? 'flex-col-reverse'
+                  : iconPos === 'left'
+                    ? 'flex-row'
+                    : iconPos === 'right'
+                      ? 'flex-row-reverse'
+                      : 'flex-col';
+                const iconSizePx = Math.max(24, Math.min(120, Math.round(Number(cat.featured_icon_size) || 64)));
                 const textSizeCls = cat.featured_text_size === 'small'
                   ? 'text-xs'
                   : cat.featured_text_size === 'large'
@@ -296,21 +428,25 @@ const Home: React.FC<HomeProps> = ({
                     key={cat.id}
                     type="button"
                     onClick={() => onSelectCategory(cat.id)}
-                    className="shrink-0 w-[116px] snap-start flex flex-col items-center gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition-all text-center"
+                    style={{ minWidth: isHorizontal ? `${Math.max(140, iconSizePx + 84)}px` : `${Math.max(96, iconSizePx + 36)}px` }}
+                    className={`shrink-0 snap-start flex ${dirCls} items-center justify-center gap-2 p-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-emerald-500/60 transition-all text-center`}
                   >
-                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-800 flex items-center justify-center text-2xl">
-                      {img ? (
-                        <img src={img} alt={cat.name} className="w-full h-full object-cover" loading="lazy" />
+                    <div
+                      className={`${wantsImg ? 'rounded-xl' : 'rounded-full'} overflow-hidden bg-slate-800 flex items-center justify-center shrink-0`}
+                      style={{ width: `${iconSizePx}px`, height: `${iconSizePx}px`, fontSize: `${Math.round(iconSizePx * 0.45)}px`, lineHeight: 1 }}
+                    >
+                      {wantsImg ? (
+                        <img src={img} alt={displayLabel} className="w-full h-full object-cover" loading="lazy" />
                       ) : (
-                        <span>{cat.icon_name || cat.name.charAt(0).toUpperCase()}</span>
+                        <span>{cat.icon_name || displayLabel.charAt(0).toUpperCase()}</span>
                       )}
                     </div>
-                    {cat.featured_show_name !== false && (
+                    {wantsName && (
                       <span
-                        className={`${textSizeCls} ${cat.featured_text_bold ? 'font-bold' : 'font-medium'} truncate max-w-full text-slate-100`}
+                        className={`${textSizeCls} ${cat.featured_text_bold ? 'font-bold' : 'font-medium'} truncate max-w-[140px] text-slate-100`}
                         style={cat.featured_text_color ? { color: cat.featured_text_color } : undefined}
                       >
-                        {cat.name}
+                        {displayLabel}
                       </span>
                     )}
                   </button>
@@ -413,7 +549,7 @@ const Home: React.FC<HomeProps> = ({
               );
             })}
 
-            {/* 2. Grid Feed for Standard Posts */}
+            {/* 2. Custom Homepage Rows or Standard Grid Feed */}
             {(() => {
               const standardPosts = filteredPosts.filter(p => !p.show_as_landing);
               if (standardPosts.length === 0) return null;
@@ -439,6 +575,125 @@ const Home: React.FC<HomeProps> = ({
                 5: 'lg:grid-cols-5',
                 6: 'lg:grid-cols-6',
               };
+
+              const renderStandardCard = (post: Post, extraClass = '', style?: React.CSSProperties) => {
+                const aspectClass = post.card_aspect === '1:1'
+                  ? 'aspect-square'
+                  : post.card_aspect === '4:5'
+                    ? 'aspect-[4/5]'
+                    : post.card_aspect === 'auto'
+                      ? 'aspect-auto'
+                      : 'aspect-[4/3]';
+                const isContain = post.card_aspect === 'auto' || post.card_fit === 'contain';
+                const showTitleOnCard = post.show_card_title !== false
+                  && post.title
+                  && !['untitled', 'untitled post'].includes(post.title.trim().toLowerCase());
+                const actionMode = post.card_action_mode || (post.show_details_btn === true ? 'custom' : 'none');
+                const actionLabel = actionMode === 'buy_now'
+                  ? 'Buy Now'
+                  : actionMode === 'enroll_now'
+                    ? 'Enroll Now'
+                    : actionMode === 'custom'
+                      ? (post.card_action_label?.trim() || (post.show_details_btn ? 'View Details' : ''))
+                      : '';
+                return (
+                  <div
+                    key={post.id}
+                    onClick={() => onSelectPost(post)}
+                    style={style}
+                    className={`${extraClass ? extraClass + ' ' : ''}${isBoxed
+                      ? "group flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-indigo-500/50 transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10"
+                      : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}`}
+                  >
+                    {(post.show_thumbnail !== false) && (
+                      <div className={`relative ${aspectClass} overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>
+                        {post.thumbnail ? (
+                          <img
+                            src={post.thumbnail}
+                            alt={post.title || ''}
+                            className={`w-full ${post.card_aspect === 'auto' ? 'h-auto' : 'h-full'} ${isContain ? 'object-contain bg-slate-900/60' : 'object-cover'} group-hover:scale-105 transition-transform duration-500`}
+                          />
+                        ) : (
+                          <div className="w-full min-h-[140px] h-full flex flex-col items-center justify-center text-slate-500 bg-gradient-to-br from-slate-800 to-slate-900">
+                            <BookOpen className="w-8 h-8 mb-1.5 opacity-40" />
+                            <span className="text-[11px] font-medium">No cover image</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(showTitleOnCard || post.show_full_post || actionLabel || (Number(post.price) > 0)) && (
+                    <div className="p-4 flex-1 flex flex-col">
+                      {showTitleOnCard && (
+                        <h3 className="text-base font-bold text-slate-100 mb-1.5 line-clamp-2 group-hover:text-indigo-400 transition-colors">
+                          {post.title}
+                        </h3>
+                      )}
+
+                      {post.show_full_post && (
+                        <div className="prose prose-invert prose-sm max-w-none text-slate-300 mb-3 line-clamp-4">
+                          {post.content.replace(/<[^>]*>?/gm, '').substring(0, 150)}...
+                        </div>
+                      )}
+
+                      {actionLabel && (
+                      <div className="mt-auto flex items-center justify-end pt-3">
+                        <span className="text-emerald-300 bg-emerald-600/20 border border-emerald-500/30 rounded-lg px-3 py-1 flex items-center gap-1.5 text-xs font-semibold group-hover:bg-emerald-600/30 transition-colors">
+                          {actionLabel}
+                          <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                        </span>
+                      </div>
+                      )}
+                    </div>
+                    )}
+                  </div>
+                );
+              };
+
+              const isHomeRoot = !activeCategory && !searchQuery.trim();
+              const configuredRows = isHomeRoot && Array.isArray(siteSettings?.homepage_rows)
+                ? siteSettings!.homepage_rows!
+                : [];
+              if (configuredRows.length > 0) {
+                const postLookup = new Map<string, Post>();
+                standardPosts.forEach((p) => {
+                  if (p.id) postLookup.set(String(p.id), p);
+                  if (p.slug) postLookup.set(String(p.slug), p);
+                });
+                const resolvedRows = configuredRows
+                  .filter((row) => row && row.enabled !== false)
+                  .map((row) => {
+                    const seenIds = new Set<string>();
+                    const rowPosts: Post[] = [];
+                    (Array.isArray(row.post_ids) ? row.post_ids : []).forEach((pid) => {
+                      const found = postLookup.get(String(pid));
+                      if (!found || seenIds.has(found.id)) return;
+                      seenIds.add(found.id);
+                      rowPosts.push(found);
+                    });
+                    return { row, rowPosts };
+                  })
+                  .filter((entry) => entry.rowPosts.length > 0);
+
+                if (resolvedRows.length > 0) {
+                  return (
+                    <div className="space-y-10">
+                      {resolvedRows.map(({ row, rowPosts }) => (
+                        <HomepageRowSection
+                          key={row.id}
+                          row={row}
+                          rowPosts={rowPosts}
+                          mobileCols={mobileCols}
+                          desktopCols={desktopCols}
+                          isBoxed={isBoxed}
+                          renderPostCard={renderStandardCard}
+                        />
+                      ))}
+                    </div>
+                  );
+                }
+              }
+
               const isCarousel = siteSettings?.edtech_carousel === true && standardPosts.length > 1;
               const gridClasses = standardPosts.length === 1
                 ? "max-w-md mx-auto"
@@ -448,78 +703,9 @@ const Home: React.FC<HomeProps> = ({
 
               return (
                 <div className={gridClasses}>
-                  {standardPosts.map((post) => {
-                    const aspectClass = post.card_aspect === '1:1'
-                      ? 'aspect-square'
-                      : post.card_aspect === '4:5'
-                        ? 'aspect-[4/5]'
-                        : post.card_aspect === 'auto'
-                          ? 'aspect-auto'
-                          : 'aspect-[4/3]';
-                    const isContain = post.card_aspect === 'auto' || post.card_fit === 'contain';
-                    const showTitleOnCard = post.show_card_title !== false
-                      && post.title
-                      && !['untitled', 'untitled post'].includes(post.title.trim().toLowerCase());
-                    const actionMode = post.card_action_mode || (post.show_details_btn === true ? 'custom' : 'none');
-                    const actionLabel = actionMode === 'buy_now'
-                      ? 'Buy Now'
-                      : actionMode === 'enroll_now'
-                        ? 'Enroll Now'
-                        : actionMode === 'custom'
-                          ? (post.card_action_label?.trim() || (post.show_details_btn ? 'View Details' : ''))
-                          : '';
-                    return (
-                    <div 
-                      key={post.id}
-                      onClick={() => onSelectPost(post)}
-                      className={`${isCarousel ? 'min-w-[260px] sm:min-w-[300px] shrink-0 snap-start ' : ''}${isBoxed
-                        ? "group flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-indigo-500/50 transition-all cursor-pointer shadow-lg hover:shadow-indigo-500/10"
-                        : "group flex flex-col bg-transparent border-0 overflow-visible transition-all cursor-pointer"}`}
-                    >
-                      {(post.show_thumbnail !== false) && (
-                        <div className={`relative ${aspectClass} overflow-hidden bg-slate-800/40 ${isBoxed ? '' : 'rounded-2xl'}`}>
-                          {post.thumbnail ? (
-                            <img 
-                              src={post.thumbnail} 
-                              alt={post.title || ''} 
-                              className={`w-full ${post.card_aspect === 'auto' ? 'h-auto' : 'h-full'} ${isContain ? 'object-contain bg-slate-900/60' : 'object-cover'} group-hover:scale-105 transition-transform duration-500`}
-                            />
-                          ) : (
-                            <div className="w-full min-h-[140px] h-full flex flex-col items-center justify-center text-slate-500 bg-gradient-to-br from-slate-800 to-slate-900">
-                              <BookOpen className="w-8 h-8 mb-1.5 opacity-40" />
-                              <span className="text-[11px] font-medium">No cover image</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {(showTitleOnCard || post.show_full_post || actionLabel || (Number(post.price) > 0)) && (
-                      <div className="p-4 flex-1 flex flex-col">
-                        {showTitleOnCard && (
-                          <h3 className="text-base font-bold text-slate-100 mb-1.5 line-clamp-2 group-hover:text-indigo-400 transition-colors">
-                            {post.title}
-                          </h3>
-                        )}
-                        
-                        {post.show_full_post && (
-                          <div className="prose prose-invert prose-sm max-w-none text-slate-300 mb-3 line-clamp-4">
-                            {post.content.replace(/<[^>]*>?/gm, '').substring(0, 150)}...
-                          </div>
-                        )}
-                        
-                        {actionLabel && (
-                        <div className="mt-auto flex items-center justify-end pt-3">
-                          <span className="text-emerald-300 bg-emerald-600/20 border border-emerald-500/30 rounded-lg px-3 py-1 flex items-center gap-1.5 text-xs font-semibold group-hover:bg-emerald-600/30 transition-colors">
-                            {actionLabel}
-                            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                          </span>
-                        </div>
-                        )}
-                      </div>
-                      )}
-                    </div>
-                    );
-                  })}
+                  {standardPosts.map((post) =>
+                    renderStandardCard(post, isCarousel ? 'min-w-[260px] sm:min-w-[300px] shrink-0 snap-start' : ''),
+                  )}
                 </div>
               );
             })()}

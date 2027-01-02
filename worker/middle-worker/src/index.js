@@ -3655,6 +3655,8 @@ function mergeDesignPreservingExisting(existingDesign, incomingDesign) {
       && merged[k].length > 0
       && k !== 'adBanners'
       && k !== 'ad_banners'
+      && k !== 'homepageRows'
+      && k !== 'homepage_rows'
     ) {
       continue;
     }

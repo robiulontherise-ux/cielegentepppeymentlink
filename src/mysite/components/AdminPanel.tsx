@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import Editor, { Toolbar, BtnBold, BtnItalic, BtnUnderline, BtnStrikeThrough, Separator, BtnNumberedList, BtnBulletList, BtnLink, BtnClearFormatting, BtnStyles } from 'react-simple-wysiwyg';
 import ReactMarkdown from 'react-markdown';
-import { AdBanner, Category, CustomerFieldConfig, DeliveryZonesConfig, Post, ProductVariant, SiteSettings } from '../types';
+import { AdBanner, Category, CustomerFieldConfig, DeliveryZonesConfig, HomepageRow, IconPosition, Post, ProductVariant, SiteSettings } from '../types';
 import { ADMIN_EMAIL } from '../lib/supabaseClient';
 import { showConfirm } from '../../components/my-site/siteBridge';
 import {
@@ -435,6 +435,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [categoryFontSize, setCategoryFontSize] = useState<number>(
     Math.max(12, Math.min(20, Math.trunc(Number(siteSettings?.category_font_size) || 14)))
   );
+  const [categoryIconPosition, setCategoryIconPosition] = useState<IconPosition>(
+    (['top', 'bottom', 'left', 'right'].includes(String(siteSettings?.category_icon_position || ''))
+      ? siteSettings!.category_icon_position
+      : 'left') as IconPosition
+  );
+  const [categoryIconSize, setCategoryIconSize] = useState<number>(
+    Math.max(12, Math.min(48, Math.round(Number(siteSettings?.category_icon_size) || 18)))
+  );
   const [catPreviewMode, setCatPreviewMode] = useState<'desktop' | 'mobile'>('desktop');
   const [adBannersEnabled, setAdBannersEnabled] = useState<boolean>(
     siteSettings?.ad_banners_enabled === true
@@ -464,6 +472,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [featuredCategoriesAutoSlide, setFeaturedCategoriesAutoSlide] = useState<boolean>(
     siteSettings?.featured_categories_auto_slide === true
   );
+  const [homepageRows, setHomepageRows] = useState<HomepageRow[]>(
+    Array.isArray(siteSettings?.homepage_rows) ? siteSettings!.homepage_rows! : []
+  );
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
+  const [rowPickerQuery, setRowPickerQuery] = useState('');
+  const [rowPickerCat, setRowPickerCat] = useState('');
+  const [isSavingRows, setIsSavingRows] = useState(false);
   const [postStyle, setPostStyle] = useState<'seamless' | 'boxed'>(
     siteSettings?.post_style === 'boxed' ? 'boxed' : 'seamless'
   );
@@ -878,6 +893,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setCategoryShowNamesMobile(siteSettings.category_show_names_mobile !== false);
       setCategoryTextColor(siteSettings.category_text_color || '');
       setCategoryFontSize(Math.max(12, Math.min(20, Math.trunc(Number(siteSettings.category_font_size) || 14))));
+      setCategoryIconPosition(
+        (['top', 'bottom', 'left', 'right'].includes(String(siteSettings.category_icon_position || ''))
+          ? siteSettings.category_icon_position
+          : 'left') as IconPosition
+      );
+      setCategoryIconSize(Math.max(12, Math.min(48, Math.round(Number(siteSettings.category_icon_size) || 18))));
       setAdBannersEnabled(siteSettings.ad_banners_enabled === true);
       setAdBanners(Array.isArray(siteSettings.ad_banners) ? siteSettings.ad_banners : []);
       setAdBannersDirection(siteSettings.ad_banners_direction === 'rtl' ? 'rtl' : 'ltr');
@@ -890,6 +911,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setFeaturedCategoriesEnabled(siteSettings.featured_categories_enabled !== false);
       setFeaturedCategoriesTitle(siteSettings.featured_categories_title || 'Featured Categories');
       setFeaturedCategoriesAutoSlide(siteSettings.featured_categories_auto_slide === true);
+      setHomepageRows(Array.isArray(siteSettings.homepage_rows) ? siteSettings.homepage_rows : []);
       setPostStyle(siteSettings.post_style === 'boxed' ? 'boxed' : 'seamless');
       setEdtechCarousel(siteSettings.edtech_carousel === true);
       setFooterNote(siteSettings.footer_note || '');
@@ -990,6 +1012,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       category_show_names_mobile: categoryShowNamesMobile,
       category_text_color: /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor.trim()) ? categoryTextColor.trim() : '',
       category_font_size: Math.max(12, Math.min(20, Math.round(Number(categoryFontSize) || 14))),
+      category_icon_position: categoryIconPosition,
+      category_icon_size: Math.max(12, Math.min(48, Math.round(Number(categoryIconSize) || 18))),
       ad_banners_enabled: adBannersEnabled,
       ad_banners: adBanners
         .filter((b) => b && /^https:\/\//i.test(String(b.image_url || '').trim()))
@@ -1006,6 +1030,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       featured_categories_enabled: featuredCategoriesEnabled,
       featured_categories_title: featuredCategoriesTitle.trim().slice(0, 80) || 'Featured Categories',
       featured_categories_auto_slide: featuredCategoriesAutoSlide,
+      homepage_rows: homepageRows.map((row, idx) => ({
+        id: String(row.id || `row_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `row_${idx + 1}`,
+        title: String(row.title || '').trim().slice(0, 100),
+        post_ids: Array.isArray(row.post_ids) ? row.post_ids.filter(Boolean).slice(0, 60) : [],
+        mode: row.mode === 'slider' ? 'slider' : 'grid',
+        auto_slide: row.auto_slide === true,
+        interval_sec: ([3, 5, 7].includes(Number(row.interval_sec)) ? Number(row.interval_sec) : 5) as 3 | 5 | 7,
+        enabled: row.enabled !== false,
+      })),
       post_style: postStyle,
       edtech_carousel: edtechCarousel,
       primary_color: primaryColor,
@@ -1527,6 +1560,19 @@ ${defaultHomeContent}`
   const [catFeaturedTextBold, setCatFeaturedTextBold] = useState(false);
   const [catFormError, setCatFormError] = useState('');
   const [catUploadingField, setCatUploadingField] = useState<'icon' | 'featured' | null>(null);
+  // Separate "Make Featured / Edit Featured" modal state (linked strictly to an existing category).
+  const [featuredModalCat, setFeaturedModalCat] = useState<Category | null>(null);
+  const [featLabel, setFeatLabel] = useState('');
+  const [featOrder, setFeatOrder] = useState(1);
+  const [featDisplayMode, setFeatDisplayMode] = useState<'icon' | 'icon_text' | 'image' | 'image_text'>('image_text');
+  const [featImage, setFeatImage] = useState('');
+  const [featIconPosition, setFeatIconPosition] = useState<IconPosition>('top');
+  const [featIconSize, setFeatIconSize] = useState(64);
+  const [featTextColor, setFeatTextColor] = useState('');
+  const [featTextSize, setFeatTextSize] = useState<'small' | 'normal' | 'large'>('normal');
+  const [featTextBold, setFeatTextBold] = useState(false);
+  const [featModalError, setFeatModalError] = useState('');
+  const [featUploading, setFeatUploading] = useState(false);
 
   const showNotice = (msg: string) => {
     setStatusNotice(msg);
@@ -2666,19 +2712,133 @@ ${effectiveContent}`
       custom_badge: catCustomBadge.trim() || undefined,
       parent_id: catParentId || null,
       display_mode: catDisplayMode || undefined,
-      featured: catFeatured,
-      featured_order: Math.max(1, Math.min(999, Math.round(Number(catFeaturedOrder) || 1))),
-      featured_image: catFeaturedImage.trim() || undefined,
-      featured_show_name: catFeaturedDisplayMode === 'icon_text' || catFeaturedDisplayMode === 'image_text',
-      featured_display_mode: catFeaturedDisplayMode,
-      featured_text_color: /^#[0-9a-fA-F]{3,8}$/.test(catFeaturedTextColor.trim()) ? catFeaturedTextColor.trim() : undefined,
-      featured_text_size: catFeaturedTextSize,
-      featured_text_bold: catFeaturedTextBold,
+      // Preserve existing featured configuration on edits; keep new categories clean & uncoupled.
+      featured: editingCategory ? editingCategory.featured === true : false,
+      featured_order: editingCategory ? Math.max(1, Math.min(999, Math.round(Number(editingCategory.featured_order) || 1))) : 1,
+      featured_image: editingCategory?.featured_image || undefined,
+      featured_show_name: editingCategory ? editingCategory.featured_show_name !== false : true,
+      featured_display_mode: editingCategory?.featured_display_mode,
+      featured_text_color: editingCategory?.featured_text_color || undefined,
+      featured_text_size: editingCategory?.featured_text_size || 'normal',
+      featured_text_bold: editingCategory ? editingCategory.featured_text_bold === true : false,
+      featured_label: editingCategory?.featured_label || undefined,
+      featured_icon_position: editingCategory?.featured_icon_position || 'top',
+      featured_icon_size: editingCategory?.featured_icon_size || 64,
     };
 
     await onSaveCategory(newCat);
     resetCategoryForm();
-    showNotice('Navbar category updated successfully!');
+    showNotice(editingCategory ? 'Category updated!' : 'Category created!');
+  };
+
+  const openFeaturedModal = (cat: Category) => {
+    setFeaturedModalCat(cat);
+    setFeatLabel(cat.featured_label || cat.name || '');
+    setFeatOrder(Math.max(1, Number(cat.featured_order) || 1));
+    const derivedMode: 'icon' | 'icon_text' | 'image' | 'image_text' =
+      cat.featured_display_mode && ['icon', 'icon_text', 'image', 'image_text'].includes(cat.featured_display_mode)
+        ? cat.featured_display_mode
+        : ((cat.featured_image || cat.icon_image)
+          ? (cat.featured_show_name !== false ? 'image_text' : 'image')
+          : (cat.featured_show_name !== false ? 'icon_text' : 'icon'));
+    setFeatDisplayMode(derivedMode);
+    setFeatImage(cat.featured_image || '');
+    setFeatIconPosition(
+      (['top', 'bottom', 'left', 'right'].includes(String(cat.featured_icon_position || ''))
+        ? cat.featured_icon_position
+        : 'top') as IconPosition
+    );
+    setFeatIconSize(Math.max(24, Math.min(120, Math.round(Number(cat.featured_icon_size) || 64))));
+    setFeatTextColor(cat.featured_text_color || '');
+    setFeatTextSize(cat.featured_text_size || 'normal');
+    setFeatTextBold(cat.featured_text_bold === true);
+    setFeatModalError('');
+  };
+
+  const handleUploadFeaturedModalImage = async (file: File) => {
+    if (!siteSettings || !ncIsSiteConfigured(siteSettings as any)) {
+      setFeatModalError('Image upload requires a connected site. Paste a safe https:// URL instead.');
+      return;
+    }
+    setFeatUploading(true);
+    setFeatModalError('');
+    try {
+      const up = await ncUploadFile(siteSettings as any, file);
+      const url = String((up?.data as any)?.url || '');
+      if (up.ok && /^https:\/\//i.test(url)) {
+        setFeatImage(url);
+        showNotice('Featured image uploaded!');
+      } else {
+        setFeatModalError((up?.data as any)?.message || 'Upload failed. Paste an https:// URL.');
+      }
+    } catch (err: any) {
+      setFeatModalError(err?.message || 'Upload failed.');
+    } finally {
+      setFeatUploading(false);
+    }
+  };
+
+  const handleSaveFeaturedModal = async () => {
+    if (!featuredModalCat) return;
+    setFeatModalError('');
+    const cleanImg = featImage.trim();
+    if (cleanImg && !/^https:\/\//i.test(cleanImg)) {
+      setFeatModalError('Featured image URL must start with https://');
+      return;
+    }
+    const cleanLabel = featLabel.trim().slice(0, 80);
+    const updated: Category = {
+      ...featuredModalCat,
+      featured: true,
+      featured_label: cleanLabel && cleanLabel !== featuredModalCat.name ? cleanLabel : undefined,
+      featured_order: Math.max(1, Math.min(999, Math.round(Number(featOrder) || 1))),
+      featured_display_mode: featDisplayMode,
+      featured_show_name: featDisplayMode === 'icon_text' || featDisplayMode === 'image_text',
+      featured_image: cleanImg || undefined,
+      featured_icon_position: featIconPosition,
+      featured_icon_size: Math.max(24, Math.min(120, Math.round(Number(featIconSize) || 64))),
+      featured_text_color: /^#[0-9a-fA-F]{3,8}$/.test(featTextColor.trim()) ? featTextColor.trim() : undefined,
+      featured_text_size: featTextSize,
+      featured_text_bold: featTextBold,
+    };
+    await onSaveCategory(updated);
+    setFeaturedModalCat(null);
+    showNotice(`"${featuredModalCat.name}" updated in Featured Categories!`);
+  };
+
+  const handleRemoveFeatured = async () => {
+    if (!featuredModalCat) return;
+    const updated: Category = {
+      ...featuredModalCat,
+      featured: false,
+    };
+    await onSaveCategory(updated);
+    setFeaturedModalCat(null);
+    showNotice(`"${featuredModalCat.name}" removed from Featured Categories.`);
+  };
+
+  const handleSaveHomepageRows = async (rowsOverride?: HomepageRow[]) => {
+    if (!onSaveSiteSettings) return;
+    setIsSavingRows(true);
+    try {
+      const targetRows = rowsOverride ?? homepageRows;
+      await onSaveSiteSettings(buildSettingsPayload({
+        homepage_rows: targetRows.map((row, idx) => ({
+          id: String(row.id || `row_${idx + 1}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || `row_${idx + 1}`,
+          title: String(row.title || '').trim().slice(0, 100),
+          post_ids: Array.isArray(row.post_ids) ? row.post_ids.filter(Boolean).slice(0, 60) : [],
+          mode: row.mode === 'slider' ? 'slider' : 'grid',
+          auto_slide: row.auto_slide === true,
+          interval_sec: ([3, 5, 7].includes(Number(row.interval_sec)) ? Number(row.interval_sec) : 5) as 3 | 5 | 7,
+          enabled: row.enabled !== false,
+        })),
+      }));
+      showNotice('Homepage rows saved!');
+    } catch (err: any) {
+      showNotice('Failed to save homepage rows: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingRows(false);
+    }
   };
 
   // Moves a root category left/right WITH all of its sub-categories coupled underneath it,
@@ -3054,6 +3214,267 @@ ${effectiveContent}`
                 );
               })}
             </div>
+
+            {/* CUSTOM HOMEPAGE ROWS BUILDER */}
+            <div className="mt-8 rounded-2xl bg-slate-900 border border-slate-800 p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-white">Homepage Rows</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Curate custom titled rows mixing posts from any category. Category pages still show their own posts normally.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newRow: HomepageRow = {
+                        id: `row_${Date.now()}`,
+                        title: `Row ${homepageRows.length + 1}`,
+                        post_ids: [],
+                        mode: 'grid',
+                        auto_slide: false,
+                        interval_sec: 5,
+                        enabled: true,
+                      };
+                      setHomepageRows((prev) => [...prev, newRow]);
+                      setEditingRowId(newRow.id);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Row</span>
+                  </button>
+                  {onSaveSiteSettings && (
+                    <button
+                      type="button"
+                      disabled={isSavingRows}
+                      onClick={() => void handleSaveHomepageRows()}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSavingRows ? 'Saving...' : 'Save Rows'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {homepageRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-xs text-slate-400">
+                  No custom rows yet. Homepage shows the standard posts grid until you add a row above.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {homepageRows.map((row, rowIdx) => {
+                    const isOpen = editingRowId === row.id;
+                    const publicPostsList = posts.filter((p) => !p.is_custom_page && p.status !== 'draft');
+                    const pickedPosts = row.post_ids
+                      .map((pid) => publicPostsList.find((p) => p.id === pid))
+                      .filter(Boolean) as Post[];
+                    const availablePosts = publicPostsList.filter((p) => {
+                      if (row.post_ids.includes(p.id)) return false;
+                      if (rowPickerCat && p.category_id !== rowPickerCat) return false;
+                      if (rowPickerQuery.trim()) {
+                        const q = rowPickerQuery.toLowerCase();
+                        return (p.title || '').toLowerCase().includes(q) || (p.slug || '').toLowerCase().includes(q);
+                      }
+                      return true;
+                    });
+                    const moveRow = (dir: -1 | 1) => {
+                      const nextIdx = rowIdx + dir;
+                      if (nextIdx < 0 || nextIdx >= homepageRows.length) return;
+                      const next = homepageRows.slice();
+                      const [moved] = next.splice(rowIdx, 1);
+                      next.splice(nextIdx, 0, moved);
+                      setHomepageRows(next);
+                    };
+                    const movePostInRow = (pIdx: number, dir: -1 | 1) => {
+                      const target = pIdx + dir;
+                      if (target < 0 || target >= row.post_ids.length) return;
+                      const nextIds = row.post_ids.slice();
+                      const [moved] = nextIds.splice(pIdx, 1);
+                      nextIds.splice(target, 0, moved);
+                      setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, post_ids: nextIds } : r));
+                    };
+                    return (
+                      <div key={row.id} className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <input
+                              type="text"
+                              maxLength={100}
+                              value={row.title}
+                              onChange={(e) => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, title: e.target.value } : r))}
+                              placeholder="Row title (e.g. Trending Now)"
+                              className="max-w-xs px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-white"
+                            />
+                            <span className="text-[11px] text-slate-400 shrink-0">{row.post_ids.length} selected</span>
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border shrink-0 ${row.mode === 'slider' ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' : 'bg-slate-800 text-slate-300 border-slate-700'}`}>
+                              {row.mode === 'slider' ? 'Slider' : 'Grid'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <label className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={row.enabled !== false}
+                                onChange={(e) => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, enabled: e.target.checked } : r))}
+                                className="accent-emerald-500 w-3.5 h-3.5"
+                              />
+                              <span>Enabled</span>
+                            </label>
+                            <button
+                              type="button"
+                              disabled={rowIdx === 0}
+                              onClick={() => moveRow(-1)}
+                              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 disabled:opacity-30 cursor-pointer"
+                              title="Move row up"
+                            >
+                              &uarr;
+                            </button>
+                            <button
+                              type="button"
+                              disabled={rowIdx === homepageRows.length - 1}
+                              onClick={() => moveRow(1)}
+                              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 disabled:opacity-30 cursor-pointer"
+                              title="Move row down"
+                            >
+                              &darr;
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingRowId(isOpen ? null : row.id)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-indigo-300 font-semibold cursor-pointer"
+                            >
+                              {isOpen ? 'Close' : 'Pick Posts'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHomepageRows((prev) => prev.filter((r) => r.id !== row.id));
+                                if (editingRowId === row.id) setEditingRowId(null);
+                              }}
+                              className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 cursor-pointer"
+                              title="Delete Row"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Display Mode</label>
+                            <select
+                              value={row.mode}
+                              onChange={(e) => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, mode: e.target.value === 'slider' ? 'slider' : 'grid' } : r))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
+                            >
+                              <option value="grid">Grid (Responsive Rows)</option>
+                              <option value="slider">Slider (Horizontal Carousel)</option>
+                            </select>
+                          </div>
+                          <label className={`flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[34px] ${row.mode !== 'slider' ? 'opacity-50' : ''}`}>
+                            <span className="text-xs text-slate-200">Auto-Slide</span>
+                            <input
+                              type="checkbox"
+                              disabled={row.mode !== 'slider'}
+                              checked={row.auto_slide === true}
+                              onChange={(e) => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, auto_slide: e.target.checked } : r))}
+                              className="accent-emerald-500 w-3.5 h-3.5"
+                            />
+                          </label>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-1">Slide Interval</label>
+                            <select
+                              disabled={row.mode !== 'slider'}
+                              value={row.interval_sec || 5}
+                              onChange={(e) => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, interval_sec: Number(e.target.value) as 3 | 5 | 7 } : r))}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 disabled:opacity-50"
+                            >
+                              <option value={3}>3 seconds</option>
+                              <option value={5}>5 seconds</option>
+                              <option value={7}>7 seconds</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {pickedPosts.length > 0 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[10px] font-semibold text-slate-400 block">Selected Order</span>
+                            <div className="flex flex-wrap gap-2">
+                              {pickedPosts.map((pp, pIdx) => (
+                                <div key={pp.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 max-w-full">
+                                  <span className="text-[10px] text-slate-500 tabular-nums">{pIdx + 1}.</span>
+                                  <span className="truncate max-w-[160px]">{pp.title || pp.slug}</span>
+                                  <button type="button" disabled={pIdx === 0} onClick={() => movePostInRow(pIdx, -1)} className="text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Move left">&larr;</button>
+                                  <button type="button" disabled={pIdx === pickedPosts.length - 1} onClick={() => movePostInRow(pIdx, 1)} className="text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer" title="Move right">&rarr;</button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, post_ids: r.post_ids.filter((id) => id !== pp.id) } : r))}
+                                    className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                                    title="Remove from row"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {isOpen && (
+                          <div className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={rowPickerQuery}
+                                onChange={(e) => setRowPickerQuery(e.target.value)}
+                                placeholder="Search posts to add..."
+                                className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                              />
+                              <select
+                                value={rowPickerCat}
+                                onChange={(e) => setRowPickerCat(e.target.value)}
+                                className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100"
+                              >
+                                <option value="">All Categories</option>
+                                {categories.map((c) => (
+                                  <option key={c.id} value={c.id}>{c.name}</option>
+                                ))}
+                              </select>
+                            </div>
+                            {availablePosts.length === 0 ? (
+                              <p className="text-[11px] text-slate-500">No more matching posts to add.</p>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
+                                {availablePosts.map((ap) => {
+                                  const catLabel = categories.find((c) => c.id === ap.category_id)?.name || 'Uncategorized';
+                                  return (
+                                    <button
+                                      key={ap.id}
+                                      type="button"
+                                      onClick={() => setHomepageRows((prev) => prev.map((r) => r.id === row.id ? { ...r, post_ids: [...r.post_ids, ap.id] } : r))}
+                                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-left text-xs text-slate-200 cursor-pointer"
+                                    >
+                                      <span className="truncate min-w-0">
+                                        <span className="font-medium">{ap.title || ap.slug}</span>
+                                        <span className="text-[10px] text-slate-500 ml-1.5">{catLabel}</span>
+                                      </span>
+                                      <Plus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -3169,13 +3590,395 @@ ${effectiveContent}`
         {/* TAB 2: DYNAMIC NAVBAR CATEGORY MANAGER */}
         {activeTab === 'categories' && (
           <div className="space-y-6">
+            {/* 1. ADD NEW CATEGORY (CLEAN, AT THE TOP — NO FEATURED FIELDS) */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-indigo-400" />
+                    {editingCategory ? 'Edit Category' : 'Add New Category'}
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Create categories with essentials only. Use &ldquo;Make Featured&rdquo; on any existing category below to highlight it on your homepage.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveCategoryForm} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Category Name *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Organic Honey, Gadgets"
+                      value={catName}
+                      onChange={(e) => {
+                        setCatName(e.target.value);
+                        if (!editingCategory) {
+                          setCatSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">URL Slug *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. organic-honey"
+                      value={catSlug}
+                      onChange={(e) => setCatSlug(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Parent Category</label>
+                    <select
+                      value={catParentId || ''}
+                      onChange={(e) => setCatParentId(e.target.value || null)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">None (Main Category)</option>
+                      {categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id).map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Display Order</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="99"
+                      value={catOrder}
+                      onChange={(e) => setCatOrder(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Icon / Emoji (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      placeholder="e.g. 🍯 or ★"
+                      value={catIconName}
+                      onChange={(e) => setCatIconName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Icon / Image URL (Optional)</label>
+                    <div className="flex gap-2">
+                      <input
+                        type="url"
+                        placeholder="https://example.com/category-icon.png"
+                        value={catIconImage}
+                        onChange={(e) => setCatIconImage(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      />
+                      <label className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">
+                        {catUploadingField === 'icon' ? 'Uploading...' : 'Upload'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadCategoryAsset('icon', f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">Top Bar Mode</label>
+                    <select
+                      value={catDisplayMode}
+                      onChange={(e) => setCatDisplayMode(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                    >
+                      <option value="">Default ({categoryDisplayMode})</option>
+                      <option value="text">Text only</option>
+                      <option value="icon">Icon only</option>
+                      <option value="image">Image only</option>
+                      <option value="icon_text">Icon + Text</option>
+                      <option value="image_text">Image + Text</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                  <div className="lg:col-span-9">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-medium text-slate-200">
+                        SEO Description <span className="text-amber-300">*</span>
+                      </label>
+                      <span className={`text-[11px] tabular-nums ${catDesc.length >= 480 ? 'text-amber-300 font-semibold' : 'text-slate-400'}`}>
+                        {catDesc.length} / 500
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mb-1.5">Required for SEO &amp; search rankings</p>
+                    <textarea
+                      rows={2}
+                      maxLength={500}
+                      required={!editingCategory}
+                      placeholder="Write a clear summary of products or courses in this category for visitors and search engines..."
+                      value={catDesc}
+                      onChange={(e) => setCatDesc(e.target.value.slice(0, 500))}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div className="lg:col-span-3 flex flex-col justify-between gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1">Badge Tag (Optional)</label>
+                      <input
+                        type="text"
+                        maxLength={24}
+                        placeholder="e.g. HOT, NEW"
+                        value={catCustomBadge}
+                        onChange={(e) => setCatCustomBadge(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      {editingCategory && (
+                        <button
+                          type="button"
+                          onClick={resetCategoryForm}
+                          className="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{editingCategory ? 'Update Category' : 'Add Category'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {catFormError && (
+                  <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-200">
+                    {catFormError}
+                  </div>
+                )}
+              </form>
+            </div>
+
+            {/* 2. EXISTING CATEGORIES LIST (DIRECTLY BELOW, WITH SEPARATE "MAKE FEATURED" ACTION) */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">Active Categories ({categories.length})</h3>
+                <span className="text-xs text-slate-400">Move Left/Right keeps sub-categories attached</span>
+              </div>
+
+              {(() => {
+                const roots = categories
+                  .filter((c) => !c.parent_id)
+                  .slice()
+                  .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                const populateEdit = (cat: Category) => {
+                  setEditingCategory(cat);
+                  setCatName(cat.name);
+                  setCatSlug(cat.slug);
+                  setCatOrder(cat.order_index);
+                  setCatDesc(cat.description || '');
+                  setCatParentId(cat.parent_id || null);
+                  setCatDisplayMode(cat.display_mode || '');
+                  setCatIconName(cat.icon_name || '');
+                  setCatIconImage(cat.icon_image || '');
+                  setCatCustomBadge(cat.custom_badge || '');
+                  setCatFormError('');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                };
+                if (roots.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
+                      No categories yet. Add your first category above.
+                    </div>
+                  );
+                }
+                return roots.map((cat, rootIdx) => {
+                  const subs = categories
+                    .filter((s) => s.parent_id === cat.id)
+                    .slice()
+                    .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
+                  return (
+                    <div key={cat.id} className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {cat.icon_image ? (
+                            <img src={cat.icon_image} alt={cat.name} className="w-9 h-9 rounded-lg object-cover bg-slate-950 border border-slate-800 shrink-0" />
+                          ) : (
+                            <span className="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
+                              {cat.icon_name || cat.order_index}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 mb-0.5 flex-wrap">
+                              <h4 className="text-sm font-bold text-white truncate">{cat.name}</h4>
+                              {cat.featured && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  Featured #{cat.featured_order || 1}
+                                </span>
+                              )}
+                              {cat.display_mode && (
+                                <span className="text-[10px] text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
+                                  {cat.display_mode}
+                                </span>
+                              )}
+                              {cat.custom_badge && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  {cat.custom_badge}
+                                </span>
+                              )}
+                              <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                                /{cat.slug}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 line-clamp-2">{cat.description || 'No SEO description yet.'}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openFeaturedModal(cat)}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 border cursor-pointer ${
+                              cat.featured
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                                : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-emerald-500/50 hover:text-emerald-300'
+                            }`}
+                          >
+                            <Star className={`w-3.5 h-3.5 ${cat.featured ? 'fill-emerald-400' : ''}`} />
+                            <span>{cat.featured ? 'Edit Featured' : 'Make Featured'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rootIdx === 0}
+                            onClick={() => handleMoveCategory(cat, -1)}
+                            className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
+                            title="Move Left (moves sub-categories together)"
+                          >
+                            &larr;
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rootIdx === roots.length - 1}
+                            onClick={() => handleMoveCategory(cat, 1)}
+                            className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
+                            title="Move Right (moves sub-categories together)"
+                          >
+                            &rarr;
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => populateEdit(cat)}
+                            className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer"
+                            title="Edit Category"
+                          >
+                            <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (await showConfirm(`Delete category "${cat.name}"? Posts in this category will become uncategorized.`)) {
+                                onDeleteCategory(cat.id);
+                                showNotice('Category removed.');
+                              }
+                            }}
+                            className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs cursor-pointer"
+                            title="Delete Category"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {subs.length > 0 && (
+                        <div className="pl-6 ml-4 border-l border-slate-800 space-y-2 pt-1">
+                          {subs.map((sub, subIdx) => (
+                            <div key={sub.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 border border-slate-800/80 px-3 py-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-semibold text-slate-200">{sub.name}</span>
+                                  {sub.featured && (
+                                    <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                                      Featured #{sub.featured_order || 1}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] font-mono text-slate-500">/{sub.slug}</span>
+                                </div>
+                                {sub.description && <p className="text-[11px] text-slate-500 truncate">{sub.description}</p>}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={subIdx === 0}
+                                  onClick={() => handleMoveCategory(sub, -1)}
+                                  className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
+                                  title="Move Left"
+                                >
+                                  &larr;
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={subIdx === subs.length - 1}
+                                  onClick={() => handleMoveCategory(sub, 1)}
+                                  className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
+                                  title="Move Right"
+                                >
+                                  &rarr;
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => populateEdit(sub)}
+                                  className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-400 cursor-pointer"
+                                  title="Edit Sub-category"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (await showConfirm(`Delete sub-category "${sub.name}"?`)) {
+                                      onDeleteCategory(sub.id);
+                                      showNotice('Sub-category removed.');
+                                    }
+                                  }}
+                                  className="p-1.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 cursor-pointer"
+                                  title="Delete Sub-category"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                });
+              })()}
+            </div>
+
             {/* Step 1 — Top Category Bar */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-white">Step 1 &mdash; Top Category Bar</h3>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Displays below the Header. If the Notice Bar is ON, Category Bar moves below it; when Notice Bar is OFF, Category Bar rises into its place.
+                    Displays below the Header. Control icon position, size, text color, and responsive limits.
                   </p>
                 </div>
                 {onSaveSiteSettings && (
@@ -3191,7 +3994,7 @@ ${effectiveContent}`
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-300 mb-1">Default Display Mode</label>
                   <select
@@ -3207,6 +4010,46 @@ ${effectiveContent}`
                   </select>
                 </div>
                 <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Icon / Image Position</label>
+                  <select
+                    value={categoryIconPosition}
+                    onChange={(e) => setCategoryIconPosition(e.target.value as IconPosition)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                  >
+                    <option value="left">Left (Side-by-Side)</option>
+                    <option value="right">Right (Side-by-Side)</option>
+                    <option value="top">Top (Above Text)</option>
+                    <option value="bottom">Bottom (Below Text)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Icon / Image Size ({categoryIconSize}px)</label>
+                  <input
+                    type="range"
+                    min={12}
+                    max={48}
+                    step={1}
+                    value={categoryIconSize}
+                    onChange={(e) => setCategoryIconSize(Math.max(12, Math.min(48, Number(e.target.value) || 18)))}
+                    className="w-full accent-indigo-500 mt-2 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Category Font Size ({categoryFontSize}px)</label>
+                  <select
+                    value={categoryFontSize}
+                    onChange={(e) => setCategoryFontSize(Math.max(12, Math.min(20, Number(e.target.value) || 14)))}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                  >
+                    {[12, 13, 14, 15, 16, 17, 18, 19, 20].map((px) => (
+                      <option key={px} value={px}>{px}px</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
                   <label className="block text-[11px] font-medium text-slate-300 mb-1">Desktop Max Visible</label>
                   <input
                     type="number"
@@ -3215,7 +4058,7 @@ ${effectiveContent}`
                     onChange={(e) => setCategoryDesktopMax(Math.max(1, Math.trunc(Number(e.target.value) || 1)))}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
-                  <p className="text-[10px] text-slate-500 mt-0.5">Any positive count. Extra items slide with arrows.</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Extra items slide with arrows.</p>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-300 mb-1">Mobile Max Visible</label>
@@ -3230,7 +4073,7 @@ ${effectiveContent}`
                     }}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
                   />
-                  <p className="text-[10px] text-slate-500 mt-0.5">0 keeps all categories inside the left &equiv; drawer.</p>
+                  <p className="text-[10px] text-slate-500 mt-0.5">0 keeps all categories inside the &equiv; drawer.</p>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-300 mb-1">Category Text Color</label>
@@ -3249,18 +4092,6 @@ ${effectiveContent}`
                       className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
                     />
                   </div>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Category Font Size ({categoryFontSize}px)</label>
-                  <select
-                    value={categoryFontSize}
-                    onChange={(e) => setCategoryFontSize(Math.max(12, Math.min(20, Number(e.target.value) || 14)))}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
-                  >
-                    {[12, 13, 14, 15, 16, 17, 18, 19, 20].map((px) => (
-                      <option key={px} value={px}>{px}px</option>
-                    ))}
-                  </select>
                 </div>
               </div>
 
@@ -3301,6 +4132,10 @@ ${effectiveContent}`
                 const visibleCats = rootPreviewCats.slice(0, maxVis);
                 const overflowCount = Math.max(0, rootPreviewCats.length - visibleCats.length);
                 const showNameNow = catPreviewMode === 'desktop' ? categoryShowNamesDesktop : categoryShowNamesMobile;
+                const flexDirCls =
+                  categoryIconPosition === 'top' ? 'flex-col' :
+                  categoryIconPosition === 'bottom' ? 'flex-col-reverse' :
+                  categoryIconPosition === 'right' ? 'flex-row-reverse' : 'flex-row';
                 return (
                   <div className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3331,7 +4166,7 @@ ${effectiveContent}`
                         </span>
                       )}
                       {rootPreviewCats.length === 0 ? (
-                        <span className="text-[11px] text-slate-500">Create a category below to preview your Category Bar.</span>
+                        <span className="text-[11px] text-slate-500">Create a category above to preview your Category Bar.</span>
                       ) : maxVis === 0 ? (
                         <span className="text-[11px] text-slate-400">All {rootPreviewCats.length} categories fold into the left &equiv; drawer on mobile.</span>
                       ) : (
@@ -3344,14 +4179,14 @@ ${effectiveContent}`
                             return (
                               <span
                                 key={cat.id}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 whitespace-nowrap shrink-0"
+                                className={`inline-flex ${flexDirCls} items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 whitespace-nowrap shrink-0`}
                                 style={{
                                   fontSize: `${categoryFontSize}px`,
                                   color: /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor) ? categoryTextColor : '#e2e8f0',
                                 }}
                               >
-                                {showImg && <img src={cat.icon_image} alt="" className="w-4 h-4 rounded object-cover" />}
-                                {showIco && <span className="text-sm leading-none">{cat.icon_name}</span>}
+                                {showImg && <img src={cat.icon_image} alt="" className="rounded object-cover shrink-0" style={{ width: `${categoryIconSize}px`, height: `${categoryIconSize}px` }} />}
+                                {showIco && <span className="leading-none shrink-0" style={{ fontSize: `${categoryIconSize}px` }}>{cat.icon_name}</span>}
                                 {wantsText && showNameNow && <span>{cat.name}</span>}
                                 {!showNameNow && !showImg && !showIco && <span>{cat.name.charAt(0).toUpperCase()}</span>}
                               </span>
@@ -3370,15 +4205,15 @@ ${effectiveContent}`
               })()}
             </div>
 
-            {/* Step 2 — Shared 16:9 Ad Banner Slider */}
+            {/* Step 2 — Single Shared 16:9 Ad Banner Slider */}
             {renderAdBannerEditor('Step 2 — Ad Banner Slider (16:9 Posters)', true)}
 
-            {/* Step 3 — Featured Categories Carousel */}
+            {/* Step 3 — Featured Categories Carousel Global Settings */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
               <div>
                 <h3 className="text-sm font-bold text-white">Step 3 &mdash; Featured Categories Carousel</h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Shows below the Ad Banner (or directly below the Category Bar if no Banner is added). First create categories below, then enable &ldquo;Featured&rdquo; on the categories you want highlighted.
+                  Displays below the Ad Banner. Use &ldquo;Make Featured&rdquo; on any category above to configure its card label, icon position, and size.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3413,526 +4248,243 @@ ${effectiveContent}`
               </div>
             </div>
 
-            <div className="grid lg:grid-cols-12 gap-6">
-              {/* Category Form */}
-              <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 h-fit">
-                <h3 className="text-sm font-bold text-white mb-1 flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-indigo-400" />
-                  {editingCategory ? 'Edit Navbar Category' : 'Add New Category'}
-                </h3>
-                <p className="text-xs text-slate-400 mb-4">
-                  Instantly updates your top navigation bar, mobile drawer, and Featured Categories settings.
-                </p>
-
-                <form onSubmit={handleSaveCategoryForm} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {/* Separate Make Featured / Edit Featured Modal */}
+            {featuredModalCat && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`Featured settings for ${featuredModalCat.name}`}>
+                <div className="w-full max-w-lg rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+                  <div className="flex items-start justify-between gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Category Name *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Organic Honey, Gadgets"
-                        value={catName}
-                        onChange={(e) => {
-                          setCatName(e.target.value);
-                          if (!editingCategory) {
-                            setCatSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
-                          }
-                        }}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                      />
+                      <h3 className="text-base font-bold text-white flex items-center gap-2">
+                        <Star className="w-4 h-4 text-emerald-400 fill-emerald-400" />
+                        <span>{featuredModalCat.featured ? 'Edit Featured Category' : 'Make Category Featured'}</span>
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">Linked to: <strong className="text-slate-200">{featuredModalCat.name}</strong> (/{featuredModalCat.slug})</p>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">URL Slug *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. organic-honey"
-                        value={catSlug}
-                        onChange={(e) => setCatSlug(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs font-mono focus:ring-2 focus:ring-indigo-500"
-                      />
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFeaturedModalCat(null)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                      aria-label="Close modal"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Parent Category (Optional)</label>
-                      <select
-                        value={catParentId || ''}
-                        onChange={(e) => setCatParentId(e.target.value || null)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value="">None (Main Category)</option>
-                        {categories.filter((c) => !c.parent_id && c.id !== editingCategory?.id).map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
+                      <label className="block text-[11px] text-slate-300 mb-1">Featured Label / Name</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={featLabel}
+                        onChange={(e) => setFeatLabel(e.target.value)}
+                        placeholder={featuredModalCat.name}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                      />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Display Order</label>
+                      <label className="block text-[11px] text-slate-300 mb-1">Featured Order</label>
                       <input
                         type="number"
-                        min="1"
-                        max="99"
-                        value={catOrder}
-                        onChange={(e) => setCatOrder(Number(e.target.value))}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                        min={1}
+                        max={999}
+                        value={featOrder}
+                        onChange={(e) => setFeatOrder(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Top Bar Display Mode</label>
+                      <label className="block text-[11px] text-slate-300 mb-1">Featured Display Mode</label>
                       <select
-                        value={catDisplayMode}
-                        onChange={(e) => setCatDisplayMode(e.target.value as any)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
+                        value={featDisplayMode}
+                        onChange={(e) => setFeatDisplayMode(e.target.value as any)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
                       >
-                        <option value="">Use Global Default ({categoryDisplayMode})</option>
-                        <option value="text">Text only</option>
-                        <option value="icon">Icon only</option>
+                        <option value="image_text">Image + Name</option>
+                        <option value="icon_text">Icon + Name</option>
                         <option value="image">Image only</option>
-                        <option value="icon_text">Icon + Text</option>
-                        <option value="image_text">Image + Text</option>
+                        <option value="icon">Icon only</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Icon / Emoji (Optional)</label>
-                      <input
-                        type="text"
-                        maxLength={40}
-                        placeholder="e.g. 🍯 or ★"
-                        value={catIconName}
-                        onChange={(e) => setCatIconName(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs"
-                      />
+                      <label className="block text-[11px] text-slate-300 mb-1">Icon / Image Position</label>
+                      <select
+                        value={featIconPosition}
+                        onChange={(e) => setFeatIconPosition(e.target.value as IconPosition)}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                      >
+                        <option value="top">Top (Above Text)</option>
+                        <option value="bottom">Bottom (Below Text)</option>
+                        <option value="left">Left (Side-by-Side)</option>
+                        <option value="right">Right (Side-by-Side)</option>
+                      </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Category Icon / Image URL (Optional)</label>
-                    <div className="flex gap-2">
-                      <input
-                        type="url"
-                        placeholder="https://example.com/category-icon.png"
-                        value={catIconImage}
-                        onChange={(e) => setCatIconImage(e.target.value)}
-                        className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
-                      />
-                      <label className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0 whitespace-nowrap">
-                        {catUploadingField === 'icon' ? 'Uploading...' : 'Upload'}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadCategoryAsset('icon', f);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">Custom Badge Tag (Optional)</label>
+                    <label className="block text-[11px] text-slate-300 mb-1">Icon / Image Size ({featIconSize}px)</label>
                     <input
-                      type="text"
-                      maxLength={24}
-                      placeholder="e.g. HOT, NEW, 50% OFF"
-                      value={catCustomBadge}
-                      onChange={(e) => setCatCustomBadge(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs focus:ring-2 focus:ring-indigo-500"
+                      type="range"
+                      min={24}
+                      max={120}
+                      step={2}
+                      value={featIconSize}
+                      onChange={(e) => setFeatIconSize(Math.max(24, Math.min(120, Number(e.target.value) || 64)))}
+                      className="w-full accent-emerald-500 cursor-pointer"
                     />
                   </div>
 
-                  {/* Featured Categories Block (for existing categories or after creating) */}
-                  <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-bold text-white block">Featured on Home</span>
-                        <span className="text-[10px] text-slate-400">Highlight this category in the Featured Categories carousel.</span>
-                      </div>
-                      <label className="flex items-center gap-2 cursor-pointer shrink-0">
-                        <span className="text-[11px] text-slate-300">Featured</span>
+                  {(featDisplayMode === 'image' || featDisplayMode === 'image_text') && (
+                    <div>
+                      <label className="block text-[11px] text-slate-300 mb-1">Featured Image URL (https://)</label>
+                      <div className="flex gap-2">
                         <input
-                          type="checkbox"
-                          checked={catFeatured}
-                          onChange={(e) => setCatFeatured(e.target.checked)}
-                          className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                          type="url"
+                          placeholder="https://example.com/featured-card.png"
+                          value={featImage}
+                          onChange={(e) => setFeatImage(e.target.value)}
+                          className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
                         />
-                      </label>
-                    </div>
-                    {catFeatured && (
-                      <div className="space-y-3 pt-1">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">Featured Order</label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={999}
-                              value={catFeaturedOrder}
-                              onChange={(e) => setCatFeaturedOrder(Number(e.target.value) || 1)}
-                              className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">Featured Display Mode</label>
-                            <select
-                              value={catFeaturedDisplayMode}
-                              onChange={(e) => {
-                                const mode = e.target.value as 'icon' | 'icon_text' | 'image' | 'image_text';
-                                setCatFeaturedDisplayMode(mode);
-                                setCatFeaturedShowName(mode === 'icon_text' || mode === 'image_text');
-                              }}
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            >
-                              <option value="icon">Icon only</option>
-                              <option value="icon_text">Icon + Name</option>
-                              <option value="image">Image only</option>
-                              <option value="image_text">Image + Name</option>
-                            </select>
-                          </div>
-                        </div>
-                        {(catFeaturedDisplayMode === 'image' || catFeaturedDisplayMode === 'image_text') && (
-                          <div>
-                            <label className="block text-[11px] text-slate-400 mb-1">Featured Card Image (auto-sized square)</label>
-                            <div className="flex gap-2">
-                              <input
-                                type="url"
-                                placeholder="https://example.com/featured-card.png"
-                                value={catFeaturedImage}
-                                onChange={(e) => setCatFeaturedImage(e.target.value)}
-                                className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                              />
-                              <label className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0">
-                                {catUploadingField === 'featured' ? '...' : 'Upload'}
-                                <input
-                                  type="file"
-                                  accept="image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    if (f) handleUploadCategoryAsset('featured', f);
-                                    e.target.value = '';
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-900/80 border border-slate-800">
-                          <div className={`w-12 h-12 shrink-0 flex items-center justify-center bg-slate-950 border border-slate-700 overflow-hidden ${catFeaturedDisplayMode === 'icon' || catFeaturedDisplayMode === 'icon_text' ? 'rounded-full text-xl' : 'rounded-xl'}`}>
-                            {(catFeaturedDisplayMode === 'image' || catFeaturedDisplayMode === 'image_text') && (catFeaturedImage || catIconImage) ? (
-                              <img src={catFeaturedImage || catIconImage} alt="" className="w-full h-full object-cover" />
-                            ) : (
-                              <span>{catIconName || (catName ? catName.charAt(0).toUpperCase() : '★')}</span>
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <span className="text-[10px] text-slate-400 block">Auto-sized Preview</span>
-                            {(catFeaturedDisplayMode === 'icon_text' || catFeaturedDisplayMode === 'image_text') ? (
-                              <span
-                                className="block truncate"
-                                style={{
-                                  color: /^#[0-9a-fA-F]{3,8}$/.test(catFeaturedTextColor) ? catFeaturedTextColor : ( /^#[0-9a-fA-F]{3,8}$/.test(categoryTextColor) ? categoryTextColor : '#f1f5f9'),
-                                  fontWeight: catFeaturedTextBold ? 700 : 500,
-                                  fontSize: catFeaturedTextSize === 'small' ? '12px' : (catFeaturedTextSize === 'large' ? '16px' : `${categoryFontSize}px`),
-                                }}
-                              >
-                                {catName || 'Category Name'}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-slate-500">Name hidden</span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-3 gap-2">
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Text Color</label>
-                            <input
-                              type="text"
-                              placeholder="#ffffff"
-                              value={catFeaturedTextColor}
-                              onChange={(e) => setCatFeaturedTextColor(e.target.value)}
-                              className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] text-slate-400 mb-1">Size</label>
-                            <select
-                              value={catFeaturedTextSize}
-                              onChange={(e) => setCatFeaturedTextSize(e.target.value as any)}
-                              className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100"
-                            >
-                              <option value="small">Small</option>
-                              <option value="normal">Normal</option>
-                              <option value="large">Large</option>
-                            </select>
-                          </div>
-                          <label className="flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 cursor-pointer self-end h-[30px]">
-                            <span className="text-[11px] text-slate-200">Bold</span>
-                            <input
-                              type="checkbox"
-                              checked={catFeaturedTextBold}
-                              onChange={(e) => setCatFeaturedTextBold(e.target.checked)}
-                              className="w-3.5 h-3.5 accent-indigo-500 cursor-pointer"
-                            />
-                          </label>
-                        </div>
+                        <label className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer shrink-0">
+                          {featUploading ? 'Uploading...' : 'Upload'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleUploadFeaturedModalImage(f);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
                       </div>
-                    )}
-                  </div>
-
-                  {/* SEO-Required Category Description */}
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="text-xs font-medium text-slate-200">
-                        Category Description <span className="text-amber-300">*</span>
-                      </label>
-                      <span className={`text-[11px] tabular-nums ${catDesc.length >= 480 ? 'text-amber-300 font-semibold' : 'text-slate-400'}`}>
-                        {catDesc.length} / 500
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-400 mb-1.5">Required for SEO &amp; search rankings</p>
-                    <textarea
-                      rows={4}
-                      maxLength={500}
-                      required={!editingCategory}
-                      placeholder="Write a clear summary of products or courses in this category for visitors and search engines..."
-                      value={catDesc}
-                      onChange={(e) => setCatDesc(e.target.value.slice(0, 500))}
-                      className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-100 text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-
-                  {catFormError && (
-                    <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-200">
-                      {catFormError}
                     </div>
                   )}
 
-                  <div className="flex gap-2 pt-1">
-                    {editingCategory && (
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Name Color</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={/^#[0-9a-fA-F]{6}$/.test(featTextColor) ? featTextColor : '#f1f5f9'}
+                          onChange={(e) => setFeatTextColor(e.target.value)}
+                          className="w-8 h-[34px] rounded bg-slate-950 border border-slate-800 p-0.5 cursor-pointer shrink-0"
+                        />
+                        <input
+                          type="text"
+                          placeholder="#f1f5f9"
+                          value={featTextColor}
+                          onChange={(e) => setFeatTextColor(e.target.value)}
+                          className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-100"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-1">Font Size</label>
+                      <select
+                        value={featTextSize}
+                        onChange={(e) => setFeatTextSize(e.target.value as any)}
+                        className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-100 h-[34px]"
+                      >
+                        <option value="small">Small</option>
+                        <option value="normal">Normal</option>
+                        <option value="large">Large</option>
+                      </select>
+                    </div>
+                    <label className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer self-end h-[34px]">
+                      <span className="text-xs text-slate-200">Bold</span>
+                      <input
+                        type="checkbox"
+                        checked={featTextBold}
+                        onChange={(e) => setFeatTextBold(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Live Card Preview */}
+                  <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 flex flex-col items-center gap-2">
+                    <span className="text-[10px] text-slate-400 self-start">Featured Card Preview</span>
+                    {(() => {
+                      const previewImg = featImage || featuredModalCat.icon_image || '';
+                      const isImg = (featDisplayMode === 'image' || featDisplayMode === 'image_text') && Boolean(previewImg);
+                      const showName = featDisplayMode === 'icon_text' || featDisplayMode === 'image_text';
+                      const dirCls =
+                        featIconPosition === 'top' ? 'flex-col' :
+                        featIconPosition === 'bottom' ? 'flex-col-reverse' :
+                        featIconPosition === 'right' ? 'flex-row-reverse' : 'flex-row';
+                      return (
+                        <div className={`inline-flex ${dirCls} items-center justify-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700`}>
+                          <div
+                            className={`flex items-center justify-center bg-slate-800 overflow-hidden shrink-0 ${isImg ? 'rounded-xl' : 'rounded-full'}`}
+                            style={{ width: `${featIconSize}px`, height: `${featIconSize}px` }}
+                          >
+                            {isImg ? (
+                              <img src={previewImg} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <span style={{ fontSize: `${Math.max(16, Math.round(featIconSize * 0.45))}px` }}>
+                                {featuredModalCat.icon_name || featuredModalCat.name.charAt(0).toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          {showName && (
+                            <span
+                              style={{
+                                color: /^#[0-9a-fA-F]{3,8}$/.test(featTextColor) ? featTextColor : '#f1f5f9',
+                                fontWeight: featTextBold ? 700 : 500,
+                                fontSize: featTextSize === 'small' ? '12px' : (featTextSize === 'large' ? '16px' : '14px'),
+                              }}
+                            >
+                              {featLabel.trim() || featuredModalCat.name}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  {featModalError && (
+                    <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-200">
+                      {featModalError}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {featuredModalCat.featured ? (
                       <button
                         type="button"
-                        onClick={resetCategoryForm}
-                        className="w-1/3 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium hover:bg-slate-700 cursor-pointer"
+                        onClick={() => void handleRemoveFeatured()}
+                        className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Remove from Featured
+                      </button>
+                    ) : <span />}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFeaturedModalCat(null)}
+                        className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
                       >
                         Cancel
                       </button>
-                    )}
-                    <button
-                      type="submit"
-                      className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{editingCategory ? 'Update Category' : 'Save Category'}</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveFeaturedModal()}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Save Featured</span>
+                      </button>
+                    </div>
                   </div>
-                </form>
-              </div>
-
-              {/* Categories Hierarchy List with Coupled Reorder */}
-              <div className="lg:col-span-7 space-y-3">
-                <div className="flex items-center justify-between mb-1">
-                  <h3 className="text-sm font-bold text-white">Active Categories ({categories.length})</h3>
-                  <span className="text-xs text-slate-400">Move Left/Right keeps sub-categories attached</span>
                 </div>
-
-                {(() => {
-                  const roots = categories
-                    .filter((c) => !c.parent_id)
-                    .slice()
-                    .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
-                  const populateEdit = (cat: Category) => {
-                    setEditingCategory(cat);
-                    setCatName(cat.name);
-                    setCatSlug(cat.slug);
-                    setCatOrder(cat.order_index);
-                    setCatDesc(cat.description || '');
-                    setCatParentId(cat.parent_id || null);
-                    setCatDisplayMode(cat.display_mode || '');
-                    setCatIconName(cat.icon_name || '');
-                    setCatIconImage(cat.icon_image || '');
-                    setCatCustomBadge(cat.custom_badge || '');
-                    setCatFeatured(cat.featured === true);
-                    setCatFeaturedOrder(Number(cat.featured_order) || 1);
-                    setCatFeaturedImage(cat.featured_image || '');
-                    setCatFeaturedShowName(cat.featured_show_name !== false);
-                    setCatFeaturedDisplayMode(
-                      cat.featured_display_mode && ['icon', 'icon_text', 'image', 'image_text'].includes(cat.featured_display_mode)
-                        ? cat.featured_display_mode
-                        : (cat.featured_image ? (cat.featured_show_name !== false ? 'image_text' : 'image') : (cat.featured_show_name !== false ? 'icon_text' : 'icon'))
-                    );
-                    setCatFeaturedTextColor(cat.featured_text_color || '');
-                    setCatFeaturedTextSize(cat.featured_text_size || 'normal');
-                    setCatFeaturedTextBold(cat.featured_text_bold === true);
-                    setCatFormError('');
-                  };
-                  if (roots.length === 0) {
-                    return (
-                      <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
-                        No categories yet. Add your first category using the form on the left.
-                      </div>
-                    );
-                  }
-                  return roots.map((cat, rootIdx) => {
-                    const subs = categories
-                      .filter((s) => s.parent_id === cat.id)
-                      .slice()
-                      .sort((a, b) => (Number(a.order_index) || 999) - (Number(b.order_index) || 999));
-                    return (
-                      <div key={cat.id} className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-2.5">
-                        <div className="flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-3 min-w-0">
-                            {cat.icon_image ? (
-                              <img src={cat.icon_image} alt={cat.name} className="w-9 h-9 rounded-lg object-cover bg-slate-950 border border-slate-800 shrink-0" />
-                            ) : (
-                              <span className="w-9 h-9 rounded-lg bg-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0 tabular-nums">
-                                {cat.order_index}
-                              </span>
-                            )}
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                                <h4 className="text-sm font-bold text-white truncate">{cat.name}</h4>
-                                {cat.featured && (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                                    Featured #{cat.featured_order || 1}
-                                  </span>
-                                )}
-                                {cat.display_mode && (
-                                  <span className="text-[10px] text-sky-300 bg-sky-500/10 px-1.5 py-0.5 rounded border border-sky-500/20">
-                                    {cat.display_mode}
-                                  </span>
-                                )}
-                                {cat.custom_badge && (
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                    {cat.custom_badge}
-                                  </span>
-                                )}
-                                <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
-                                  /{cat.slug}
-                                </span>
-                              </div>
-                              <p className="text-xs text-slate-400 line-clamp-2">{cat.description || 'No SEO description yet.'}</p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              disabled={rootIdx === 0}
-                              onClick={() => handleMoveCategory(cat, -1)}
-                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
-                              title="Move Left (moves sub-categories together)"
-                            >
-                              &larr;
-                            </button>
-                            <button
-                              type="button"
-                              disabled={rootIdx === roots.length - 1}
-                              onClick={() => handleMoveCategory(cat, 1)}
-                              className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs disabled:opacity-30 cursor-pointer"
-                              title="Move Right (moves sub-categories together)"
-                            >
-                              &rarr;
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => populateEdit(cat)}
-                              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer"
-                              title="Edit Category"
-                            >
-                              <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                if (await showConfirm(`Delete category "${cat.name}"? Posts in this category will become uncategorized.`)) {
-                                  onDeleteCategory(cat.id);
-                                  showNotice('Category removed.');
-                                }
-                              }}
-                              className="p-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs cursor-pointer"
-                              title="Delete Category"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {subs.length > 0 && (
-                          <div className="pl-6 ml-4 border-l border-slate-800 space-y-2 pt-1">
-                            {subs.map((sub, subIdx) => (
-                              <div key={sub.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/60 border border-slate-800/80 px-3 py-2">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-semibold text-slate-200">{sub.name}</span>
-                                    {sub.featured && (
-                                      <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                                        Featured #{sub.featured_order || 1}
-                                      </span>
-                                    )}
-                                    <span className="text-[10px] font-mono text-slate-500">/{sub.slug}</span>
-                                  </div>
-                                  {sub.description && <p className="text-[11px] text-slate-500 truncate">{sub.description}</p>}
-                                </div>
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={subIdx === 0}
-                                    onClick={() => handleMoveCategory(sub, -1)}
-                                    className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
-                                    title="Move Left"
-                                  >
-                                    &larr;
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={subIdx === subs.length - 1}
-                                    onClick={() => handleMoveCategory(sub, 1)}
-                                    className="px-1.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] disabled:opacity-30 cursor-pointer"
-                                    title="Move Right"
-                                  >
-                                    &rarr;
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => populateEdit(sub)}
-                                    className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-indigo-400 cursor-pointer"
-                                    title="Edit Sub-category"
-                                  >
-                                    <Edit3 className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (await showConfirm(`Delete sub-category "${sub.name}"?`)) {
-                                        onDeleteCategory(sub.id);
-                                        showNotice('Sub-category removed.');
-                                      }
-                                    }}
-                                    className="p-1.5 rounded bg-red-500/10 hover:bg-red-500/20 text-red-400 cursor-pointer"
-                                    title="Delete Sub-category"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  });
-                })()}
               </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -4740,15 +5292,12 @@ ${effectiveContent}`
                 )}
               </div>
 
-              {/* 4b. UNLIMITED 16:9 AD BANNER SLIDER (SHARED CONFIG WITH CATEGORIES TAB) */}
-              {renderAdBannerEditor('4b. 16:9 Ad Banner Slider (Below Category Bar)', false)}
-
               {/* 5. LAYOUT & THEME */}
               <div className="space-y-3 rounded-xl bg-slate-800/40 border border-slate-700/60 p-3.5">
                 <div>
                   <div className="text-xs font-bold text-white">5. Layout &amp; Theme</div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    Choose how many cards appear per row on Desktop and Mobile, card style, and site theme colors.
+                    Configure card style, grid columns per row, and theme colors. Curate custom sliding rows inside the Posts tab.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -4772,20 +5321,6 @@ ${effectiveContent}`
                     </select>
                   </div>
                 </div>
-                {designerSiteKind === 'edtech' && (
-                  <label className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 cursor-pointer">
-                    <span>
-                      <strong className="text-emerald-300">Row Slide / Carousel (Course Cards)</strong>
-                      <span className="block text-[10px] text-slate-400">When ON, the course card row scrolls sideways in a single sliding row instead of wrapping onto multiple rows.</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={edtechCarousel}
-                      onChange={(e) => setEdtechCarousel(e.target.checked)}
-                      className="accent-emerald-500 w-4 h-4 shrink-0"
-                    />
-                  </label>
-                )}
 
                 {/* Quick Theme Presets */}
                 <div className="flex flex-wrap gap-1.5">

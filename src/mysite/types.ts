@@ -20,6 +20,21 @@ export interface Category {
   featured_text_color?: string;
   featured_text_size?: 'small' | 'normal' | 'large';
   featured_text_bold?: boolean;
+  featured_label?: string;
+  featured_icon_position?: IconPosition;
+  featured_icon_size?: number;
+}
+
+export type IconPosition = 'top' | 'bottom' | 'left' | 'right';
+
+export interface HomepageRow {
+  id: string;
+  title: string;
+  post_ids: string[];
+  mode: 'grid' | 'slider';
+  auto_slide: boolean;
+  interval_sec: 3 | 5 | 7;
+  enabled: boolean;
 }
 
 export interface Post {
@@ -244,6 +259,8 @@ export interface SiteSettings {
   category_show_names_mobile?: boolean;
   category_text_color?: string;
   category_font_size?: number;
+  category_icon_position?: IconPosition;
+  category_icon_size?: number;
   ad_banners_enabled?: boolean;
   ad_banners?: AdBanner[];
   ad_banners_direction?: 'ltr' | 'rtl';
@@ -252,6 +269,7 @@ export interface SiteSettings {
   featured_categories_enabled?: boolean;
   featured_categories_title?: string;
   featured_categories_auto_slide?: boolean;
+  homepage_rows?: HomepageRow[];
   post_style?: 'seamless' | 'boxed';
   edtech_carousel?: boolean;
   primary_color: string;
