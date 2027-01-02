@@ -267,63 +267,26 @@ export function countConfiguredSocialChannels(config) {
 
 export async function readAllowedSocialChannels(env, clientId, now = Date.now()) {
   const rawClientId = String(clientId || '').trim();
-  if (!rawClientId) return BASE_SOCIAL_CHANNELS;
-  const keys = [`client:${rawClientId}:services`];
-  const lower = rawClientId.toLowerCase();
-  if (lower !== rawClientId) keys.push(`client:${lower}:services`);
-  const kvs = [env?.BRAND_KV, env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV].filter((kv) => kv && typeof kv.get === 'function');
-  if (!kvs.length) return BASE_SOCIAL_CHANNELS;
-  try {
-    const merged = {};
-    for (const kv of kvs) {
-      for (const key of keys) {
-        const raw = await kv.get(key);
-        if (!raw) continue;
-        const doc = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (!doc || typeof doc !== 'object') continue;
-        const map = doc.services && typeof doc.services === 'object' ? doc.services : doc;
-        for (const [id, entry] of Object.entries(map)) {
-          if (entry && typeof entry === 'object' && !merged[id]) {
-            merged[id] = entry;
-          }
-        }
-      }
-    }
-    const isActive = (entry) => {
-      if (!entry || typeof entry !== 'object') return false;
-      if (entry.status !== 'on' && entry.active !== true) return false;
-      const expires = Date.parse(entry.expires_at || '');
-      return Number.isFinite(expires) && expires > now;
-    };
-    // Extra channels pause automatically when Social Bot Base / Digital Social Base expires.
-    const hasBaseEntry = Boolean(merged.social_bot_base || merged.digital_social_base);
-    if (hasBaseEntry && !isActive(merged.social_bot_base) && !isActive(merged.digital_social_base)) {
-      return BASE_SOCIAL_CHANNELS;
-    }
-    const extra = merged.extra_channel;
-    if (!isActive(extra)) return BASE_SOCIAL_CHANNELS;
-    const qty = Math.floor(Number(extra.qty || extra.quantity || extra.packs || 1));
-    return BASE_SOCIAL_CHANNELS + (Number.isFinite(qty) && qty > 0 ? qty : 1);
-  } catch {
-    return BASE_SOCIAL_CHANNELS;
-  }
+  // Phase 2: Unlimited connected channels across Social Bot / Web Chatbot.
+  // Legacy `extra_channel` KV records remain safe to read and never trigger blocks.
+  void env;
+  void clientId;
+  void now;
+  return null;
 }
 
 export async function enforceSocialChannelLimit(env, clientId, previousConfig, nextConfig, now = Date.now()) {
-  const prevCount = countConfiguredSocialChannels(previousConfig);
-  const nextCount = countConfiguredSocialChannels(nextConfig);
-  const allowedCount = await readAllowedSocialChannels(env, clientId, now);
-  if (nextCount > prevCount && nextCount > allowedCount) {
-    return {
-      ok: false,
-      error: 'extra_channel_required',
-      message: 'Base plan includes 1 active social channel. Purchase Extra Channel in Service & Billing to enable another.',
-      upgrade_url: '/dashboard?section=my&tab=billing&addon=extra_channel',
-      active_count: nextCount,
-      allowed_count: allowedCount,
-    };
-  }
-  return { ok: true, active_count: nextCount, allowed_count: allowedCount };
+  void env;
+  void clientId;
+  void previousConfig;
+  void now;
+  const activeCount = countConfiguredSocialChannels(nextConfig);
+  return {
+    ok: true,
+    unlimited: true,
+    active_count: activeCount,
+    allowed_count: null,
+  };
 }
 
 async function handleGetConfig(request, env, url) {
@@ -335,12 +298,12 @@ async function handleGetConfig(request, env, url) {
   config = await ensureWebhookIdentity(env, config, { clientId: ctx.clientId, brandId: String(url.searchParams.get('brand_id') || '') });
   const saved = await saveSocialConfig(env, config);
   if (!saved) return apiError(503, 'kv_write_failed', 'The Social Agent configuration could not be read.');
-  const allowedCount = await readAllowedSocialChannels(env, ctx.clientId);
   return jsonResponse({
     ...viewOf(env, saved, { clientId: ctx.clientId, brandId: saved.brand_id }),
     channel_limits: {
       active_count: countConfiguredSocialChannels(saved),
-      allowed_count: allowedCount,
+      allowed_count: null,
+      unlimited: true,
     },
   });
 }

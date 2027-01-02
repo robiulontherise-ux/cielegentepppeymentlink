@@ -1910,12 +1910,37 @@ async function findPendingInvoiceByAmount(env, amount) {
   return null;
 }
 
-// +3,000 AI credits through the AI worker's HMAC-signed top-up route (service binding).
-async function topupPlatformAiCredits(env, invoice) {
+const PLATFORM_CREDIT_PACKS = Object.freeze({
+  extra_ai_credits_3k: Object.freeze({ pack_id: 'extra_ai_credits_3k', amount_bdt: 200, credits: 3000 }),
+  extra_notify_credits_1k: Object.freeze({ pack_id: 'extra_notify_credits_1k', amount_bdt: 150, credits: 1000 }),
+  extra_courier_credits_500: Object.freeze({ pack_id: 'extra_courier_credits_500', amount_bdt: 200, credits: 500 }),
+});
+
+function resolveInvoiceCreditPacks(invoice) {
+  const items = Array.isArray(invoice?.items) ? invoice.items : [];
+  const packs = [];
+  for (const item of items) {
+    const id = String(item?.service_id || '').trim().toLowerCase();
+    if (PLATFORM_CREDIT_PACKS[id]) packs.push(PLATFORM_CREDIT_PACKS[id]);
+    else if (id.includes('ai-credit')) packs.push(PLATFORM_CREDIT_PACKS.extra_ai_credits_3k);
+  }
+  if (!packs.length && (invoice?.meta?.ai_credits === true || String(invoice?.meta?.kind || '') === 'ai_credits')) {
+    packs.push(PLATFORM_CREDIT_PACKS.extra_ai_credits_3k);
+  }
+  return packs;
+}
+
+// Credit top-up packs (AI / Notification / Courier) through the AI worker's HMAC-signed route.
+async function topupPlatformAiCredits(env, invoice, pack = PLATFORM_CREDIT_PACKS.extra_ai_credits_3k) {
   const brand = String(invoice?.meta?.brand_unique_code || invoice?.meta?.ai_brand || invoice?.client_id || '').trim();
   const secret = String(env?.HMAC_SECRET || '');
   if (!brand || !secret) return { ok: false, error: 'missing_credit_config' };
-  const body = JSON.stringify({ brand, amount_bdt: 200, credits: 3000 });
+  const body = JSON.stringify({
+    brand,
+    pack_id: pack.pack_id,
+    amount_bdt: pack.amount_bdt,
+    credits: pack.credits,
+  });
   const headers = await signedAiHeaders(secret, { action: 'credits_topup', brand, body });
   const target = env?.AI_WORKER;
   try {
@@ -1927,7 +1952,7 @@ async function topupPlatformAiCredits(env, invoice) {
         method: 'POST', headers, body,
       });
     const json = await response.json().catch(() => ({}));
-    return { ok: response.ok && json.ok === true, status: response.status, result: json };
+    return { ok: response.ok && json.ok === true, status: response.status, pack_id: pack.pack_id, added_credits: pack.credits, result: json };
   } catch (error) {
     return { ok: false, error: String(error?.message || error).slice(0, 120) };
   }
@@ -2038,32 +2063,44 @@ async function handleBillingSmsMatch(request, env) {
   }
 
   // A plan invoice enables its services for +30 days (existing markPaid). An Exam Wallet
-  // top-up credits USD balance; an AI credits invoice adds +3,000 credits; an EdTech
-  // video/live top-up credits minutes through the Middle Worker.
+  // top-up credits USD balance; credit pack invoices (AI / Notification / Courier) add
+  // their exact pack credits; an EdTech video/live top-up credits minutes.
   const isExamWallet = isExamWalletTopupInvoice(paid.invoice || invoice);
   const isEdtechTopup = !isExamWallet && (paid.invoice?.kind === 'edtech_topup' || invoice?.kind === 'edtech_topup');
-  const isCredits = !isExamWallet && !isEdtechTopup && (
-    invoice?.meta?.ai_credits === true
-    || String(invoice?.meta?.kind || '') === 'ai_credits'
-    || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')))
-  );
+  const creditPacks = (!isExamWallet && !isEdtechTopup) ? resolveInvoiceCreditPacks(invoice) : [];
+  const isCredits = creditPacks.length > 0;
   let credit = null;
+  let creditsAdded = 0;
   if (isExamWallet && (paid.invoice?.meta?.brand_unique_code || invoice?.meta?.brand_unique_code)) {
     credit = await creditExamWalletTopup(env, paid.invoice || invoice);
   } else if (isCredits) {
-    credit = await topupPlatformAiCredits(env, invoice);
+    const results = [];
+    for (const pack of creditPacks) {
+      const res = await topupPlatformAiCredits(env, invoice, pack);
+      results.push(res);
+      if (res?.ok) creditsAdded += pack.credits;
+    }
+    credit = results.length === 1 ? results[0] : { ok: results.every((r) => r?.ok), results, added_credits: creditsAdded };
   } else if (isEdtechTopup && (paid.invoice?.meta?.brand_unique_code || invoice?.meta?.brand_unique_code)) {
     credit = await creditEdtechTopup(env, paid.invoice || invoice);
   }
+  const hasMonthlyPlans = Array.isArray(invoice?.items)
+    ? invoice.items.some((item) => {
+      const id = String(item?.service_id || '').trim().toLowerCase();
+      return id && !PLATFORM_CREDIT_PACKS[id] && !id.includes('ai-credit');
+    })
+    : !isCredits;
   const alert = await notifyBillingPaid(env, { ...invoice, ...paid.invoice, trx_id: trxId });
-  const receipt = (isCredits || isExamWallet || isEdtechTopup) ? null : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
+  const receipt = ((isCredits && !hasMonthlyPlans) || isExamWallet || isEdtechTopup)
+    ? null
+    : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
   return jsonResponse({
     ok: true,
     matched: true,
     invoice_no: invoice.invoice_no,
     status: 'paid',
-    plan_days: (isCredits || isExamWallet || isEdtechTopup) ? 0 : 30,
-    credits_added: isCredits && credit?.ok ? 3000 : 0,
+    plan_days: ((isCredits && !hasMonthlyPlans) || isExamWallet || isEdtechTopup) ? 0 : 30,
+    credits_added: creditsAdded,
     minutes_added: isEdtechTopup && credit?.ok ? (Number(paid.invoice?.meta?.minutes ?? invoice?.meta?.minutes) || 0) : 0,
     credit,
     alert,

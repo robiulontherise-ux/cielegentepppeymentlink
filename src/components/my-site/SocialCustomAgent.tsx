@@ -180,7 +180,6 @@ export default function SocialCustomAgent({
   const [baileysBusy, setBaileysBusy] = useState(false);
   const [waSocialAgentEnabled, setWaSocialAgentEnabled] = useState(true);
   const [waSocialAgentSaving, setWaSocialAgentSaving] = useState(false);
-  const [channelUpgrade, setChannelUpgrade] = useState<{ message: string; upgradeUrl: string; activeCount: number; allowedCount: number } | null>(null);
 
   const brandId = sharedContext?.brandId || selectedBrandId;
   const selectedBrand = useMemo(
@@ -351,20 +350,7 @@ export default function SocialCustomAgent({
         body: JSON.stringify(payload),
       });
       const data = await response.json().catch(() => ({}));
-      if (response.status === 402 || data?.error === 'extra_channel_required') {
-        const upgradeUrl = data?.upgrade_url || '/dashboard?section=my&tab=billing&addon=extra_channel';
-        const message = data?.message || 'Base plan includes 1 active social channel. Purchase Extra Channel in Service & Billing to enable another.';
-        setChannelUpgrade({
-          message,
-          upgradeUrl,
-          activeCount: Number(data?.active_count) || 2,
-          allowedCount: Number(data?.allowed_count) || 1,
-        });
-        showToast(message, 'error');
-        return;
-      }
       if (!response.ok || data?.ok === false) throw new Error(data?.message || 'সেভ করা যায়নি।');
-      setChannelUpgrade(null);
       setConfig(data);
       setForm((current: any) => ({
         ...current,
@@ -570,26 +556,12 @@ export default function SocialCustomAgent({
                 )}
               </h3>
               {config?.channel_limits && (
-                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-slate-200 border border-slate-700">
-                  Active Channels: {Number(config.channel_limits.active_count) || 0} / {Number(config.channel_limits.allowed_count) || 1}
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-200 border border-emerald-500/30">
+                  Active Channels: {Number(config.channel_limits.active_count) || 0} · Unlimited
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-400">{activeChannel.summary}</p>
-            {channelUpgrade && (
-              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-xs text-amber-100">
-                  <p className="font-bold">Extra Channel Required ({channelUpgrade.activeCount} / {channelUpgrade.allowedCount} limit)</p>
-                  <p className="text-amber-200/90 mt-0.5">{channelUpgrade.message}</p>
-                </div>
-                <a
-                  href={channelUpgrade.upgradeUrl}
-                  className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap"
-                >
-                  Add Extra Channel (৳200)
-                </a>
-              </div>
-            )}
             {loading && <p className="text-xs text-slate-500">লোড হচ্ছে…</p>}
 
             {isMeta && (

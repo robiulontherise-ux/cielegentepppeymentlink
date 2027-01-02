@@ -50,6 +50,8 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   order_mode_payment_link: 'brand',
   extra_channel: 'brand',
   extra_ai_credits_3k: 'brand',
+  extra_notify_credits_1k: 'brand',
+  extra_courier_credits_500: 'brand',
   site_payment: 'brand',
   nocode_website: 'service',
   web_ai_agent_widget: 'service',
@@ -65,19 +67,17 @@ export const SERVICE_KV_TARGETS = Object.freeze({
   verified_reviews: 'service',
 });
 
-// PDF / Phase 1 dependency rules (enforced server-side, never in the browser):
+// Phase 2 dependency rules (enforced server-side, never in the browser):
 //   `site_capi`     -> server-side events for the client's OWN website, served through
 //                      the CNAME edge cache -> requires `cname_edge_cache` (`cname_required`).
-//   `extra_channel` -> additional social channel slot -> requires active Base Plan
-//                      (`social_bot_base` or `digital_social_base`, `base_plan_required`).
 //   `social_capi`   -> Social section tracking -> NO CNAME requirement, requires active
 //                      Base Plan (`social_bot_base` or `digital_social_base`, `base_plan_required`).
+//   Channels are unlimited — `extra_channel` is legacy only and never required or paused.
 export const BASE_PLAN_IDS = Object.freeze(['social_bot_base', 'digital_social_base']);
-export const PAUSABLE_WITH_BASE_IDS = Object.freeze(['extra_channel']);
+export const PAUSABLE_WITH_BASE_IDS = Object.freeze([]);
 
 export const SERVICE_REQUIREMENTS = Object.freeze({
   site_capi: Object.freeze(['cname_edge_cache']),
-  extra_channel: Object.freeze(['social_bot_base']),
   social_capi: Object.freeze(['social_bot_base']),
 });
 
@@ -88,7 +88,6 @@ export const SERVICE_REQUIREMENT_ALIASES = Object.freeze({
   site_capi: Object.freeze(['site_capi', 'capi']),
   cname_edge_cache: Object.freeze(['cname_edge_cache', 'custom-domain']),
   social_bot_base: Object.freeze(['social_bot_base', 'digital_social_base']),
-  extra_channel: Object.freeze(['extra_channel']),
   social_capi: Object.freeze(['social_capi']),
 });
 
@@ -236,26 +235,28 @@ export function bdtToUsd(bdt) {
 // Unified two-category catalogue mirrored from `src/lib/pricingCatalog.js`.
 // USD base * 125 -> plain rounded BDT (multiples of 5, never *99).
 export const UNIFIED_PLATFORM_SERVICES = Object.freeze([
-  { id: 'social_bot_base', name: 'Social Bot Base', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'ecommerce', available: true, visible: true },
-  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'social_capi', name: 'Social CAPI (Requires active Social Bot Automation)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'extra_channel', name: 'Extra Channel', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Credits', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'site_payment', name: 'Site Payment', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'nocode_website', name: 'No-Code Website', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'site_capi', name: 'Site CAPI (100K events / 30 days, requires CNAME Edge Cache)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K / 30 days)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', available: true, visible: true },
-  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', available: true, visible: true },
+  { id: 'social_bot_base', name: 'Social Bot Base (Unlimited Channels · 3,000 AI Credits)', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', billing_unit: 'monthly_credits', included_credits: 3000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
+  { id: 'order_mode_full_cod', name: 'Full COD Order Mode', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'ecommerce', available: true, visible: true, global_enabled: true },
+  { id: 'order_mode_payment_link', name: 'Payment Link Order Mode', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'common', available: true, visible: true, global_enabled: true },
+  { id: 'social_capi', name: 'Social CAPI (100K Events / 30 Days · Unlimited Channels)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'common', billing_unit: 'monthly_credits', included_credits: 100000, event_quota: 100000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
+  { id: 'extra_channel', name: 'Extra Channel (Legacy — Channels Unlimited)', price: 0, price_usd: 0, price_bdt: 0, currency: 'BDT', category: 'common', available: false, visible: false, global_enabled: false, legacy: true },
+  { id: 'extra_ai_credits_3k', name: 'Extra 3K AI Reply Credits (Top-Up Pack)', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'common', billing_unit: 'credit_pack', included_credits: 3000, available: true, visible: true, global_enabled: true },
+  { id: 'extra_notify_credits_1k', name: 'Extra 1K Notification Credits (Top-Up Pack)', price: 150, price_usd: 1.2, price_bdt: 150, currency: 'BDT', category: 'common', billing_unit: 'credit_pack', included_credits: 1000, available: true, visible: true, global_enabled: true },
+  { id: 'extra_courier_credits_500', name: 'Extra 500 Courier Credits (Top-Up Pack)', price: 200, price_usd: 1.6, price_bdt: 200, currency: 'BDT', category: 'ecommerce', billing_unit: 'credit_pack', included_credits: 500, available: true, visible: true, global_enabled: true },
+  { id: 'site_payment', name: 'Site Payment', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', available: true, visible: true, global_enabled: true },
+  { id: 'nocode_website', name: 'No-Code Website', price: 500, price_usd: 4.0, price_bdt: 500, currency: 'BDT', category: 'common', available: true, visible: true, global_enabled: true },
+  { id: 'web_ai_agent_widget', name: 'Web AI Agent Widget (Unlimited Channels)', price: 400, price_usd: 3.2, price_bdt: 400, currency: 'BDT', category: 'common', billing_unit: 'monthly_credits', included_credits: 3000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
+  { id: 'cname_edge_cache', name: 'CNAME Edge Cache', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', available: true, visible: true, global_enabled: true },
+  { id: 'site_capi', name: 'Site CAPI (100K Events / 30 Days · Unlimited Channels)', price: 600, price_usd: 4.8, price_bdt: 600, currency: 'BDT', category: 'common', billing_unit: 'monthly_credits', included_credits: 100000, event_quota: 100000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
+  { id: 'extra_capi_events_100k', name: 'Extra CAPI Events (+100K Credits / 30 Days)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', billing_unit: 'credit_pack', included_credits: 100000, event_quota: 100000, available: true, visible: true, global_enabled: true },
+  { id: 'ai_ad_guard', name: 'AI Ad Guard (6-hr audit + Telegram alert)', price: 300, price_usd: 2.4, price_bdt: 300, currency: 'BDT', category: 'common', available: true, visible: true, global_enabled: true },
+  { id: 'digital_social_base', name: 'Digital & Course Social Bot Base (Unlimited Channels · 3,000 AI Credits)', price: 800, price_usd: 6.4, price_bdt: 800, currency: 'BDT', category: 'edtech', billing_unit: 'monthly_credits', included_credits: 3000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
   { id: 'edtech_r2_storage_10gb', name: 'Recorded Video Upload Storage (10 GB)', price: 2000, price_usd: 16.0, price_bdt: 2000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
   { id: 'edtech_r2_storage_50gb', name: 'Recorded Video Upload Storage (50 GB)', price: 10000, price_usd: 80.0, price_bdt: 10000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
   { id: 'edtech_r2_storage_100gb', name: 'Recorded Video Upload Storage (100 GB)', price: 20000, price_usd: 160.0, price_bdt: 20000, currency: 'BDT', category: 'edtech', available: true, visible: true, global_enabled: true },
   { id: 'course_chat', name: 'Course Group Chat (per course)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'edtech', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
-  { id: 'courier', name: 'Courier Automation', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
-  { id: 'notifications', name: 'Order & Alert Notifications (WhatsApp / Telegram / Messenger / IG DM)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'common', billing_unit: 'monthly', available: true, visible: true, global_enabled: true },
+  { id: 'courier', name: 'Courier Automation (500 Booking Credits / 30 Days)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'ecommerce', billing_unit: 'monthly_credits', included_credits: 500, unlimited_channels: true, available: true, visible: true, global_enabled: true },
+  { id: 'notifications', name: 'Order Notifications (1,000 Credits / 30 Days · Email / WhatsApp / Telegram)', price: 250, price_usd: 2.0, price_bdt: 250, currency: 'BDT', category: 'common', billing_unit: 'monthly_credits', included_credits: 1000, unlimited_channels: true, available: true, visible: true, global_enabled: true },
   { id: 'edtech_mcq_extra_exam', name: 'EdTech Online MCQ Quota (10 free exams/mo, $1.00 / extra exam)', price: 125, price_usd: 1.0, price_bdt: 125, currency: 'BDT', category: 'edtech', billing_unit: 'per_extra_exam', free_quota: 10, available: true, visible: true, global_enabled: true },
   { id: 'edtech_omr_page', name: 'EdTech Offline OMR Evaluation (per submitted page)', price: 5, price_usd: 0.02, price_bdt: 5, exact_bdt: 2.5, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
   { id: 'edtech_cq_page', name: 'EdTech Offline CQ / Written Evaluation (per submitted page)', price: 10, price_usd: 0.05, price_bdt: 10, exact_bdt: 6.25, currency: 'BDT', category: 'edtech', billing_unit: 'per_page', available: true, visible: true, global_enabled: true },
@@ -405,6 +406,10 @@ function normalizeServiceEntry(entry, index = 0, catalogueCurrency = 'BDT') {
     ...(entry.exact_bdt !== undefined && Number.isFinite(Number(entry.exact_bdt)) ? { exact_bdt: roundMoney(entry.exact_bdt) } : {}),
     category: text(entry.category, 32).toLowerCase() || (id.startsWith('edtech_') || id === 'digital_social_base' ? 'edtech' : 'ecommerce'),
     billing_unit: text(entry.billing_unit, 32).toLowerCase() || 'monthly',
+    ...(entry.included_credits !== undefined && Number.isFinite(Number(entry.included_credits)) ? { included_credits: Math.max(Math.trunc(Number(entry.included_credits)), 0) } : {}),
+    ...(entry.event_quota !== undefined && Number.isFinite(Number(entry.event_quota)) ? { event_quota: Math.max(Math.trunc(Number(entry.event_quota)), 0) } : {}),
+    ...(entry.unlimited_channels === true ? { unlimited_channels: true } : {}),
+    ...(entry.legacy === true ? { legacy: true } : {}),
     ...(entry.free_quota !== undefined && Number.isFinite(Number(entry.free_quota)) ? { free_quota: Math.max(Math.trunc(Number(entry.free_quota)), 0) } : {}),
     global_enabled: globalEnabled,
     available: !globalEnabled || entry.available === false || !visible ? false : true,
@@ -1105,6 +1110,8 @@ export function publicServiceList(state, pricing, now = Date.now()) {
       name: service.name,
       category: service.category || 'ecommerce',
       billing_unit: service.billing_unit || 'monthly',
+      ...(service.included_credits !== undefined ? { included_credits: service.included_credits } : {}),
+      ...(service.unlimited_channels === true ? { unlimited_channels: true } : {}),
       price: service.price,
       currency: service.currency,
       base_currency: service.base_currency,

@@ -4,7 +4,6 @@ import DynamicHeroShowcase from '../components/DynamicHeroShowcase.jsx';
 import EdTechMediaPricing from '../components/EdTechMediaPricing.jsx';
 import {
   EDTECH_EXAM_RATES,
-  EXTRA_CHANNEL_PRICE_USD,
   NOCODE_WEBSITE_FEATURES,
   SOCIAL_AGENT_PLANS,
   USD_TO_BDT,
@@ -87,7 +86,6 @@ export default function EmailLogin() {
   const tgVerifyingRef = useRef(false);
   const tgVerifiedRef = useRef(false);
   const [orderMode, setOrderMode] = useState('cod');
-  const [extraChannels, setExtraChannels] = useState(0);
   const [enabled, setEnabled] = useState({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false });
   const [serverPricing, setServerPricing] = useState({});
 
@@ -120,8 +118,6 @@ export default function EmailLogin() {
     }
     return fallbackUsd;
   };
-
-  const extraChannelPriceUsd = livePriceUsd('extra_channel', EXTRA_CHANNEL_PRICE_USD);
 
   const activeCatalog = useMemo(() => {
     const raw = serviceCatalog[category];
@@ -297,12 +293,11 @@ export default function EmailLogin() {
     () =>
       activeCatalog.base.priceUsd +
       (activeCatalog.orderModes?.find(([key]) => key === orderMode)?.[3] || 0) +
-      extraChannels * extraChannelPriceUsd +
       activeCatalog.options.reduce(
         (sum, [key, , , priceUsd]) => sum + (enabled[key] ? priceUsd : 0),
         0,
       ),
-    [activeCatalog, enabled, extraChannels, extraChannelPriceUsd, orderMode],
+    [activeCatalog, enabled, orderMode],
   );
   const totalBdt = useMemo(() => usdToBdt(totalUsd), [totalUsd]);
 
@@ -325,7 +320,7 @@ export default function EmailLogin() {
     setError('');
     setNotice('');
   }
-  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode(nextCategory === 'digital' ? 'none' : 'cod'); setExtraChannels(0); setEnabled({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
+  function changeCategory(nextCategory) { setCategory(nextCategory); setOrderMode(nextCategory === 'digital' ? 'none' : 'cod'); setEnabled({ socialCapi: false, nocodeWebsite: false, sitePayment: false, cname: false, siteCapi: false, extraCredits: false }); setShowWhy(false); }
   function toggleOption(key) { setEnabled((current) => ({ ...current, [key]: !current[key] })); }
 
   async function signInWithPassword(event) {
@@ -615,16 +610,16 @@ export default function EmailLogin() {
             <div className="builder-section"><h3>Social Section</h3><div className="builder-row base-row"><span className="tick checked">✓</span><div><strong>{activeCatalog.base.title}</strong><small>{activeCatalog.base.description}</small></div><b>{money(activeCatalog.base.priceUsd)} <small>({formatUsd(activeCatalog.base.priceUsd)})</small></b></div>
               {activeCatalog.orderModes && <div className="choice-block"><div className="choice-title">Order Mode <small>যেকোনো ১টি select করুন</small></div><div className="choice-grid">{activeCatalog.orderModes.map(([key, title, description, price]) => <label className={`choice-card ${orderMode === key ? 'selected' : ''}`} key={key}><input type="radio" name="order-mode" checked={orderMode === key} onChange={() => setOrderMode(key)} /><span><strong>{title}</strong><small>{description}</small></span><b>{price ? `+ ${money(price)} (${formatUsd(price)})` : '+ ৳০ ($0.00)'}</b></label>)}</div></div>}
               {activeCatalog.options.slice(0, 1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
-              <BuilderToggle active={extraChannels > 0} onClick={() => setExtraChannels((value) => value > 0 ? 0 : 1)} title="Additional Social Channel" description={category === 'digital' ? 'FB, IG বা Telegram-এর অতিরিক্ত channel' : 'FB বা IG-এর অতিরিক্ত channel'} price={extraChannelPriceUsd} suffix={extraChannels > 0 ? <span className="stepper"><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => Math.max(0, value - 1)); }}>−</button><b>{extraChannels}</b><button type="button" onClick={(event) => { event.stopPropagation(); setExtraChannels((value) => value + 1); }}>+</button></span> : null} />
+              <div className="builder-row"><span className="tick checked">✓</span><div><strong>Unlimited Social Channels</strong><small>Connect unlimited Facebook, Instagram, Telegram &amp; WhatsApp channels — billed only by monthly credit plans.</small></div><b>Included</b></div>
               {activeCatalog.options.slice(-1).map(([key, title, description, price]) => <BuilderToggle key={key} active={enabled[key]} onClick={() => toggleOption(key)} title={title} description={description} price={price} />)}
             </div>
             <div className="builder-section">
-              <h3>Automation Add-ons</h3>
+              <h3>Automation Add-ons (Credit-Based · 30 Days)</h3>
               <div className="builder-row">
                 <span className="tick">+</span>
                 <div>
                   <strong>Courier Automation</strong>
-                  <small>Auto-books confirmed physical orders on both E-commerce &amp; EdTech sites (digital &amp; courses excluded).</small>
+                  <small>500 booking credits / 30 days (1 credit per physical booking; digital &amp; courses excluded). Top up credits anytime in Service &amp; Billing.</small>
                 </div>
                 <b>{money(livePriceUsd('courier', 2.0))} <small>({formatUsd(livePriceUsd('courier', 2.0))}/mo)</small></b>
               </div>
@@ -632,7 +627,7 @@ export default function EmailLogin() {
                 <span className="tick">+</span>
                 <div>
                   <strong>Order &amp; Alert Notifications</strong>
-                  <small>WhatsApp / Telegram / Messenger / IG DM alerts. Free Email receipts stay active always.</small>
+                  <small>1,000 message credits / 30 days (1 credit per confirmation across Email, WhatsApp &amp; Telegram). Top up credits anytime in Service &amp; Billing.</small>
                 </div>
                 <b>{money(livePriceUsd('notifications', 2.0))} <small>({formatUsd(livePriceUsd('notifications', 2.0))}/mo)</small></b>
               </div>

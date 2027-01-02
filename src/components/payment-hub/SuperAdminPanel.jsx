@@ -3452,11 +3452,11 @@ export default function SuperAdminPanel() {
 const COMMON_SERVICE_IDS = new Set([
   'nocode_website',
   'social_bot_base',
-  'extra_channel',
   'social_capi',
   'site_capi',
   'extra_capi_events_100k',
   'notifications',
+  'extra_notify_credits_1k',
   'verified_reviews',
   'extra_ai_credits_3k',
   'site_payment',
@@ -3465,7 +3465,7 @@ const COMMON_SERVICE_IDS = new Set([
   'ai_ad_guard',
   'order_mode_payment_link',
 ]);
-const ECOMMERCE_SERVICE_IDS = new Set(['courier', 'order_mode_full_cod']);
+const ECOMMERCE_SERVICE_IDS = new Set(['courier', 'extra_courier_credits_500', 'order_mode_full_cod']);
 const EDTECH_SERVICE_IDS = new Set([
   'digital_social_base',
   'edtech_r2_storage_10gb',

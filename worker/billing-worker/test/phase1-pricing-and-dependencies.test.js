@@ -67,33 +67,32 @@ test('client EdTechMediaPricing & ServiceBillingTab leak zero cost/profit/CF str
     'ServiceBillingTab must render Site Section ABOVE Social Section',
   );
 
-  // Social CAPI must not show 100K event limit
-  const socialCapiBlock = billingUi.slice(billingUi.indexOf('social_capi: {'), billingUi.indexOf('extra_channel: {'));
-  assert.ok(!socialCapiBlock.includes('100,000') && !socialCapiBlock.includes('100K'));
-  assert.match(socialCapiBlock, /Requires active Social Bot Automation/);
-  assert.match(socialCapiBlock, /AI reply credits/);
+  // Social CAPI reflects unlimited channels + 100K event credits / 30 days
+  const socialCapiBlock = billingUi.slice(billingUi.indexOf('social_capi: {'), billingUi.indexOf('extra_ai_credits_3k: {'));
+  assert.match(socialCapiBlock, /Unlimited channels/);
+  assert.match(socialCapiBlock, /100,000 event credits/);
+  assert.match(socialCapiBlock, /Social Bot Automation/);
 });
 
-test('Extra Channel and Social CAPI enforce 403 base_plan_required and pause/resume preserves remaining days', async () => {
-  assert.equal(checkServiceRequirements(['extra_channel'], []).error, 'base_plan_required');
+test('Social CAPI enforces 403 base_plan_required while extra_channel is legacy/unlimited and never blocks', async () => {
   assert.equal(checkServiceRequirements(['social_capi'], []).error, 'base_plan_required');
-  assert.equal(checkServiceRequirements(['extra_channel'], ['social_bot_base']).ok, true);
-  assert.equal(checkServiceRequirements(['extra_channel'], ['digital_social_base']).ok, true);
-  assert.equal(checkServiceRequirements(['extra_channel', 'social_bot_base'], []).ok, true);
+  assert.equal(checkServiceRequirements(['social_capi'], ['social_bot_base']).ok, true);
+  assert.equal(checkServiceRequirements(['social_capi'], ['digital_social_base']).ok, true);
+  assert.equal(checkServiceRequirements(['social_capi', 'social_bot_base'], []).ok, true);
+  assert.equal(checkServiceRequirements(['extra_channel'], []).ok, true);
 
   const { env, serviceKv } = makeEnv();
   serviceKv.store.set('platform:pricing', JSON.stringify({
     currency: 'BDT',
     services: [
       { id: 'social_bot_base', name: 'Social Bot Base', price: 500, available: true },
-      { id: 'extra_channel', name: 'Extra Channel', price: 200, available: true },
-      { id: 'social_capi', name: 'Social CAPI', price: 0, available: true },
+      { id: 'social_capi', name: 'Social CAPI', price: 600, available: true },
     ],
   }));
   const blocked = await handleRequest(new Request(`${BASE}/api/invoices`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${authToken()}` },
-    body: JSON.stringify({ service_ids: ['extra_channel'] }),
+    body: JSON.stringify({ service_ids: ['social_capi'] }),
   }), env);
   assert.equal(blocked.status, 403);
   assert.equal((await blocked.json()).error, 'base_plan_required');
@@ -110,31 +109,13 @@ test('Extra Channel and Social CAPI enforce 403 base_plan_required and pause/res
     },
   };
 
-  // Base expiry pauses Extra Channel and preserves exact 12 remaining days
+  // Legacy extra_channel records remain readable without crashing when base plan expires.
   const expired = expireDueServices(initialState, now);
   assert.equal(expired.state.services.social_bot_base.status, 'off');
-  assert.equal(expired.state.services.extra_channel.status, 'paused');
-  assert.equal(expired.state.services.extra_channel.remaining_ms, 12 * dayMs);
+  assert.equal(expired.state.services.extra_channel.status, 'on');
 
   const rows = publicServiceList(expired.state, normalizePricing(null), now);
-  const extRow = rows.find((r) => r.service_id === 'extra_channel');
-  assert.equal(extRow.state, 'paused');
-  assert.equal(extRow.days_left, 12);
-
-  // Renewing Base Plan automatically resumes Extra Channel with the preserved 12 days
-  const later = now + 5 * dayMs;
-  const renewInvoice = buildPendingInvoice({
-    clientId: CLIENT_ID,
-    kind: 'services',
-    items: [{ service_id: 'social_bot_base', name: 'Social Bot Base', price: 500, days: 30 }],
-    amount: 500,
-    currency: 'BDT',
-    now: later,
-  });
-  const resumed = enablePurchasedServices(expired.state, renewInvoice, later);
-  assert.equal(resumed.state.services.extra_channel.status, 'on');
-  assert.equal(Date.parse(resumed.state.services.extra_channel.expires_at), later + 12 * dayMs);
-  assert.ok(resumed.enabled.some((e) => e.service_id === 'extra_channel' && e.resumed === true));
+  assert.equal(rows.find((r) => r.service_id === 'extra_channel'), undefined);
 });
 
 test('POST /api/invoices/exam-wallet-topup creates unpaid exam_wallet_topup invoice wired to settlement', async () => {

@@ -204,16 +204,14 @@ test('CAPI 30-day monthly plan and KV usage quota enforce 100K base + extra pack
     const socialCapi = list.find((s) => s.id === 'social_capi');
     const siteCapi = list.find((s) => s.id === 'site_capi');
     const extraCapi = list.find((s) => s.id === 'extra_capi_events_100k');
-    assert.ok(socialCapi && /requires active social bot automation/i.test(socialCapi.name));
-    assert.doesNotMatch(socialCapi.name, /100K|unlimited/i);
-    assert.ok(siteCapi && /100K events \/ 30 days/i.test(siteCapi.name));
+    assert.ok(socialCapi && /100K events \/ 30 days/i.test(socialCapi.name) && /unlimited channels/i.test(socialCapi.name));
+    assert.ok(siteCapi && /100K events \/ 30 days/i.test(siteCapi.name) && /unlimited channels/i.test(siteCapi.name));
     assert.ok(extraCapi && extraCapi.price === 300);
   }
 });
 
-// (e) Social agent 1 base channel limit enforced authoritatively from KV
-test('social agent blocks 2nd channel without active extra_channel entitlement in KV', async () => {
-  assert.equal(BASE_SOCIAL_CHANNELS, 1);
+// (e) Social agent allows unlimited connected channels without extra_channel gating
+test('social agent allows unlimited connected channels without extra_channel gating', async () => {
   const now = Date.UTC(2026, 11, 15);
   const oneChannel = {
     channels: {
@@ -222,49 +220,30 @@ test('social agent blocks 2nd channel without active extra_channel entitlement i
       telegram: { bot_token: '' },
     },
   };
-  const twoChannels = {
+  const threeChannels = {
     channels: {
       messenger: { page_id: '123', page_access_token: 'enc', meta_app_secret: 'enc' },
       instagram: { account_id: '456', page_access_token: 'enc', meta_app_secret: 'enc' },
-      telegram: { bot_token: '' },
+      telegram: { bot_token: 'enc', bot_username: 'shop_bot' },
     },
   };
 
   assert.equal(countConfiguredSocialChannels(oneChannel), 1);
-  assert.equal(countConfiguredSocialChannels(twoChannels), 2);
+  assert.equal(countConfiguredSocialChannels(threeChannels), 3);
 
   const kv = makeKv();
   const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: kv };
 
-  assert.equal(await readAllowedSocialChannels(env, 'cli-1', now), 1);
-  const blocked = await enforceSocialChannelLimit(env, 'cli-1', oneChannel, twoChannels, now);
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.error, 'extra_channel_required');
-  assert.match(blocked.upgrade_url, /addon=extra_channel/);
-
-  // Expired extra_channel must still block
-  await kv.put('client:cli-1:services', JSON.stringify({
-    services: {
-      extra_channel: { status: 'on', qty: 1, expires_at: new Date(now - 1000).toISOString() },
-    },
-  }));
-  const stillBlocked = await enforceSocialChannelLimit(env, 'cli-1', oneChannel, twoChannels, now);
-  assert.equal(stillBlocked.ok, false);
-
-  // Active unexpired extra_channel unlocks 2nd channel
-  await kv.put('client:cli-1:services', JSON.stringify({
-    services: {
-      extra_channel: { status: 'on', qty: 1, expires_at: new Date(now + 10 * 86400 * 1000).toISOString() },
-    },
-  }));
-  assert.equal(await readAllowedSocialChannels(env, 'cli-1', now), 2);
-  const allowed = await enforceSocialChannelLimit(env, 'cli-1', oneChannel, twoChannels, now);
+  assert.equal(await readAllowedSocialChannels(env, 'cli-1', now), null);
+  const allowed = await enforceSocialChannelLimit(env, 'cli-1', oneChannel, threeChannels, now);
   assert.equal(allowed.ok, true);
-  assert.equal(allowed.allowed_count, 2);
+  assert.equal(allowed.unlimited, true);
+  assert.equal(allowed.active_count, 3);
+  assert.equal(allowed.allowed_count, null);
 });
 
 // (f) Clean Profile Service Location and Social Channel copy
-test('profile location says Bangladesh Only (Dhaka & Chattogram) and social copy removes confusing free/ban-risk text', () => {
+test('profile location says Bangladesh Only (Dhaka & Chattogram) and social copy removes confusing free/ban-risk and extra_channel limit text', () => {
   const dashboard = fs.readFileSync(new URL('../../src/pages/Dashboard.jsx', import.meta.url), 'utf8');
   assert.match(dashboard, /Bangladesh Only/);
   assert.match(dashboard, /Dhaka &amp; Chattogram \(Bangladesh\)/);
@@ -282,8 +261,9 @@ test('profile location says Bangladesh Only (Dhaka & Chattogram) and social copy
   assert.doesNotMatch(socialUi, /Ban Risk/i);
   assert.doesNotMatch(socialUi, /ban বা logout/i);
   assert.doesNotMatch(socialUi, /badge:\s*'FREE'/);
-  assert.match(socialUi, /extra_channel_required/);
-  assert.match(socialUi, /Add Extra Channel \(৳200\)/);
+  assert.doesNotMatch(socialUi, /extra_channel_required/);
+  assert.doesNotMatch(socialUi, /Add Extra Channel \(৳200\)/);
+  assert.match(socialUi, /Unlimited/);
 });
 
 test('Rizon Address editor is always editable in SuperAdmin, renders with Copy Address, and Bangla QR has NO address box', () => {
@@ -322,10 +302,10 @@ test('SuperAdmin Pricing & PDF export group ALL 24 canonical services across Com
   assert.match(adminSrc, /USD \(\$\)/);
 
   const validCategories = new Set(['common', 'ecommerce', 'edtech']);
-  assert.equal(PLATFORM_SERVICES.length, 24);
-  assert.equal(DEFAULT_SERVICES.length, 24);
-  assert.equal(UNIFIED_PLATFORM_SERVICES.length, 24);
-  assert.equal(seed.services.length, 24);
+  assert.equal(PLATFORM_SERVICES.length, 26);
+  assert.equal(DEFAULT_SERVICES.length, 26);
+  assert.equal(UNIFIED_PLATFORM_SERVICES.length, 26);
+  assert.equal(seed.services.length, 26);
 
   for (const svc of PLATFORM_SERVICES) {
     assert.ok(validCategories.has(svc.category), `Invalid category for ${svc.id}: ${svc.category}`);

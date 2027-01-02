@@ -54,8 +54,9 @@ const SERVICE_ICONS = {
   order_mode_full_cod: ShieldCheck,
   order_mode_payment_link: CreditCard,
   social_capi: TrendingUp,
-  extra_channel: Layers,
   extra_ai_credits_3k: Zap,
+  extra_notify_credits_1k: Zap,
+  extra_courier_credits_500: Layers,
   ai_ad_guard: ShieldCheck,
   site_payment: CreditCard,
   nocode_website: LayoutTemplate,
@@ -71,25 +72,25 @@ const CATEGORY_ADDONS = {
   ecommerce: {
     baseId: 'social_bot_base',
     orderModeIds: ['order_mode_full_cod', 'order_mode_payment_link'],
-    socialAddonIds: ['courier', 'notifications', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    socialAddonIds: ['courier', 'extra_courier_credits_500', 'notifications', 'extra_notify_credits_1k', 'social_capi', 'extra_ai_credits_3k', 'ai_ad_guard'],
     siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
   digital: {
     baseId: 'digital_social_base',
     orderModeIds: [],
-    socialAddonIds: ['order_mode_payment_link', 'courier', 'notifications', 'social_capi', 'extra_channel', 'extra_ai_credits_3k', 'ai_ad_guard'],
+    socialAddonIds: ['order_mode_payment_link', 'courier', 'extra_courier_credits_500', 'notifications', 'extra_notify_credits_1k', 'social_capi', 'extra_ai_credits_3k', 'ai_ad_guard'],
     siteAddonIds: ['nocode_website', 'site_payment', 'web_ai_agent_widget', 'cname_edge_cache', 'site_capi', 'extra_capi_events_100k'],
   },
 };
 
 const SERVICE_COPY = {
   social_bot_base: {
-    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ AI reply credits ও smart product catalog',
-    en: '1 base channel included (add extra channels as add-ons), 3,000 AI reply credits, and a smart product catalog',
+    bn: 'Unlimited channels, ৩,০০০ AI reply credits / 30 days ও smart product catalog',
+    en: 'Unlimited connected channels, 3,000 AI reply credits per 30-day cycle, and smart product catalog',
   },
   digital_social_base: {
-    bn: '১টি base channel (অতিরিক্ত চ্যানেল অ্যাড-অন হিসেবে), ৩,০০০ credits, catalog এবং Telegram automation (one-time invite links), PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
-    en: '1 base channel included (add extra channels as add-ons), 3,000 credits, catalog, plus Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links (included free with Payment Link)',
+    bn: 'Unlimited channels, ৩,০০০ AI reply credits / 30 days, catalog এবং Telegram automation (one-time invite links), PDF files, Google Drive links ও digital download links (Payment Link-এর সাথে ফ্রি)',
+    en: 'Unlimited connected channels, 3,000 AI reply credits per 30-day cycle, catalog, plus Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links (included free with Payment Link)',
   },
   order_mode_full_cod: {
     bn: 'শুধু নাম-ঠিকানা নিয়ে multi-variant cart ও Full COD order নেওয়া',
@@ -100,16 +101,20 @@ const SERVICE_COPY = {
     en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support. Custom Website API Calls Supported — Turn on Payment Link to connect your own custom website via API calls; your brand API key saves securely and enables checkout & order integration.',
   },
   social_capi: {
-    bn: 'সক্রিয় Social Bot Automation আবশ্যক · আপনার active AI reply credits-এর সাথেই অন্তর্ভুক্ত',
-    en: 'Requires active Social Bot Automation · Included with your active AI reply credits',
-  },
-  extra_channel: {
-    bn: 'FB বা IG-এর অতিরিক্ত channel',
-    en: 'Additional FB or IG channel',
+    bn: 'Unlimited channels · 100,000 event credits / 30 days (সক্রিয় Social Bot Automation আবশ্যক)',
+    en: 'Unlimited channels · 100,000 event credits per 30-day cycle (requires active Social Bot Automation)',
   },
   extra_ai_credits_3k: {
-    bn: 'প্রতি pack-এ অতিরিক্ত ৩,০০০ AI reply credits',
-    en: '3,000 extra AI reply credits per pack',
+    bn: 'Top-up pack: অতিরিক্ত ৩,০০০ AI reply credits',
+    en: 'Top-up pack: +3,000 AI reply credits',
+  },
+  extra_notify_credits_1k: {
+    bn: 'Top-up pack: অতিরিক্ত ১,০০০ notification credits (Email / WhatsApp / Telegram)',
+    en: 'Top-up pack: +1,000 notification credits (Email / WhatsApp / Telegram)',
+  },
+  extra_courier_credits_500: {
+    bn: 'Top-up pack: অতিরিক্ত ৫০০ physical courier booking credits',
+    en: 'Top-up pack: +500 physical courier booking credits',
   },
   ai_ad_guard: {
     bn: '৬-ঘণ্টা অন্তর ads audit ও তাৎক্ষণিক সতর্কবার্তা',
@@ -124,28 +129,28 @@ const SERVICE_COPY = {
     en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support',
   },
   web_ai_agent_widget: {
-    bn: 'No-Code সাইট ও Custom Website-এ embeddable AI chat widget',
-    en: 'Embeddable AI chat widget for No-Code and custom websites',
+    bn: 'Unlimited channels · No-Code সাইট ও Custom Website-এ embeddable AI chat widget (AI reply credits অনুযায়ী)',
+    en: 'Unlimited channels · Embeddable AI chat widget for No-Code and custom websites (billed by AI reply credits)',
   },
   cname_edge_cache: {
     bn: 'Custom domain caching ও দ্রুত page load',
     en: 'Custom domain caching and faster page loads',
   },
   site_capi: {
-    bn: '100,000 events / 30 days — website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
-    en: '100,000 events / 30 days — website purchase server-side tracking (requires CNAME Edge Cache)',
+    bn: 'Unlimited channels · 100,000 event credits / 30 days — website purchase server-side tracking (CNAME Edge Cache আবশ্যক)',
+    en: 'Unlimited channels · 100,000 event credits per 30-day cycle — website purchase server-side tracking (requires CNAME Edge Cache)',
   },
   extra_capi_events_100k: {
-    bn: 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events / 30 days',
-    en: '+100,000 extra CAPI events per 30 days',
+    bn: 'Top-up pack: মাসিক CAPI কোটায় অতিরিক্ত 100,000 event credits',
+    en: 'Top-up pack: +100,000 extra CAPI event credits per 30-day cycle',
   },
   courier: {
-    bn: 'মাসিক অটো-বুকিং (E-commerce ও EdTech উভয়ের physical অর্ডারের জন্য; digital/course কখনোই যায় না)',
-    en: 'Monthly courier auto-booking for physical orders on both E-commerce & EdTech sites (digital & courses excluded)',
+    bn: '৫০০ booking credits / 30 days — প্রতি physical অর্ডার বুকিংয়ে ১ credit কাটে (courses ও digital বাদ)',
+    en: '500 booking credits per 30-day cycle (1 credit per physical courier booking; courses & digital items excluded)',
   },
   notifications: {
-    bn: 'WhatsApp / Telegram / Messenger / IG DM অ্যালার্ট (মেয়াদ শেষ হলেও ফ্রি Email রিসিট চালু থাকে)',
-    en: 'Automated WhatsApp / Telegram / Messenger / IG DM order alerts (free Email receipts stay active)',
+    bn: '১,০০০ message credits / 30 days — Email / WhatsApp / Telegram প্রতি কনফার্মেশনে ১ credit কাটে (মেয়াদ শেষ হলে কোনো মেসেজ/ইমেইল যায় না)',
+    en: '1,000 message credits per 30-day cycle (1 credit per confirmation across Email, WhatsApp & Telegram; unused monthly credits expire after 30 days)',
   },
 };
 
@@ -158,10 +163,6 @@ const CATEGORY_SERVICE_COPY = {
     site_payment: {
       bn: 'Payment Link বা custom-website API checkout, Personal MFS ও local gateway flow, clickable PDF invoice ও /report support. Custom Website API Calls Supported.',
       en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support. Custom Website API Calls Supported.',
-    },
-    extra_channel: {
-      bn: 'FB বা IG-এর অতিরিক্ত channel',
-      en: 'Additional FB or IG channel',
     },
     ai_ad_guard: {
       bn: '৬-ঘণ্টা অন্তর ads audit ও তাৎক্ষণিক সতর্কবার্তা',
@@ -176,10 +177,6 @@ const CATEGORY_SERVICE_COPY = {
     site_payment: {
       bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি। Custom Website API Calls Supported.',
       en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free. Custom Website API Calls Supported.',
-    },
-    extra_channel: {
-      bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
-      en: 'Additional FB, IG, or Telegram channel',
     },
     ai_ad_guard: {
       bn: '৬-ঘণ্টা অন্তর ads audit ও Telegram সতর্কবার্তা',
@@ -870,7 +867,7 @@ export default function ServiceBillingTab({
                       : isWarn
                         ? `${svc.days_left}d left`
                         : `Active · ${svc.days_left}d`;
-                  const needsBaseRenew = (svc.service_id === 'extra_channel' || svc.service_id === 'social_capi') && !hasActiveBasePlan;
+                  const needsBaseRenew = svc.service_id === 'social_capi' && !hasActiveBasePlan;
                   return (
                     <div
                       key={svc.service_id}

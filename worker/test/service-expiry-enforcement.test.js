@@ -164,16 +164,17 @@ test('social_capi and extra_capi_events_100k block access immediately when expir
   assert.equal(missingExpiry.expired, true);
 });
 
-test('extra_channel strictly rejects past and missing expires_at while allowing future expires_at', async () => {
+test('channels are unlimited and legacy extra_channel KV entries never block connections', async () => {
   const now = Date.UTC(2026, 11, 15);
   const past = new Date(now - 5000).toISOString();
   const future = new Date(now + 10 * 86400 * 1000).toISOString();
 
   const one = { channels: { messenger: { page_id: '123', page_access_token: 'enc', meta_app_secret: 'enc' } } };
-  const two = {
+  const three = {
     channels: {
       messenger: { page_id: '123', page_access_token: 'enc', meta_app_secret: 'enc' },
       instagram: { account_id: '456', page_access_token: 'enc', meta_app_secret: 'enc' },
+      telegram: { bot_token: 'enc', bot_username: 'shop_bot' },
     },
   };
 
@@ -181,19 +182,17 @@ test('extra_channel strictly rejects past and missing expires_at while allowing 
     { status: 'on', expires_at: past },
     { status: 'on', expires_at: '' },
     { status: 'on' },
+    { status: 'on', expires_at: future },
   ]) {
     const kv = makeKv({ 'client:c2:services': JSON.stringify({ services: { extra_channel: entry } }) });
     const env = { SOCIAL_AGENT_WEBSITE_SERVICE_KV: kv };
-    assert.equal(await readAllowedSocialChannels(env, 'c2', now), 1);
-    const res = await enforceSocialChannelLimit(env, 'c2', one, two, now);
-    assert.equal(res.ok, false);
-    assert.equal(res.error, 'extra_channel_required');
+    assert.equal(await readAllowedSocialChannels(env, 'c2', now), null);
+    const res = await enforceSocialChannelLimit(env, 'c2', one, three, now);
+    assert.equal(res.ok, true);
+    assert.equal(res.unlimited, true);
+    assert.equal(res.active_count, 3);
+    assert.equal(res.allowed_count, null);
   }
-
-  const activeKv = makeKv({
-    'client:c2:services': JSON.stringify({ services: { extra_channel: { status: 'on', expires_at: future } } }),
-  });
-  assert.equal(await readAllowedSocialChannels({ SOCIAL_AGENT_WEBSITE_SERVICE_KV: activeKv }, 'c2', now), 2);
 });
 
 test('edtech_r2_storage_* accepts billing-worker status on, enforces expires_at, and survives Admin pricing edits', () => {

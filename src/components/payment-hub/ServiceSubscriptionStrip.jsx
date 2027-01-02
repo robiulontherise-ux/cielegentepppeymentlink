@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, CreditCard, Loader2, ShieldCheck, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, ShieldCheck, XCircle } from 'lucide-react';
 import {
-  billingUrl,
-  createServiceInvoice,
   fetchBillingPricing,
   fetchBillingServices,
 } from '../my-section/billingClient';
 import { formatBdt, formatUsd, roundPlainBdt, bdtToUsd } from '../../lib/pricingCatalog.js';
-import { showToast } from './uiBridge';
 
 function formatExpiry(iso) {
   if (!iso) return '—';
@@ -66,14 +63,13 @@ export default function ServiceSubscriptionStrip({
   title,
   brandCode = '',
   inactiveNote = '',
+  creditBalance = null,
   className = '',
 }) {
   const [loading, setLoading] = useState(true);
-  const [paying, setPaying] = useState(false);
   const [serviceEntry, setServiceEntry] = useState(null);
   const [pricingEntry, setPricingEntry] = useState(null);
   const [brandGrant, setBrandGrant] = useState(null);
-  const [payNotice, setPayNotice] = useState(null);
 
   const loadState = useCallback(async () => {
     setLoading(true);
@@ -118,49 +114,8 @@ export default function ServiceSubscriptionStrip({
   const effectiveUsd = isFreeGrant ? 0 : Number((baseUsd * (1 - discountPct / 100)).toFixed(2));
   const expiresAt = serviceEntry?.expires_at || '';
   const daysLeft = serviceEntry?.days_left;
-
-  async function handlePayMonthly() {
-    if (isGlobalDisabled) {
-      showToast('This service is currently paused globally.', 'error');
-      return;
-    }
-    setPaying(true);
-    setPayNotice(null);
-    try {
-      const result = await createServiceInvoice([serviceId], '', { brand_code: brandCode || undefined });
-      if (!result?.ok) {
-        const msg = result?.data?.error === 'service_disabled'
-          ? 'This service is currently paused globally and cannot be purchased right now.'
-          : (result?.data?.message || result?.data?.error || 'Could not create the monthly invoice.');
-        setPayNotice({ type: 'error', text: msg });
-        showToast(msg, 'error');
-        return;
-      }
-      const invoice = result.data?.invoice || {};
-      const payPath = result.data?.pay_url || invoice.pay_url || '';
-      if (Number(invoice.amount ?? 1) === 0 || String(invoice.status || '').toLowerCase() === 'paid') {
-        setPayNotice({ type: 'success', text: `${title} activated with your grant.` });
-        showToast(`${title} activated!`, 'success');
-        await loadState();
-        return;
-      }
-      if (payPath) {
-        const target = billingUrl(payPath);
-        setPayNotice({
-          type: 'link',
-          text: `Invoice ${invoice.invoice_no || ''} created — complete payment to activate.`,
-          url: target,
-        });
-        showToast(`Invoice created for ${title}.`, 'success');
-      }
-    } catch (error) {
-      const msg = error?.message || 'Could not start monthly payment.';
-      setPayNotice({ type: 'error', text: msg });
-      showToast(msg, 'error');
-    } finally {
-      setPaying(false);
-    }
-  }
+  const includedCredits = Number(pricingEntry?.included_credits ?? serviceEntry?.included_credits ?? 0);
+  const billingHref = `/dashboard?section=my&tab=billing&service=${encodeURIComponent(serviceId || '')}`;
 
   return (
     <div className={`rounded-2xl border p-4 ${meta.panel} ${className}`}>
@@ -177,6 +132,15 @@ export default function ServiceSubscriptionStrip({
                 {discountPct}% Brand Discount
               </span>
             )}
+            {typeof creditBalance === 'number' && Number.isFinite(creditBalance) && (
+              <span className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                creditBalance > 0
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              }`}>
+                Credits: {creditBalance.toLocaleString('en-US')}
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-300">
             {isGlobalDisabled
@@ -185,10 +149,11 @@ export default function ServiceSubscriptionStrip({
                 ? 'Active via Free Grant (৳0 / lifetime).'
                 : (
                   <>
-                    Monthly price:{' '}
+                    Monthly plan:{' '}
                     <strong className="text-white">
                       {effectiveBdt <= 0 ? 'FREE' : `${formatBdt(effectiveBdt)} (${formatUsd(effectiveUsd)})`}
                     </strong>
+                    {includedCredits > 0 ? ` · ${includedCredits.toLocaleString('en-US')} credits / 30 days` : ''}
                     {' · '}
                     Expires: <strong className="text-white">{formatExpiry(expiresAt)}</strong>
                     {typeof daysLeft === 'number' && daysLeft > 0 ? ` (${daysLeft} day${daysLeft === 1 ? '' : 's'} left)` : ''}
@@ -199,35 +164,14 @@ export default function ServiceSubscriptionStrip({
             <p className="text-[11px] text-amber-200/90">{inactiveNote}</p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => void handlePayMonthly()}
-          disabled={paying || loading || isGlobalDisabled}
-          className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+        <a
+          href={billingHref}
+          className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/20"
         >
-          {paying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CreditCard className="h-3.5 w-3.5" />}
-          {isFreeGrant ? 'Grant Active' : (paying ? 'Preparing…' : 'Pay Monthly / Renew Now')}
-        </button>
+          Manage in Service &amp; Billing
+          <ArrowRight className="h-3.5 w-3.5" />
+        </a>
       </div>
-      {payNotice && (
-        <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
-          payNotice.type === 'error'
-            ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-            : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
-        }`}>
-          <span>{payNotice.text}</span>
-          {payNotice.url && (
-            <a
-              href={payNotice.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-md bg-emerald-600 px-3 py-1 font-bold text-white hover:bg-emerald-500"
-            >
-              Open Payment Page
-            </a>
-          )}
-        </div>
-      )}
     </div>
   );
 }
