@@ -44,8 +44,8 @@ export const SERVICE_IDS = Object.freeze([
 ]);
 
 export const DEFAULT_LIVE_CLASS_RATE = Object.freeze({
-  usd_per_participant_min: 0.004,
-  bdt_per_participant_min: 0.5,
+  usd_per_participant_min: 0.0022,
+  bdt_per_participant_min: 0.275,
   max_viewers: 5000,
   max_speakers: 20,
 });

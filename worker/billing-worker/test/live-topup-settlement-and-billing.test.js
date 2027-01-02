@@ -19,15 +19,15 @@ import {
 const readText = (relPath) => fs.readFileSync(new URL(relPath, import.meta.url), 'utf8');
 
 test('Live Class top-up packs and custom minutes compute strictly from canonical rate (no stale $4/$15 packs)', async () => {
-  // Default packs match $0.0040/min and ৳0.50/min exactly.
+  // Default packs match $0.0022/min and ৳0.275/min exactly.
   assert.equal(DEFAULT_TOPUP_PACKAGES.live.length, 3);
   for (const pack of DEFAULT_TOPUP_PACKAGES.live) {
-    assert.equal(pack.price, Math.round(pack.minutes * 0.004 * 100) / 100);
-    assert.equal(pack.price_bdt, Math.round(pack.minutes * 0.5 * 100) / 100);
+    assert.equal(pack.price, Math.round(pack.minutes * 0.0022 * 100) / 100);
+    assert.equal(pack.price_bdt, Math.round(pack.minutes * 0.275 * 100) / 100);
   }
   assert.equal(DEFAULT_TOPUP_PACKAGES.live[0].id, 'live-600');
-  assert.equal(DEFAULT_TOPUP_PACKAGES.live[0].price, 2.4);
-  assert.equal(DEFAULT_TOPUP_PACKAGES.live[0].price_bdt, 300);
+  assert.equal(DEFAULT_TOPUP_PACKAGES.live[0].price, 1.32);
+  assert.equal(DEFAULT_TOPUP_PACKAGES.live[0].price_bdt, 165);
 
   // Even a custom SuperAdmin live_class_rate updates pack pricing authoritatively.
   const customRate = { usd_per_participant_min: 0.006, bdt_per_participant_min: 0.75 };

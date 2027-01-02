@@ -14,6 +14,7 @@
 //   - Escapes all dynamic text; never hardcodes Rizon/RedotPay destination addresses.
 
 import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
+import { resolveInvoiceAmounts } from './pricing-core.js';
 
 function esc(value) {
   return String(value === null || value === undefined ? '' : value)
@@ -28,6 +29,14 @@ function money(currency, amount) {
   const value = Number(amount);
   const text = Number.isFinite(value) ? value.toFixed(2).replace(/\.00$/, '') : '0';
   return `${esc(currency || 'BDT')} ${esc(text)}`.trim();
+}
+
+function formatDualMoney({ amount_bdt, amount_usd }) {
+  const bdt = Number.isFinite(Number(amount_bdt)) ? Number(amount_bdt) : 0;
+  const usd = Number.isFinite(Number(amount_usd)) ? Number(amount_usd) : 0;
+  const bdtText = '৳' + bdt.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+  const usdText = '$' + usd.toFixed(2);
+  return `${bdtText} / ${usdText}`;
 }
 
 function isInvoiceConfirmedPaid(invoice) {
@@ -294,6 +303,9 @@ export function invoicePage({
   const couponDiscount = coupon ? Number(coupon.discount_amount || 0) : 0;
   const freeGrant = invoice?.meta?.free_grant?.active === true;
   const isFree = !(Number(invoice?.amount) > 0);
+  const dual = resolveInvoiceAmounts(invoice);
+  const bdtPayableText = `৳${dual.amount_bdt.toFixed(2).replace(/\.00$/, '')}`;
+  const usdPayableText = `$${dual.amount_usd.toFixed(2)}`;
 
   const data = {
     invoice_no: invoice.invoice_no,
@@ -302,6 +314,8 @@ export function invoicePage({
     kind: invoice.kind || 'services',
     currency: invoice.currency || 'BDT',
     amount: invoice.amount,
+    amount_bdt: dual.amount_bdt,
+    amount_usd: dual.amount_usd,
     sig,
     ts,
     product_name: invoice.kind === 'edtech_topup'
@@ -374,18 +388,18 @@ export function invoicePage({
   const methodCards = [
     showRizon ? `<button type="button" class="method-card" data-method="rizon" aria-pressed="false">
       <span class="method-name">Rizon</span>
-      <span class="method-sub">Pay via QR or wallet address with unique amount</span>
-      <span class="method-tag">10-min auto verify</span>
+      <span class="method-sub">Pay in USD · ${esc(usdPayableText)} (+ unique .0001–.0099)</span>
+      <span class="method-tag">USD · 10-min auto verify</span>
     </button>` : '',
     showRedot ? `<button type="button" class="method-card" data-method="redotpay" aria-pressed="false">
       <span class="method-name">RedotPay</span>
-      <span class="method-sub">Scan or download QR with unique amount</span>
-      <span class="method-tag">10-min auto verify</span>
+      <span class="method-sub">Pay in USD · ${esc(usdPayableText)} (+ unique .0001–.0099)</span>
+      <span class="method-tag">USD · 10-min auto verify</span>
     </button>` : '',
     showNagad ? `<button type="button" class="method-card" data-method="nagad" aria-pressed="false">
       <span class="method-name">Bangla QR (Nagad Business)</span>
-      <span class="method-sub">Lock sender number, scan or upload QR in Nagad</span>
-      <span class="method-tag">10-min live session</span>
+      <span class="method-sub">Pay in BDT · ${esc(bdtPayableText)}</span>
+      <span class="method-tag">BDT · 10-min live session</span>
     </button>` : '',
   ].filter(Boolean).join('');
 
@@ -395,8 +409,8 @@ export function invoicePage({
          <div class="method-grid">${methodCards}</div>
 
          <div id="panelRizon" class="panel" hidden>
-           <h2>Pay with Rizon</h2>
-           <p>Start a 10-minute live session to receive your exact unique amount. Payment auto-verifies via Rizon payment email.</p>
+           <h2>Pay with Rizon (USD)</h2>
+           <p>Pay in <strong>USD (${esc(usdPayableText)})</strong>. Start a 10-minute live session to receive your exact unique micro-decimal amount (.0001–.0099) for instant auto-verification.</p>
            <div class="actions" style="margin-top:.7rem">
              <button id="rizonStart" class="accent" type="button">Start 10-Minute Live Session</button>
            </div>
@@ -417,8 +431,8 @@ export function invoicePage({
          </div>
 
          <div id="panelRedot" class="panel" hidden>
-           <h2>Pay with RedotPay</h2>
-           <p>Start a 10-minute live session to receive your exact unique amount. Payment auto-verifies via RedotPay payment email.</p>
+           <h2>Pay with RedotPay (USD)</h2>
+           <p>Pay in <strong>USD (${esc(usdPayableText)})</strong>. Start a 10-minute live session to receive your exact unique micro-decimal amount (.0001–.0099) for instant auto-verification.</p>
            <div class="actions" style="margin-top:.7rem">
              <button id="redotStart" class="accent" type="button">Start 10-Minute Live Session</button>
            </div>
@@ -435,9 +449,9 @@ export function invoicePage({
          </div>
 
          <div id="panelNagad" class="panel" hidden>
-           <h2>Pay with Bangla QR (Nagad Business)</h2>
+           <h2>Pay with Bangla QR (Nagad Business · BDT)</h2>
            <div id="nagadStep1">
-             <p>Step 1: Enter the mobile number you will send money from to lock your 10-minute live session.</p>
+             <p>Pay in <strong>BDT (${esc(bdtPayableText)})</strong>. Step 1: Enter the mobile number you will send money from to lock your 10-minute live session.</p>
              <div class="field inline">
                <input id="nagadPhone" type="tel" inputmode="numeric" placeholder="01XXXXXXXXX" maxlength="14" autocomplete="tel" />
                <button id="nagadStart" class="primary" type="button">Start 10-Minute Live Session</button>
@@ -497,7 +511,8 @@ export function invoicePage({
       <div class="amount-card">
         <div>
           <div class="amount-label">${confirmedPaid ? 'Amount Paid' : 'Amount Due'}</div>
-          <div class="amount-value">${money(invoice.currency, invoice.amount)}</div>
+          <div class="amount-value">${esc(formatDualMoney(dual))}</div>
+          <div class="hint" style="margin-top:.2rem">BDT for Bangla QR (Nagad) &middot; USD for Rizon &amp; RedotPay (1 USD = ৳125)</div>
         </div>
         <div style="text-align:right">
           <div class="amount-label">Verification</div>
@@ -509,7 +524,7 @@ export function invoicePage({
 
       <div class="summary">
         ${itemRows}${couponRow}${freeGrantRow}
-        <div class="summary-row total"><span>Total ${confirmedPaid ? 'Paid' : 'Due'}</span><strong>${money(invoice.currency, invoice.amount)}</strong></div>
+        <div class="summary-row total"><span>Total ${confirmedPaid ? 'Paid' : 'Due'}</span><strong>${esc(formatDualMoney(dual))}</strong></div>
       </div>
 
       ${paidViewHtml}
@@ -796,7 +811,8 @@ export function invoicePage({
               var s = json.session;
               setStatusPill('verifying', 'VERIFYING');
               document.getElementById('rizonSession').hidden = false;
-              document.getElementById('rizonAmount').textContent = s.currency + ' ' + Number(s.amount).toFixed(2);
+              var rizonExact = s.display_amount || s.amount_str || s.copy_amount || String(s.amount);
+              document.getElementById('rizonAmount').textContent = (s.currency || 'USD') + ' ' + rizonExact;
               document.getElementById('rizonNote').textContent = s.note || '';
               var qr = document.getElementById('rizonQr');
               if (qr && json.qr_image_url) { qr.src = json.qr_image_url; qr.hidden = false; }
@@ -835,7 +851,8 @@ export function invoicePage({
               var s = json.session;
               setStatusPill('verifying', 'VERIFYING');
               document.getElementById('redotSession').hidden = false;
-              document.getElementById('redotAmount').textContent = s.currency + ' ' + Number(s.amount).toFixed(2);
+              var redotExact = s.display_amount || s.amount_str || s.copy_amount || String(s.amount);
+              document.getElementById('redotAmount').textContent = (s.currency || 'USD') + ' ' + redotExact;
               document.getElementById('redotNote').textContent = s.note || '';
               var qr = document.getElementById('redotQr');
               if (qr && json.qr_image_url) { qr.src = json.qr_image_url; qr.hidden = false; }
@@ -872,7 +889,8 @@ export function invoicePage({
               if (backup) backup.hidden = true;
               var qr = document.getElementById('nagadQr');
               if (qr && json.qr_image_url) { qr.src = json.qr_image_url; qr.hidden = false; }
-              document.getElementById('nagadAmount').textContent = s.currency + ' ' + Number(s.amount).toFixed(2);
+              var nagadExact = s.display_amount || s.amount_str || Number(s.amount).toFixed(2);
+              document.getElementById('nagadAmount').textContent = 'BDT ' + nagadExact;
               document.getElementById('nagadCopyAmount').onclick = function () { copyText(s.copy_amount, this); };
               document.getElementById('nagadDownload').onclick = function () { downloadQrBlob('nagadQr', 'bangla-qr-nagad.png'); };
               startCountdown('nagad', document.getElementById('nagadTimer'), s.expires_at, function () {

@@ -510,7 +510,8 @@ export default function ServiceBillingTab({
       );
       setBillingView('invoices');
       await loadBilling();
-      window.open(payUrl, '_blank', 'noopener,noreferrer');
+      const opened = window.open(payUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) window.location.assign(payUrl);
     } catch (error) {
       showToast(error?.message || 'Unable to create the invoice.', 'error');
     } finally {
@@ -547,7 +548,8 @@ export default function ServiceBillingTab({
       showToast('Live Class top-up invoice created. Opening payment page…', 'success');
       setBillingView('invoices');
       await loadBilling();
-      window.open(payUrl, '_blank', 'noopener,noreferrer');
+      const opened = window.open(payUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) window.location.assign(payUrl);
     } catch (error) {
       showToast(error?.message || 'Unable to create Live Class top-up invoice.', 'error');
     } finally {
@@ -575,7 +577,8 @@ export default function ServiceBillingTab({
       showToast('Exam Credits top-up invoice created. Opening payment page…', 'success');
       setBillingView('invoices');
       await loadBilling();
-      window.open(payUrl, '_blank', 'noopener,noreferrer');
+      const opened = window.open(payUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) window.location.assign(payUrl);
     } catch (error) {
       showToast(error?.message || 'Unable to create Exam Credits top-up invoice.', 'error');
     } finally {
@@ -841,7 +844,8 @@ export default function ServiceBillingTab({
                   <p className="mt-0.5 text-xs text-slate-400">
                     Choose <strong className="text-slate-200">F &amp; E-Commerce</strong> or{' '}
                     <strong className="text-slate-200">Digital &amp; Course (EdTech)</strong> below and click{' '}
-                    <strong className="text-sky-300">Request this plan</strong> to activate.
+                    <strong className="text-sky-300">Request this plan</strong> to activate. Recorded Video Storage,
+                    Live Class credits, and Exam Credits can also be activated standalone anytime.
                   </p>
                 </div>
               </div>
@@ -1367,7 +1371,7 @@ export default function ServiceBillingTab({
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-400">
-                      {new Date(invoice.created_at).toLocaleString()} · {formatDualPrice(invoice.amount, invoice.currency)}
+                      {new Date(invoice.created_at).toLocaleString()} · {formatDualPrice(invoice.amount, invoice.currency, invoice.amount_usd, invoice.amount_bdt)}
                       {invoice.kind === 'edtech_topup' ? ' · EdTech top-up' : ''}
                     </p>
                     {Array.isArray(invoice.items) && invoice.items.length > 0 && (

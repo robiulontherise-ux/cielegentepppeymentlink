@@ -34,6 +34,7 @@ import {
   normalizeTopupPackages,
   publicServiceList,
   removeRevokedServicesFromKvs,
+  resolveInvoiceAmounts,
   roundMoney,
   signBillingLink,
   signPricing,
@@ -49,6 +50,7 @@ import {
   isAllowedEmailSender,
   matchEmailToSession,
   matchSmsToSession,
+  microOffsetCandidates,
   normalizePaymentMethod,
   normalizeTrxId,
   parseEmailAuthResults,
@@ -478,8 +480,11 @@ async function handleListInvoices(request, env) {
       }, env.HMAC_SECRET);
       payUrl = `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`;
     }
+    const dual = resolveInvoiceAmounts(invoice);
     return {
       ...invoice,
+      amount_bdt: dual.amount_bdt,
+      amount_usd: dual.amount_usd,
       cancel_deadline: invoice.cancel_deadline || invoice.expires_at || '',
       can_cancel: canCancel,
       pay_url: payUrl,
@@ -599,11 +604,25 @@ async function handleCreateInvoice(request, env) {
     meta.coupon = coupon;
   }
 
+  const ratio = totals.total > 0 ? (amount / totals.total) : 0;
+  const amountBdt = amount === 0
+    ? 0
+    : (amount === totals.total
+      ? totals.total_bdt
+      : (totals.currency === 'BDT' ? roundMoney(amount) : roundMoney(totals.total_bdt * ratio)));
+  const amountUsd = amount === 0
+    ? 0
+    : (amount === totals.total
+      ? totals.total_usd
+      : (totals.currency === 'USD' ? roundMoney(amount) : roundMoney(totals.total_usd * ratio)));
+
   const invoice = buildPendingInvoice({
     clientId: session.clientId,
     kind: 'services',
     items: totals.items,
     amount,
+    amountBdt,
+    amountUsd,
     currency: totals.currency,
     meta,
   });
@@ -620,6 +639,8 @@ async function handleCreateInvoice(request, env) {
   return jsonResponse({
     ok: true,
     invoice: created.invoice,
+    amount_bdt: invoice.amount_bdt,
+    amount_usd: invoice.amount_usd,
     coupon,
     pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
     cancel_url: `/api/invoices/${encodeURIComponent(invoice.invoice_no)}/cancel?sig=${sig}&ts=${ts}`,
@@ -647,6 +668,7 @@ async function rememberInvoice(env, invoice) {
     : [];
   // Safe, non-secret snapshot (NO tokens, secrets, TrxIDs, sender numbers, or PINs)
   // retained for 90 days so SuperAdmin MoM subscription analytics always has both months.
+  const dual = resolveInvoiceAmounts(invoice);
   await kv.put(invoiceIndexKey(invoice.invoice_no), JSON.stringify({
     invoice_no: invoice.invoice_no,
     client_id: invoice.client_id,
@@ -655,6 +677,8 @@ async function rememberInvoice(env, invoice) {
     status: invoice.status || 'pending',
     currency: String(invoice.currency || 'BDT').toUpperCase(),
     amount: roundMoney(invoice.amount),
+    amount_bdt: dual.amount_bdt,
+    amount_usd: dual.amount_usd,
     gross_amount: grossAmount,
     discount_pct: Number(couponObj?.discount_pct ?? (grantObj ? (grantObj.discount_pct ?? 100) : 0)) || 0,
     coupon_code: couponObj?.code ? String(couponObj.code).trim().toUpperCase() : '',
@@ -767,6 +791,11 @@ async function handleInvoiceReceipt(request, env, invoiceNo) {
   if (!isInvoiceVerifiedPaid(invoice)) {
     return jsonError(403, 'invoice_unpaid', 'A paid receipt is only available after real payment verification.');
   }
+  const dual = resolveInvoiceAmounts(invoice);
+  const rawPaidAmount = Number(invoice.paid_amount);
+  const paidAmount = Number.isFinite(rawPaidAmount) && rawPaidAmount >= 0
+    ? rawPaidAmount
+    : roundMoney(invoice.amount);
   return jsonResponse({
     ok: true,
     receipt: {
@@ -774,7 +803,10 @@ async function handleInvoiceReceipt(request, env, invoiceNo) {
       status: invoice.status,
       currency: invoice.currency,
       amount: roundMoney(invoice.amount),
-      paid_amount: roundMoney(invoice.paid_amount ?? invoice.amount),
+      amount_bdt: dual.amount_bdt,
+      amount_usd: dual.amount_usd,
+      paid_currency: String(invoice.paid_currency || invoice.currency || 'BDT').toUpperCase(),
+      paid_amount: paidAmount,
       paid_via: invoice.paid_via || '',
       trx_id: invoice.trx_id || '',
       sender_number: invoice.sender_number || '',
@@ -846,9 +878,15 @@ async function handleApplyInvoiceCoupon(request, env, invoiceNo) {
     remaining_uses: validation.data.remaining_uses,
   };
   const nextAmount = roundMoney(validation.data.payable_amount);
+  const nextDual = resolveInvoiceAmounts({ currency: invoice.currency, amount: nextAmount });
   const updated = await stub.updateInvoice({
     invoice_no: invoiceNo,
-    patch: { amount: nextAmount, meta: { coupon, cycle_number: cycleCheck.cycle_number || 1, is_renewal: cycleCheck.cycle_number >= 2 } },
+    patch: {
+      amount: nextAmount,
+      amount_bdt: nextDual.amount_bdt,
+      amount_usd: nextDual.amount_usd,
+      meta: { coupon, cycle_number: cycleCheck.cycle_number || 1, is_renewal: cycleCheck.cycle_number >= 2 },
+    },
   });
   if (!updated.ok) return jsonError(400, updated.error, 'Could not apply coupon to this invoice.');
   await rememberInvoice(env, updated.invoice);
@@ -1113,11 +1151,19 @@ async function handleTopupInvoice(request, env) {
   const stub = billingStub(env, clientId);
   if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
 
+  const topupDual = resolveInvoiceAmounts({
+    currency: pricing.currency,
+    amount: pack.price,
+    amount_bdt: pack.price_bdt,
+    amount_usd: pack.price_usd,
+  });
   const invoice = buildPendingInvoice({
     clientId,
     kind: 'edtech_topup',
-    items: [{ service_id: `edtech-${kind}-topup`, name: pack.name, price: pack.price, days: 0 }],
+    items: [{ service_id: `edtech-${kind}-topup`, name: pack.name, price: pack.price, price_bdt: topupDual.amount_bdt, price_usd: topupDual.amount_usd, days: 0 }],
     amount: pack.price,
+    amountBdt: topupDual.amount_bdt,
+    amountUsd: topupDual.amount_usd,
     currency: pricing.currency,
     meta: {
       brand_unique_code: brand,
@@ -1125,6 +1171,8 @@ async function handleTopupInvoice(request, env) {
       minutes: pack.minutes,
       package_id: pack.id,
       package_name: pack.name,
+      price_bdt: topupDual.amount_bdt,
+      amount_usd: topupDual.amount_usd,
     },
   });
   const created = await stub.createInvoice(invoice);
@@ -1141,6 +1189,8 @@ async function handleTopupInvoice(request, env) {
     ok: true,
     invoice_no: invoice.invoice_no,
     amount: invoice.amount,
+    amount_bdt: invoice.amount_bdt,
+    amount_usd: invoice.amount_usd,
     currency: invoice.currency,
     minutes: pack.minutes,
     pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${stamp}`,
@@ -1177,6 +1227,7 @@ async function handleCreateExamWalletTopupInvoice(request, env) {
   const stub = billingStub(env, session.clientId);
   if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
 
+  const amountBdt = usdToBdt(amountUsd);
   const invoice = buildPendingInvoice({
     clientId: session.clientId,
     kind: 'exam_wallet_topup',
@@ -1185,17 +1236,20 @@ async function handleCreateExamWalletTopupInvoice(request, env) {
       name: `Exam Credits Top-Up ($${amountUsd.toFixed(2)})`,
       price: amountUsd,
       price_usd: amountUsd,
-      price_bdt: usdToBdt(amountUsd),
+      price_bdt: amountBdt,
       currency: 'USD',
       days: 0,
     }],
     amount: amountUsd,
+    amountBdt,
+    amountUsd,
     currency: 'USD',
     meta: {
       kind: 'exam_wallet_topup',
       exam_wallet: true,
       brand_unique_code: brandCode,
       amount_usd: amountUsd,
+      price_bdt: amountBdt,
     },
   });
   const created = await stub.createInvoice(invoice);
@@ -1213,6 +1267,7 @@ async function handleCreateExamWalletTopupInvoice(request, env) {
     invoice: created.invoice || invoice,
     invoice_no: invoice.invoice_no,
     amount_usd: amountUsd,
+    amount_bdt: amountBdt,
     amount: invoice.amount,
     currency: invoice.currency,
     pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
@@ -1287,6 +1342,8 @@ async function handleCreateLiveTopupInvoice(request, env) {
       days: 0,
     }],
     amount: priced.price_usd,
+    amountBdt: priced.price_bdt,
+    amountUsd: priced.price_usd,
     currency: 'USD',
     meta: {
       brand_unique_code: brandCode,
@@ -1296,6 +1353,7 @@ async function handleCreateLiveTopupInvoice(request, env) {
       package_name: packageName,
       rate_usd_per_min: pricing.live_class_rate?.usd_per_participant_min,
       rate_bdt_per_min: pricing.live_class_rate?.bdt_per_participant_min,
+      amount_usd: priced.price_usd,
       price_bdt: priced.price_bdt,
     },
   });
@@ -1550,25 +1608,17 @@ async function handleStartPaymentSession(request, env) {
 
   const now = Date.now();
   let result = { ok: false, error: 'session_failed' };
-  const candidateCents = EMAIL_METHODS.includes(method)
-    ? (() => {
-      const pool = Array.from({ length: 99 }, (_, i) => i + 1);
-      const rand = new Uint8Array(pool.length);
-      crypto.getRandomValues(rand);
-      for (let i = pool.length - 1; i > 0; i -= 1) {
-        const j = rand[i] % (i + 1);
-        [pool[i], pool[j]] = [pool[j], pool[i]];
-      }
-      return pool;
-    })()
-    : [0];
-  for (const cents of candidateCents) {
+  const candidates = EMAIL_METHODS.includes(method)
+    ? microOffsetCandidates()
+    : [{ offset: 0, decimals: 2 }];
+  for (const candidate of candidates) {
     const built = buildPaymentSession({
       invoice,
       method,
       senderPhone: body.value.sender_phone || body.value.senderPhone || '',
       now,
-      cents,
+      microOffset: candidate.offset,
+      microDecimals: candidate.decimals,
     });
     if (!built.ok) {
       return jsonError(400, built.error, 'The payment session could not be created.');
@@ -1702,6 +1752,7 @@ async function settleSessionPayment(env, session, { trxId = '', amount = 0, meth
       patch: {
         paid_via: method || session.method,
         paid_via_mode: 'direct_session',
+        paid_currency: session.currency,
         paid_amount: Number(amount) || session.amount,
         trx_id: String(trxId || '').slice(0, 80),
         sender_number: String(session.sender_phone || '').slice(0, 32),
@@ -1843,7 +1894,10 @@ async function findPendingInvoiceByAmount(env, amount) {
       index = null;
     }
     if (!index?.client_id) continue;
-    if (Math.abs(roundMoney(index.amount) - target) > 0.009) continue;
+    const indexBdt = Number.isFinite(Number(index.amount_bdt))
+      ? roundMoney(index.amount_bdt)
+      : (String(index.currency || 'BDT').toUpperCase() === 'BDT' ? roundMoney(index.amount) : usdToBdt(index.amount));
+    if (Math.abs(indexBdt - target) > 0.009) continue;
     const stub = billingStub(env, index.client_id);
     if (!stub) continue;
     const found = await stub.getInvoice({ invoice_no: invoiceNo }).catch(() => null);

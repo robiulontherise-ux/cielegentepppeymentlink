@@ -349,11 +349,12 @@ test('Zero active service allows R2 storage invoices & Live Class supports up to
   assert.equal(LIVE_TOPUP_MAX_MINUTES, 1000000);
 
   const cases = [
-    [600, 300, 2.4],
-    [3000, 1500, 12],
-    [6000, 3000, 24],
-    [300000, 150000, 1200],
-    [600000, 300000, 2400],
+    [600, 165, 1.32],
+    [3000, 825, 6.6],
+    [6000, 1650, 13.2],
+    [60000, 16500, 132],
+    [300000, 82500, 660],
+    [600000, 165000, 1320],
   ];
   for (const [mins, expectedBdt, expectedUsd] of cases) {
     const priced = computeLiveTopupPrice(mins);
@@ -361,6 +362,17 @@ test('Zero active service allows R2 storage invoices & Live Class supports up to
     assert.equal(priced.price_bdt, expectedBdt);
     assert.equal(priced.price_usd, expectedUsd);
   }
+
+  // All 4 canonical pricing catalogs match $0.0022 / ৳0.275
+  const seed = JSON.parse(fs.readFileSync(new URL('../docs/platform-pricing.seed.json', import.meta.url), 'utf8'));
+  const accessPricing = fs.readFileSync(new URL('../accessmaintainworker/src/pricing.js', import.meta.url), 'utf8');
+  const uiCatalog = fs.readFileSync(new URL('../../src/lib/pricingCatalog.js', import.meta.url), 'utf8');
+  assert.equal(seed.live_class_rate.usd_per_participant_min, 0.0022);
+  assert.equal(seed.live_class_rate.bdt_per_participant_min, 0.275);
+  assert.match(accessPricing, /usd_per_participant_min:\s*0\.0022/);
+  assert.match(accessPricing, /bdt_per_participant_min:\s*0\.275/);
+  assert.match(uiCatalog, /usdPerParticipantMin:\s*0\.0022/);
+  assert.match(uiCatalog, /bdtPerParticipantMin:\s*0\.275/);
 
   const normalized = normalizeEdtechQuota({ live_total: 1500000, live_used: 300000 });
   assert.equal(normalized.live_total, 1500000);

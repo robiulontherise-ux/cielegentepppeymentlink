@@ -11,11 +11,15 @@ import {
 } from '../src/pricing-core.js';
 import {
   amountWithCents,
+  amountWithMicroOffset,
   buildPaymentSession,
   isAllowedEmailSender,
+  microOffsetCandidates,
   normalizeSenderPhone,
   parseEmailAuthResults,
+  paymentSessionView,
 } from '../src/payment-core.js';
+import { paymentAmountLockKey, startPaymentSession } from '../src/payment-store.js';
 import { CLIENT_ID, HMAC_SECRET, makeEnv, post, createInvoice, webhookSignature } from './payment-helpers.js';
 
 const BASE = 'https://billing.socialagent.site';
@@ -41,26 +45,114 @@ test('phone / sender-domain / SPF-DKIM helpers enforce the strict rules', () => 
   assert.equal(parseEmailAuthResults('').pass, false);
 });
 
-test('unique cents are 1..99 and the amount is the base price plus the cents', () => {
+test('unique micro-decimals are .0001-.0099 (and overflow to 5 decimals) with strict method currency', () => {
   assert.equal(amountWithCents(10, 7), 10.07);
   assert.equal(amountWithCents(10, 99), 10.99);
+  assert.equal(amountWithMicroOffset(16, 1, 4), 16.0001);
+  assert.equal(amountWithMicroOffset(16, 13, 4), 16.0013);
+  assert.equal(amountWithMicroOffset(16, 99, 4), 16.0099);
+  assert.equal(amountWithMicroOffset(16, 1, 5), 16.00001);
+  assert.equal(amountWithMicroOffset(16, 999, 5), 16.00999);
+
   const built = buildPaymentSession({
     invoice: { invoice_no: 'BIL-1', client_id: 'c', amount: 10, currency: 'USD' },
     method: 'rizon',
-    cents: 7,
+    microOffset: 7,
+    microDecimals: 4,
   });
   assert.equal(built.ok, true);
-  assert.equal(built.session.amount, 10.07);
-  assert.equal(built.session.unique_cents, 7);
+  assert.equal(built.session.currency, 'USD');
+  assert.equal(built.session.amount, 10.0007);
+  assert.equal(built.session.amount_str, '10.0007');
+  assert.equal(built.session.amount_usd, 10);
+  assert.equal(built.session.amount_bdt, 1250);
+  assert.equal(built.session.unique_offset, 7);
+  assert.equal(built.session.micro_decimals, 4);
+
+  const view = paymentSessionView(built.session);
+  assert.equal(view.display_amount, '10.0007');
+  assert.equal(view.copy_amount, '10.0007');
+  assert.match(view.note, /USD 10\.0007/);
+
   const nagad = buildPaymentSession({
-    invoice: { invoice_no: 'BIL-1', client_id: 'c', amount: 10, currency: 'BDT' },
+    invoice: { invoice_no: 'BIL-1', client_id: 'c', amount: 10, currency: 'USD' },
     method: 'nagad',
     senderPhone: NAGAD_PHONE,
   });
   assert.equal(nagad.ok, true);
-  assert.equal(nagad.session.amount, 10);
+  assert.equal(nagad.session.currency, 'BDT');
+  assert.equal(nagad.session.amount, 1250);
+  assert.equal(nagad.session.amount_usd, 10);
+  assert.equal(nagad.session.amount_bdt, 1250);
   assert.equal(nagad.session.sender_phone, NAGAD_PHONE);
   assert.equal(buildPaymentSession({ invoice: { invoice_no: 'BIL-1', amount: 10 }, method: 'nagad', senderPhone: 'bad' }).error, 'invalid_phone');
+
+  const candidates = microOffsetCandidates();
+  assert.equal(candidates[0].offset, 1);
+  assert.equal(candidates[0].decimals, 4);
+  assert.equal(candidates[98].offset, 99);
+  assert.equal(candidates[98].decimals, 4);
+  assert.equal(candidates[99].offset, 1);
+  assert.equal(candidates[99].decimals, 5);
+  assert.ok(candidates.slice(99).every((c) => c.decimals === 5 && c.offset % 10 !== 0));
+});
+
+test('Rizon 99-slot occupancy overflows cleanly to 5 decimals (.00001) and rejects off-by-0.00001', async () => {
+  const { env, serviceKv } = makeEnv();
+  const now = Date.now();
+  const baseUsd = 16;
+  // Pre-occupy all 99 4-decimal slots (.0001..0099) for Rizon at $16 with live pending sessions
+  const expiresAt = new Date(now + 10 * 60 * 1000).toISOString();
+  for (let i = 1; i <= 99; i += 1) {
+    const amt = amountWithMicroOffset(baseUsd, i, 4);
+    const sid = `occ${String(i).padStart(29, '0')}`;
+    await serviceKv.put(`pay_session:${sid}`, JSON.stringify({
+      session_id: sid,
+      invoice_no: `OCC-${i}`,
+      method: 'rizon',
+      status: 'pending',
+      currency: 'USD',
+      amount: amt,
+      created_at: new Date(now).toISOString(),
+      expires_at: expiresAt,
+    }));
+    await serviceKv.put(paymentAmountLockKey('rizon', amt), JSON.stringify({ session_id: sid, invoice_no: `OCC-${i}` }));
+  }
+  const created = await createInvoice(env, ['edtech_r2_storage_10gb']);
+  const start = await handleRequest(post('/api/pay/sessions', {
+    body: { invoice_no: created.invoice.invoice_no, method: 'rizon', sig: created.sig, ts: created.ts },
+  }), env);
+  assert.equal(start.status, 201);
+  const session = (await start.json()).session;
+  assert.equal(session.currency, 'USD');
+  assert.equal(session.micro_decimals, 5);
+  assert.equal(session.amount_str, '16.00001');
+  assert.equal(session.amount, 16.00001);
+
+  const ts = String(Math.floor(Date.now() / 1000));
+  const offByMicro = 16.00002;
+  const badSig = webhookSignature(`pay-email|rizon|${RIZON_SENDER}|${offByMicro}|${ts}`);
+  const bad = await handleRequest(post('/internal/pay/email', {
+    body: { method: 'rizon', from: RIZON_SENDER, amount: offByMicro, ts, signature: badSig },
+  }), env);
+  assert.equal(bad.status, 200);
+  assert.equal((await bad.json()).matched, false);
+
+  // While pending, another invoice attempting 16.00001 must collide on the exact 5-decimal lock
+  assert.equal(await startPaymentSession(serviceKv, buildPaymentSession({
+    invoice: { invoice_no: 'BIL-EXTRA', client_id: 'c', amount: 16, currency: 'USD' },
+    method: 'rizon',
+    microOffset: 1,
+    microDecimals: 5,
+    now,
+  }).session, now).then((r) => r.ok), false);
+
+  const okSig = webhookSignature(`pay-email|rizon|${RIZON_SENDER}|16.00001|${ts}`);
+  const ok = await handleRequest(post('/internal/pay/email', {
+    body: { method: 'rizon', from: RIZON_SENDER, amount: 16.00001, ts, signature: okSig },
+  }), env);
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).matched, true);
 });
 
 test('a Nagad number is locked for 10 minutes and blocks a second invoice', async () => {
@@ -72,7 +164,8 @@ test('a Nagad number is locked for 10 minutes and blocks a second invoice', asyn
   assert.equal(start.status, 201);
   const started = await start.json();
   assert.equal(started.ok, true);
-  assert.equal(started.session.amount, first.invoice.amount);
+  assert.equal(started.session.currency, 'BDT');
+  assert.equal(started.session.amount, 250);
   assert.equal(started.session.sender_phone, NAGAD_PHONE);
   assert.match(started.session.qr_payload, /^nagad:\/\/pay\?/);
   assert.ok(started.session.seconds_left > 500);
@@ -125,9 +218,10 @@ test('Nagad SMS: a wrong amount never pays, the exact amount pays and sets both 
   const stillPending = await handleRequest(new Request(`${BASE}/api/pay/sessions/${session.session_id}`), env);
   assert.equal((await stillPending.json()).session.status, 'pending');
 
-  const correctSig = webhookSignature(`pay-sms|nagad|${NAGAD_PHONE}|${created.invoice.amount}|TXN2|${ts}`);
+  const nagadAmountBdt = session.amount;
+  const correctSig = webhookSignature(`pay-sms|nagad|${NAGAD_PHONE}|${nagadAmountBdt}|TXN2|${ts}`);
   const paid = await handleRequest(post('/internal/pay/sms', {
-    body: { provider: 'nagad', sender_phone: '+8801712345678', amount: created.invoice.amount, trx_id: 'TXN2', ts, signature: correctSig },
+    body: { provider: 'nagad', sender_phone: '+8801712345678', amount: nagadAmountBdt, trx_id: 'TXN2', ts, signature: correctSig },
   }), env);
   assert.equal(paid.status, 200);
   const paidBody = await paid.json();
@@ -142,7 +236,7 @@ test('Nagad SMS: a wrong amount never pays, the exact amount pays and sets both 
   assert.equal((await done.json()).session.status, 'paid');
 });
 
-test('Rizon unique-cent email flow blocks other domains and wrong amounts', async () => {
+test('Rizon micro-decimal email flow blocks other domains and off-by-0.0001 amounts', async () => {
   const { env } = makeEnv();
   const created = await createInvoice(env, ['notifications']);
   const start = await handleRequest(post('/api/pay/sessions', {
@@ -150,8 +244,11 @@ test('Rizon unique-cent email flow blocks other domains and wrong amounts', asyn
   }), env);
   assert.equal(start.status, 201);
   const session = (await start.json()).session;
-  assert.ok(session.unique_cents >= 1 && session.unique_cents <= 99);
-  assert.equal(session.amount, amountWithCents(created.invoice.amount, session.unique_cents));
+  assert.equal(session.currency, 'USD');
+  assert.equal(session.micro_decimals, 4);
+  assert.equal(session.unique_offset, 1);
+  assert.equal(session.amount, amountWithMicroOffset(created.invoice.amount_usd, session.unique_offset, 4));
+  assert.equal(session.amount_str, `${created.invoice.amount_usd.toFixed(2).replace(/\.(\d\d)$/, '.$1')}01`);
   assert.match(session.note, /Rizon/);
 
   const ts = String(Math.floor(Date.now() / 1000));
@@ -162,7 +259,7 @@ test('Rizon unique-cent email flow blocks other domains and wrong amounts', asyn
   assert.equal(badDomain.status, 403);
   assert.equal((await badDomain.json()).error, 'sender_domain_blocked');
 
-  const wrongAmount = Number(session.amount) + 1;
+  const wrongAmount = Number((Number(session.amount) + 0.0001).toFixed(4));
   const wrongSig = webhookSignature(`pay-email|rizon|${RIZON_SENDER}|${wrongAmount}|${ts}`);
   const wrong = await handleRequest(post('/internal/pay/email', {
     body: { method: 'rizon', from: RIZON_SENDER, amount: wrongAmount, ts, signature: wrongSig },

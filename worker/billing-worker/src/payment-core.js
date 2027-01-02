@@ -13,7 +13,7 @@
 // No secret ever reaches the browser: every session id is a 32-hex capability and the
 // internal webhooks are HMAC signed with the Worker's HMAC_SECRET.
 
-import { roundMoney } from './pricing-core.js';
+import { resolveInvoiceAmounts, roundMoney } from './pricing-core.js';
 import { hmacSha256Hex } from '../../shared/checkoutSignature.js';
 
 export const PAYMENT_METHODS = Object.freeze(['nagad', 'rizon', 'redotpay']);
@@ -24,6 +24,9 @@ export const EMAIL_METHODS = Object.freeze(['rizon', 'redotpay']);
 export const EMAIL_SENDER_DOMAINS = Object.freeze(['rizon.com', 'redotpay.com']);
 export const DEFAULT_ADMIN_PAYMENT_TEST_EMAIL = 'robiulhasan314169254@gmail.com';
 export const MAX_CENTS = 99;
+export const MAX_MICRO_SLOTS_4 = 99; // .0001 .. .0099 (4 decimals, < 1 cent)
+export const MAX_MICRO_SLOTS_5 = 999; // .00001 .. .00999 (5 decimals fallback)
+export const MICRO_AMOUNT_EPSILON = 0.000005; // strict < 0.00001 tolerance
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HEX_RE = /^[0-9a-f]+$/;
@@ -126,8 +129,59 @@ export function amountWithCents(baseAmount, cents) {
   return roundMoney(base + safeCents / 100);
 }
 
+// Micro-decimal offset arithmetic (integer-scaled to eliminate floating-point drift).
+//   decimals = 4, offset = 1..99   -> +0.0001 .. +0.0099 (leading double-zero, < 1 cent)
+//   decimals = 5, offset = 1..999  -> +0.00001 .. +0.00999 (overflow fallback)
+export function amountWithMicroOffset(baseAmount, offset = 1, decimals = 4) {
+  const base = roundMoney(baseAmount);
+  const safeDecimals = decimals === 5 ? 5 : 4;
+  const maxSlot = safeDecimals === 5 ? MAX_MICRO_SLOTS_5 : MAX_MICRO_SLOTS_4;
+  const safeOffset = Math.min(Math.max(Math.trunc(Number(offset) || 1), 1), maxSlot);
+  const scale = safeDecimals === 5 ? 100000 : 10000;
+  const scaledBase = Math.round(base * scale);
+  return (scaledBase + safeOffset) / scale;
+}
+
+export function formatExactAmount(value, { currency = 'USD', decimals = null } = {}) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) return '0.00';
+  const cur = text(currency, 8).toUpperCase();
+  if (cur === 'BDT') return roundMoney(num).toFixed(2);
+  if (decimals === 5) return num.toFixed(5);
+  if (decimals === 4) return num.toFixed(4);
+  const scaled4 = Math.round(num * 10000) / 10000;
+  if (Math.abs(num - scaled4) > MICRO_AMOUNT_EPSILON) return num.toFixed(5);
+  const scaled2 = Math.round(num * 100) / 100;
+  if (Math.abs(num - scaled2) > MICRO_AMOUNT_EPSILON) return num.toFixed(4);
+  return num.toFixed(2);
+}
+
+export function amountsEqualExact(a, b) {
+  const numA = Number(a);
+  const numB = Number(b);
+  if (!Number.isFinite(numA) || !Number.isFinite(numB)) return false;
+  return Math.abs(numA - numB) < MICRO_AMOUNT_EPSILON;
+}
+
+export function microOffsetCandidates() {
+  const list = [];
+  // Primary: lowest unused 4-decimal offset .0001 .. .0099
+  for (let i = 1; i <= MAX_MICRO_SLOTS_4; i += 1) {
+    list.push({ offset: i, decimals: 4 });
+  }
+  // Overflow fallback: 5-decimal offsets .00001 .. .00999 (excluding multiples of 10
+  // which are numerically identical to the 4-decimal slots already tried).
+  for (let i = 1; i <= MAX_MICRO_SLOTS_5; i += 1) {
+    if (i % 10 === 0) continue;
+    list.push({ offset: i, decimals: 5 });
+  }
+  return list;
+}
+
 // Builds a pending session. `invoice.amount` is ALWAYS the server price; the browser
-// never supplies it.
+// never supplies it. Currency is strictly enforced by payment method:
+//   - nagad (Bangla QR) -> BDT
+//   - rizon / redotpay  -> USD (+ unique micro-decimal .0001–.0099 / .00001–.00999)
 export function buildPaymentSession({
   invoice,
   method,
@@ -136,10 +190,15 @@ export function buildPaymentSession({
   sessionId = '',
   cents = 0,
   uniqueCents = 0,
+  microOffset = 0,
+  microDecimals = 4,
 } = {}) {
   const normalizedMethod = normalizePaymentMethod(method);
   if (!normalizedMethod) return { ok: false, error: 'invalid_method' };
-  const baseAmount = roundMoney(invoice?.amount);
+  const dual = resolveInvoiceAmounts(invoice);
+  const isEmailMethod = EMAIL_METHODS.includes(normalizedMethod);
+  const sessionCurrency = isEmailMethod ? 'USD' : 'BDT';
+  const baseAmount = isEmailMethod ? dual.amount_usd : dual.amount_bdt;
   if (!(baseAmount > 0)) return { ok: false, error: 'invalid_amount' };
   const invoiceNo = text(invoice?.invoice_no, 128);
   if (!invoiceNo) return { ok: false, error: 'missing_invoice' };
@@ -150,10 +209,20 @@ export function buildPaymentSession({
     if (!phone) return { ok: false, error: 'invalid_phone' };
   }
 
-  const suffix = EMAIL_METHODS.includes(normalizedMethod)
-    ? Math.min(Math.max(Math.trunc(Number(cents || uniqueCents) || randomCents()), 1), MAX_CENTS)
-    : 0;
-  const amount = suffix ? amountWithCents(baseAmount, suffix) : baseAmount;
+  let amount = baseAmount;
+  let resolvedDecimals = 2;
+  let resolvedOffset = 0;
+  if (isEmailMethod) {
+    resolvedDecimals = microDecimals === 5 ? 5 : 4;
+    const maxSlot = resolvedDecimals === 5 ? MAX_MICRO_SLOTS_5 : MAX_MICRO_SLOTS_4;
+    const rawSlot = Number(microOffset || cents || uniqueCents || 1);
+    resolvedOffset = Math.min(Math.max(Math.trunc(Number.isFinite(rawSlot) ? rawSlot : 1), 1), maxSlot);
+    amount = amountWithMicroOffset(baseAmount, resolvedOffset, resolvedDecimals);
+  }
+  const amountStr = formatExactAmount(amount, {
+    currency: sessionCurrency,
+    decimals: isEmailMethod ? resolvedDecimals : null,
+  });
   const id = text(sessionId, 64) || createPaymentSessionId();
   if (!HEX_RE.test(id) || id.length < 16) return { ok: false, error: 'invalid_session_id' };
 
@@ -167,10 +236,15 @@ export function buildPaymentSession({
       kind: (invoice?.kind === 'edtech_topup' || invoice?.kind === 'exam_wallet_topup') ? invoice.kind : 'services',
       method: normalizedMethod,
       status: 'pending',
-      currency: text(invoice?.currency, 8).toUpperCase() || 'USD',
+      currency: sessionCurrency,
       base_amount: baseAmount,
       amount,
-      unique_cents: suffix,
+      amount_str: amountStr,
+      amount_bdt: dual.amount_bdt,
+      amount_usd: dual.amount_usd,
+      micro_decimals: isEmailMethod ? resolvedDecimals : 0,
+      unique_offset: resolvedOffset,
+      unique_cents: resolvedOffset,
       sender_phone: phone,
       created_at: new Date(now).toISOString(),
       expires_at: new Date(now + PAYMENT_TTL_MS).toISOString(),
@@ -218,18 +292,23 @@ export function normalizeTrxId(value) {
 export function paymentNote(session, { address = '' } = {}) {
   if (!session) return '';
   if (session.method === 'nagad') {
-    return `Scan with Nagad App within 10 minutes, or click Download QR and upload the QR image in Nagad App to pay exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} from ${session.sender_phone}.`;
+    return `Scan with Nagad App within 10 minutes, or click Download QR and upload the QR image in Nagad App to pay exactly BDT ${roundMoney(session.amount).toFixed(2)} from ${session.sender_phone}.`;
   }
   const label = session.method === 'rizon' ? 'Rizon' : 'RedotPay';
   const target = text(address, 200);
   const destination = target ? `${label} (${target})` : `${label}`;
-  return `Send exactly ${session.currency} ${roundMoney(session.amount).toFixed(2)} to ${destination}. The extra ${session.unique_cents} cent(s) uniquely identify invoice ${session.invoice_no}.`;
+  const exactStr = copyAmountText(session);
+  return `Send exactly USD ${exactStr} to ${destination}. This unique micro-decimal amount automatically verifies invoice ${session.invoice_no}.`;
 }
 
 
 export function copyAmountText(session) {
   if (!session) return '';
-  return roundMoney(session.amount).toFixed(2);
+  if (session.amount_str && typeof session.amount_str === 'string') return session.amount_str;
+  return formatExactAmount(session.amount, {
+    currency: session.currency,
+    decimals: EMAIL_METHODS.includes(session.method) ? (session.micro_decimals || null) : null,
+  });
 }
 
 // Public view returned to the invoice page / dashboard. `client_id` is intentionally
@@ -240,6 +319,8 @@ export function paymentSessionView(session, now = Date.now(), { address = '' } =
   const isPaid = session.status === 'paid';
   const status = active ? 'pending' : (isPaid ? 'paid' : 'expired');
   const displayStatus = isPaid ? 'paid' : (active ? 'verifying' : 'expired');
+  const isEmailMethod = EMAIL_METHODS.includes(session.method);
+  const exactStr = copyAmountText(session);
   return {
     ok: true,
     session_id: session.session_id,
@@ -248,12 +329,18 @@ export function paymentSessionView(session, now = Date.now(), { address = '' } =
     status,
     display_status: displayStatus,
     currency: session.currency,
-    amount: roundMoney(session.amount),
+    amount: isEmailMethod ? Number(exactStr) : roundMoney(session.amount),
+    amount_str: exactStr,
+    display_amount: exactStr,
     base_amount: roundMoney(session.base_amount),
+    amount_bdt: Number.isFinite(Number(session.amount_bdt)) ? roundMoney(session.amount_bdt) : 0,
+    amount_usd: Number.isFinite(Number(session.amount_usd)) ? roundMoney(session.amount_usd) : 0,
+    micro_decimals: isEmailMethod ? (Number(session.micro_decimals) || 4) : 0,
+    unique_offset: Number(session.unique_offset ?? session.unique_cents) || 0,
     unique_cents: Number(session.unique_cents) || 0,
     sender_phone: session.sender_phone || '',
     note: paymentNote(session, { address }),
-    copy_amount: copyAmountText(session),
+    copy_amount: exactStr,
     qr_payload: session.qr_payload || buildQrPayload(session),
     created_at: session.created_at,
     expires_at: session.expires_at,
@@ -280,7 +367,7 @@ export function matchEmailToSession(session, { from, amount, now = Date.now(), e
   if (!session || !EMAIL_METHODS.includes(session.method)) return { matched: false, reason: 'wrong_method' };
   if (!sessionIsActive(session, now)) return { matched: false, reason: 'session_expired' };
   if (!isAllowedEmailSender(from, env)) return { matched: false, reason: 'sender_domain_blocked' };
-  if (roundMoney(amount) !== roundMoney(session.amount)) return { matched: false, reason: 'amount_mismatch' };
+  if (!amountsEqualExact(amount, session.amount)) return { matched: false, reason: 'amount_mismatch' };
   return { matched: true, reason: '' };
 }
 
@@ -291,7 +378,9 @@ export function smsSignatureText({ provider = 'nagad', senderPhone = '', amount 
 }
 
 export function emailSignatureText({ method = '', from = '', amount = 0, ts = '' } = {}) {
-  return `pay-email|${normalizePaymentMethod(method)}|${text(from, 200).toLowerCase()}|${roundMoney(amount)}|${text(ts, 20)}`;
+  const num = Number(amount);
+  const canonicalAmount = Number.isFinite(num) ? num : 0;
+  return `pay-email|${normalizePaymentMethod(method)}|${text(from, 200).toLowerCase()}|${canonicalAmount}|${text(ts, 20)}`;
 }
 
 export async function signPaymentWebhook(secret, signingText) {

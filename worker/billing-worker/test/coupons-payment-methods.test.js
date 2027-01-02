@@ -268,7 +268,9 @@ test('the redesigned invoice page renders 3 method cards, dynamic Rizon copy, Re
   assert.equal(unpaidHtml.includes('nagadCopyAddress'), false);
   assert.equal(unpaidHtml.includes('Download Invoice'), false);
   assert.match(unpaidHtml, /SAVE10/);
-  assert.match(unpaidHtml, /BDT 900/);
+  assert.match(unpaidHtml, /৳900 \/ \$7\.20/);
+  assert.match(unpaidHtml, /Pay in BDT · ৳900/);
+  assert.match(unpaidHtml, /Pay in USD · \$7\.20/);
   assert.match(unpaidHtml, /id="nagadBackupBox"[^>]*hidden/);
 
   const paidHtml = invoicePage({

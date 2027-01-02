@@ -108,7 +108,13 @@ export default function EdTechMediaPricing({
   const topupAboveMax = selectedTopupMinutes > LIVE_TOPUP_MAX_MINUTES;
   const topupInvalid = topupBelowMin || topupAboveMax;
 
-  const formatBdtClean = (val) => `৳${Number(val) % 1 === 0 ? Number(val).toLocaleString() : Number(val).toFixed(2)}`;
+  const formatBdtClean = (val) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return '৳0';
+    if (num % 1 === 0) return `৳${num.toLocaleString()}`;
+    const isTwoDec = Math.abs(num * 100 - Math.round(num * 100)) < 1e-6;
+    return `৳${isTwoDec ? num.toFixed(2) : num.toFixed(3).replace(/0+$/, '')}`;
+  };
   const rateUsdFormatted = `$${rateUsd.toFixed(4)}`;
 
   return (
@@ -238,7 +244,7 @@ export default function EdTechMediaPricing({
           <div className="shrink-0 rounded-xl border border-sky-400/35 bg-sky-500/10 px-4 py-2 text-left sm:text-right">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">Single Unified Rate</div>
             <div className="mt-0.5 text-lg font-black text-white">
-              ৳{rateBdt.toFixed(2)} <span className="text-xs font-semibold text-slate-300">/ জন / মিনিট</span>
+              {formatBdtClean(rateBdt)} <span className="text-xs font-semibold text-slate-300">/ জন / মিনিট</span>
             </div>
             <div className="text-[11px] font-mono text-sky-200">
               ${rateUsd.toFixed(4)} / participant-minute
@@ -324,7 +330,7 @@ export default function EdTechMediaPricing({
                   <strong className="font-mono text-sky-300">{participantMins.toLocaleString()}</strong> participant-minutes
                 </span>
                 <span className="font-mono text-base font-black text-emerald-300">
-                  ৳{estBdt % 1 === 0 ? estBdt.toLocaleString() : estBdt.toFixed(2)}{' '}
+                  {formatBdtClean(estBdt)}{' '}
                   <span className="text-[11px] font-medium text-slate-400">({formatUsd(estUsd)})</span>
                 </span>
               </div>

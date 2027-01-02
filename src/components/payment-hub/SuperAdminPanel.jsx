@@ -561,7 +561,13 @@ export default function SuperAdminPanel() {
     const escHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
     }[ch]));
-    const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.004, bdt_per_participant_min: 0.5 };
+    const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.0022, bdt_per_participant_min: 0.275 };
+    const formatLiveBdt = (value) => {
+      const n = Number(value ?? 0.275);
+      if (!Number.isFinite(n)) return '0.275';
+      if (Math.abs(n * 100 - Math.round(n * 100)) < 1e-6) return n.toFixed(2);
+      return n.toFixed(3).replace(/0+$/, '');
+    };
     const groups = buildPricingCategoryGroups(pricing?.services || []);
     const sectionsHtml = groups.map(({ title, key, items }) => {
       const rows = items.map((svc) => {
@@ -585,8 +591,8 @@ export default function SuperAdminPanel() {
         ? `<tr>
             <td><strong>Live Class Rate</strong><br><span class="muted">live_class_rate</span></td>
             <td>per participant-min</td>
-            <td class="num">৳${escHtml(Number(liveRate.bdt_per_participant_min ?? 0.5).toFixed(2))}</td>
-            <td class="num">$${escHtml(Number(liveRate.usd_per_participant_min ?? 0.004).toFixed(4))}</td>
+            <td class="num">৳${escHtml(formatLiveBdt(liveRate.bdt_per_participant_min))}</td>
+            <td class="num">$${escHtml(Number(liveRate.usd_per_participant_min ?? 0.0022).toFixed(4))}</td>
             <td>Active</td>
           </tr>`
         : '';
@@ -1539,7 +1545,7 @@ export default function SuperAdminPanel() {
           )}
 
           {buildPricingCategoryGroups(pricing?.services || []).map(({ key, title, items }) => {
-            const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.004, bdt_per_participant_min: 0.5 };
+            const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.0022, bdt_per_participant_min: 0.275 };
             const totalCount = items.length + (key === 'edtech' ? 1 : 0);
             return (
               <div key={key} className="mt-6">
@@ -1634,7 +1640,11 @@ export default function SuperAdminPanel() {
                         <p className="text-xs text-slate-400">Metered per participant-minute · Unlimited viewers up to 5,000</p>
                       </div>
                       <span className="font-mono text-sm font-bold text-cyan-200">
-                        ${Number(liveRate.usd_per_participant_min ?? 0.004).toFixed(4)} / ৳{Number(liveRate.bdt_per_participant_min ?? 0.5).toFixed(2)} / participant-min
+                        ${Number(liveRate.usd_per_participant_min ?? 0.0022).toFixed(4)} / ৳{(() => {
+                          const n = Number(liveRate.bdt_per_participant_min ?? 0.275);
+                          if (!Number.isFinite(n)) return '0.275';
+                          return Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n.toFixed(2) : n.toFixed(3).replace(/0+$/, '');
+                        })()} / participant-min
                       </span>
                     </div>
                   )}

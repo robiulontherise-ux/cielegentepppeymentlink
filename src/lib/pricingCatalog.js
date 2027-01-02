@@ -122,7 +122,7 @@ export const CLOUDFLARE_MEDIA_RATES = {
   client: {
     streamStoragePerMinUsd: 0.01, // $10.00 per 1,000 stored mins / month (2x, 50% margin)
     streamDeliveryPerMinUsd: 0.002, // $2.00 per 1,000 watched mins (৳250 / 1k min, 50% margin)
-    liveAvPerParticipantMinUsd: 0.004, // $4.00 per 1,000 participant-mins (৳0.50/min, 50% margin)
+    liveAvPerParticipantMinUsd: 0.0022, // $2.20 per 1,000 participant-mins (৳0.275/min, 10% markup)
     liveAudioPerParticipantMinUsd: 0.001, // $1.00 per 1,000 participant-mins (50% margin)
     liveBroadcastPerViewerMinUsd: 0.002, // $2.00 per 1,000 viewer-mins (50% margin)
     liveRecordExportPerMinUsd: 0.015, // $15.00 per 1,000 export mins (33% margin)
@@ -142,8 +142,8 @@ export const EDTECH_STORAGE_PACKS = [
 
 // Unified client-facing Live Class rate (editable from SuperAdmin).
 export const LIVE_CLASS_RATE = Object.freeze({
-  usdPerParticipantMin: 0.004,
-  bdtPerParticipantMin: 0.5,
+  usdPerParticipantMin: 0.0022,
+  bdtPerParticipantMin: 0.275,
   maxViewers: 5000,
   maxSpeakers: 20,
   defaultStudents: 10,
@@ -168,14 +168,14 @@ export function computeLiveTopupAmount(minutes, rate = null) {
   return {
     minutes: safeMins,
     usd: Math.round(safeMins * usdRate * 100) / 100,
-    bdt: Math.round(safeMins * bdtRate * 100) / 100,
+    bdt: Math.round(safeMins * bdtRate * 1000) / 1000,
   };
 }
 
 export const DEFAULT_LIVE_TOPUP_PACKAGES = Object.freeze([
-  { id: 'live-600', name: 'Live class 600 min', minutes: 600, price: 2.4, price_bdt: 300 },
-  { id: 'live-2000', name: 'Live class 2,000 min', minutes: 2000, price: 8, price_bdt: 1000 },
-  { id: 'live-6000', name: 'Live class 6,000 min', minutes: 6000, price: 24, price_bdt: 3000 },
+  { id: 'live-600', name: 'Live class 600 min', minutes: 600, price: 1.32, price_bdt: 165 },
+  { id: 'live-2000', name: 'Live class 2,000 min', minutes: 2000, price: 4.4, price_bdt: 550 },
+  { id: 'live-6000', name: 'Live class 6,000 min', minutes: 6000, price: 13.2, price_bdt: 1650 },
 ]);
 
 // Recorded Video Upload Storage plans (GB-based).

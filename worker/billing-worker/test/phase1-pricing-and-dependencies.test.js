@@ -29,8 +29,8 @@ test('storage plans are ৳2,000 / ৳10,000 / ৳20,000 with unlimited views & 
   assert.equal(byId.edtech_r2_storage_100gb.price_usd, 160);
   assert.match(pricing, /Unlimited Students · Unlimited Views · No View Limit/);
 
-  assert.equal(DEFAULT_LIVE_CLASS_RATE.usd_per_participant_min, 0.004);
-  assert.equal(DEFAULT_LIVE_CLASS_RATE.bdt_per_participant_min, 0.5);
+  assert.equal(DEFAULT_LIVE_CLASS_RATE.usd_per_participant_min, 0.0022);
+  assert.equal(DEFAULT_LIVE_CLASS_RATE.bdt_per_participant_min, 0.275);
   assert.equal(DEFAULT_LIVE_CLASS_RATE.max_viewers, 5000);
   assert.equal(DEFAULT_LIVE_CLASS_RATE.max_speakers, 20);
 });
@@ -155,11 +155,13 @@ test('POST /api/invoices/exam-wallet-topup creates unpaid exam_wallet_topup invo
   assert.equal(data.invoice.meta.brand_unique_code, 'BRAND-EDTECH-1');
   assert.match(data.pay_url, /^\/invoice\/BIL-/);
 
-  // Payment session preserves exam_wallet_topup kind
-  const built = buildPaymentSession({ invoice: data.invoice, method: 'rizon', cents: 42 });
+  // Payment session preserves exam_wallet_topup kind & uses 4-decimal micro-offset
+  const built = buildPaymentSession({ invoice: data.invoice, method: 'rizon', microOffset: 42, microDecimals: 4 });
   assert.equal(built.ok, true);
   assert.equal(built.session.kind, 'exam_wallet_topup');
-  assert.equal(built.session.amount, 10.42);
+  assert.equal(built.session.amount, 10.0042);
+  assert.equal(built.session.amount_bdt, 1250);
+  assert.equal(built.session.amount_usd, 10);
 });
 
 test('POST /api/invoices/live-topup creates unpaid live credit invoice from exact server rate packages', async () => {
@@ -176,8 +178,40 @@ test('POST /api/invoices/live-topup creates unpaid live credit invoice from exac
   assert.equal(data.invoice.status, 'pending');
   assert.equal(data.invoice.meta.kind, 'live');
   assert.equal(data.minutes, 600);
-  assert.equal(data.amount, 2.4);
-  assert.equal(data.amount_bdt, 300);
+  assert.equal(data.amount, 1.32);
+  assert.equal(data.amount_usd, 1.32);
+  assert.equal(data.amount_bdt, 165);
+  assert.equal(data.invoice.amount_bdt, 165);
+  assert.equal(data.invoice.amount_usd, 1.32);
+});
+
+test('POST /api/invoices allows standalone Video Storage (10/50/100 GB) with zero active services and stale KV pricing', async () => {
+  const { env, serviceKv } = makeEnv();
+  // Simulate legacy KV snapshot missing edtech_r2_storage_* entries
+  serviceKv.store.set('platform:pricing', JSON.stringify({
+    currency: 'BDT',
+    services: [
+      { id: 'social_bot_base', name: 'Social Bot Base', price: 500, available: true },
+    ],
+  }));
+  for (const [id, expectedBdt, expectedUsd] of [
+    ['edtech_r2_storage_10gb', 2000, 16],
+    ['edtech_r2_storage_50gb', 10000, 80],
+    ['edtech_r2_storage_100gb', 20000, 160],
+  ]) {
+    const res = await handleRequest(new Request(`${BASE}/api/invoices`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${authToken()}` },
+      body: JSON.stringify({ service_ids: [id] }),
+    }), env);
+    assert.equal(res.status, 201, `${id} must create a pending invoice even with zero active services`);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.equal(data.invoice.status, 'pending');
+    assert.equal(data.invoice.amount_bdt, expectedBdt);
+    assert.equal(data.invoice.amount_usd, expectedUsd);
+    assert.match(data.pay_url, /^\/invoice\/BIL-/);
+  }
 });
 
 test('Rizon/RedotPay concurrent unique fractional cent collision is prevented by optimistic lock verification', async () => {
@@ -186,14 +220,14 @@ test('Rizon/RedotPay concurrent unique fractional cent collision is prevented by
   const invA = buildPendingInvoice({ clientId: 'c1', kind: 'services', amount: 10, currency: 'USD', now });
   const invB = buildPendingInvoice({ clientId: 'c2', kind: 'services', amount: 10, currency: 'USD', now });
 
-  const sesA = buildPaymentSession({ invoice: invA, method: 'rizon', cents: 37, now }).session;
-  const sesB = buildPaymentSession({ invoice: invB, method: 'redotpay', cents: 37, now }).session;
+  const sesA = buildPaymentSession({ invoice: invA, method: 'rizon', microOffset: 37, microDecimals: 4, now }).session;
+  const sesB = buildPaymentSession({ invoice: invB, method: 'redotpay', microOffset: 37, microDecimals: 4, now }).session;
 
   const first = await startPaymentSession(kv, sesA, now);
   assert.equal(first.ok, true);
 
   // Same method + same amount must collide
-  const sesC = buildPaymentSession({ invoice: invB, method: 'rizon', cents: 37, now }).session;
+  const sesC = buildPaymentSession({ invoice: invB, method: 'rizon', microOffset: 37, microDecimals: 4, now }).session;
   const collision = await startPaymentSession(kv, sesC, now);
   assert.equal(collision.ok, false);
   assert.equal(collision.error, 'amount_collision');
@@ -207,7 +241,7 @@ test('Rizon/RedotPay concurrent unique fractional cent collision is prevented by
     store: new Map(kv.store),
     async get(k) { return this.store.get(k) ?? null; },
     async put(k, v) {
-      if (k.startsWith('pay_lock:amount:rizon:10.55')) {
+      if (k.startsWith('pay_lock:amount:rizon:10.00550')) {
         this.store.set(k, JSON.stringify({ session_id: 'ffffffffffffffffffffffffffffffff', invoice_no: 'WINNER' }));
         return;
       }
@@ -216,7 +250,7 @@ test('Rizon/RedotPay concurrent unique fractional cent collision is prevented by
     async delete(k) { this.store.delete(k); },
   };
   const invRace = buildPendingInvoice({ clientId: 'c3', kind: 'services', amount: 10, currency: 'USD', now });
-  const sesRace = buildPaymentSession({ invoice: invRace, method: 'rizon', cents: 55, now }).session;
+  const sesRace = buildPaymentSession({ invoice: invRace, method: 'rizon', microOffset: 55, microDecimals: 4, now }).session;
   const raceResult = await startPaymentSession(raceKv, sesRace, now);
   assert.equal(raceResult.ok, false);
   assert.equal(raceResult.error, 'amount_collision');

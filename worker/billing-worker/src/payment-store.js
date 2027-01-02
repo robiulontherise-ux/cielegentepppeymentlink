@@ -33,7 +33,9 @@ export function paymentPhoneLockKey(method, phone) {
 }
 
 export function paymentAmountLockKey(method, amount) {
-  return `pay_lock:amount:${String(method || '').trim().toLowerCase()}:${Number(amount || 0).toFixed(2)}`;
+  const num = Number(amount || 0);
+  const formatted = Number.isFinite(num) ? num.toFixed(5) : '0.00000';
+  return `pay_lock:amount:${String(method || '').trim().toLowerCase()}:${formatted}`;
 }
 
 export async function readPaymentJson(kv, key) {

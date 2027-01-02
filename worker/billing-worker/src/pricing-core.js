@@ -284,8 +284,8 @@ export const DEFAULT_PLATFORM_PRICING = Object.freeze({
 });
 
 export const DEFAULT_LIVE_CLASS_RATE = Object.freeze({
-  usd_per_participant_min: 0.004,
-  bdt_per_participant_min: 0.5,
+  usd_per_participant_min: 0.0022,
+  bdt_per_participant_min: 0.275,
   max_viewers: 5000,
   max_speakers: 20,
 });
@@ -439,13 +439,14 @@ export function normalizePricing(raw) {
   const services = extractServiceList(source)
     .map((entry, index) => normalizeServiceEntry(entry, index, currency))
     .filter(Boolean);
+  const resolvedServices = services.length
+    ? services
+    : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index, currency));
   return {
     currency,
     usd_to_bdt: USD_TO_BDT,
     live_class_rate: normalizeLiveClassRate(source),
-    services: services.length
-      ? services
-      : DEFAULT_PLATFORM_PRICING.services.map((entry, index) => normalizeServiceEntry(entry, index, currency)),
+    services: resolvedServices,
     updated_at: text(source.updated_at, 40),
   };
 }
@@ -502,7 +503,12 @@ export function computeInvoiceTotals({ serviceIds = [], pricing } = {}) {
   }
   const items = [];
   for (const id of wanted) {
-    const service = catalogue.services.find((entry) => entry.id === id);
+    let service = catalogue.services.find((entry) => entry.id === id);
+    if (!service && (id === 'edtech_r2_storage_10gb' || id === 'edtech_r2_storage_50gb' || id === 'edtech_r2_storage_100gb')) {
+      // Fallback to canonical standalone Video Storage definition when legacy KV omits it.
+      const canonical = UNIFIED_PLATFORM_SERVICES.find((entry) => entry.id === id);
+      if (canonical) service = normalizeServiceEntry(canonical, catalogue.services.length, catalogue.currency);
+    }
     if (!service) return { ok: false, error: 'unknown_service', items: [], total: 0, currency: catalogue.currency };
     if (service.global_enabled === false) {
       return { ok: false, error: 'service_disabled', service_id: service.id, items: [], total: 0, currency: catalogue.currency };
@@ -548,11 +554,16 @@ export function sanitizeBillingState(raw) {
       const status = STATUSES.has(String(invoice.status || '').toLowerCase())
         ? String(invoice.status).toLowerCase()
         : 'pending';
+      const normalizedCurrency = text(invoice.currency, 8).toUpperCase() || 'USD';
+      const dual = resolveInvoiceAmounts({ ...invoice, currency: normalizedCurrency });
       invoices[invoiceNo] = {
         ...invoice,
         invoice_no: invoiceNo,
         status,
+        currency: normalizedCurrency,
         amount: roundMoney(invoice.amount),
+        amount_bdt: dual.amount_bdt,
+        amount_usd: dual.amount_usd,
         items: Array.isArray(invoice.items) ? invoice.items : [],
       };
     }
@@ -591,6 +602,29 @@ export function sanitizeBillingState(raw) {
   return { client_id: text(raw.client_id, 120), invoices, services, reminders };
 }
 
+export function resolveInvoiceAmounts(invoice = {}) {
+  const cur = text(invoice?.currency, 8).toUpperCase() || 'USD';
+  const baseAmt = roundMoney(invoice?.amount ?? 0);
+  const rawMeta = invoice?.meta && typeof invoice.meta === 'object' ? invoice.meta : {};
+  const hasBdt = Number.isFinite(Number(invoice?.amount_bdt)) && Number(invoice?.amount_bdt) >= 0;
+  const hasUsd = Number.isFinite(Number(invoice?.amount_usd)) && Number(invoice?.amount_usd) >= 0;
+  const hasMetaBdt = Number.isFinite(Number(rawMeta?.price_bdt)) && Number(rawMeta?.price_bdt) >= 0;
+  const hasMetaUsd = Number.isFinite(Number(rawMeta?.amount_usd)) && Number(rawMeta?.amount_usd) >= 0;
+
+  let amountBdt = hasBdt
+    ? roundMoney(invoice.amount_bdt)
+    : (cur === 'BDT' ? baseAmt : (hasMetaBdt ? roundMoney(rawMeta.price_bdt) : roundMoney(baseAmt * USD_TO_BDT)));
+  let amountUsd = hasUsd
+    ? roundMoney(invoice.amount_usd)
+    : (cur === 'USD' ? baseAmt : (hasMetaUsd ? roundMoney(rawMeta.amount_usd) : roundMoney(baseAmt / USD_TO_BDT)));
+
+  if (baseAmt === 0) {
+    amountBdt = 0;
+    amountUsd = 0;
+  }
+  return { amount_bdt: amountBdt, amount_usd: amountUsd };
+}
+
 // Pending invoice created by the dashboard / EdTech top-up page. The amount is
 // always the server-computed total; `items` carries the exact services purchased.
 export function buildPendingInvoice({
@@ -598,21 +632,35 @@ export function buildPendingInvoice({
   kind = 'services',
   items = [],
   amount = 0,
+  amountBdt = undefined,
+  amountUsd = undefined,
   currency = 'USD',
   meta = {},
   now = Date.now(),
 } = {}) {
   const invoiceNo = createInvoiceNo(now);
   const normalizedKind = kind === 'edtech_topup' || kind === 'exam_wallet_topup' ? kind : 'services';
+  const normalizedCurrency = text(currency, 8).toUpperCase() || 'USD';
+  const safeAmount = roundMoney(amount);
+  const safeMeta = meta && typeof meta === 'object' ? meta : {};
+  const dual = resolveInvoiceAmounts({
+    currency: normalizedCurrency,
+    amount: safeAmount,
+    amount_bdt: amountBdt,
+    amount_usd: amountUsd,
+    meta: safeMeta,
+  });
   return {
     invoice_no: invoiceNo,
     client_id: text(clientId, 120),
     kind: normalizedKind,
     status: 'pending',
-    currency: text(currency, 8).toUpperCase() || 'USD',
-    amount: roundMoney(amount),
+    currency: normalizedCurrency,
+    amount: safeAmount,
+    amount_bdt: dual.amount_bdt,
+    amount_usd: dual.amount_usd,
     items: Array.isArray(items) ? items : [],
-    meta: meta && typeof meta === 'object' ? meta : {},
+    meta: safeMeta,
     created_at: new Date(now).toISOString(),
     updated_at: new Date(now).toISOString(),
     expires_at: new Date(now + PENDING_INVOICE_TTL_MS).toISOString(),

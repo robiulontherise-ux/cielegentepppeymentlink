@@ -42,9 +42,9 @@ export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
     { id: 'video-1000', name: 'Video 1000 minutes', minutes: 1000, price: 12 },
   ],
   live: [
-    { id: 'live-600', name: 'Live class 600 min', minutes: 600, price: 2.4 },
-    { id: 'live-2000', name: 'Live class 2,000 min', minutes: 2000, price: 8 },
-    { id: 'live-6000', name: 'Live class 6,000 min', minutes: 6000, price: 24 },
+    { id: 'live-600', name: 'Live class 600 min', minutes: 600, price: 1.32 },
+    { id: 'live-2000', name: 'Live class 2,000 min', minutes: 2000, price: 4.4 },
+    { id: 'live-6000', name: 'Live class 6,000 min', minutes: 6000, price: 13.2 },
   ],
 });
 
