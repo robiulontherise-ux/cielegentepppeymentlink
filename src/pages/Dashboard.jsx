@@ -703,18 +703,18 @@ export default function Dashboard() {
 
                 <div className="profile-global-notice" role="note" dir={guideDir}>
                   <strong>
-                    {t('profile.globalTagline', 'Built for entrepreneurs, businesses, and freelancers worldwide.')}
+                    {t('profile.globalTagline', 'Built for Bangladeshi entrepreneurs, e-commerce owners, and EdTech teachers.')}
                   </strong>
                 </div>
 
                 <div className="profile-region-grid">
                   <div className="profile-server-note">
                     <strong>Service location</strong>
-                    <span className="profile-server-headline">Worldwide (Global Edge Network)</span>
+                    <span className="profile-server-headline">Bangladesh Only</span>
                     <span dir={guideDir}>
                       {t(
                         'profile.serviceLocationDesc',
-                        'Our interconnected global edge network delivers millisecond response times worldwide (typically 10–50 ms from nearby regions and generally under 200 ms globally) with smooth, low-latency reliability for real-time chat, live voice/video classes, and instant updates everywhere.',
+                        'Ultra-fast millisecond response times across Bangladesh (typically 10–15 ms locally), engineered for zero-lag live classes, real-time chat, and instant checkout.',
                       )}
                     </span>
                     <ul className="profile-server-highlights">
@@ -723,16 +723,16 @@ export default function Dashboard() {
                         <span dir={guideDir}>
                           {t(
                             'profile.unlimitedTrafficDesc',
-                            'No fixed visitor cap — our global edge network automatically absorbs massive traffic spikes (even up to millions of requests per second across the network) with no server-down worries or manual scaling needed.',
+                            'Automatically handles sudden traffic surges with no visitor cap or server downtime.',
                           )}
                         </span>
                       </li>
                       <li>
-                        <strong>Built-in CDN &amp; DDoS Protection</strong>
+                        <strong>Always-On DDoS &amp; Bot Protection</strong>
                         <span dir={guideDir}>
                           {t(
                             'profile.cdnDdosDesc',
-                            'Automatic edge caching (CDN) and always-on DDoS protection defend your site against malicious traffic floods and keep pages fast and online 24/7.',
+                            'Filters bad bots and attack floods 24/7 so your site never slows down or overloads.',
                           )}
                         </span>
                       </li>
@@ -740,18 +740,15 @@ export default function Dashboard() {
                   </div>
                   <div className="profile-server-note">
                     <strong>Server locations</strong>
+                    <span className="profile-server-headline">Dhaka &amp; Chattogram (Bangladesh)</span>
                     <ul className="profile-server-list">
-                      <li><span>South Asia:</span> Dhaka (Bangladesh), Mumbai &amp; New Delhi (India)</li>
-                      <li><span>Southeast Asia:</span> Singapore, Kuala Lumpur (Malaysia)</li>
-                      <li><span>Europe:</span> Frankfurt (Germany), London (United Kingdom), Amsterdam, Paris</li>
-                      <li><span>North America:</span> Ashburn, Dallas &amp; San Jose (United States), Toronto (Canada)</li>
-                      <li><span>South America:</span> São Paulo (Brazil)</li>
-                      <li><span>Middle East &amp; East Asia:</span> Dubai (UAE), Tokyo (Japan), Hong Kong</li>
+                      <li><span>Primary Hub:</span> Dhaka (Bangladesh)</li>
+                      <li><span>Secondary Hub:</span> Chattogram (Bangladesh)</li>
                     </ul>
                     <span className="profile-server-footer" dir={guideDir}>
                       {t(
                         'profile.serverLocationsFooter',
-                        'All server locations are interconnected on one unified global edge network and work together seamlessly.',
+                        'Local edge nodes in Bangladesh keep pages, video, and live classes fast and smooth with minimal latency.',
                       )}
                     </span>
                   </div>

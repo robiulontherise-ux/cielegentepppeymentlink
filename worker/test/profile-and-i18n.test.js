@@ -88,7 +88,7 @@ test('translates explanation strings across languages with safe English fallback
   const jaT = createTranslator('ja');
 
   const enTagline = enT('profile.globalTagline', 'fallback');
-  assert.equal(enTagline, 'Built for entrepreneurs, businesses, and freelancers worldwide.');
+  assert.equal(enTagline, 'Built for Bangladeshi entrepreneurs, e-commerce owners, and EdTech teachers.');
   assert.notEqual(bnT('profile.globalTagline', enTagline), enTagline);
   assert.notEqual(hiT('profile.globalTagline', enTagline), enTagline);
   assert.notEqual(esT('profile.globalTagline', enTagline), enTagline);
@@ -110,44 +110,35 @@ test('translates explanation strings across languages with safe English fallback
   assert.equal(deGuide('বাংলা', 'Unmapped custom text'), 'Unmapped custom text');
 });
 
-test('Profile settings remove Bangladesh-only phone UI and show white-labeled global edge regions', () => {
+test('Profile settings remove phone UI and show white-labeled Bangladesh-only / Dhaka & Chattogram copy', () => {
   const dashboardSrc = readFileSync(new URL('../../src/pages/Dashboard.jsx', import.meta.url), 'utf8');
 
-  // Removed Bangladesh-only Profile phone UI & tagline.
+  // Removed Profile phone UI remains removed.
   assert.doesNotMatch(dashboardSrc, /Mobile number/i);
   assert.doesNotMatch(dashboardSrc, /BD \+880/);
   assert.doesNotMatch(dashboardSrc, /BANGLADESH_COUNTRY/);
   assert.doesNotMatch(dashboardSrc, /Detected region from your IP/i);
-  assert.doesNotMatch(dashboardSrc, /Bangladeshi entrepreneurs/i);
 
-  // 100% white-labeled (zero Cloudflare mentions).
-  assert.doesNotMatch(dashboardSrc, /cloudflare/i);
+  // 100% white-labeled and no freelancer/worldwide targeting.
+  assert.doesNotMatch(dashboardSrc, /\b(cloudflare|workers|freelancers?)\b/i);
+  assert.doesNotMatch(dashboardSrc, /Worldwide \(Global Edge Network\)/i);
 
-  // Worldwide tagline + Service location + Global server locations.
+  // Bangladesh-only tagline + Service location + Dhaka & Chattogram server locations.
   const requiredPhrases = [
-    'Built for entrepreneurs, businesses, and freelancers worldwide.',
-    'Worldwide (Global Edge Network)',
-    '10–50 ms',
-    'under 200 ms',
+    'Built for Bangladeshi entrepreneurs, e-commerce owners, and EdTech teachers.',
+    'Service location',
+    'Bangladesh Only',
+    '10–15 ms',
+    'zero-lag live classes',
+    'real-time chat',
+    'instant checkout',
+    'Server locations',
+    'Dhaka &amp; Chattogram (Bangladesh)',
     'Dhaka (Bangladesh)',
-    'India',
-    'Singapore',
-    'Malaysia',
-    'Frankfurt',
-    'London',
-    'Amsterdam',
-    'Paris',
-    'Ashburn',
-    'Dallas',
-    'San Jose',
-    'Toronto',
-    'São Paulo',
-    'Dubai',
-    'Tokyo',
-    'Hong Kong',
-    'All server locations are interconnected on one unified global edge network and work together seamlessly.',
+    'Chattogram (Bangladesh)',
+    'Local edge nodes in Bangladesh keep pages, video, and live classes fast and smooth with minimal latency.',
     'Unlimited Traffic &amp; Auto-Scaling',
-    'Built-in CDN &amp; DDoS Protection',
+    'Always-On DDoS &amp; Bot Protection',
     'profile.unlimitedTrafficDesc',
     'profile.cdnDdosDesc',
   ];
@@ -156,25 +147,33 @@ test('Profile settings remove Bangladesh-only phone UI and show white-labeled gl
   }
 });
 
-test('reliability highlight keys exist for all 19 languages with zero vendor names', () => {
-  const vendorRe = /\b(cloudflare|workers|r2|d1|aws|amazon|gcp|google cloud|azure|fastly|akamai)\b/i;
+test('reliability highlight keys exist for all 19 languages with zero vendor names or freelancers', () => {
+  const vendorRe = /\b(cloudflare|workers|r2|d1|aws|amazon|gcp|google cloud|azure|fastly|akamai|freelancers?)\b/i;
   const translationsSrc = readFileSync(new URL('../../src/context/translations.js', import.meta.url), 'utf8');
   assert.doesNotMatch(translationsSrc, vendorRe);
 
-  for (const key of ['profile.unlimitedTrafficDesc', 'profile.cdnDdosDesc']) {
+  for (const key of [
+    'profile.globalTagline',
+    'profile.serviceLocationDesc',
+    'profile.serverLocationsFooter',
+    'profile.unlimitedTrafficDesc',
+    'profile.cdnDdosDesc',
+  ]) {
     const enVal = createTranslator('en')(key, '');
     assert.ok(enVal.length > 40, `Expected non-empty English copy for ${key}`);
     for (const { code } of LANGUAGE_OPTIONS) {
       const translated = createTranslator(code)(key, '');
       assert.ok(translated && translated.trim().length > 10, `Missing ${code} translation for ${key}`);
-      assert.doesNotMatch(translated, vendorRe, `Vendor name found in ${key}.${code}`);
+      assert.doesNotMatch(translated, vendorRe, `Forbidden term found in ${key}.${code}`);
       if (code !== 'en') {
         assert.notEqual(translated, enVal, `Expected localized ${code} translation for ${key}`);
       }
     }
   }
-  assert.match(createTranslator('en')('profile.unlimitedTrafficDesc', ''), /millions of requests per second/i);
-  assert.match(createTranslator('en')('profile.cdnDdosDesc', ''), /DDoS protection/i);
+  assert.match(createTranslator('en')('profile.serviceLocationDesc', ''), /10–15 ms/);
+  assert.match(createTranslator('en')('profile.serverLocationsFooter', ''), /Local edge nodes in Bangladesh/i);
+  assert.match(createTranslator('en')('profile.unlimitedTrafficDesc', ''), /no visitor cap or server downtime/i);
+  assert.match(createTranslator('en')('profile.cdnDdosDesc', ''), /bad bots and attack floods 24\/7/i);
 });
 
 test('Profile save endpoint allows omitting removed phone fields', () => {
