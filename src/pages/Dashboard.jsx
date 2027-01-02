@@ -260,7 +260,7 @@ export default function Dashboard() {
       }
     })();
     return () => { active = false; };
-  }, [navigate, setLanguageCountry]);
+  }, [navigate]);
 
   // Fetch GET /api/brands ONCE per login/refresh; tabs consume shared React state.
   useEffect(() => {
