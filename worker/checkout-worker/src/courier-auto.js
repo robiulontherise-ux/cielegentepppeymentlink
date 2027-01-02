@@ -13,9 +13,9 @@
 // binding/credential surfaces as a clear error, never as an SF-/PTH-/RED- id.
 
 import { currentTimestamp } from '../../shared/checkoutSignature.js';
-import { shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
+import { consumeCourierCredit, isStrictPhysicalOrder, shouldAutoBook, signCourierAuto } from '../../shared/courierAuto.js';
 import { formatOrderItemsNote, sanitizeStoredOrderItems } from '../../shared/productVariants.js';
-import { extractCanonicalOrderFields, isNonShippableOrder } from '../../shared/canonicalSchema.js';
+import { extractCanonicalOrderFields } from '../../shared/canonicalSchema.js';
 import { checkServiceActive } from '../../shared/serviceAccess.js';
 
 export const PENDING_COURIER = 'pending_courier';
@@ -150,7 +150,7 @@ export function buildCourierParcel(invoice) {
 // Returns `{ status, ... }`. Never throws: a courier problem must not fail a payment.
 export async function maybeAutoBookCourier(env, invoice) {
   if (!invoice?.invoice_no) return { status: PENDING_COURIER, reason: 'missing_invoice' };
-  if (isNonShippableOrder(invoice)) {
+  if (!isStrictPhysicalOrder(invoice)) {
     return { status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' };
   }
 
@@ -183,6 +183,17 @@ export async function maybeAutoBookCourier(env, invoice) {
     return { status: PENDING_COURIER, error: 'hmac_secret_not_configured', switch: decision.switch };
   }
 
+  const credit = await consumeCourierCredit(env, invoice.brand_unique_code, { requireCredits: true });
+  if (!credit.ok) {
+    return {
+      status: PENDING_COURIER,
+      reason: credit.error,
+      error: credit.error,
+      credits: credit.credits,
+      switch: decision.switch,
+    };
+  }
+
   const ts = currentTimestamp();
   const fields = {
     brand: invoice.brand_unique_code,
@@ -194,10 +205,12 @@ export async function maybeAutoBookCourier(env, invoice) {
   const item = firstItem(invoice);
   const body = {
     brand_unique_code: invoice.brand_unique_code,
+    client_id: String(invoice.client_id || '').trim(),
     order_id: fields.orderId,
     invoice_no: invoice.invoice_no,
     product_type: invoice.product_type,
     courier_auto: invoice.courier_auto || {},
+    courier_credit_charged: credit.charged === true,
     items: item ? [item] : [],
     order_items: sanitizeStoredOrderItems(invoice.order_items),
     parcel: buildCourierParcel(invoice),
@@ -219,6 +232,7 @@ export async function maybeAutoBookCourier(env, invoice) {
         http_status: response.status,
         message: String(data?.message || '').slice(0, 200),
         switch: decision.switch,
+        ...(credit.charged ? { credit_charged: true, credits_remaining: credit.credits } : {}),
       };
     }
     return {
@@ -230,6 +244,7 @@ export async function maybeAutoBookCourier(env, invoice) {
       missing: Array.isArray(data?.missing) ? data.missing : [],
       switch: decision.switch,
       booked_at: data?.status === COURIER_BOOKED ? new Date().toISOString() : '',
+      ...(credit.charged ? { credit_charged: true, credits_remaining: credit.credits } : {}),
     };
   } catch (error) {
     return {

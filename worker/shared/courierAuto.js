@@ -5,6 +5,7 @@
 // product never starts booking real parcels just because a field is missing.
 
 export const COURIER_SWITCH_BY_TYPE = Object.freeze({
+  physical: 'full_cod',
   physical_cod: 'full_cod',
   just_form: 'full_cod',
   physical_advance: 'partial_cod',
@@ -18,9 +19,16 @@ export function courierSwitchOn(value) {
 
 // `product_type` decides which per-type switch applies.
 export function shouldAutoBook(productType, courierAuto) {
-  const key = COURIER_SWITCH_BY_TYPE[String(productType || '').trim().toLowerCase()];
-  if (!key) return { auto: false, switch: '', reason: 'product_type_not_shippable' };
+  const normalized = String(productType || '').trim().toLowerCase();
   const switches = courierAuto && typeof courierAuto === 'object' ? courierAuto : {};
+  if (normalized === 'physical') {
+    if (courierSwitchOn(switches.full_cod)) return { auto: true, switch: 'full_cod', reason: 'auto_on' };
+    if (courierSwitchOn(switches.partial_cod)) return { auto: true, switch: 'partial_cod', reason: 'auto_on' };
+    if (courierSwitchOn(switches.prepaid)) return { auto: true, switch: 'prepaid', reason: 'auto_on' };
+    return { auto: false, switch: 'full_cod', reason: 'auto_off' };
+  }
+  const key = COURIER_SWITCH_BY_TYPE[normalized];
+  if (!key) return { auto: false, switch: '', reason: 'product_type_not_shippable' };
   const on = courierSwitchOn(switches[key]);
   return { auto: on, switch: key, reason: on ? 'auto_on' : 'auto_off' };
 }
@@ -53,6 +61,7 @@ const PHYSICAL_FULFILLMENT_TYPES = new Set([
   'just_form',
   'advance',
   'cod',
+  'prepaid',
 ]);
 
 const NON_SHIPPABLE_TYPES = new Set([
@@ -65,6 +74,61 @@ const NON_SHIPPABLE_TYPES = new Set([
   'ebook',
   'pdf',
 ]);
+
+// Strict fail-closed check for automated courier booking & credit deduction:
+// requires an explicit physical product_type (missing/empty/unknown/digital/course -> false).
+export function isStrictPhysicalOrder(order) {
+  if (!order || typeof order !== 'object') return false;
+  const type = String(order.product_type || order.order_type || '').trim().toLowerCase();
+  const category = String(order.product_category || '').trim().toLowerCase();
+  if (!type) return false;
+  if (NON_SHIPPABLE_TYPES.has(type) || type.startsWith('digital_') || type.startsWith('course_') || type.startsWith('edtech_')) {
+    return false;
+  }
+  if (category === 'digital' || category === 'edtech' || category === 'course') return false;
+  if (String(order.course_id || '').trim()) return false;
+  if (String(order.drive_url || order?.links?.google_drive_link || order?.delivery?.drive_url || '').trim()) return false;
+  if (String(order.telegram_invite_link || order?.delivery?.telegram_invite_link || '').trim()) return false;
+  if (String(order.digital_access_url || '').trim()) return false;
+  return PHYSICAL_FULFILLMENT_TYPES.has(type) || type.startsWith('physical_');
+}
+
+// Atomically deducts 1 courier credit from the brand wallet (AI_CREDITS_DO).
+// Fails closed at 0 credits or when the wallet binding is unavailable.
+export async function consumeCourierCredit(env, brandCode, { requireCredits = true, reason = 'courier:auto_book' } = {}) {
+  const code = String(brandCode || '').trim();
+  const namespace = env?.AI_CREDITS_DO;
+  if (!namespace || typeof namespace.idFromName !== 'function' || !code) {
+    if (requireCredits) {
+      return { ok: false, charged: false, error: 'credits_unavailable' };
+    }
+    return { ok: true, charged: false, skipped: true, reason: 'credits_binding_absent' };
+  }
+  try {
+    const stub = namespace.get(namespace.idFromName(`credits:${code}`));
+    const response = await stub.fetch(new Request(`https://ai-credits/consume?brand=${encodeURIComponent(code)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ brand_unique_code: code, reason }),
+    }));
+    const data = await response.json().catch(() => null);
+    if (!data || data.ok !== true) {
+      return {
+        ok: false,
+        charged: false,
+        error: data?.error || 'insufficient_credits',
+        credits: Number(data?.view?.credits ?? data?.record?.credits ?? 0),
+      };
+    }
+    return {
+      ok: true,
+      charged: true,
+      credits: Number(data?.view?.credits ?? data?.record?.credits ?? 0),
+    };
+  } catch {
+    return { ok: false, charged: false, error: 'credits_unavailable' };
+  }
+}
 
 // Strictly includes E-Commerce physical orders (full paid, advance, COD) and excludes
 // digital products, courses, EdTech, Telegram invite links, or Google Drive links.

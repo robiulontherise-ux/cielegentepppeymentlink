@@ -154,6 +154,7 @@ import { currentTimestamp, hmacSha256Hex, timingSafeEqualHex } from '../../share
 import { couponKey, normalizeCouponCode, normalizeCouponRecord } from '../../shared/coupons.js';
 import { withSecretCompat } from '../../shared/secretCompat.js';
 import { isNonShippableOrder } from '../../shared/canonicalSchema.js';
+import { isStrictPhysicalOrder } from '../../shared/courierAuto.js';
 import { checkServiceActive } from '../../shared/serviceAccess.js';
 import {
   applyExamReportReview,
@@ -8038,7 +8039,7 @@ export async function handleInternalCourierAutoBook(request, env) {
   const valid = await verifyCourierAuto(secret, { brand, orderId, productType, ts }, signature);
   if (!valid) return json({ message: 'The courier signature is not valid.' }, 401, request, env);
 
-  if (isNonShippableOrder({ product_type: productType, items: body.items })) {
+  if (!isStrictPhysicalOrder({ ...body, product_type: productType })) {
     return json({ ok: true, status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' }, 200, request, env);
   }
 

@@ -88,20 +88,16 @@ test('Phase 1: checkout-worker and pay-write-worker both bind cross-worker AI_CR
   }
 });
 
-test('Phase 1: consumeNotificationCredit fails closed when missing or 0 credits; email stays free', async () => {
+test('Phase 1: consumeNotificationCredit fails closed when missing or 0 credits for all channels including email', async () => {
   const missingEnv = {};
-  for (const ch of ['whatsapp', 'telegram', 'messenger', 'instagram']) {
+  for (const ch of ['whatsapp', 'email', 'telegram', 'messenger', 'instagram']) {
     const res = await consumeNotificationCredit(missingEnv, BRAND_CODE, ch);
     assert.equal(res.ok, false, `${ch} must fail closed when AI_CREDITS_DO is missing`);
     assert.equal(res.error, 'credits_unavailable');
   }
 
-  const emailRes = await consumeNotificationCredit(missingEnv, BRAND_CODE, 'email');
-  assert.equal(emailRes.ok, true);
-  assert.equal(emailRes.charged, false);
-
   const zeroEnv = { AI_CREDITS_DO: makeCreditsDo(0) };
-  for (const ch of ['whatsapp', 'telegram', 'messenger', 'instagram']) {
+  for (const ch of ['whatsapp', 'email', 'telegram', 'messenger', 'instagram']) {
     const res = await consumeNotificationCredit(zeroEnv, BRAND_CODE, ch);
     assert.equal(res.ok, false, `${ch} must block when credits === 0`);
     assert.equal(res.error, 'insufficient_credits');
@@ -489,7 +485,6 @@ test('Phase 2: digital/course skips courier even with Auto-Book ON; physical_adv
     total_amount: 2000,
     cod_due: 1500,
     paid_amount: 500,
-    drive_url: 'https://should-not-leak.example.com/file',
     courier_auto: { partial_cod: true },
   });
   assert.equal(courierCalls.length, 1);

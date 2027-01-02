@@ -56,6 +56,7 @@ export default function BrandTab({
   const [brandForm, setBrandForm] = useState(EMPTY_BRAND_FORM);
   const [isSaving, setIsSaving] = useState(false);
   const [editingConnectedDomain, setEditingConnectedDomain] = useState('');
+  const [, setCheckingDomainLock] = useState(false);
   const [editingOriginalUrl, setEditingOriginalUrl] = useState('');
   const [pendingStep, setPendingStep] = useState(1);
   const [alertStatus, setAlertStatus] = useState(null);

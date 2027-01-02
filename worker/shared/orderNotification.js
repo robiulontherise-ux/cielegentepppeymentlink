@@ -27,11 +27,11 @@ export const SUPPORT_PAGE_DEFAULT = 'https://socialagent.site/api/support-call/p
 // `auth@socialagent.site` / `no-reply@` and billing keeps `billing@socialagent.site`.
 export const ORDER_NOTIFY_DEFAULT_FROM = 'payments@socialagent.site';
 export const SUPPORTED_NOTIFY_CHANNELS = Object.freeze(['whatsapp', 'email', 'telegram']);
-export const CREDIT_GATED_NOTIFY_CHANNELS = Object.freeze(['whatsapp', 'whatsapp_baileys', 'telegram', 'messenger', 'instagram']);
+export const CREDIT_GATED_NOTIFY_CHANNELS = Object.freeze(['whatsapp', 'whatsapp_baileys', 'email', 'telegram', 'messenger', 'instagram']);
 export const ROUTING_STRATEGIES = Object.freeze(['whatsapp_first', 'email_first', 'telegram_first', 'send_all']);
 
 // Atomically deducts 1 notification credit for paid-credit channels (WhatsApp,
-// Telegram, Messenger, Instagram DM). Blocks cleanly when balance is 0.
+// Email, Telegram, Messenger, Instagram DM). Blocks cleanly when balance is 0.
 export async function consumeNotificationCredit(env, brandCode, channel = '', { requireCredits = true } = {}) {
   const ch = String(channel || '').trim().toLowerCase();
   if (!CREDIT_GATED_NOTIFY_CHANNELS.includes(ch)) {
@@ -324,12 +324,12 @@ export async function sendOrderNotification(env, {
 
   const vars = buildTemplateVars(invoice, payload);
   const routing = resolveChannelPriority(source);
-  const notifyAccess = (whatsappEnabled || switches.order_notification_telegram)
+  const notifyAccess = (whatsappEnabled || switches.order_notification_email || switches.order_notification_telegram)
     ? await checkServiceActive(env, {
       serviceId: 'notifications',
       clientId: String(brand?.clientId || '').trim(),
     })
-    : { ok: true, allowed: true, state: 'active', reason: 'email_only', http_status: 200 };
+    : { ok: true, allowed: true, state: 'active', reason: 'switches_off', http_status: 200 };
   const customerPhone = String(invoice?.customer_phone || '').trim();
   const customerEmail = String(invoice?.customer_email || '').trim();
   // Strictly separate from merchant alert_telegram_chat_id.
@@ -350,12 +350,23 @@ export async function sendOrderNotification(env, {
   };
 
   const attemptEmail = async () => {
+    if (!notifyAccess.allowed) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: notifyAccess.reason,
+        http_status: notifyAccess.http_status,
+        state: notifyAccess.state,
+      };
+    }
     // ORDER receipts never go out as `auth@` (that mailbox is OTP only).
     const sender = String(
       from || env?.ORDER_NOTIFY_EMAIL_FROM || ORDER_NOTIFY_DEFAULT_FROM,
     ).trim() || ORDER_NOTIFY_DEFAULT_FROM;
     if (!customerEmail) return { ok: false, error: 'no_customer_email' };
     if (!env?.EMAIL || typeof env.EMAIL.send !== 'function') return { ok: false, error: 'email_binding_missing' };
+    const credit = await consumeNotificationCredit(env, brandCode, 'email', { requireCredits });
+    if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits };
     const defaultMsg = buildOrderNotificationEmail(payload);
     const subject = String(source.email_subject || '').trim() || defaultMsg.subject;
     const customHtml = String(source.email_html_body || '').trim();
@@ -370,7 +381,11 @@ export async function sendOrderNotification(env, {
         text: defaultMsg.text,
         html,
       });
-      return { ok: true, to: customerEmail };
+      return {
+        ok: true,
+        to: customerEmail,
+        ...(credit.charged ? { credit_charged: true, credits_remaining: credit.credits } : {}),
+      };
     } catch (error) {
       return { ok: false, error: String(error?.message || error).slice(0, 160) };
     }
@@ -386,6 +401,7 @@ export async function sendOrderNotification(env, {
         state: notifyAccess.state,
       };
     }
+    if (!customerPhone) return { ok: false, error: 'no_customer_phone' };
     const credit = await consumeNotificationCredit(env, brandCode, 'whatsapp', { requireCredits });
     if (!credit.ok) return { ok: false, error: credit.error, credits: credit.credits };
     const text = pickTemplateText(source, productType, payload, vars, invoice);

@@ -33,6 +33,7 @@ import { payApi } from "../../lib/sectionApi";
 import { ncSendToCourier } from "../../mysite/lib/nocodeAdmin";
 import { useLanguage } from "../../context/LanguageContext.jsx";
 import ServiceSubscriptionStrip from "./ServiceSubscriptionStrip";
+import { LOCK_GUIDANCE_TEXT, useAutomationEligibility } from "../my-section/NotificationsCourierControls.jsx";
 // Courier settings/bookings + auto-courier flags: `/api/pay/*` (KV) only — no Supabase,
 // no Neon. Provider credentials never come back to the browser (has_api_key only).
 const BULK_PRINT_MAX_ORDERS = 100;
@@ -339,6 +340,10 @@ export default function CourierService({
     setLocalBrandId(value);
     if (hasSharedBrandSetter) setSharedBrandId(value);
   };
+  const selectedBrand = brands.find((b) => String(b.id) === String(selectedBrandId)) || null;
+  const selectedBrandCode = brandCodeOf(selectedBrand, selectedBrandId);
+  const eligibility = useAutomationEligibility({ brandCode: selectedBrandCode });
+  const courierLocked = !eligibility.courier.canEnable;
   const [activeTab, setActiveTab] = useState("parcels");
   const isSharedReadOnly = Boolean(sharedContext && !sharedContext.actions.includes("edit"));
   const LIVE_PROVIDERS = ["steadfast", "pathao", "redx", "dhl", "fedex", "ups", "aramex", "custom"];
@@ -1112,8 +1117,8 @@ export default function CourierService({
       <ServiceSubscriptionStrip
         serviceId="courier"
         title="Courier Automation Subscription"
-        brandCode={brandCodeOf(selectedBrand, selectedBrandId)}
-        inactiveNote="Auto-booking is paused while inactive or expired. Confirmed physical orders still enter the Manual Booking Queue."
+        brandCode={selectedBrandCode}
+        inactiveNote={LOCK_GUIDANCE_TEXT}
       />
 
       {
@@ -1960,10 +1965,11 @@ export default function CourierService({
                     )}
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                <label className={`relative inline-flex items-center shrink-0 mt-1 ${!autoCourierOnAdvance && courierLocked ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                   <input
     type="checkbox"
     checked={autoCourierOnAdvance}
+    disabled={!autoCourierOnAdvance && courierLocked}
     onChange={(e) => setAutoCourierOnAdvance(e.target.checked)}
     className="sr-only peer"
   />
@@ -1987,16 +1993,25 @@ export default function CourierService({
                     )}
                   </p>
                 </div>
-                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-1">
+                <label className={`relative inline-flex items-center shrink-0 mt-1 ${!autoCourierOnFullCod && courierLocked ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                   <input
     type="checkbox"
     checked={autoCourierOnFullCod}
+    disabled={!autoCourierOnFullCod && courierLocked}
     onChange={(e) => setAutoCourierOnFullCod(e.target.checked)}
     className="sr-only peer"
   />
                   <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-500" />
                 </label>
               </div>
+              {courierLocked && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  {LOCK_GUIDANCE_TEXT}
+                </p>
+              )}
+              <p className="text-xs text-slate-400 leading-relaxed px-1">
+                Courses and digital items are excluded — Courier automation only runs for physical e-commerce products based on <code className="rounded bg-slate-900 px-1 py-0.5 text-slate-200">product_type</code>.
+              </p>
             </div>
           </div>
 

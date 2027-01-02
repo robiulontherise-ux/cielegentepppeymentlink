@@ -400,16 +400,11 @@ test('notification credit check blocks WhatsApp, Telegram, Messenger, and Instag
     SOCIAL_AGENT_WEBSITE_SERVICE_KV: memoryKv(),
   };
 
-  for (const ch of ['whatsapp', 'telegram', 'messenger', 'instagram']) {
+  for (const ch of ['whatsapp', 'email', 'telegram', 'messenger', 'instagram']) {
     const res = await consumeNotificationCredit(envZero, '2-000001', ch, { requireCredits: true });
     assert.equal(res.ok, false, `${ch} must be blocked at 0 credits`);
     assert.equal(res.error, 'insufficient_credits');
   }
-
-  // Email stays free
-  const emailRes = await consumeNotificationCredit(envZero, '2-000001', 'email', { requireCredits: true });
-  assert.equal(emailRes.ok, true);
-  assert.equal(emailRes.charged, false);
 
   // sendOrderNotification blocks WhatsApp + Telegram when balance is 0
   const notifRes = await sendOrderNotification(envZero, {

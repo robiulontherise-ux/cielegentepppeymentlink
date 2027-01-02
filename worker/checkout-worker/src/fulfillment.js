@@ -17,6 +17,7 @@ import { readBrandWebhook, validateWebhookUrl } from '../../shared/webhookUrl.js
 import { saveInvoice } from './invoice.js';
 import { pushCustomerOrder } from './customer-order.js';
 import { maybeAutoBookCourier, PENDING_COURIER as PENDING_COURIER_FALLBACK } from './courier-auto.js';
+import { isStrictPhysicalOrder } from '../../shared/courierAuto.js';
 import { isDigitalOrder } from './product.js';
 // Customer order notification now goes through `order-notify-queue` (DLQ `notify-dlq`) so a
 // slow mail API can never delay a paid order. The inline send is only the dev fallback.
@@ -182,6 +183,7 @@ export async function runFulfillment(env, invoice) {
   if (invoice.fulfilled_at) return { skipped: true, reason: 'already_fulfilled' };
 
   const isDigital = isDigitalOrder(invoice);
+  const canAutoCourier = !isDigital && isStrictPhysicalOrder(invoice);
   const digitalAllowed = isDigital && invoice.status === 'paid';
   const [noCode, webhook, delivery, courier] = await Promise.all([
     runNoCodeHook(env, invoice),
@@ -189,9 +191,9 @@ export async function runFulfillment(env, invoice) {
     digitalAllowed
       ? deliverDigital(env, invoice)
       : Promise.resolve({ skipped: true, reason: isDigital ? 'not_paid' : 'physical_order', drive_url: '', telegram_invite_link: '' }),
-    isDigital
-      ? Promise.resolve({ status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' })
-      : maybeAutoBookCourier(env, invoice),
+    canAutoCourier
+      ? maybeAutoBookCourier(env, invoice)
+      : Promise.resolve({ status: 'skipped', skipped: true, reason: 'product_type_not_shippable', switch: '' }),
   ]);
 
   // Customer order notification (only when the merchant switched it ON). Queued on
@@ -203,7 +205,7 @@ export async function runFulfillment(env, invoice) {
     notification = await enqueueOrderNotification(env, {
       invoice,
       brand,
-      courier: isDigital ? null : courier,
+      courier: canAutoCourier ? courier : null,
       digitalAccessUrl: digitalAllowed ? (delivery?.drive_url || delivery?.telegram_invite_link || '') : '',
     });
   } catch (error) {
@@ -224,8 +226,8 @@ export async function runFulfillment(env, invoice) {
     ...invoice,
     fulfillment: { no_code: noCode, webhook, delivery, notification, social_confirm: socialConfirm },
     delivery,
-    courier: isDigital ? null : courier,
-    courier_status: isDigital ? 'not_applicable' : (courier?.status || PENDING_COURIER_FALLBACK),
+    courier: canAutoCourier ? courier : null,
+    courier_status: canAutoCourier ? (courier?.status || PENDING_COURIER_FALLBACK) : 'not_applicable',
     order_notification: notification,
     social_paid_confirm: socialConfirm,
     fulfilled_at: new Date().toISOString(),

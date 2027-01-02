@@ -46,6 +46,7 @@ import {
   isBrandProcessing,
 } from '../../lib/brandSelection';
 import { useLanguage } from '../../context/LanguageContext.jsx';
+import NotificationsCourierControls from './NotificationsCourierControls.jsx';
 
 const SERVICE_ICONS = {
   social_bot_base: Bot,
@@ -1141,6 +1142,14 @@ export default function ServiceBillingTab({
                   </div>
                 </div>
               </div>
+
+              {/* Notifications & Courier (shared brand-scoped settings for both E-commerce and EdTech) */}
+              <NotificationsCourierControls
+                brandId={activeBrandId}
+                brandCode={selectedBrand?.brand_unique_code || selectedBrand?.unique_code || ''}
+                brand={selectedBrand}
+                serviceStates={scopedServiceStates}
+              />
             </div>
 
             {/* Right: Sticky Order Summary Panel */}

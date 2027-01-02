@@ -13,6 +13,7 @@ import {
 } from '../../lib/brandSelection';
 import ServiceSubscriptionStrip from './ServiceSubscriptionStrip';
 import { useLanguage } from '../../context/LanguageContext.jsx';
+import { LOCK_GUIDANCE_TEXT, useAutomationEligibility } from '../my-section/NotificationsCourierControls.jsx';
 
 // Notifications has THREE channels: WhatsApp (shared brand Baileys session), Email, and Telegram.
 // Legacy WhatsApp Cloud API / Domestic SMS / Global SMS remain permanently OFF.
@@ -95,6 +96,8 @@ export default function NotificationsSettings({
 
   const selectedBrand = brands.find((b) => String(b.id) === String(selectedBrandId)) || null;
   const selectedBrandCode = brandCodeOf(selectedBrand, selectedBrandId);
+  const eligibility = useAutomationEligibility({ brandCode: selectedBrandCode });
+  const notifyLocked = !eligibility.notifications.canEnable;
 
   function baileysUrl() {
     const params = new URLSearchParams();
@@ -304,14 +307,14 @@ export default function NotificationsSettings({
         serviceId="notifications"
         title="Order & Alert Notifications Subscription"
         brandCode={selectedBrandCode}
-        inactiveNote="Paid automated alerts (WhatsApp / Telegram / Messenger / IG DM) pause when inactive or expired. Free Email receipts always remain active."
+        inactiveNote={LOCK_GUIDANCE_TEXT}
       />
 
       <div className="rounded-2xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-xs text-slate-300 flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <span>
-          When your monthly Notifications plan is <strong className="text-emerald-300">Active</strong>, automated alerts dispatch over WhatsApp, Telegram, Messenger &amp; IG DM.
-          If paused or expired, paid automated alerts stop safely without breaking checkout — and <strong className="text-white">free Email order receipts</strong> stay active.
+          When your monthly Notifications plan is <strong className="text-emerald-300">Active</strong> with credits available, automated order notifications dispatch over your enabled channels (Email, WhatsApp, and Telegram).
+          If paused, expired, or out of credits, <strong className="text-white">zero order emails or messages</strong> are sent and invoices simply show <strong className="text-white">Paid</strong> on the receipt page.
         </span>
       </div>
 
@@ -375,7 +378,7 @@ export default function NotificationsSettings({
               <p className="text-xs text-slate-400">Uses this brand&apos;s single WhatsApp Baileys session (independent from Social Agent AI auto-replies).</p>
             </div>
           </div>
-          <label className="relative inline-flex items-center gap-2 cursor-pointer">
+          <label className={`relative inline-flex items-center gap-2 ${!whatsappNotifyEnabled && notifyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
             <span className="text-xs font-semibold text-slate-300">
               {whatsappNotifyEnabled ? 'Notifications ON' : 'Notifications OFF'}
             </span>
@@ -383,6 +386,7 @@ export default function NotificationsSettings({
               <input
                 type="checkbox"
                 checked={whatsappNotifyEnabled}
+                disabled={!whatsappNotifyEnabled && notifyLocked}
                 onChange={(event) => setWhatsappNotifyEnabled(event.target.checked)}
                 className="sr-only peer"
               />
@@ -460,28 +464,33 @@ export default function NotificationsSettings({
           {t('notifications.toggleDesc', 'When enabled, each new order sends customer alerts using your brand name and hostname in the selected priority order (WhatsApp, HTML Email, or Telegram) — invoices and access links stay verified and clickable.')}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${whatsappNotifyEnabled ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+          <label className={`flex items-center justify-between p-4 rounded-xl border transition-all ${whatsappNotifyEnabled ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'} ${!whatsappNotifyEnabled && notifyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
             <span className="text-sm font-bold text-white">Order · WhatsApp</span>
             <span className="relative inline-flex items-center">
-              <input type="checkbox" checked={whatsappNotifyEnabled} onChange={(event) => setWhatsappNotifyEnabled(event.target.checked)} className="sr-only peer" />
+              <input type="checkbox" checked={whatsappNotifyEnabled} disabled={!whatsappNotifyEnabled && notifyLocked} onChange={(event) => setWhatsappNotifyEnabled(event.target.checked)} className="sr-only peer" />
               <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
             </span>
           </label>
-          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyEmail ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+          <label className={`flex items-center justify-between p-4 rounded-xl border transition-all ${orderNotifyEmail ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'} ${!orderNotifyEmail && notifyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
             <span className="text-sm font-bold text-white">Order · Email</span>
             <span className="relative inline-flex items-center">
-              <input type="checkbox" checked={orderNotifyEmail} onChange={(event) => setOrderNotifyEmail(event.target.checked)} className="sr-only peer" />
+              <input type="checkbox" checked={orderNotifyEmail} disabled={!orderNotifyEmail && notifyLocked} onChange={(event) => setOrderNotifyEmail(event.target.checked)} className="sr-only peer" />
               <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
             </span>
           </label>
-          <label className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${orderNotifyTelegram ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'}`}>
+          <label className={`flex items-center justify-between p-4 rounded-xl border transition-all ${orderNotifyTelegram ? 'bg-emerald-950/20 border-emerald-500/40' : 'bg-slate-950 border-slate-800'} ${!orderNotifyTelegram && notifyLocked ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
             <span className="text-sm font-bold text-white">Order · Telegram</span>
             <span className="relative inline-flex items-center">
-              <input type="checkbox" checked={orderNotifyTelegram} onChange={(event) => setOrderNotifyTelegram(event.target.checked)} className="sr-only peer" />
+              <input type="checkbox" checked={orderNotifyTelegram} disabled={!orderNotifyTelegram && notifyLocked} onChange={(event) => setOrderNotifyTelegram(event.target.checked)} className="sr-only peer" />
               <span className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
             </span>
           </label>
         </div>
+        {notifyLocked && (
+          <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            {LOCK_GUIDANCE_TEXT}
+          </p>
+        )}
       </div>
 
       <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 flex items-center justify-between text-xs">

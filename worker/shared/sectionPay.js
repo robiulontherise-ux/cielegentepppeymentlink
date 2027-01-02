@@ -88,6 +88,7 @@ function brandOf(record, brandId) {
     international_api: record?.international_api === true,
     auto_courier_on_full_cod: record?.auto_courier_on_full_cod === true,
     auto_courier_on_advance: record?.auto_courier_on_advance === true,
+    auto_courier_on_prepaid: record?.auto_courier_on_prepaid === true,
     whatsapp_notifications_enabled: record?.whatsapp_notifications_enabled === true,
     whatsapp_social_agent_enabled: record?.whatsapp_social_agent_enabled !== false,
     ...(record?.success_page && typeof record.success_page === 'object'
@@ -452,7 +453,7 @@ export const PAY_READ_ROUTES = [
         full_cod: {
           ...normalizeFullCod({ ...brand, ...settings, brand_id: brandId }),
           included_free: brand.personal_api || brand.merchant_api || brand.international_api
-            || brand.auto_courier_on_full_cod || brand.auto_courier_on_advance,
+            || brand.auto_courier_on_full_cod || brand.auto_courier_on_advance || brand.auto_courier_on_prepaid,
         },
       };
     },
@@ -1080,7 +1081,7 @@ PAY_WRITE_ROUTES.push(
         full_cod: {
           ...next,
           included_free: brand.personal_api || brand.merchant_api || brand.international_api
-            || brand.auto_courier_on_full_cod || brand.auto_courier_on_advance,
+            || brand.auto_courier_on_full_cod || brand.auto_courier_on_advance || brand.auto_courier_on_prepaid,
         },
       };
     },
@@ -1178,6 +1179,7 @@ const BRAND_SETTING_KEYS = Object.freeze([
   'international_api',
   'auto_courier_on_full_cod',
   'auto_courier_on_advance',
+  'auto_courier_on_prepaid',
   'whatsapp_notifications_enabled',
   'whatsapp_social_agent_enabled',
   'verify_phone',

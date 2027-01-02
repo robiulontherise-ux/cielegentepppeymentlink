@@ -202,6 +202,17 @@ test('whatsapp_notifications_enabled false skips Baileys /send call completely',
   let emailSent = false;
   const env = {
     HMAC_SECRET: HMAC,
+    AI_CREDITS_DO: {
+      idFromName: (n) => n,
+      get: () => ({
+        async fetch() {
+          return new Response(JSON.stringify({ ok: true, view: { credits: 4 } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      }),
+    },
     EMAIL: { async send() { emailSent = true; } },
     BAILEYS_BRIDGE_WORKER: {
       async fetch() { baileysCalled = true; return new Response('{}', { status: 200 }); },

@@ -237,7 +237,7 @@ test('Phase 2: courier enforcement skips digital/course and pauses auto-booking 
   assert.equal(check.reason, 'service_disabled');
 });
 
-test('Phase 2: notifications enforcement blocks paid WhatsApp/Telegram when expired while free Email receipt succeeds', async () => {
+test('Phase 3: notifications enforcement blocks WhatsApp, Telegram, and Email when expired (zero unbilled emails)', async () => {
   const emailCalls = [];
   const expiredBrandKv = memoryKv({
     [serviceStateKey('cli-n1')]: {
@@ -281,7 +281,6 @@ test('Phase 2: notifications enforcement blocks paid WhatsApp/Telegram when expi
   assert.equal(result.notifications_http_status, 402);
   assert.equal(result.whatsapp.skipped, true);
   assert.equal(result.telegram.skipped, true);
-  assert.equal(result.email.ok, true);
-  assert.equal(emailCalls.length, 1);
-  assert.equal(emailCalls[0].to, 'buyer@example.com');
+  assert.equal(result.email.skipped, true);
+  assert.equal(emailCalls.length, 0);
 });

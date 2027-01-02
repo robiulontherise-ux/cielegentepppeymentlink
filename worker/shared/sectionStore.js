@@ -471,6 +471,7 @@ export function normalizeCourierSettings(row = {}) {
     config: row.config && typeof row.config === 'object' ? row.config : {},
     auto_courier_on_full_cod: flag(row.auto_courier_on_full_cod, false),
     auto_courier_on_advance: flag(row.auto_courier_on_advance, false),
+    auto_courier_on_prepaid: flag(row.auto_courier_on_prepaid, false),
     updated_at: text(row.updated_at, 40),
   };
 }
@@ -487,6 +488,7 @@ export function courierSettingsView(row = {}) {
     config: safe.config,
     auto_courier_on_full_cod: safe.auto_courier_on_full_cod,
     auto_courier_on_advance: safe.auto_courier_on_advance,
+    auto_courier_on_prepaid: safe.auto_courier_on_prepaid,
     updated_at: safe.updated_at,
   };
 }
@@ -595,6 +597,7 @@ export function normalizeFullCod(row = {}) {
     full_cod_expires_at: text(row.full_cod_expires_at, 40) || null,
     auto_courier_on_full_cod: flag(row.auto_courier_on_full_cod, false),
     auto_courier_on_advance: flag(row.auto_courier_on_advance, false),
+    auto_courier_on_prepaid: flag(row.auto_courier_on_prepaid, false),
     personal_api: flag(row.personal_api, false),
     merchant_api: flag(row.merchant_api, false),
     international_api: flag(row.international_api, false),

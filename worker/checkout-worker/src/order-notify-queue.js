@@ -210,7 +210,9 @@ export async function handleOrderNotifyQueue(batch, env) {
       });
       const delivered = result?.whatsapp?.ok === true || result?.email?.ok === true || result?.telegram?.ok === true;
       const blockedForCredits = result?.whatsapp?.error === 'insufficient_credits'
-        || result?.telegram?.error === 'insufficient_credits';
+        || result?.email?.error === 'insufficient_credits'
+        || result?.telegram?.error === 'insufficient_credits'
+        || result?.notifications_blocked === true;
       if (delivered || result?.skipped || blockedForCredits) message.ack();
       else message.retry();
     } catch {
