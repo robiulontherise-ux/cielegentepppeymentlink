@@ -196,6 +196,10 @@ export async function initiateLocalGatewayPayment(
     };
     await saveInvoice(env, {
       ...invoice,
+      gateway_provider: provider,
+      tran_id: invoice.invoice_no,
+      gateway_currency: 'BDT',
+      gateway_expected_amount: amount,
       gateway_sessions: { ...(invoice.gateway_sessions || {}), sslcommerz: sessionMeta },
       updated_at: nowIso,
     }, { sync: false });
@@ -267,6 +271,10 @@ export async function initiateLocalGatewayPayment(
     };
     await saveInvoice(env, {
       ...invoice,
+      gateway_provider: provider,
+      tran_id: invoice.invoice_no,
+      gateway_currency: 'BDT',
+      gateway_expected_amount: amount,
       gateway_sessions: { ...(invoice.gateway_sessions || {}), shurjopay: sessionMeta },
       updated_at: nowIso,
     }, { sync: false });
@@ -317,6 +325,10 @@ export async function initiateLocalGatewayPayment(
   };
   await saveInvoice(env, {
     ...invoice,
+    gateway_provider: provider,
+    tran_id: invoice.invoice_no,
+    gateway_currency: 'BDT',
+    gateway_expected_amount: amount,
     gateway_sessions: { ...(invoice.gateway_sessions || {}), aamarpay: sessionMeta },
     updated_at: nowIso,
   }, { sync: false });
@@ -348,6 +360,14 @@ export async function verifyLocalGatewayCallback(
   if (invoice.status !== 'pending') {
     return { ok: false, status: 409, error: 'invoice_closed', message: 'Invoice is no longer pending.' };
   }
+  const invoiceCurrency = String(invoice.currency || invoice.gateway_currency || 'BDT').trim().toUpperCase();
+  if (invoiceCurrency !== 'BDT') {
+    return { ok: false, status: 400, error: 'currency_mismatch', message: 'Local Bangladesh gateways only accept BDT invoices.' };
+  }
+  const initiatedProvider = normalizeLocalPgwId(invoice.gateway_provider || '');
+  if (initiatedProvider && initiatedProvider !== provider) {
+    return { ok: false, status: 400, error: 'gateway_provider_mismatch', message: 'Callback gateway does not match the initiated payment provider.' };
+  }
 
   const brand = await readBrandRecord(env, brandCode);
   const cfg = readMerchantGatewayConfig(brand, provider);
@@ -355,7 +375,10 @@ export async function verifyLocalGatewayCallback(
     return { ok: false, status: 400, error: 'gateway_not_configured', message: `${provider} is not configured for this brand.` };
   }
 
-  const expectedAmount = roundMoney2(invoice.payable_amount);
+  const expectedAmount = roundMoney2(invoice.gateway_expected_amount ?? invoice.payable_amount);
+  if (!(expectedAmount > 0)) {
+    return { ok: false, status: 400, error: 'invalid_amount', message: 'Expected invoice amount must be greater than zero.' };
+  }
   const sandbox = cfg.sandbox === true;
   const endpoints = getLocalGatewayEndpoints(provider, sandbox);
 

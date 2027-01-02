@@ -61,18 +61,23 @@ async function signTestJwt(payload, secret) {
   return `${header}.${body}.${base64Url(sig)}`;
 }
 
-test('GatewaySettings unlocks Stripe and PayPal, removes Payoneer and Cryptomus, and upgrades BD PGW cards', () => {
+test('GatewaySettings is Bangladesh-only (no International/Stripe/PayPal/Payoneer/Cryptomus) and renders faithful BD PGW badges with callback URLs', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/components/payment-hub/GatewaySettings.jsx'), 'utf8');
-  for (const provider of ['stripe', 'paypal']) {
-    assert.match(src, new RegExp(`id:\\s*"${provider}"[^\\n]*comingSoon:\\s*false[^\\n]*disabled:\\s*false`));
-  }
+  // International Gateway UI removed for Bangladesh-only deployment
   assert.doesNotMatch(src, /payoneer|cryptomus/i);
-  assert.match(src, /selectedInternationalProvider && \["stripe", "paypal"\]\.includes\(selectedInternationalProvider\)/);
+  assert.doesNotMatch(src, /selectedInternationalProvider|handleSaveInternational|internationalFieldConfig/);
+  assert.doesNotMatch(src, /id:\s*"(?:stripe|paypal)"/);
+  // Faithful shared SVG brand marks and callback/IPN box
+  assert.match(src, /import\s+\{[^}]*GatewayBrandBadge[^}]*\}\s+from\s+"\.\.\/\.\.\/lib\/gatewayBranding\.jsx"/);
+  assert.match(src, /import\s+\{[^}]*buildGatewayCallbackUrls[^}]*\}\s+from\s+"\.\.\/\.\.\/lib\/gatewayBranding\.jsx"/);
+  assert.match(src, /<GatewayBrandBadge\s+provider=\{providerId\}/);
+  assert.match(src, /data-testid="local-pgw-callback-box"/);
   for (const provider of ['sslcommerz', 'shurjopay', 'aamarpay']) {
-    assert.match(src, new RegExp(`id === "${provider}"`));
+    assert.match(src, new RegExp(`id:\\s*"${provider}"`));
     assert.match(src, new RegExp(`localPgwGuides\\.${provider}`));
   }
-  assert.match(src, /renderLocalPgwLogo/);
+  assert.match(src, /selectedMerchantProvider === "sslcommerz"/);
+  assert.match(src, /selectedMerchantProvider === "shurjopay"/);
   assert.match(src, /Not Configured/);
   assert.match(src, /aria-label="Environment mode"/);
   // Local Personal MFS yearly cap and Business Bangla QR disclaimer stay intact

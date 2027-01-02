@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   Check,
   HardDrive,
@@ -10,7 +10,6 @@ import {
   Video,
 } from 'lucide-react';
 import {
-  DEFAULT_LIVE_TOPUP_PACKAGES,
   EDTECH_R2_STORAGE_PLANS,
   LIVE_CLASS_RATE,
   LIVE_TOPUP_MAX_MINUTES,
@@ -84,28 +83,8 @@ export default function EdTechMediaPricing({
   const maxViewers = LIVE_CLASS_RATE.maxViewers;
   const maxSpeakers = LIVE_CLASS_RATE.maxSpeakers;
 
-  // Every quick pack calculates strictly from the canonical rate (editable from SuperAdmin).
-  const packages = useMemo(() => {
-    const list = Array.isArray(livePackages) && livePackages.length > 0
-      ? livePackages
-      : DEFAULT_LIVE_TOPUP_PACKAGES;
-    return list.map((pack) => {
-      const mins = Math.max(0, Math.round(Number(pack.minutes) || 0));
-      const priced = computeLiveTopupAmount(mins, {
-        usd_per_participant_min: rateUsd,
-        bdt_per_participant_min: rateBdt,
-      });
-      return {
-        ...pack,
-        minutes: mins,
-        price: priced.usd,
-        price_bdt: priced.bdt,
-      };
-    });
-  }, [livePackages, rateUsd, rateBdt]);
-
-  const [topupMode, setTopupMode] = useState('exact'); // 'exact' | 'pack' | 'custom'
-  const [selectedLivePackId, setSelectedLivePackId] = useState(() => packages[0]?.id || 'live-600');
+  void livePackages;
+  const [topupMode, setTopupMode] = useState('exact'); // 'exact' | 'custom'
   const [customMinutesInput, setCustomMinutesInput] = useState('1000');
 
   const participantMins = Math.max(0, Math.round(liveParticipants)) * Math.max(0, Math.round(liveDurationMins));
@@ -117,30 +96,20 @@ export default function EdTechMediaPricing({
   const estUsd = exactPriced.usd;
 
   const isCompact = variant === 'billing';
-  const activePack = packages.find((p) => p.id === selectedLivePackId) || packages[0] || DEFAULT_LIVE_TOPUP_PACKAGES[0];
-  const activePackId = activePack?.id || 'live-600';
-
   const parsedCustomMins = Math.round(Number(customMinutesInput) || 0);
   const customPriced = computeLiveTopupAmount(parsedCustomMins, {
     usd_per_participant_min: rateUsd,
     bdt_per_participant_min: rateBdt,
   });
 
-  const selectedTopupMinutes = topupMode === 'exact'
-    ? participantMins
-    : topupMode === 'custom'
-      ? parsedCustomMins
-      : activePack.minutes;
-  const selectedTopupPrice = topupMode === 'exact'
-    ? exactPriced
-    : topupMode === 'custom'
-      ? customPriced
-      : { minutes: activePack.minutes, usd: activePack.price, bdt: activePack.price_bdt };
+  const selectedTopupMinutes = topupMode === 'custom' ? parsedCustomMins : participantMins;
+  const selectedTopupPrice = topupMode === 'custom' ? customPriced : exactPriced;
   const topupBelowMin = selectedTopupMinutes < LIVE_TOPUP_MIN_MINUTES;
   const topupAboveMax = selectedTopupMinutes > LIVE_TOPUP_MAX_MINUTES;
   const topupInvalid = topupBelowMin || topupAboveMax;
 
   const formatBdtClean = (val) => `৳${Number(val) % 1 === 0 ? Number(val).toLocaleString() : Number(val).toFixed(2)}`;
+  const rateUsdFormatted = `$${rateUsd.toFixed(4)}`;
 
   return (
     <section
@@ -370,10 +339,10 @@ export default function EdTechMediaPricing({
             <div>
               <div className="text-xs font-bold uppercase tracking-wider text-sky-300">Prepaid Live Credits</div>
               <p className="mt-1 text-xs text-slate-400">
-                Top up anytime — every pack &amp; custom amount uses the exact rate ({formatUsd(rateUsd)} / {formatBdtClean(rateBdt)} per participant-min).
+                Top up anytime at the exact rate ({rateUsdFormatted} / {formatBdtClean(rateBdt)} per participant-min).
               </p>
 
-              <div className="mt-3 space-y-2">
+              <div className="mt-3 space-y-2.5">
                 {/* Dynamic Exact Amount synced live with left-side sliders */}
                 <button
                   type="button"
@@ -396,36 +365,10 @@ export default function EdTechMediaPricing({
                   </div>
                 </button>
 
-                {/* Aligned quick packs */}
-                {packages.map((pack) => {
-                  const selected = topupMode === 'pack' && pack.id === activePackId;
-                  return (
-                    <button
-                      key={pack.id}
-                      type="button"
-                      onClick={() => {
-                        setTopupMode('pack');
-                        setSelectedLivePackId(pack.id);
-                      }}
-                      className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition ${
-                        selected
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
-                      }`}
-                    >
-                      <span className="font-semibold">{pack.minutes.toLocaleString()} min</span>
-                      <span className="shrink-0 font-mono font-bold text-emerald-300">
-                        {formatBdtClean(pack.price_bdt)}{' '}
-                        <span className="text-[11px] font-medium text-slate-400">({formatUsd(pack.price)})</span>
-                      </span>
-                    </button>
-                  );
-                })}
-
                 {/* Custom minutes input */}
                 <div
                   onClick={() => setTopupMode('custom')}
-                  className={`rounded-lg border px-3 py-2 text-xs transition ${
+                  className={`rounded-lg border px-3 py-2.5 text-xs transition ${
                     topupMode === 'custom'
                       ? 'border-sky-400 bg-sky-500/15 text-white'
                       : 'border-slate-700 bg-slate-900/70 text-slate-300 hover:border-slate-500'
@@ -453,6 +396,9 @@ export default function EdTechMediaPricing({
                     placeholder={`Min ${LIVE_TOPUP_MIN_MINUTES} min`}
                     className="mt-1.5 w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-400 focus:outline-none"
                   />
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    Range: {LIVE_TOPUP_MIN_MINUTES.toLocaleString()} – {LIVE_TOPUP_MAX_MINUTES.toLocaleString()} participant-minutes
+                  </p>
                 </div>
               </div>
 
@@ -472,21 +418,22 @@ export default function EdTechMediaPricing({
               <button
                 type="button"
                 disabled={busyLiveTopup || topupInvalid}
-                onClick={() => {
-                  if (topupMode === 'pack') {
-                    onTopUpLive({ mode: 'pack', package_id: activePackId, minutes: activePack.minutes });
-                  } else {
-                    onTopUpLive({ mode: topupMode, minutes: selectedTopupMinutes });
-                  }
-                }}
-                className="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-sky-400 px-3.5 py-2.5 text-xs font-extrabold text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => onTopUpLive({ mode: topupMode, minutes: selectedTopupMinutes })}
+                className="mt-4 flex min-h-[50px] w-full cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg bg-sky-400 px-4 py-3 text-center leading-snug text-slate-950 transition hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {busyLiveTopup && <Loader2 size={14} className="animate-spin" />}
-                <span>
-                  {busyLiveTopup
-                    ? 'Creating invoice…'
-                    : `Top Up Live Credits · ${selectedTopupMinutes.toLocaleString()} min · ${formatBdtClean(selectedTopupPrice.bdt)} (${formatUsd(selectedTopupPrice.usd)})`}
-                </span>
+                {busyLiveTopup ? (
+                  <span className="inline-flex items-center gap-2 text-xs font-extrabold">
+                    <Loader2 size={14} className="animate-spin" />
+                    Creating invoice…
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-xs font-extrabold whitespace-nowrap">Top Up Live Credits</span>
+                    <span className="text-[11px] font-bold opacity-90">
+                      {selectedTopupMinutes.toLocaleString()} min · {formatBdtClean(selectedTopupPrice.bdt)} ({formatUsd(selectedTopupPrice.usd)})
+                    </span>
+                  </>
+                )}
               </button>
             ) : (
               <div className="mt-4 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-center text-xs font-semibold text-sky-200">

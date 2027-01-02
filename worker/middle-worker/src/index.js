@@ -2421,7 +2421,7 @@ export async function handleInternalEdtechTopupCredit(request, env) {
   const body = await readJson(request);
   const brand = String(body.brand_unique_code || '').trim();
   const kind = body.kind === 'live' ? 'live' : 'video';
-  const minutes = Math.min(Math.max(Math.floor(Number(body.minutes) || 0), 0), 100000);
+  const minutes = Math.min(Math.max(Math.floor(Number(body.minutes) || 0), 0), 1000000);
   const invoiceNo = String(body.invoice_no || '').trim().slice(0, 128);
   const ts = String(body.ts || '');
   const signature = String(body.signature || '');

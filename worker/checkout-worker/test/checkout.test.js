@@ -130,7 +130,8 @@ test('Step 2 summary embeds invoice + badge + active gateways (0 extra calls on 
   assert.ok(body.includes('/assets/mfs/bkash.png'));
   assert.ok(body.includes('Personal MFS'));
   assert.ok(body.includes('Local Merchant'));
-  assert.ok(body.includes('International'));
+  assert.ok(!body.includes('data-category="international"'));
+  assert.ok(!body.includes('International'));
   assert.ok(body.includes('id="sa-gateways" hidden'));
   assert.ok(body.includes(`href="${BASE}${WEB_PATH}?sig=`));
   assert.ok(body.includes(`/social/${BRAND}/${INVOICE_NO}?sig=`));

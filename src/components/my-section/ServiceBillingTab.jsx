@@ -1118,11 +1118,6 @@ export default function ServiceBillingTab({
                                   </span>
                                 </div>
                                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.description}</p>
-                                {id === 'order_mode_payment_link' && (
-                                  <p className="mt-1.5 rounded-md border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200">
-                                    Custom Website API Calls Supported — your brand API key saves securely and enables checkout &amp; order integration.
-                                  </p>
-                                )}
                                 <p className="mt-2 text-xs font-extrabold text-sky-200">
                                   {item.priceBdt === 0
                                     ? 'FREE (৳0 / $0.00)'

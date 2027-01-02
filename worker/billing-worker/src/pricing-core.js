@@ -313,7 +313,7 @@ export function normalizeLiveClassRate(raw) {
 }
 
 export const LIVE_TOPUP_MIN_MINUTES = 100;
-export const LIVE_TOPUP_MAX_MINUTES = 100000;
+export const LIVE_TOPUP_MAX_MINUTES = 1000000;
 export const DEFAULT_LIVE_TOPUP_PACK_MINUTES = Object.freeze([600, 2000, 6000]);
 
 export function computeLiveTopupPrice(minutes, liveRate = DEFAULT_LIVE_CLASS_RATE) {
@@ -460,7 +460,7 @@ function normalizePackage(entry, kind) {
     id,
     kind,
     name: text(entry.name || entry.title, 120) || id,
-    minutes: Math.min(minutes, 100000),
+    minutes: Math.min(minutes, 1000000),
     price: roundMoney(entry.price ?? 0),
   };
 }

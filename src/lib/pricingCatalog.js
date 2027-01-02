@@ -151,7 +151,7 @@ export const LIVE_CLASS_RATE = Object.freeze({
 });
 
 export const LIVE_TOPUP_MIN_MINUTES = 100;
-export const LIVE_TOPUP_MAX_MINUTES = 100000;
+export const LIVE_TOPUP_MAX_MINUTES = 1000000;
 
 export function computeLiveTopupAmount(minutes, rate = null) {
   const safeMins = Math.max(0, Math.round(Number(minutes) || 0));

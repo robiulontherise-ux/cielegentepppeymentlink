@@ -106,8 +106,8 @@ export function normalizeEdtechQuota(raw) {
   return {
     video_total: int(source.video_total, DEFAULT_EDTECH_QUOTA.video_total, 1000000),
     video_used: int(source.video_used, 0, 1000000),
-    live_total: int(source.live_total, DEFAULT_EDTECH_QUOTA.live_total, 1000000),
-    live_used: int(source.live_used, 0, 1000000),
+    live_total: int(source.live_total, DEFAULT_EDTECH_QUOTA.live_total, 10000000),
+    live_used: int(source.live_used, 0, 10000000),
     r2_bytes_total: hasExplicitR2Total
       ? int(source.r2_bytes_total, DEFAULT_R2_FREE_BYTES, R2_MAX_TRACKED_BYTES)
       : DEFAULT_R2_FREE_BYTES,
@@ -207,7 +207,7 @@ export function creditQuota(quota, { kind, minutes }) {
 function normalizePackage(entry, kind) {
   if (!entry || typeof entry !== 'object') return null;
   const id = text(entry.id || entry.package_id, 64).toLowerCase();
-  const minutes = int(entry.minutes, 0, 100000);
+  const minutes = int(entry.minutes, 0, 1000000);
   if (!id || !minutes) return null;
   return {
     id,

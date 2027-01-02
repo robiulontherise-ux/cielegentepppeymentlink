@@ -20,6 +20,7 @@ import {
 } from './product.js';
 import { INVOICE_PDF_SCRIPT } from '../../shared/invoicePdfScript.js';
 import { buildReportUrl, normalizeSuccessPage } from '../../shared/successPage.js';
+import { getLocalGatewayMeta, getLocalGatewaySvgMarkup } from '../../shared/localGatewayMarks.js';
 
 const SEAL_GREEN = '#10b981';
 
@@ -90,7 +91,13 @@ const STYLES = `
       .sa-seal-label { font-size:.62rem; line-height:1.15; font-weight:700; color:${SEAL_GREEN}; text-align:right; }
       .gw-group { margin-top:.75rem; }
       .gw-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(7.5rem,1fr)); gap:.5rem; }
+      .gw-grid-local { grid-template-columns:repeat(auto-fill,minmax(12rem,1fr)); }
       .gw { display:flex; align-items:center; gap:.5rem; padding:.55rem .6rem; text-align:left; }
+      .gw-local { flex-direction:column; align-items:stretch; gap:.5rem; padding:.7rem .75rem; text-align:center; background:#0f172a; }
+      .gw-local:hover:not(:disabled) { border-color:var(--sa-accent); }
+      .gw-logo-badge { display:inline-flex; align-items:center; justify-content:center; width:100%; height:44px; padding:5px 10px; border-radius:10px; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.18); }
+      .gw-logo-badge .gw-svg { display:block; height:100%; width:auto; max-width:100%; }
+      .gw-pay-label { font-size:.82rem; font-weight:700; color:var(--sa-text); }
       .gw img { width:26px; height:26px; object-fit:contain; border-radius:4px; background:#fff; }
       .gw-badge { display:inline-flex; align-items:center; justify-content:center; width:28px; height:26px; border-radius:5px; font-size:.62rem; font-weight:800; background:rgba(16,185,129,.16); color:var(--sa-accent); border:1px solid rgba(16,185,129,.32); flex-shrink:0; }
       .gw span { font-size:.78rem; font-weight:600; }
@@ -504,7 +511,8 @@ function exhaustedPersonalProviders(mfs) {
 }
 
 function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs = null }) {
-  const groups = ['personal_mfs', 'local_merchant', 'international'];
+  // Bangladesh-only checkout: Personal MFS and local Bangladesh gateways only.
+  const groups = ['personal_mfs', 'local_merchant'];
   const personalDisabled = mfs?.personal_mfs?.permanently_disabled === true
     || mfs?.personal_mfs?.personal_disabled === true;
   const hiddenPersonal = exhaustedPersonalProviders(mfs);
@@ -521,17 +529,22 @@ function renderGatewayGroups(gateways, { personalMfsOnline, assetsBase, mfs = nu
     const pill = category === 'personal_mfs'
       ? `<span class="pill ${offline ? 'off' : ''}" data-mfs-pill>${offline ? 'Offline' : 'Online'}</span>`
       : '';
-    const shortLabels = { sslcommerz: 'SSL', shurjopay: 'SP', aamarpay: 'AP' };
+    const isLocalGroup = category === 'local_merchant';
     const buttons = items.map((item) => {
+      const localMeta = isLocalGroup ? getLocalGatewayMeta(item.id) : null;
+      if (localMeta) {
+        const svgMarkup = getLocalGatewaySvgMarkup(localMeta.id, { className: 'gw-svg' });
+        return `<button class="gw gw-local" type="button" data-gw="${escapeHtml(localMeta.id)}" data-category="${escapeHtml(category)}" data-offline="0"><span class="gw-logo-badge">${svgMarkup}</span><span class="gw-pay-label">${escapeHtml(localMeta.payLabel)}</span></button>`;
+      }
       const logo = assetUrl(assetsBase, item.logo || item.logo_url);
       const img = logo
         ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" />`
-        : `<span class="gw-badge" aria-hidden="true">${escapeHtml(shortLabels[item.id] || String(item.name || '?').slice(0, 3).toUpperCase())}</span>`;
+        : `<span class="gw-badge" aria-hidden="true">${escapeHtml(String(item.name || '?').slice(0, 3).toUpperCase())}</span>`;
       return `<button class="gw" type="button" data-gw="${escapeHtml(item.id)}" data-category="${escapeHtml(category)}" data-offline="${offline ? '1' : '0'}"${offline ? ' disabled' : ''}>${img}<span>${escapeHtml(item.name)}</span></button>`;
     }).join('');
     return `<div class="gw-group" data-gw-group="${escapeHtml(category)}">
           <h3>${escapeHtml(GATEWAY_CATEGORY_LABELS[category] || category)} ${pill}</h3>
-          <div class="gw-grid">${buttons}</div>
+          <div class="gw-grid${isLocalGroup ? ' gw-grid-local' : ''}">${buttons}</div>
         </div>`;
   }).join('');
 }
@@ -1201,8 +1214,9 @@ export function renderStep2Page({ invoice, brand, mfs, banglaQr = null, webUrl, 
           var cat = button.getAttribute('data-category');
           var provider = button.getAttribute('data-gw') || '';
           if (cat === 'local_merchant' && (provider === 'sslcommerz' || provider === 'shurjopay' || provider === 'aamarpay')) {
+            var gwNames = { sslcommerz: 'SSLCommerz', shurjopay: 'shurjoPay', aamarpay: 'aamarPay' };
             button.disabled = true;
-            warn('Connecting to ' + provider.toUpperCase() + '...');
+            warn('Connecting to ' + (gwNames[provider] || provider.toUpperCase()) + '...');
             postJson('/api/gateway/' + encodeURIComponent(provider) + '/init', {
               brand_unique_code: data.invoice.brand_unique_code,
               invoice_no: data.invoice.invoice_no,

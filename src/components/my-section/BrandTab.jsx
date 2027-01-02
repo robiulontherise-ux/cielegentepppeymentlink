@@ -854,20 +854,6 @@ export default function BrandTab({
                     </div>
                     <small>bKash/Nagad PGW</small>
                   </button>
-
-                  <button
-                    type="button"
-                    className={`ms-gateway-toggle blue ${brandForm.international_api ? 'active' : ''}`}
-                    onClick={() => setBrandForm({ ...brandForm, international_api: !brandForm.international_api })}
-                  >
-                    <div className="ms-gt-top">
-                      <span className="ms-gt-title">
-                        <CheckCircle2 size={16} /> International Gateway
-                      </span>
-                      <span className="ms-gt-state">{brandForm.international_api ? 'ON' : 'OFF'}</span>
-                    </div>
-                    <small>Stripe/PayPal/Global Cards</small>
-                  </button>
                 </div>
 
                 {brandForm.personal_api && (
