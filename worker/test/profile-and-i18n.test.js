@@ -110,37 +110,43 @@ test('translates explanation strings across languages with safe English fallback
   assert.equal(deGuide('বাংলা', 'Unmapped custom text'), 'Unmapped custom text');
 });
 
-test('Profile settings remove phone UI and show white-labeled Bangladesh-only / Dhaka & Chattogram copy', () => {
+test('Profile settings show BD +880 phone, remove language selector, default explanations to bn, and show compact Bangladesh Only / Dhaka & Chattogram cards', () => {
   const dashboardSrc = readFileSync(new URL('../../src/pages/Dashboard.jsx', import.meta.url), 'utf8');
+  const langCtxSrc = readFileSync(new URL('../../src/context/LanguageContext.jsx', import.meta.url), 'utf8');
 
-  // Removed Profile phone UI remains removed.
-  assert.doesNotMatch(dashboardSrc, /Mobile number/i);
-  assert.doesNotMatch(dashboardSrc, /BD \+880/);
-  assert.doesNotMatch(dashboardSrc, /BANGLADESH_COUNTRY/);
+  // Restored BD +880 mobile number directly below Name.
+  assert.match(dashboardSrc, /Mobile number/);
+  assert.match(dashboardSrc, /BD \+880/);
+  assert.match(dashboardSrc, /telegramCountryIso:\s*'BD'/);
+
+  // Language selector dropdown completely removed from Profile UI; defaults to Bangla (bn).
+  assert.doesNotMatch(dashboardSrc, /profile-language-select/);
+  assert.doesNotMatch(dashboardSrc, /<select[\s\S]*Guide language/i);
   assert.doesNotMatch(dashboardSrc, /Detected region from your IP/i);
+  assert.match(langCtxSrc, /DEFAULT_GUIDE_LANGUAGE = 'bn'/);
 
   // 100% white-labeled and no freelancer/worldwide targeting.
-  assert.doesNotMatch(dashboardSrc, /\b(cloudflare|workers|freelancers?)\b/i);
+  assert.doesNotMatch(dashboardSrc, /\b(cloudflare|workers|r2|stream|freelancers?)\b/i);
+  const profileFormIdx = dashboardSrc.indexOf('<form className="profile-form"');
+  const profileFormEnd = dashboardSrc.indexOf('</form>', profileFormIdx);
+  assert.ok(profileFormIdx !== -1 && profileFormEnd > profileFormIdx);
+  const profileFormJsx = dashboardSrc.slice(profileFormIdx, profileFormEnd);
+  assert.doesNotMatch(profileFormJsx, /\b(cloudflare|workers|r2|stream|kv|freelancers?)\b/i);
   assert.doesNotMatch(dashboardSrc, /Worldwide \(Global Edge Network\)/i);
 
-  // Bangladesh-only tagline + Service location + Dhaka & Chattogram server locations.
+  // Compact Bangladesh-only + Dhaka & Chattogram cards.
   const requiredPhrases = [
     'Built for Bangladeshi entrepreneurs, e-commerce owners, and EdTech teachers.',
     'Service location',
-    'Bangladesh Only',
-    '10–15 ms',
-    'zero-lag live classes',
-    'real-time chat',
-    'instant checkout',
+    'Bangladesh Only · 10–15 ms',
+    'No Visitor Cap · Auto-Scaling',
+    '24/7 DDoS &amp; Bot Protection',
     'Server locations',
     'Dhaka &amp; Chattogram (Bangladesh)',
-    'Dhaka (Bangladesh)',
-    'Chattogram (Bangladesh)',
-    'Local edge nodes in Bangladesh keep pages, video, and live classes fast and smooth with minimal latency.',
-    'Unlimited Traffic &amp; Auto-Scaling',
-    'Always-On DDoS &amp; Bot Protection',
-    'profile.unlimitedTrafficDesc',
-    'profile.cdnDdosDesc',
+    'Primary:',
+    'Dhaka',
+    'Secondary:',
+    'Chattogram',
   ];
   for (const phrase of requiredPhrases) {
     assert.ok(dashboardSrc.includes(phrase), `Dashboard.jsx missing expected phrase: ${phrase}`);

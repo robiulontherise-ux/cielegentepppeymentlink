@@ -285,3 +285,56 @@ test('profile location says Bangladesh Only (Dhaka & Chattogram) and social copy
   assert.match(socialUi, /extra_channel_required/);
   assert.match(socialUi, /Add Extra Channel \(৳200\)/);
 });
+
+test('Rizon Address editor is always editable in SuperAdmin, renders with Copy Address, and Bangla QR has NO address box', () => {
+  const adminSrc = fs.readFileSync(new URL('../../src/components/payment-hub/SuperAdminPanel.jsx', import.meta.url), 'utf8');
+  const pagesSrc = fs.readFileSync(new URL('../billing-worker/src/pages.js', import.meta.url), 'utf8');
+
+  // SuperAdmin editor checks method === 'rizon' || method === 'redotpay' (NOT method.copy_address catch-22).
+  assert.match(adminSrc, /const supportsAddress = method\.method === 'rizon' \|\| method\.method === 'redotpay'/);
+  assert.match(adminSrc, /Rizon Address \/ Wallet \/ Pay ID/);
+  assert.doesNotMatch(adminSrc, /\{method\.copy_address && \(/);
+
+  // Payment page: Rizon shows QR + Address + Copy Address (Copied! fallback), NO Download QR.
+  const rizonPanel = pagesSrc.slice(pagesSrc.indexOf('id="panelRizon"'), pagesSrc.indexOf('id="panelRedot"'));
+  assert.match(rizonPanel, /id="rizonQr"/);
+  assert.match(rizonPanel, /id="rizonAddress"/);
+  assert.match(rizonPanel, /id="rizonCopyAddress"/);
+  assert.doesNotMatch(rizonPanel, /Download QR/i);
+  assert.match(pagesSrc, /button\.textContent = 'Copied!'/);
+  assert.match(pagesSrc, /document\.execCommand\('copy'\)/);
+
+  // Payment page: Bangla QR (Nagad) shows QR + Download QR, NO address / Copy Address.
+  const nagadPanel = pagesSrc.slice(pagesSrc.indexOf('id="panelNagad"'), pagesSrc.indexOf('</div>\n         <div id="nagadBackupBox"') !== -1 ? pagesSrc.indexOf('id="nagadBackupBox"') : pagesSrc.indexOf('</section>', pagesSrc.indexOf('id="panelNagad"')));
+  assert.match(nagadPanel, /id="nagadQr"/);
+  assert.match(nagadPanel, /id="nagadDownload"/);
+  assert.doesNotMatch(nagadPanel, /address|Copy Address/i);
+});
+
+test('SuperAdmin Pricing & PDF export group ALL 24 canonical services across Common, E-commerce, and EdTech', () => {
+  const adminSrc = fs.readFileSync(new URL('../../src/components/payment-hub/SuperAdminPanel.jsx', import.meta.url), 'utf8');
+  const seed = JSON.parse(fs.readFileSync(new URL('../docs/platform-pricing.seed.json', import.meta.url), 'utf8'));
+
+  assert.match(adminSrc, /Common \(Both E-commerce & EdTech\)/);
+  assert.match(adminSrc, /Print \/ Export PDF Pricing/);
+  assert.match(adminSrc, /Live Class Rate/);
+  assert.match(adminSrc, /BDT \(৳\)/);
+  assert.match(adminSrc, /USD \(\$\)/);
+
+  const validCategories = new Set(['common', 'ecommerce', 'edtech']);
+  assert.equal(PLATFORM_SERVICES.length, 24);
+  assert.equal(DEFAULT_SERVICES.length, 24);
+  assert.equal(UNIFIED_PLATFORM_SERVICES.length, 24);
+  assert.equal(seed.services.length, 24);
+
+  for (const svc of PLATFORM_SERVICES) {
+    assert.ok(validCategories.has(svc.category), `Invalid category for ${svc.id}: ${svc.category}`);
+    const access = DEFAULT_SERVICES.find((s) => s.id === svc.id);
+    const billing = UNIFIED_PLATFORM_SERVICES.find((s) => s.id === svc.id);
+    const seeded = seed.services.find((s) => s.id === svc.id);
+    assert.ok(access && billing && seeded, `Missing ${svc.id} in one of the canonical catalogs`);
+    assert.equal(access.category, svc.category, `Category mismatch (access) for ${svc.id}`);
+    assert.equal(billing.category, svc.category, `Category mismatch (billing) for ${svc.id}`);
+    assert.equal(seeded.category, svc.category, `Category mismatch (seed) for ${svc.id}`);
+  }
+});

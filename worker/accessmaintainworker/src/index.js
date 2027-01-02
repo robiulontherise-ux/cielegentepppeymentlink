@@ -1518,7 +1518,7 @@ async function handlePricingUpdate(request, env) {
   const body = await readJson(request);
   if (!body) return jsonError(400, 'invalid_json', 'Send a valid JSON object body.');
   const { pricing } = await readPricing(env);
-  const result = setServicePrice(pricing, body.service_id, body.price);
+  const result = setServicePrice(pricing, body.service_id, body.price, body.price_usd);
   if (!result.ok) return jsonError(400, result.error, 'This service does not exist.');
   const saved = await savePricing(env, result.pricing, env.HMAC_SECRET);
   if (!saved.ok) return jsonError(503, saved.error, 'The pricing catalogue could not be saved.');

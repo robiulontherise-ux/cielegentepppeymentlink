@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, QrCode, RefreshCw, Send, ShieldCheck, Upload } from 'lucide-react';
+import { ArrowLeft, Inbox, Loader2, Mail, Paperclip, Printer, QrCode, RefreshCw, Send, ShieldCheck, Upload } from 'lucide-react';
 import { showToast } from './uiBridge';
 import CategoryFeaturesPanel from './CategoryFeaturesPanel';
 import SandboxDeploymentTab from './SandboxDeploymentTab';
@@ -147,6 +147,7 @@ export default function SuperAdminPanel() {
   const [tab, setTab] = useState('pricing');
   const [pricing, setPricing] = useState(null);
   const [prices, setPrices] = useState({});
+  const [usdPrices, setUsdPrices] = useState({});
   const [payMethods, setPayMethods] = useState([]);
   const [platformBillingBrand, setPlatformBillingBrand] = useState('');
   const [influencers, setInfluencers] = useState([]);
@@ -280,15 +281,30 @@ export default function SuperAdminPanel() {
     const result = await fetchPlatformPricing();
     if (!result.ok) return;
     setPricing(result.data.pricing || null);
-    const next = {};
-    for (const service of result.data.pricing?.services || []) next[service.id] = service.price;
-    setPrices(next);
+    const nextBdt = {};
+    const nextUsd = {};
+    for (const service of result.data.pricing?.services || []) {
+      nextBdt[service.id] = service.price;
+      nextUsd[service.id] = service.price_usd ?? (Math.round(((Number(service.price) || 0) / 125) * 100) / 100);
+    }
+    setPrices(nextBdt);
+    setUsdPrices(nextUsd);
   }, []);
 
   const loadPayMethods = useCallback(async () => {
     const result = await fetchPayMethodConfig();
     if (!result.ok) return;
-    setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
+    const rawMap = result.data.methods && typeof result.data.methods === 'object' ? result.data.methods : {};
+    const list = Array.isArray(result.data.public) ? result.data.public : [];
+    setPayMethods(list.map((entry) => {
+      const raw = rawMap[entry.method] || {};
+      const supportsAddress = entry.method === 'rizon' || entry.method === 'redotpay';
+      return {
+        ...entry,
+        address: supportsAddress ? String(raw.address ?? entry.address ?? '') : '',
+        account_id: supportsAddress ? String(raw.account_id ?? entry.account_id ?? '') : '',
+      };
+    }));
     setPlatformBillingBrand(String(result.data.platform_billing_brand_id || ''));
     setBanglaGuide(String(result.data.bangla_qr_guide_text || ''));
   }, []);
@@ -515,14 +531,106 @@ export default function SuperAdminPanel() {
 
   async function savePrice(service) {
     setBusy(`price-${service.id}`);
-    const result = await updateServicePrice(service.id, Number(prices[service.id]));
+    const nextBdt = Number(prices[service.id]);
+    const nextUsdRaw = usdPrices[service.id];
+    const nextUsd = nextUsdRaw !== undefined && nextUsdRaw !== '' && Number.isFinite(Number(nextUsdRaw))
+      ? Number(nextUsdRaw)
+      : undefined;
+    const result = await updateServicePrice(service.id, nextBdt, nextUsd);
     setBusy('');
     if (!result.ok) {
       showToast(result.data.message || 'Could not save the price.', 'error');
       return;
     }
-    setPricing(result.data.pricing);
-    showToast('Price saved to platform:pricing with a new signature.', 'success');
+    const nextPricing = result.data.pricing;
+    setPricing(nextPricing);
+    if (nextPricing?.services) {
+      const bdtMap = {};
+      const usdMap = {};
+      for (const s of nextPricing.services) {
+        bdtMap[s.id] = s.price;
+        usdMap[s.id] = s.price_usd ?? (Math.round(((Number(s.price) || 0) / 125) * 100) / 100);
+      }
+      setPrices(bdtMap);
+      setUsdPrices(usdMap);
+    }
+    showToast('Price (BDT & USD) saved to live pricing.', 'success');
+  }
+
+  function printPricingPdf() {
+    const escHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[ch]));
+    const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.004, bdt_per_participant_min: 0.5 };
+    const groups = buildPricingCategoryGroups(pricing?.services || []);
+    const sectionsHtml = groups.map(({ title, key, items }) => {
+      const rows = items.map((svc) => {
+        const bdt = Number(prices[svc.id] ?? svc.price ?? 0);
+        const usd = Number(usdPrices[svc.id] ?? svc.price_usd ?? (bdt / 125));
+        const unit = svc.billing_unit === 'per_extra_exam'
+          ? 'per extra exam (10 free/mo)'
+          : svc.billing_unit === 'per_page'
+            ? 'per page'
+            : 'monthly';
+        const status = svc.global_enabled === false ? 'Global OFF' : (svc.visible === false ? 'Hidden' : 'Active');
+        return `<tr>
+          <td><strong>${escHtml(svc.name)}</strong><br><span class="muted">${escHtml(svc.id)}</span></td>
+          <td>${escHtml(unit)}</td>
+          <td class="num">৳${escHtml(bdt.toLocaleString('en-US'))}</td>
+          <td class="num">$${escHtml(usd.toFixed(usd > 0 && usd < 0.1 ? 2 : 2))}</td>
+          <td>${escHtml(status)}</td>
+        </tr>`;
+      }).join('');
+      const liveRow = key === 'edtech'
+        ? `<tr>
+            <td><strong>Live Class Rate</strong><br><span class="muted">live_class_rate</span></td>
+            <td>per participant-min</td>
+            <td class="num">৳${escHtml(Number(liveRate.bdt_per_participant_min ?? 0.5).toFixed(2))}</td>
+            <td class="num">$${escHtml(Number(liveRate.usd_per_participant_min ?? 0.004).toFixed(4))}</td>
+            <td>Active</td>
+          </tr>`
+        : '';
+      return `<section>
+        <h2>${escHtml(title)} <span class="badge">${items.length + (key === 'edtech' ? 1 : 0)}</span></h2>
+        <table>
+          <thead><tr><th>Service</th><th>Unit</th><th class="num">BDT</th><th class="num">USD</th><th>Status</th></tr></thead>
+          <tbody>${rows}${liveRow}</tbody>
+        </table>
+      </section>`;
+    }).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Platform Pricing</title><style>
+      body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#0f172a;padding:24px;line-height:1.4}
+      h1{margin:0 0 4px;font-size:22px} .sub{color:#475569;font-size:12px;margin:0 0 20px}
+      h2{font-size:14px;text-transform:uppercase;letter-spacing:.05em;color:#0e7490;margin:20px 0 8px}
+      .badge{display:inline-block;background:#e0f2fe;color:#0369a1;padding:1px 7px;border-radius:99px;font-size:11px;margin-left:4px}
+      table{width:100%;border-collapse:collapse;font-size:12px}
+      th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top}
+      th{background:#f1f5f9;font-weight:700} .num{text-align:right;white-space:nowrap} .muted{color:#64748b;font-size:11px}
+    </style></head><body>
+      <h1>Platform Pricing Schedule</h1>
+      <p class="sub">Generated ${escHtml(new Date().toISOString().slice(0, 10))} · 1 USD = 125 BDT · Live configuration</p>
+      ${sectionsHtml}
+    </body></html>`;
+    const frame = document.createElement('iframe');
+    frame.style.position = 'fixed';
+    frame.style.right = '0';
+    frame.style.bottom = '0';
+    frame.style.width = '0';
+    frame.style.height = '0';
+    frame.style.border = '0';
+    document.body.appendChild(frame);
+    const doc = frame.contentWindow?.document;
+    if (doc) {
+      doc.open();
+      doc.write(html);
+      doc.close();
+      setTimeout(() => {
+        try { frame.contentWindow?.focus(); frame.contentWindow?.print(); } catch { /* ignore */ }
+        setTimeout(() => frame.remove(), 1000);
+      }, 150);
+    } else {
+      frame.remove();
+    }
   }
 
   async function toggleVisibility(service) {
@@ -583,7 +691,17 @@ export default function SuperAdminPanel() {
       showToast(result.data.message || 'Could not save the payment method.', 'error');
       return;
     }
-    setPayMethods(Array.isArray(result.data.public) ? result.data.public : []);
+    const rawMap = result.data.methods && typeof result.data.methods === 'object' ? result.data.methods : {};
+    const list = Array.isArray(result.data.public) ? result.data.public : [];
+    setPayMethods(list.map((entry) => {
+      const raw = rawMap[entry.method] || {};
+      const supportsAddress = entry.method === 'rizon' || entry.method === 'redotpay';
+      return {
+        ...entry,
+        address: supportsAddress ? String(raw.address ?? entry.address ?? '') : '',
+        account_id: supportsAddress ? String(raw.account_id ?? entry.account_id ?? '') : '',
+      };
+    }));
     showToast('Payment method saved.', 'success');
   }
 
@@ -1301,7 +1419,7 @@ export default function SuperAdminPanel() {
             <div>
               <p className="text-sm font-bold text-cyan-100">Adaptive Streaming (EdTech Video)</p>
               <p className="text-xs text-cyan-200/75">
-                KV key <span className="font-mono">feature:edtech_stream_enabled</span> · Default OFF (Coming Soon). Direct R2 multi-GB uploads stay 100% active.
+                Default OFF (Coming Soon). Direct multi-GB recorded video uploads stay 100% active.
               </p>
             </div>
             <button
@@ -1317,9 +1435,19 @@ export default function SuperAdminPanel() {
               {billingSettings.edtech_stream_enabled === true ? 'ON — Adaptive Streaming Active' : 'Coming Soon / OFF'}
             </button>
           </div>
-          <p className="text-sm text-slate-400">
-            Unified service prices (BDT / month or unit). <strong>Global ON/OFF</strong> blocks purchases &amp; automated execution globally (separate from brand grants &amp; expiry). <strong>Show ON/OFF</strong> controls catalog visibility.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-slate-400">
+              All canonical services grouped in <strong>Common</strong>, <strong>E-commerce</strong>, and <strong>EdTech</strong>. Update <strong>BDT</strong> &amp; <strong>USD</strong> prices, <strong>Global ON/OFF</strong>, or <strong>Show/Hide</strong>.
+            </p>
+            <button
+              type="button"
+              onClick={() => printPricingPdf()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/20"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print / Export PDF Pricing
+            </button>
+          </div>
 
           {isSuper && (
             <div className="mt-4 rounded-xl border border-slate-800 bg-slate-900/50 p-4 space-y-3">
@@ -1410,20 +1538,22 @@ export default function SuperAdminPanel() {
             </div>
           )}
 
-          {[
-            ['E-commerce & Automation', (s) => !String(s.category || '').toLowerCase().includes('edtech') && !String(s.id || '').startsWith('edtech_')],
-            ['EdTech Exams & Courses', (s) => String(s.category || '').toLowerCase().includes('edtech') || String(s.id || '').startsWith('edtech_')],
-          ].map(([groupTitle, matcher]) => {
-            const groupServices = (pricing?.services || []).filter(matcher);
-            if (groupServices.length === 0) return null;
+          {buildPricingCategoryGroups(pricing?.services || []).map(({ key, title, items }) => {
+            const liveRate = pricing?.live_class_rate || { usd_per_participant_min: 0.004, bdt_per_participant_min: 0.5 };
+            const totalCount = items.length + (key === 'edtech' ? 1 : 0);
             return (
-              <div key={groupTitle} className="mt-5">
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-cyan-300">{groupTitle}</h3>
+              <div key={key} className="mt-6">
+                <div className="mb-2 flex items-center gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-300">{title}</h3>
+                  <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                    {totalCount}
+                  </span>
+                </div>
                 <div className="space-y-2">
-                  {groupServices.map((service) => {
+                  {items.map((service) => {
                     const isGlobalOn = service.global_enabled !== false;
                     return (
-                      <div key={service.id} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center">
+                      <div key={service.id} className="grid gap-2 rounded-xl border border-slate-800 bg-slate-900/50 p-3 sm:grid-cols-[1fr_auto_auto_auto_auto_auto] sm:items-center">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <p className="font-semibold text-white">{service.name}</p>
@@ -1437,23 +1567,40 @@ export default function SuperAdminPanel() {
                             )}
                           </div>
                           <p className="text-xs text-slate-500">
-                            {service.id} · {service.billing_unit || 'month'} · {service.visible === false ? 'hidden' : 'visible'}
+                            {service.id} · {service.billing_unit || 'monthly'} · {service.visible === false ? 'hidden' : 'visible'}
                           </p>
                         </div>
-                        <input
-                          type="number"
-                          min="0"
-                          step="1"
-                          value={prices[service.id] ?? service.price}
-                          onChange={(event) => setPrices((current) => ({ ...current, [service.id]: event.target.value }))}
-                          disabled={!can('pricing.edit')}
-                          className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white disabled:opacity-50"
-                        />
+                        <label className="text-[10px] font-semibold uppercase text-slate-400">
+                          BDT (৳)
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            aria-label={`${service.name} BDT price`}
+                            value={prices[service.id] ?? service.price}
+                            onChange={(event) => setPrices((current) => ({ ...current, [service.id]: event.target.value }))}
+                            disabled={!can('pricing.edit')}
+                            className="mt-0.5 block w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white disabled:opacity-50"
+                          />
+                        </label>
+                        <label className="text-[10px] font-semibold uppercase text-slate-400">
+                          USD ($)
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            aria-label={`${service.name} USD price`}
+                            value={usdPrices[service.id] ?? service.price_usd ?? ''}
+                            onChange={(event) => setUsdPrices((current) => ({ ...current, [service.id]: event.target.value }))}
+                            disabled={!can('pricing.edit')}
+                            className="mt-0.5 block w-24 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-sm text-white disabled:opacity-50"
+                          />
+                        </label>
                         <button
                           type="button"
                           onClick={() => void savePrice(service)}
                           disabled={!can('pricing.edit') || busy === `price-${service.id}`}
-                          className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
+                          className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40 sm:self-end"
                         >
                           {busy === `price-${service.id}` ? 'Saving…' : 'Save price'}
                         </button>
@@ -1461,7 +1608,7 @@ export default function SuperAdminPanel() {
                           type="button"
                           onClick={() => void toggleGlobalService(service)}
                           disabled={!can('pricing.edit') || busy === `global-${service.id}`}
-                          className={`rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40 ${
+                          className={`rounded-lg px-3 py-2 text-xs font-bold disabled:opacity-40 sm:self-end ${
                             isGlobalOn
                               ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
                               : 'border border-rose-500/40 bg-rose-500/10 text-rose-200'
@@ -1473,13 +1620,24 @@ export default function SuperAdminPanel() {
                           type="button"
                           onClick={() => void toggleVisibility(service)}
                           disabled={!can('pricing.visibility') || busy === `visible-${service.id}`}
-                          className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40"
+                          className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold text-slate-200 disabled:opacity-40 sm:self-end"
                         >
                           {service.visible === false ? 'Show ON' : 'Show OFF'}
                         </button>
                       </div>
                     );
                   })}
+                  {key === 'edtech' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3">
+                      <div>
+                        <p className="font-semibold text-white">Live Class Rate</p>
+                        <p className="text-xs text-slate-400">Metered per participant-minute · Unlimited viewers up to 5,000</p>
+                      </div>
+                      <span className="font-mono text-sm font-bold text-cyan-200">
+                        ${Number(liveRate.usd_per_participant_min ?? 0.004).toFixed(4)} / ৳{Number(liveRate.bdt_per_participant_min ?? 0.5).toFixed(2)} / participant-min
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1585,7 +1743,13 @@ export default function SuperAdminPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="font-semibold text-white">{method.label} <span className="text-xs text-slate-500">({method.method})</span></p>
-                  <p className="text-xs text-slate-500">{method.copy_address ? 'QR + Download + Copy Address + Copy Amount' : 'QR + Download only'}</p>
+                  <p className="text-xs text-slate-500">
+                    {method.method === 'rizon'
+                      ? 'QR + Copy Address + Copy Amount (no Download QR)'
+                      : method.method === 'redotpay'
+                        ? 'QR + Download + Copy Address + Copy Amount'
+                        : 'QR + Download only (no address)'}
+                  </p>
                 </div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200">
                   {busy === `qr-${method.method}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />} Upload QR
@@ -3275,10 +3439,64 @@ export default function SuperAdminPanel() {
   );
 }
 
+const COMMON_SERVICE_IDS = new Set([
+  'nocode_website',
+  'social_bot_base',
+  'extra_channel',
+  'social_capi',
+  'site_capi',
+  'extra_capi_events_100k',
+  'notifications',
+  'verified_reviews',
+  'extra_ai_credits_3k',
+  'site_payment',
+  'web_ai_agent_widget',
+  'cname_edge_cache',
+  'ai_ad_guard',
+  'order_mode_payment_link',
+]);
+const ECOMMERCE_SERVICE_IDS = new Set(['courier', 'order_mode_full_cod']);
+const EDTECH_SERVICE_IDS = new Set([
+  'digital_social_base',
+  'edtech_r2_storage_10gb',
+  'edtech_r2_storage_50gb',
+  'edtech_r2_storage_100gb',
+  'edtech_mcq_extra_exam',
+  'edtech_omr_page',
+  'edtech_cq_page',
+  'course_chat',
+]);
+
+function resolvePricingCategory(service) {
+  const id = String(service?.id || '').toLowerCase();
+  if (COMMON_SERVICE_IDS.has(id)) return 'common';
+  if (ECOMMERCE_SERVICE_IDS.has(id)) return 'ecommerce';
+  if (EDTECH_SERVICE_IDS.has(id)) return 'edtech';
+  const cat = String(service?.category || '').toLowerCase();
+  if (cat === 'common') return 'common';
+  if (cat === 'edtech' || id.startsWith('edtech_')) return 'edtech';
+  return 'ecommerce';
+}
+
+function buildPricingCategoryGroups(services = []) {
+  const canonical = (Array.isArray(services) ? services : []).filter((s) => s && !String(s.id || '').includes('-'));
+  const groups = { common: [], ecommerce: [], edtech: [] };
+  for (const svc of canonical) {
+    groups[resolvePricingCategory(svc)].push(svc);
+  }
+  return [
+    { key: 'common', title: 'Common (Both E-commerce & EdTech)', items: groups.common },
+    { key: 'ecommerce', title: 'E-commerce', items: groups.ecommerce },
+    { key: 'edtech', title: 'EdTech', items: groups.edtech },
+  ];
+}
+
 function PayMethodEditor({ method, disabled, busy, onSave }) {
   const [address, setAddress] = useState(method.address || '');
   const [accountId, setAccountId] = useState(method.account_id || '');
   const [enabled, setEnabled] = useState(method.enabled !== false);
+  const supportsAddress = method.method === 'rizon' || method.method === 'redotpay';
+  const addressLabel = method.method === 'rizon' ? 'Rizon Address / Wallet / Pay ID' : 'Address / ID';
 
   useEffect(() => {
     setAddress(method.address || '');
@@ -3297,12 +3515,13 @@ function PayMethodEditor({ method, disabled, busy, onSave }) {
         />
         {enabled ? 'ON' : 'OFF'}
       </label>
-      {method.copy_address && (
+      {supportsAddress && (
         <>
-          <label className="text-xs text-slate-400">Address / ID
+          <label className="text-xs text-slate-400">{addressLabel}
             <input
               value={address}
               onChange={(event) => setAddress(event.target.value)}
+              placeholder={method.method === 'rizon' ? 'Enter Rizon wallet / Pay ID' : 'Enter wallet address / ID'}
               className="mt-1 block w-64 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
             />
           </label>
@@ -3310,6 +3529,7 @@ function PayMethodEditor({ method, disabled, busy, onSave }) {
             <input
               value={accountId}
               onChange={(event) => setAccountId(event.target.value)}
+              placeholder="Optional account ID"
               className="mt-1 block w-48 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
             />
           </label>
@@ -3317,7 +3537,7 @@ function PayMethodEditor({ method, disabled, busy, onSave }) {
       )}
       <button
         type="button"
-        onClick={() => onSave(method, { address, account_id: accountId, enabled })}
+        onClick={() => onSave(method, supportsAddress ? { address, account_id: accountId, enabled } : { enabled })}
         disabled={disabled || busy}
         className="rounded-lg bg-cyan-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-40"
       >

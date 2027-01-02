@@ -783,6 +783,11 @@ export function invoicePage({
         }
 
         // Rizon session
+        var rizonCopyInitial = document.getElementById('rizonCopyAddress');
+        var rizonAddrInitial = document.getElementById('rizonAddress');
+        if (rizonCopyInitial && rizonAddrInitial && rizonAddrInitial.textContent.trim()) {
+          rizonCopyInitial.onclick = function () { copyText(rizonAddrInitial.textContent.trim(), this); };
+        }
         var rizonStart = document.getElementById('rizonStart');
         if (rizonStart) {
           rizonStart.addEventListener('click', function () {
@@ -799,10 +804,15 @@ export function invoicePage({
               var addrWrap = document.getElementById('rizonAddressWrap');
               var addrBox = document.getElementById('rizonAddress');
               var copyAddrBtn = document.getElementById('rizonCopyAddress');
-              if (addrWrap && addrBox && address) {
-                addrBox.textContent = address;
-                addrWrap.hidden = false;
-                if (copyAddrBtn) copyAddrBtn.onclick = function () { copyText(address, this); };
+              if (addrWrap && addrBox) {
+                if (address) {
+                  addrBox.textContent = address;
+                  addrWrap.hidden = false;
+                  if (copyAddrBtn) copyAddrBtn.onclick = function () { copyText(address, this); };
+                } else {
+                  addrBox.textContent = '';
+                  addrWrap.hidden = true;
+                }
               }
               document.getElementById('rizonCopyAmount').onclick = function () { copyText(s.copy_amount, this); };
               startCountdown('rizon', document.getElementById('rizonTimer'), s.expires_at, function () {

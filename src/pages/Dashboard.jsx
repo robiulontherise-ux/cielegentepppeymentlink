@@ -163,7 +163,6 @@ export default function Dashboard() {
   const [brandNotice, setBrandNotice] = useState(null);
   const brandsRef = useRef([]);
   const brandsFetchedForRef = useRef('');
-  const [ipCountryIso, setIpCountryIso] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -179,13 +178,8 @@ export default function Dashboard() {
   const [roleAccess, setRoleAccess] = useState(EMPTY_ROLE_ACCESS);
 
   const {
-    preference: languagePreference,
-    setPreference: setLanguagePreference,
     resolvedLanguage,
-    languageOption,
-    languageOptions,
     guideDir,
-    setCountry: setLanguageCountry,
     t,
     tGuide,
   } = useLanguage();
@@ -245,19 +239,15 @@ export default function Dashboard() {
           brandsRef.current = cached;
           setBrandsState(cached);
         }
-        const [result, location] = await Promise.all([
-          requestJson('/api/auth/profile'),
-          requestJson('/api/auth/profile/location').catch(() => ({ countryIso: '' })),
-        ]);
+        const result = await requestJson('/api/auth/profile');
         if (!active) return;
         const savedProfile = result.profile || {};
-        const detectedIso = String(session.country || location.countryIso || '').trim().toUpperCase();
         setUser(session.user);
-        setIpCountryIso(detectedIso);
-        if (detectedIso) setLanguageCountry(detectedIso);
         setProfile({
           ...EMPTY_PROFILE,
           ...savedProfile,
+          telegramCountryIso: 'BD',
+          telegramDialCode: '+880',
         });
       } catch (requestError) {
         if (requestError.status === 401) {
@@ -452,10 +442,10 @@ export default function Dashboard() {
     if (!name) return setError(t('profile.nameRequired', 'Enter your name.'));
 
     const payload = { name };
-    const storedNumber = String(profile.telegramNumber || '').replace(/\D/g, '');
-    if (storedNumber.length >= 4 && profile.telegramCountryIso) {
-      payload.telegramCountryIso = profile.telegramCountryIso;
-      payload.telegramNumber = storedNumber;
+    const rawDigits = String(profile.telegramNumber || '').replace(/\D/g, '').replace(/^880/, '').replace(/^0+/, '');
+    if (rawDigits.length >= 4) {
+      payload.telegramCountryIso = 'BD';
+      payload.telegramNumber = rawDigits;
     }
 
     setSaving(true);
@@ -675,31 +665,27 @@ export default function Dashboard() {
                   />
                 </label>
 
-                <div className="profile-field">
-                  <label htmlFor="profile-language-select">Language</label>
-                  <select
-                    id="profile-language-select"
-                    className="profile-language-select"
-                    aria-label="Guide language"
-                    value={languagePreference}
-                    onChange={(event) => setLanguagePreference(event.target.value)}
-                  >
-                    <option value="auto">
-                      Auto (Country/IP{ipCountryIso ? ` · ${ipCountryIso}` : ''}) — {languageOption.nativeName} ({languageOption.label})
-                    </option>
-                    {languageOptions.map((opt) => (
-                      <option key={opt.code} value={opt.code}>
-                        {opt.nativeName} ({opt.label})
-                      </option>
-                    ))}
-                  </select>
-                  <p className="profile-language-hint" dir={guideDir}>
-                    {t(
-                      'profile.languageHint',
-                      'Guides, explanations, and helper notes switch live across major world languages. Core menus and button labels remain in English.',
-                    )}
-                  </p>
-                </div>
+                <label className="profile-field">
+                  <span>Mobile number</span>
+                  <div className="profile-bd-phone">
+                    <span className="profile-bd-prefix" aria-label="Bangladesh country code">BD +880</span>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      maxLength={14}
+                      placeholder="17XXXXXXXX"
+                      value={profile.telegramNumber || ''}
+                      onChange={(event) => setProfile((current) => ({
+                        ...current,
+                        telegramCountryIso: 'BD',
+                        telegramDialCode: '+880',
+                        telegramNumber: event.target.value.replace(/[^\d]/g, '').slice(0, 13),
+                      }))}
+                      disabled={loading}
+                    />
+                  </div>
+                </label>
 
                 <div className="profile-global-notice" role="note" dir={guideDir}>
                   <strong>
@@ -710,45 +696,22 @@ export default function Dashboard() {
                 <div className="profile-region-grid">
                   <div className="profile-server-note">
                     <strong>Service location</strong>
-                    <span className="profile-server-headline">Bangladesh Only</span>
-                    <span dir={guideDir}>
-                      {t(
-                        'profile.serviceLocationDesc',
-                        'Ultra-fast millisecond response times across Bangladesh (typically 10–15 ms locally), engineered for zero-lag live classes, real-time chat, and instant checkout.',
-                      )}
-                    </span>
-                    <ul className="profile-server-highlights">
-                      <li>
-                        <strong>Unlimited Traffic &amp; Auto-Scaling</strong>
-                        <span dir={guideDir}>
-                          {t(
-                            'profile.unlimitedTrafficDesc',
-                            'Automatically handles sudden traffic surges with no visitor cap or server downtime.',
-                          )}
-                        </span>
-                      </li>
-                      <li>
-                        <strong>Always-On DDoS &amp; Bot Protection</strong>
-                        <span dir={guideDir}>
-                          {t(
-                            'profile.cdnDdosDesc',
-                            'Filters bad bots and attack floods 24/7 so your site never slows down or overloads.',
-                          )}
-                        </span>
-                      </li>
+                    <span className="profile-server-headline">Bangladesh Only · 10–15 ms</span>
+                    <ul className="profile-server-list">
+                      <li><span>No Visitor Cap · Auto-Scaling</span></li>
+                      <li><span>24/7 DDoS &amp; Bot Protection</span></li>
                     </ul>
                   </div>
                   <div className="profile-server-note">
                     <strong>Server locations</strong>
                     <span className="profile-server-headline">Dhaka &amp; Chattogram (Bangladesh)</span>
                     <ul className="profile-server-list">
-                      <li><span>Primary Hub:</span> Dhaka (Bangladesh)</li>
-                      <li><span>Secondary Hub:</span> Chattogram (Bangladesh)</li>
+                      <li><span>Primary:</span> Dhaka · <span>Secondary:</span> Chattogram</li>
                     </ul>
                     <span className="profile-server-footer" dir={guideDir}>
-                      {t(
-                        'profile.serverLocationsFooter',
-                        'Local edge nodes in Bangladesh keep pages, video, and live classes fast and smooth with minimal latency.',
+                      {tGuide(
+                        'দ্রুত ও ল্যাগ-মুক্ত পেজ, ভিডিও এবং লাইভ ক্লাসের জন্য বাংলাদেশের লোকাল এজ নোড।',
+                        'Fast, lag-free pages, video, and live classes via local nodes in Bangladesh.',
                       )}
                     </span>
                   </div>

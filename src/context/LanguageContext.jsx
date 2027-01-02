@@ -20,30 +20,16 @@ function detectBrowserLanguage() {
   return String(navigator.language || (Array.isArray(navigator.languages) ? navigator.languages[0] : '') || '');
 }
 
+const DEFAULT_GUIDE_LANGUAGE = 'bn';
+
 export function LanguageProvider({ children, initialCountry = '' }) {
   const [preference, setPreferenceState] = useState(() => readStoredLanguagePreference());
-  const [country, setCountryState] = useState(() => normalizeCountryCode(initialCountry));
+  const [country, setCountryState] = useState(() => normalizeCountryCode(initialCountry) || 'BD');
   const [browserLanguage, setBrowserLanguage] = useState(() => detectBrowserLanguage());
 
   useEffect(() => {
     setBrowserLanguage(detectBrowserLanguage());
   }, []);
-
-  // Safely read the edge country hint once on mount from /api/auth/me (if not already provided).
-  // Never calls any third-party IP lookup service.
-  useEffect(() => {
-    if (country) return undefined;
-    let active = true;
-    fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' })
-      .then((res) => (res.ok && res.headers.get('content-type')?.includes('application/json') ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        const hint = normalizeCountryCode(data.country || data.countryIso);
-        if (hint) setCountryState(hint);
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [country]);
 
   const setPreference = useCallback((next) => {
     const saved = writeStoredLanguagePreference(next);
@@ -52,11 +38,11 @@ export function LanguageProvider({ children, initialCountry = '' }) {
 
   const setCountry = useCallback((nextCountry) => {
     const normalized = normalizeCountryCode(nextCountry);
-    setCountryState(normalized);
+    setCountryState(normalized || 'BD');
   }, []);
 
   const resolvedLanguage = useMemo(
-    () => resolveGuideLanguage({ preference, country, browserLanguage }),
+    () => (preference === 'auto' ? DEFAULT_GUIDE_LANGUAGE : resolveGuideLanguage({ preference, country, browserLanguage })),
     [preference, country, browserLanguage],
   );
 
@@ -105,11 +91,7 @@ export function LanguageProvider({ children, initialCountry = '' }) {
 export function useLanguage() {
   const ctx = useContext(LanguageContext);
   if (ctx) return ctx;
-  const fallbackLang = resolveGuideLanguage({
-    preference: 'auto',
-    country: '',
-    browserLanguage: detectBrowserLanguage(),
-  });
+  const fallbackLang = DEFAULT_GUIDE_LANGUAGE;
   return {
     preference: 'auto',
     language: fallbackLang,
@@ -118,7 +100,7 @@ export function useLanguage() {
     languageOptions: LANGUAGE_OPTIONS,
     guideDir: getLanguageDir(fallbackLang),
     isRtl: isRtlLanguage(fallbackLang),
-    country: '',
+    country: 'BD',
     browserLanguage: detectBrowserLanguage(),
     setPreference: (next) => { writeStoredLanguagePreference(normalizeLanguagePreference(next)); },
     setLanguage: (next) => { writeStoredLanguagePreference(normalizeLanguagePreference(next)); },

@@ -59,9 +59,15 @@ export const fetchPlatformRoles = () => accessRequest('/roles');
 export const upsertPlatformRole = (payload) => accessRequest('/roles', { method: 'POST', body: payload });
 export const revokePlatformRole = (email) => accessRequest('/roles/revoke', { method: 'POST', body: { email } });
 export const fetchPlatformPricing = () => accessRequest('/pricing');
-export const updateServicePrice = (serviceId, price) => accessRequest('/pricing', {
+export const updateServicePrice = (serviceId, price, priceUsd) => accessRequest('/pricing', {
   method: 'PUT',
-  body: { service_id: serviceId, price },
+  body: {
+    service_id: serviceId,
+    price,
+    ...(priceUsd !== undefined && priceUsd !== '' && Number.isFinite(Number(priceUsd))
+      ? { price_usd: Number(priceUsd) }
+      : {}),
+  },
 });
 export const updateServiceVisibility = (serviceId, visible) => accessRequest('/pricing/visibility', {
   method: 'PUT',
