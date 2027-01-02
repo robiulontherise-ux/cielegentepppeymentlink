@@ -95,8 +95,8 @@ const SERVICE_COPY = {
     en: 'Collect multi-variant cart and Full COD orders using only name and address',
   },
   order_mode_payment_link: {
-    bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support',
-    en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support',
+    bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support. Custom Website API Calls Supported — Turn on Payment Link to connect your own custom website via API calls; your brand API key saves securely and enables checkout & order integration.',
+    en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support. Custom Website API Calls Supported — Turn on Payment Link to connect your own custom website via API calls; your brand API key saves securely and enables checkout & order integration.',
   },
   social_capi: {
     bn: 'সক্রিয় Social Bot Automation আবশ্যক · আপনার active AI reply credits-এর সাথেই অন্তর্ভুক্ত',
@@ -151,12 +151,12 @@ const SERVICE_COPY = {
 const CATEGORY_SERVICE_COPY = {
   ecommerce: {
     order_mode_payment_link: {
-      bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support',
-      en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support',
+      bn: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support. Custom Website API Calls Supported — আপনার brand API key নিরাপদে save থাকে এবং checkout ও order integration চালু করে।',
+      en: 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice, and /report support. Custom Website API Calls Supported — your brand API key saves securely and enables checkout & order integration.',
     },
     site_payment: {
-      bn: 'Payment Link বা custom-website API checkout, Personal MFS ও local gateway flow, clickable PDF invoice ও /report support',
-      en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support',
+      bn: 'Payment Link বা custom-website API checkout, Personal MFS ও local gateway flow, clickable PDF invoice ও /report support. Custom Website API Calls Supported.',
+      en: 'Payment Link or custom-website API checkout, Personal MFS, local gateway flow, clickable PDF invoice, and /report support. Custom Website API Calls Supported.',
     },
     extra_channel: {
       bn: 'FB বা IG-এর অতিরিক্ত channel',
@@ -169,12 +169,12 @@ const CATEGORY_SERVICE_COPY = {
   },
   digital: {
     order_mode_payment_link: {
-      bn: 'Payment Link (Full Pay + Buyer Protection) — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি',
-      en: 'Payment Link (Full Pay + Buyer Protection) — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free',
+      bn: 'Payment Link (Full Pay + Buyer Protection) — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি। Custom Website API Calls Supported — আপনার brand API key নিরাপদে save থাকে এবং checkout ও order integration চালু করে।',
+      en: 'Payment Link (Full Pay + Buyer Protection) — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free. Custom Website API Calls Supported — your brand API key saves securely and enables checkout & order integration.',
     },
     site_payment: {
-      bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি',
-      en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free',
+      bn: 'Payment Link বা custom-website API payment integration, Personal MFS ও local gateway flow — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links ফ্রি। Custom Website API Calls Supported.',
+      en: 'Payment Link or custom-website API payment integration, Personal MFS, and local gateway flow — includes Telegram automation (one-time invite links), PDF files, Google Drive links, and digital download links free. Custom Website API Calls Supported.',
     },
     extra_channel: {
       bn: 'FB, IG বা Telegram-এর অতিরিক্ত channel',
@@ -254,7 +254,7 @@ export default function ServiceBillingTab({
 }) {
   const { t, tGuide, guideDir } = useLanguage();
   const [category, setCategory] = useState('ecommerce');
-  const [orderModeId, setOrderModeId] = useState('order_mode_full_cod');
+  const [orderModeId, setOrderModeId] = useState('');
   const [selectedAddonIds, setSelectedAddonIds] = useState(() => {
     try {
       const addon = new URLSearchParams(window.location.search).get('addon') || '';
@@ -390,7 +390,10 @@ export default function ServiceBillingTab({
   const activePlanMeta = SOCIAL_AGENT_PLANS[category] || SOCIAL_AGENT_PLANS.ecommerce;
 
   const selectedServiceItems = useMemo(() => {
-    const ids = [activeCategoryConfig.baseId];
+    const ids = [];
+    if (selectedAddonIds.includes(activeCategoryConfig.baseId)) {
+      ids.push(activeCategoryConfig.baseId);
+    }
     if (activeCategoryConfig.orderModeIds.includes(orderModeId)) {
       ids.push(orderModeId);
     }
@@ -516,15 +519,23 @@ export default function ServiceBillingTab({
     }
   }
 
-  async function handleTopUpLiveCredits(packageId) {
+  async function handleTopUpLiveCredits(selection) {
     const brandCode = selectedBrand?.unique_code || selectedBrand?.brand_unique_code || '';
     if (!brandCode) {
       showToast('Select a brand first to top up Live Class credits.', 'error');
       return;
     }
+    const payload = typeof selection === 'object' && selection !== null
+      ? {
+        ...(selection.mode === 'pack' && selection.package_id
+          ? { package_id: selection.package_id }
+          : { minutes: selection.minutes }),
+        brand_code: brandCode,
+      }
+      : { package_id: selection, brand_code: brandCode };
     setBusyLiveTopup(true);
     try {
-      const result = await createLiveTopupInvoice({ package_id: packageId, brand_code: brandCode });
+      const result = await createLiveTopupInvoice(payload);
       if (!result.ok || !result.data?.ok) {
         throw new Error(result.data?.message || 'Unable to create Live Class top-up invoice.');
       }
@@ -914,9 +925,9 @@ export default function ServiceBillingTab({
           <div className="space-y-2.5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="tablist" aria-label="Service categories">
               {[
-                { key: 'ecommerce', meta: SOCIAL_AGENT_PLANS.ecommerce, defaultOrderMode: 'order_mode_full_cod' },
-                { key: 'digital', meta: SOCIAL_AGENT_PLANS.digital, defaultOrderMode: '' },
-              ].map(({ key, meta, defaultOrderMode }) => {
+                { key: 'ecommerce', meta: SOCIAL_AGENT_PLANS.ecommerce },
+                { key: 'digital', meta: SOCIAL_AGENT_PLANS.digital },
+              ].map(({ key, meta }) => {
                 const active = category === key;
                 return (
                   <button
@@ -926,7 +937,7 @@ export default function ServiceBillingTab({
                     aria-selected={active}
                     onClick={() => {
                       setCategory(key);
-                      setOrderModeId(defaultOrderMode);
+                      setOrderModeId('');
                     }}
                     className={`flex min-h-[76px] cursor-pointer flex-col items-start justify-center rounded-xl border px-4 py-3.5 text-left transition-all ${
                       active
@@ -987,52 +998,84 @@ export default function ServiceBillingTab({
                   <h4 className="m-0 text-sm font-bold text-sky-200">Social Section</h4>
                 </div>
                 <div className="space-y-3 p-3.5">
-                  {/* Base Plan (Included) */}
-                  {baseItem && (
-                    <div className="flex items-start gap-3.5 rounded-xl border border-sky-400/40 bg-sky-500/10 p-4">
-                      <span
-                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-sky-300 bg-sky-300 text-slate-950"
-                        aria-hidden="true"
+                  {/* Base Plan (Explicit opt-in toggle — NOT auto-selected) */}
+                  {baseItem && (() => {
+                    const baseSelected = baseItem.available && selectedAddonIds.includes(baseItem.id);
+                    return (
+                      <button
+                        type="button"
+                        disabled={!baseItem.available}
+                        aria-pressed={baseSelected}
+                        onClick={() => toggleAddon(baseItem.id)}
+                        className={`group flex w-full items-start gap-3.5 rounded-xl border p-4 text-left transition-all ${
+                          !baseItem.available
+                            ? 'cursor-not-allowed border-slate-800/70 bg-slate-950/40 opacity-50'
+                            : baseSelected
+                              ? 'cursor-pointer border-sky-400/70 bg-sky-500/10 shadow-[0_0_0_1px_rgba(56,189,248,0.22)]'
+                              : 'cursor-pointer border-slate-800 bg-slate-950/60 hover:border-slate-600 hover:bg-slate-900/70'
+                        }`}
                       >
-                        <Check className="h-3.5 w-3.5 stroke-[3]" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-500/15 text-sky-300">
-                              <BaseIcon className="h-4 w-4" />
-                            </span>
-                            <span className="text-sm font-bold text-white">{baseItem.name}</span>
-                            <span className="rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sky-300">
-                              Included
-                            </span>
+                        <span
+                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border text-[11px] font-bold transition-colors ${
+                            baseSelected
+                              ? 'border-sky-300 bg-sky-300 text-slate-950'
+                              : 'border-slate-600 bg-slate-900 text-transparent group-hover:border-slate-400'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
+                                baseSelected ? 'border-sky-400/40 bg-sky-500/15 text-sky-300' : 'border-slate-700/80 bg-slate-900 text-slate-300'
+                              }`}>
+                                <BaseIcon className="h-4 w-4" />
+                              </span>
+                              <span className="text-sm font-bold text-white">{baseItem.name}</span>
+                              <span className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-300">
+                                Optional
+                              </span>
+                            </div>
+                            <div className="shrink-0 text-right leading-tight">
+                              {baseItem.available ? (
+                                <>
+                                  <span className="block text-sm font-extrabold text-sky-200">{formatBdt(baseItem.priceBdt)}</span>
+                                  <span className="block text-[11px] font-medium text-slate-400">{formatUsd(baseItem.priceUsd)} / {baseItem.days}d</span>
+                                </>
+                              ) : (
+                                <span className="text-xs font-semibold text-slate-500">Unavailable</span>
+                              )}
+                            </div>
                           </div>
-                          <div className="shrink-0 text-right leading-tight">
-                            {baseItem.available ? (
-                              <>
-                                <span className="block text-sm font-extrabold text-sky-200">{formatBdt(baseItem.priceBdt)}</span>
-                                <span className="block text-[11px] font-medium text-slate-400">{formatUsd(baseItem.priceUsd)} / {baseItem.days}d</span>
-                              </>
-                            ) : (
-                              <span className="text-xs font-semibold text-slate-500">Unavailable</span>
-                            )}
-                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{baseItem.description}</p>
                         </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{baseItem.description}</p>
-                      </div>
-                    </div>
-                  )}
+                      </button>
+                    );
+                  })()}
 
                   {/* Order Mode (F & E-Commerce) */}
                   {activeCategoryConfig.orderModeIds.length > 0 && (
                     <div className="rounded-xl border border-slate-800/90 bg-slate-950/50 p-3.5">
-                      <div className="mb-2.5 flex flex-wrap items-baseline gap-2">
-                        <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                          Order Mode
-                        </span>
-                        <span className="text-[11px] text-slate-400">
-                          {tGuide('যেকোনো ১টি select করুন', 'Select any 1 option')}
-                        </span>
+                      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                            Order Mode
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {tGuide('ঐচ্ছিক — প্রয়োজন হলে ১টি select করুন', 'Optional — select 1 if needed')}
+                          </span>
+                        </div>
+                        {orderModeId && (
+                          <button
+                            type="button"
+                            onClick={() => setOrderModeId('')}
+                            className="cursor-pointer text-[11px] font-semibold text-slate-400 hover:text-white"
+                          >
+                            Clear
+                          </button>
+                        )}
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {activeCategoryConfig.orderModeIds.map((id) => {
@@ -1075,6 +1118,11 @@ export default function ServiceBillingTab({
                                   </span>
                                 </div>
                                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{item.description}</p>
+                                {id === 'order_mode_payment_link' && (
+                                  <p className="mt-1.5 rounded-md border border-cyan-500/25 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200">
+                                    Custom Website API Calls Supported — your brand API key saves securely and enables checkout &amp; order integration.
+                                  </p>
+                                )}
                                 <p className="mt-2 text-xs font-extrabold text-sky-200">
                                   {item.priceBdt === 0
                                     ? 'FREE (৳0 / $0.00)'
@@ -1119,7 +1167,11 @@ export default function ServiceBillingTab({
 
               {/* Selected line items */}
               <div className="divide-y divide-slate-800/80 border-y border-slate-800">
-                {selectedServiceItems.map((item) => (
+                {selectedServiceItems.length === 0 ? (
+                  <p className="py-3 text-xs text-slate-400">
+                    Select only the service(s) you need from Site Section or Social Section.
+                  </p>
+                ) : selectedServiceItems.map((item) => (
                   <div key={item.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
                     <span className="min-w-0 font-medium text-slate-200">{item.name}</span>
                     <span className="shrink-0 text-right font-semibold text-slate-300">

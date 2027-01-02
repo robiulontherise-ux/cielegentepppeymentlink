@@ -1905,7 +1905,23 @@ async function readEdtechQuota(env, brandCode, site = null) {
   const stored = trialResult.granted
     ? await writeEdtechQuota(env, brandCode, trialResult.quota)
     : trialResult.quota;
-  const clientId = String(site?.client_id || '').trim();
+  let clientId = String(site?.client_id || '').trim();
+  if (!clientId && brandCode && env?.NC_POOL_STATE_KV) {
+    try {
+      const resolvedSite = await readPool(env, poolKeys.site(brandCode), null);
+      clientId = String(resolvedSite?.client_id || '').trim();
+    } catch {
+      clientId = '';
+    }
+  }
+  if (!clientId && brandCode && env?.BRAND_KV) {
+    try {
+      const brandDoc = await readBrandKv(env, `brand:${brandCode}`, null);
+      clientId = String(brandDoc?.client_id || brandDoc?.clientId || brandDoc?.profile_id || '').trim();
+    } catch {
+      clientId = '';
+    }
+  }
   if (!clientId || !env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV?.get) return stored;
   try {
     const servicesRaw = await env.SOCIAL_AGENT_WEBSITE_SERVICE_KV.get(`client:${clientId}:services`);

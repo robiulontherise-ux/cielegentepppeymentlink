@@ -362,10 +362,10 @@ export default function PaymentLinks({ brands, sharedContext }) {
               {t('paymentLinks.noDuplicateHint', 'Do not create duplicate links here — create products or courses in Website Builder → Posts & Pages (they sync automatically to Payment Links and Social Agent).')}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-            <div className="font-semibold text-white mb-1">Custom Website</div>
-            <p className="text-slate-400">
-              {t('paymentLinks.apiHint', 'Use the API / Webhook integration to send order data and receive a pre-filled Checkout URL.')}
+          <div className="rounded-lg border border-cyan-500/30 bg-slate-950/60 p-3">
+            <div className="font-semibold text-cyan-200 mb-1">Custom Website API Calls Supported</div>
+            <p className="text-slate-300">
+              {t('paymentLinks.apiHint', 'Turn on Payment Link to connect your own custom website via API calls — your brand API key saves securely and enables checkout & order integration.')}
             </p>
           </div>
         </div>

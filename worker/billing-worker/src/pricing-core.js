@@ -312,15 +312,44 @@ export function normalizeLiveClassRate(raw) {
   };
 }
 
+export const LIVE_TOPUP_MIN_MINUTES = 100;
+export const LIVE_TOPUP_MAX_MINUTES = 100000;
+export const DEFAULT_LIVE_TOPUP_PACK_MINUTES = Object.freeze([600, 2000, 6000]);
+
+export function computeLiveTopupPrice(minutes, liveRate = DEFAULT_LIVE_CLASS_RATE) {
+  const safeMins = Math.min(Math.max(Math.trunc(Number(minutes) || 0), 0), LIVE_TOPUP_MAX_MINUTES);
+  const usdRate = Number.isFinite(Number(liveRate?.usd_per_participant_min)) && Number(liveRate?.usd_per_participant_min) > 0
+    ? Number(liveRate.usd_per_participant_min)
+    : DEFAULT_LIVE_CLASS_RATE.usd_per_participant_min;
+  const bdtRate = Number.isFinite(Number(liveRate?.bdt_per_participant_min)) && Number(liveRate?.bdt_per_participant_min) > 0
+    ? Number(liveRate.bdt_per_participant_min)
+    : DEFAULT_LIVE_CLASS_RATE.bdt_per_participant_min;
+  return {
+    minutes: safeMins,
+    price_usd: roundMoney(safeMins * usdRate),
+    price_bdt: roundMoney(safeMins * bdtRate),
+  };
+}
+
+export function buildDefaultLiveTopupPackages(liveRate = DEFAULT_LIVE_CLASS_RATE) {
+  return DEFAULT_LIVE_TOPUP_PACK_MINUTES.map((mins) => {
+    const priced = computeLiveTopupPrice(mins, liveRate);
+    return {
+      id: `live-${mins}`,
+      name: `Live class ${mins.toLocaleString('en-US')} min`,
+      minutes: mins,
+      price: priced.price_usd,
+      price_bdt: priced.price_bdt,
+    };
+  });
+}
+
 export const DEFAULT_TOPUP_PACKAGES = Object.freeze({
   video: [
     { id: 'video-300', name: 'Video 300 minutes', minutes: 300, price: 5 },
     { id: 'video-1000', name: 'Video 1000 minutes', minutes: 1000, price: 12 },
   ],
-  live: [
-    { id: 'live-120', name: 'Live class 120 minutes', minutes: 120, price: 4 },
-    { id: 'live-600', name: 'Live class 600 minutes', minutes: 600, price: 15 },
-  ],
+  live: buildDefaultLiveTopupPackages(DEFAULT_LIVE_CLASS_RATE),
 });
 
 const SERVICE_ID_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
@@ -436,15 +465,24 @@ function normalizePackage(entry, kind) {
   };
 }
 
-export function normalizeTopupPackages(raw) {
+export function normalizeTopupPackages(raw, liveRate = null) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const video = (Array.isArray(source.video) ? source.video : [])
     .map((entry) => normalizePackage(entry, 'video')).filter(Boolean);
-  const live = (Array.isArray(source.live) ? source.live : [])
+  const rawLive = (Array.isArray(source.live) ? source.live : [])
     .map((entry) => normalizePackage(entry, 'live')).filter(Boolean);
+  const defaultLive = buildDefaultLiveTopupPackages(liveRate || DEFAULT_LIVE_CLASS_RATE)
+    .map((entry) => ({ ...normalizePackage(entry, 'live'), price_bdt: entry.price_bdt }));
+  const live = rawLive.length
+    ? rawLive.map((entry) => {
+      if (!liveRate) return entry;
+      const priced = computeLiveTopupPrice(entry.minutes, liveRate);
+      return { ...entry, price: priced.price_usd, price_bdt: priced.price_bdt };
+    })
+    : defaultLive;
   return {
     video: video.length ? video : DEFAULT_TOPUP_PACKAGES.video.map((entry) => normalizePackage(entry, 'video')),
-    live: live.length ? live : DEFAULT_TOPUP_PACKAGES.live.map((entry) => normalizePackage(entry, 'live')),
+    live,
   };
 }
 

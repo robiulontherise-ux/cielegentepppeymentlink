@@ -111,15 +111,21 @@ export function createExamWalletTopupInvoice({ amount_usd, brand_code } = {}) {
   });
 }
 
-export function createLiveTopupInvoice({ package_id, brand_code } = {}) {
+export function createLiveTopupInvoice({ package_id, minutes, brand_code } = {}) {
   const brandCode = String(brand_code || '').trim();
+  const body = {
+    brand_code: brandCode,
+    brand_unique_code: brandCode,
+  };
+  const numericMinutes = Number(minutes);
+  if (minutes !== undefined && minutes !== null && minutes !== '' && Number.isFinite(numericMinutes) && numericMinutes > 0) {
+    body.minutes = Math.round(numericMinutes);
+  } else {
+    body.package_id = String(package_id || 'live-600').trim().toLowerCase();
+  }
   return billingRequest('/api/invoices/live-topup', {
     method: 'POST',
-    body: {
-      package_id: String(package_id || 'live-120').trim().toLowerCase(),
-      brand_code: brandCode,
-      brand_unique_code: brandCode,
-    },
+    body,
   });
 }
 

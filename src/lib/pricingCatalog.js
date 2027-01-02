@@ -62,12 +62,12 @@ export const SOCIAL_AGENT_PLANS = {
       'Facebook, website বা inbox থেকে physical product বিক্রি করেন—তাদের জন্য multi-variant cart, order, courier automation, clickable PDF invoice ও /report support এবং TeleSales এক workflow-এ।',
     orderModes: [
       ['cod', 'Full COD Mode', 'শুধু নাম-ঠিকানা নিয়ে multi-variant cart ও Full COD order', 0],
-      ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support', 3.2], // ৳400
+      ['link', 'Payment Link Mode', 'Advance / delivery charge + Full COD, courier automation, clickable PDF invoice ও /report support. Custom Website API Calls Supported — connect your own website securely with your brand API key.', 3.2], // ৳400
     ],
     options: [
       ['socialCapi', 'Social Server-Side CAPI (30 Days)', 'Requires active Social Bot Automation · Included with your active AI reply credits', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Customer Auth · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
-      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API checkout, MFS ও local gateway-ready flow, clickable PDF invoice ও /report support', 4.0], // ৳500
+      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API checkout, MFS ও local gateway-ready flow, clickable PDF invoice ও /report support. Custom Website API Calls Supported.', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও faster page load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
@@ -90,12 +90,12 @@ export const SOCIAL_AGENT_PLANS = {
       'Course, membership, recorded video, live class বা digital product বিক্রি করেন—তাদের জন্য Payment Link, custom-website API payment integration ও paid-only digital delivery (Telegram automation incl. one-time invite links, PDF files, Google Drive links ও download links included free)।',
     orderModes: [
       ['none', 'Base / Without Payment Link', 'Social catalog ও chat-only setup (Payment Link ছাড়া)', 0],
-      ['link', 'Payment Link Mode', 'Payment Link + Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links (included free)', 3.2], // ৳400
+      ['link', 'Payment Link Mode', 'Payment Link + Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links (included free). Custom Website API Calls Supported — connect your own website securely with your brand API key.', 3.2], // ৳400
     ],
     options: [
       ['socialCapi', 'Social Server-Side CAPI (30 Days)', 'Requires active Social Bot Automation · Included with your active AI reply credits', 4.8], // ৳600
       ['nocodeWebsite', 'No-Code Website', 'Unlimited Visitors · Unlimited Auth (Email + Telegram) · Unlimited Posts · Free Subdomain & Custom Domain Ready · Built-in CMS', 4.0], // ৳500
-      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API payment integration — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links included free', 4.0], // ৳500
+      ['sitePayment', 'Site Payment', 'Payment Link বা custom-website API payment integration — Telegram automation (one-time invite links), PDF files, Google Drive ও digital download links included free. Custom Website API Calls Supported.', 4.0], // ৳500
       ['cname', 'Site CNAME Edge Cache', 'Custom domain caching ও super-fast load', 2.4], // ৳300
       ['siteCapi', 'Site Server-Side CAPI (30 Days)', '100,000 events / 30 days — website ও course purchase event Meta ও TikTok-এ পাঠাবে', 4.8], // ৳600
       ['extraCapiEvents', 'Extra CAPI Events (+100K / 30 Days)', 'মাসিক CAPI কোটায় অতিরিক্ত 100,000 events যোগ হবে', 2.4], // ৳300
@@ -150,9 +150,32 @@ export const LIVE_CLASS_RATE = Object.freeze({
   defaultDurationMins: 60,
 });
 
+export const LIVE_TOPUP_MIN_MINUTES = 100;
+export const LIVE_TOPUP_MAX_MINUTES = 100000;
+
+export function computeLiveTopupAmount(minutes, rate = null) {
+  const safeMins = Math.max(0, Math.round(Number(minutes) || 0));
+  const usdRate = Number.isFinite(Number(rate?.usd_per_participant_min)) && Number(rate?.usd_per_participant_min) > 0
+    ? Number(rate.usd_per_participant_min)
+    : (Number.isFinite(Number(rate?.usdPerParticipantMin)) && Number(rate?.usdPerParticipantMin) > 0
+      ? Number(rate.usdPerParticipantMin)
+      : LIVE_CLASS_RATE.usdPerParticipantMin);
+  const bdtRate = Number.isFinite(Number(rate?.bdt_per_participant_min)) && Number(rate?.bdt_per_participant_min) > 0
+    ? Number(rate.bdt_per_participant_min)
+    : (Number.isFinite(Number(rate?.bdtPerParticipantMin)) && Number(rate?.bdtPerParticipantMin) > 0
+      ? Number(rate.bdtPerParticipantMin)
+      : LIVE_CLASS_RATE.bdtPerParticipantMin);
+  return {
+    minutes: safeMins,
+    usd: Math.round(safeMins * usdRate * 100) / 100,
+    bdt: Math.round(safeMins * bdtRate * 100) / 100,
+  };
+}
+
 export const DEFAULT_LIVE_TOPUP_PACKAGES = Object.freeze([
-  { id: 'live-120', name: 'Live class 120 minutes', minutes: 120, price: 4 },
-  { id: 'live-600', name: 'Live class 600 minutes', minutes: 600, price: 15 },
+  { id: 'live-600', name: 'Live class 600 min', minutes: 600, price: 2.4, price_bdt: 300 },
+  { id: 'live-2000', name: 'Live class 2,000 min', minutes: 2000, price: 8, price_bdt: 1000 },
+  { id: 'live-6000', name: 'Live class 6,000 min', minutes: 6000, price: 24, price_bdt: 3000 },
 ]);
 
 // Recorded Video Upload Storage plans (GB-based).
@@ -440,6 +463,9 @@ export default {
   NOCODE_WEBSITE_FEATURES,
   EDTECH_R2_STORAGE_PLANS,
   LIVE_CLASS_RATE,
+  LIVE_TOPUP_MIN_MINUTES,
+  LIVE_TOPUP_MAX_MINUTES,
+  computeLiveTopupAmount,
   DEFAULT_LIVE_TOPUP_PACKAGES,
   EDTECH_EXAM_RATES,
   SERVICE_REQUIREMENTS,

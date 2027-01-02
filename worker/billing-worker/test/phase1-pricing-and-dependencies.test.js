@@ -162,20 +162,22 @@ test('POST /api/invoices/exam-wallet-topup creates unpaid exam_wallet_topup invo
   assert.equal(built.session.amount, 10.42);
 });
 
-test('POST /api/invoices/live-topup creates unpaid live credit invoice from server packages', async () => {
+test('POST /api/invoices/live-topup creates unpaid live credit invoice from exact server rate packages', async () => {
   const { env } = makeEnv();
   const res = await handleRequest(new Request(`${BASE}/api/invoices/live-topup`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${authToken()}` },
-    body: JSON.stringify({ package_id: 'live-120', brand_code: 'BRAND-EDTECH-1' }),
+    body: JSON.stringify({ package_id: 'live-600', brand_code: 'BRAND-EDTECH-1' }),
   }), env);
   assert.equal(res.status, 201);
   const data = await res.json();
   assert.equal(data.ok, true);
   assert.equal(data.invoice.kind, 'edtech_topup');
+  assert.equal(data.invoice.status, 'pending');
   assert.equal(data.invoice.meta.kind, 'live');
-  assert.equal(data.minutes, 120);
-  assert.equal(data.amount, 4);
+  assert.equal(data.minutes, 600);
+  assert.equal(data.amount, 2.4);
+  assert.equal(data.amount_bdt, 300);
 });
 
 test('Rizon/RedotPay concurrent unique fractional cent collision is prevented by optimistic lock verification', async () => {

@@ -388,3 +388,46 @@ test('a BrandInvoiceObject sync failure never fails create-checkout', async () =
   assert.equal(response.status, 201);
   assert.equal((await response.json()).brand_invoice_synced, false);
 });
+
+test('create-checkout fails closed (403) when brand is disabled or Payment Link entitlement is expired in KV', async () => {
+  const clientId = 'client-ent-1';
+  const disabledEnv = makeEnv({
+    records: {
+      [`brand:${BRAND}`]: { brand_unique_code: BRAND, api_key: API_KEY, client_id: clientId, status: 'off' },
+    },
+  });
+  const disabledRes = await handleRequest(post({ brand_unique_code: BRAND, order_id: 'O-OFF', product_type: 'digital', amount: 10 }), disabledEnv);
+  assert.equal(disabledRes.status, 403);
+  assert.equal((await disabledRes.json()).error, 'brand_disabled');
+
+  const expiredIso = new Date(Date.now() - 60_000).toISOString();
+  const expiredEnv = makeEnv({
+    records: {
+      [`brand:${BRAND}`]: { brand_unique_code: BRAND, api_key: API_KEY, client_id: clientId, status: 'on' },
+      [`client:${clientId}:services`]: {
+        services: {
+          order_mode_payment_link: { status: 'on', expires_at: expiredIso },
+          site_payment: { status: 'off', expires_at: expiredIso },
+        },
+      },
+    },
+  });
+  const expiredRes = await handleRequest(post({ brand_unique_code: BRAND, order_id: 'O-EXP', product_type: 'digital', amount: 10 }), expiredEnv);
+  assert.equal(expiredRes.status, 403);
+  assert.equal((await expiredRes.json()).error, 'payment_link_inactive');
+
+  const activeIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  const activeEnv = makeEnv({
+    records: {
+      [`brand:${BRAND}`]: { brand_unique_code: BRAND, api_key: API_KEY, client_id: clientId, status: 'on' },
+      [`client:${clientId}:services`]: {
+        services: {
+          order_mode_payment_link: { status: 'on', expires_at: activeIso },
+        },
+      },
+    },
+  });
+  const activeRes = await handleRequest(post({ brand_unique_code: BRAND, order_id: 'O-OK', product_type: 'digital', amount: 10 }), activeEnv);
+  assert.equal(activeRes.status, 201);
+});
+

@@ -39,6 +39,11 @@ import {
   signCheckoutSignature,
   verifyCheckoutSignature,
 } from '../../shared/checkoutSignature.js';
+import {
+  classifyServiceExpiry,
+  isServiceGloballyEnabled,
+  serviceStateKey,
+} from '../../shared/serviceAccess.js';
 
 const EXTERNAL_CATALOG_PREFIX = 'external_catalog:';
 const MAX_CATALOG_SYNC_BATCH = 200;
@@ -148,6 +153,62 @@ async function syncBrandInvoice(env, invoice, apiKey) {
   }
 }
 
+async function checkPaymentLinkEntitlement(env, brand, now = Date.now()) {
+  if (brand?.status === 'off') {
+    return { ok: false, status: 403, code: 'brand_disabled', message: 'This brand is currently disabled.' };
+  }
+  if (brand?.raw?.payment_link_enabled === false) {
+    return { ok: false, status: 403, code: 'payment_link_disabled', message: 'Payment Link is disabled for this brand.' };
+  }
+  const [linkGlobal, sitePayGlobal] = await Promise.all([
+    isServiceGloballyEnabled(env, 'order_mode_payment_link'),
+    isServiceGloballyEnabled(env, 'site_payment'),
+  ]);
+  if (!linkGlobal && !sitePayGlobal) {
+    return { ok: false, status: 403, code: 'service_disabled', message: 'Payment Link API checkout is currently disabled.' };
+  }
+  const clientId = String(brand?.clientId || '').trim();
+  if (!clientId) return { ok: true };
+
+  const key = serviceStateKey(clientId);
+  const readDoc = async (kv) => {
+    if (!kv || typeof kv.get !== 'function') return null;
+    try {
+      const raw = await kv.get(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+  const [brandDoc, serviceDoc] = await Promise.all([
+    readDoc(env?.BRAND_KV),
+    env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV && env.SOCIAL_AGENT_WEBSITE_SERVICE_KV !== env.BRAND_KV
+      ? readDoc(env.SOCIAL_AGENT_WEBSITE_SERVICE_KV)
+      : Promise.resolve(null),
+  ]);
+  if (!brandDoc && !serviceDoc) return { ok: true };
+
+  const servicesMap = {
+    ...(serviceDoc?.services && typeof serviceDoc.services === 'object' ? serviceDoc.services : {}),
+    ...(brandDoc?.services && typeof brandDoc.services === 'object' ? brandDoc.services : {}),
+  };
+  const linkEntry = servicesMap.order_mode_payment_link ?? null;
+  const sitePayEntry = servicesMap.site_payment ?? null;
+  const linkActive = linkGlobal && linkEntry && classifyServiceExpiry(linkEntry, { globalEnabled: true, now }).active;
+  const sitePayActive = sitePayGlobal && sitePayEntry && classifyServiceExpiry(sitePayEntry, { globalEnabled: true, now }).active;
+  if (!linkActive && !sitePayActive) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'payment_link_inactive',
+      message: 'Payment Link or Site Payment subscription is inactive or expired for this brand.',
+    };
+  }
+  return { ok: true };
+}
+
 async function handleCreateCheckout(request, env) {
   const body = await readJsonBody(request);
   if (!body.ok) {
@@ -169,6 +230,11 @@ async function handleCreateCheckout(request, env) {
   }
   if (!timingSafeEqualText(apiKey, brand.apiKey)) {
     return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
+  }
+
+  const entitlement = await checkPaymentLinkEntitlement(env, brand);
+  if (!entitlement.ok) {
+    return apiError(entitlement.status, entitlement.code, entitlement.message);
   }
 
   const validated = validateCheckoutPayload(body.value, brand, env);
@@ -398,6 +464,9 @@ async function handleGetInvoice(request, env, url, invoiceNo) {
       return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
     }
   }
+  if (brand.status === 'off') {
+    return apiError(403, 'brand_disabled', 'This brand is currently disabled.');
+  }
 
   const invoice = await readBrandScopedInvoice(env, brand.brandUniqueCode, invoiceNo);
   if (!invoice || String(invoice.brand_unique_code || '').trim() !== brand.brandUniqueCode) {
@@ -448,6 +517,9 @@ async function handleCatalogSync(request, env) {
   }
   if (!timingSafeEqualText(apiKey, brand.apiKey)) {
     return apiError(401, 'invalid_api_key', 'The brand api key is not valid.');
+  }
+  if (brand.status === 'off') {
+    return apiError(403, 'brand_disabled', 'This brand is currently disabled.');
   }
 
   const kv = env?.BRAND_KV;

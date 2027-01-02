@@ -57,8 +57,9 @@
       { "id": "video-1000", "name": "Video 1000 minutes", "minutes": 1000, "price": 12 }
     ],
     "live": [
-      { "id": "live-120", "name": "Live class 120 minutes", "minutes": 120, "price": 4 },
-      { "id": "live-600", "name": "Live class 600 minutes", "minutes": 600, "price": 15 }
+      { "id": "live-600", "name": "Live class 600 min", "minutes": 600, "price": 2.4, "price_bdt": 300 },
+      { "id": "live-2000", "name": "Live class 2,000 min", "minutes": 2000, "price": 8, "price_bdt": 1000 },
+      { "id": "live-6000", "name": "Live class 6,000 min", "minutes": 6000, "price": 24, "price_bdt": 3000 }
     ]
   }
 }

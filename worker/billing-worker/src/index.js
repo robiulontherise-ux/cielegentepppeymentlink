@@ -19,6 +19,8 @@ import {
   PRICING_KV_KEY,
   TOPUP_KV_KEY,
   SERVICE_PERIOD_DAYS,
+  LIVE_TOPUP_MIN_MINUTES,
+  LIVE_TOPUP_MAX_MINUTES,
   activeServiceIds,
   applyManualServiceAction,
   applyServiceStateToKvs,
@@ -26,6 +28,7 @@ import {
   buildPendingInvoice,
   checkServiceRequirements,
   computeInvoiceTotals,
+  computeLiveTopupPrice,
   findTopupPackage,
   normalizePricing,
   normalizeTopupPackages,
@@ -163,7 +166,7 @@ async function readPricing(env) {
   return { pricing, raw: raw || null, source: raw ? 'kv' : 'fallback' };
 }
 
-async function readTopupPackages(env) {
+async function readTopupPackages(env, liveRate = null) {
   const kv = env?.SOCIAL_AGENT_WEBSITE_SERVICE_KV;
   let raw = null;
   try {
@@ -183,7 +186,7 @@ async function readTopupPackages(env) {
       raw = null;
     }
   }
-  return normalizeTopupPackages(raw);
+  return normalizeTopupPackages(raw, liveRate);
 }
 
 function billingStub(env, clientId) {
@@ -381,12 +384,12 @@ async function readEdtechStreamFlag(env) {
 }
 
 async function handlePricing(request, env) {
-  const [{ pricing, raw, source }, topup, billing, edtechStreamEnabled] = await Promise.all([
+  const [{ pricing, raw, source }, billing, edtechStreamEnabled] = await Promise.all([
     readPricing(env),
-    readTopupPackages(env),
     readBillingSettings(env),
     readEdtechStreamFlag(env),
   ]);
+  const topup = await readTopupPackages(env, pricing.live_class_rate);
   const pricingSignature = await signPricing(pricing, env?.HMAC_SECRET);
   return jsonResponse({
     ok: true,
@@ -1232,11 +1235,41 @@ async function handleCreateLiveTopupInvoice(request, env) {
   if (!brandCode) {
     return jsonError(400, 'missing_brand_code', 'Select a brand before topping up Live Class credits.');
   }
-  const packageId = String(body.value.package_id || 'live-120').trim().toLowerCase();
-  const [packages, { pricing }] = await Promise.all([readTopupPackages(env), readPricing(env)]);
-  const pack = findTopupPackage(packages, 'live', packageId);
-  if (!pack) {
-    return jsonError(400, 'unknown_package', 'Selected Live Class credit package does not exist.');
+  const { pricing } = await readPricing(env);
+  const packages = await readTopupPackages(env, pricing.live_class_rate);
+  const hasCustomMinutes = body.value.minutes !== undefined && body.value.minutes !== null && body.value.minutes !== '';
+
+  let minutes = 0;
+  let packageId = '';
+  let packageName = '';
+
+  if (hasCustomMinutes) {
+    const rawMinutes = Number(body.value.minutes);
+    if (!Number.isFinite(rawMinutes) || !Number.isInteger(rawMinutes) || rawMinutes < LIVE_TOPUP_MIN_MINUTES || rawMinutes > LIVE_TOPUP_MAX_MINUTES) {
+      return jsonError(
+        400,
+        'invalid_minutes',
+        `Live Class top-up must be a whole number between ${LIVE_TOPUP_MIN_MINUTES.toLocaleString('en-US')} and ${LIVE_TOPUP_MAX_MINUTES.toLocaleString('en-US')} participant-minutes.`,
+      );
+    }
+    minutes = rawMinutes;
+    packageId = `live-custom-${minutes}`;
+    packageName = `Live class ${minutes.toLocaleString('en-US')} min`;
+  } else {
+    const requestedPackId = String(body.value.package_id || 'live-600').trim().toLowerCase();
+    const pack = findTopupPackage(packages, 'live', requestedPackId);
+    if (!pack) {
+      return jsonError(400, 'unknown_package', 'Selected Live Class credit package does not exist.');
+    }
+    minutes = pack.minutes;
+    packageId = pack.id;
+    packageName = pack.name;
+  }
+
+  // Price is ALWAYS calculated authoritatively server-side from the canonical Live Class rate.
+  const priced = computeLiveTopupPrice(minutes, pricing.live_class_rate);
+  if (!Number.isFinite(priced.price_usd) || priced.price_usd <= 0) {
+    return jsonError(400, 'invalid_live_rate', 'Live Class top-up rate is not configured properly.');
   }
   const stub = billingStub(env, session.clientId);
   if (!stub) return jsonError(503, 'billing_object_unavailable', 'The billing store is not configured.');
@@ -1246,21 +1279,24 @@ async function handleCreateLiveTopupInvoice(request, env) {
     kind: 'edtech_topup',
     items: [{
       service_id: 'edtech-live-topup',
-      name: pack.name,
-      price: pack.price,
-      price_usd: pack.price,
-      price_bdt: usdToBdt(pack.price),
-      currency: pricing.currency,
+      name: packageName,
+      price: priced.price_usd,
+      price_usd: priced.price_usd,
+      price_bdt: priced.price_bdt,
+      currency: 'USD',
       days: 0,
     }],
-    amount: pack.price,
+    amount: priced.price_usd,
     currency: 'USD',
     meta: {
       brand_unique_code: brandCode,
       kind: 'live',
-      minutes: pack.minutes,
-      package_id: pack.id,
-      package_name: pack.name,
+      minutes,
+      package_id: packageId,
+      package_name: packageName,
+      rate_usd_per_min: pricing.live_class_rate?.usd_per_participant_min,
+      rate_bdt_per_min: pricing.live_class_rate?.bdt_per_participant_min,
+      price_bdt: priced.price_bdt,
     },
   });
   const created = await stub.createInvoice(invoice);
@@ -1278,8 +1314,10 @@ async function handleCreateLiveTopupInvoice(request, env) {
     invoice: created.invoice || invoice,
     invoice_no: invoice.invoice_no,
     amount: invoice.amount,
+    amount_usd: priced.price_usd,
+    amount_bdt: priced.price_bdt,
     currency: invoice.currency,
-    minutes: pack.minutes,
+    minutes,
     pay_url: `/invoice/${encodeURIComponent(invoice.invoice_no)}?sig=${sig}&ts=${ts}`,
     cancel_url: `/api/invoices/${encodeURIComponent(invoice.invoice_no)}/cancel?sig=${sig}&ts=${ts}`,
     sig,
@@ -1949,7 +1987,8 @@ async function handleBillingSmsMatch(request, env) {
   // top-up credits USD balance; an AI credits invoice adds +3,000 credits; an EdTech
   // video/live top-up credits minutes through the Middle Worker.
   const isExamWallet = isExamWalletTopupInvoice(paid.invoice || invoice);
-  const isCredits = !isExamWallet && (
+  const isEdtechTopup = !isExamWallet && (paid.invoice?.kind === 'edtech_topup' || invoice?.kind === 'edtech_topup');
+  const isCredits = !isExamWallet && !isEdtechTopup && (
     invoice?.meta?.ai_credits === true
     || String(invoice?.meta?.kind || '') === 'ai_credits'
     || (Array.isArray(invoice?.items) && invoice.items.some((item) => String(item?.service_id || '').includes('ai-credit')))
@@ -1959,18 +1998,19 @@ async function handleBillingSmsMatch(request, env) {
     credit = await creditExamWalletTopup(env, paid.invoice || invoice);
   } else if (isCredits) {
     credit = await topupPlatformAiCredits(env, invoice);
-  } else if (paid.invoice?.kind === 'edtech_topup' && paid.invoice?.meta?.brand_unique_code) {
-    credit = await creditEdtechTopup(env, paid.invoice);
+  } else if (isEdtechTopup && (paid.invoice?.meta?.brand_unique_code || invoice?.meta?.brand_unique_code)) {
+    credit = await creditEdtechTopup(env, paid.invoice || invoice);
   }
   const alert = await notifyBillingPaid(env, { ...invoice, ...paid.invoice, trx_id: trxId });
-  const receipt = (isCredits || isExamWallet) ? null : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
+  const receipt = (isCredits || isExamWallet || isEdtechTopup) ? null : await enqueueBillingActivation(env, { ...invoice, ...paid.invoice }, { enabled: paid.enabled });
   return jsonResponse({
     ok: true,
     matched: true,
     invoice_no: invoice.invoice_no,
     status: 'paid',
-    plan_days: isCredits ? 0 : 30,
-    credits_added: credit?.ok ? 3000 : 0,
+    plan_days: (isCredits || isExamWallet || isEdtechTopup) ? 0 : 30,
+    credits_added: isCredits && credit?.ok ? 3000 : 0,
+    minutes_added: isEdtechTopup && credit?.ok ? (Number(paid.invoice?.meta?.minutes ?? invoice?.meta?.minutes) || 0) : 0,
     credit,
     alert,
     receipt,
